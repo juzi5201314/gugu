@@ -42,24 +42,27 @@ fn type_diagnostics_point_to_the_innermost_invalid_source() {
         ("常量数组元素类型不一致", "true"),
         ("声明不是值", "Mark"),
     ];
-    let sources: Vec<_> = include_str!("fixtures/diagnostic_spans.gg")
-        .split("\n// ---\n")
-        .collect();
-    assert_eq!(sources.len(), cases.len(), "每个 fixture 必须声明期望诊断");
-    for (source, (message, selected)) in sources.into_iter().zip(cases) {
-        let errors = diagnostics(source);
-        let error = errors
-            .iter()
-            .find(|error| error.message() == message)
-            .unwrap_or_else(|| panic!("应产生 `{message}`：{errors:?}"));
-        assert_eq!(error.code(), DiagnosticCode::InvalidType);
-        let span = error.span().expect("源码错误必须有主范围");
-        let start = source.rfind(selected).unwrap();
-        assert_eq!(span.start() as usize, start, "{source}\n{errors:?}");
-        assert_eq!(
-            span.end() as usize,
-            start + selected.len(),
-            "{source}\n{errors:?}"
-        );
+    let lf = include_str!("fixtures/diagnostic_spans.gg").replace("\r\n", "\n");
+    let crlf = lf.replace('\n', "\r\n");
+    for fixture in [&lf, &crlf] {
+        // 分隔符不消费换行，保留每段源码的 LF/CRLF 字节及其诊断偏移。
+        let sources: Vec<_> = fixture.split("// ---").collect();
+        assert_eq!(sources.len(), cases.len(), "每个 fixture 必须声明期望诊断");
+        for (source, (message, selected)) in sources.into_iter().zip(cases) {
+            let errors = diagnostics(source);
+            let error = errors
+                .iter()
+                .find(|error| error.message() == message)
+                .unwrap_or_else(|| panic!("应产生 `{message}`：{errors:?}"));
+            assert_eq!(error.code(), DiagnosticCode::InvalidType);
+            let span = error.span().expect("源码错误必须有主范围");
+            let start = source.rfind(selected).unwrap();
+            assert_eq!(span.start() as usize, start, "{source}\n{errors:?}");
+            assert_eq!(
+                span.end() as usize,
+                start + selected.len(),
+                "{source}\n{errors:?}"
+            );
+        }
     }
 }
