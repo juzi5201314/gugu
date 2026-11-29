@@ -2,6 +2,8 @@
 
 稳定诊断码 `E####` 按签发域分段；`gugu explain E0056` 解释任意码或 lint 名。完整定义散在对应 spec 章节；本表是索引。
 
+`explain` 为所有已登记代码和 lint 提供触发条件与处理建议；`--format json` 的 `description` 与文本说明相同。lint 名 `large_copy`、`unused_must_use`、`missing_docs` 可直接查询，分别对应 `E0056`、`E0061`、`E0063`；其余 lint 用原名称查询。
+
 ## 源码与词法（E0001–E0019）
 
 | 码 | 含义 |
@@ -25,7 +27,7 @@
 | `E0051` | `macro-boundary-error`：宏显式报错 |
 | `E0052`/`E0053` | 单态化不收敛 / 实例总数超限 |
 | `E0054` | comptime 阶段越界使用 |
-| `E0055` | late comptime 求值失败 |
+| `E0055` | GIR 结构、清理序列或效果区域违反内部不变量 |
 
 见[编译期执行](../spec/comptime.md)与[程序与编译模型](../spec/program-model.md)。
 

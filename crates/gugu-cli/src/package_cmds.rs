@@ -22,26 +22,42 @@ use crate::{
 // explain
 // ---------------------------------------------------------------------------
 
-fn explain_text(code: &str) -> Option<&'static str> {
-    Some(match code {
-        "E0001" => "读取源码文件失败。",
-        "E0002" => "缺少 main 入口：bin/test 需要顶层 `fn main` 或等效宏展开入口。",
-        "E0003" => "源码不是合法的 Gugu 语法单元。",
-        "E0004" => "源码不是 UTF-8。",
-        "E0005" => "源码以 BOM 开头，Gugu 源码不允许 BOM。",
-        "E0006" => "源码路径无效。",
-        "E0007" => "诊断 span 超出源码范围（编译器内部错误）。",
-        "E0008" => "单个源码文件超过大小上限。",
-        "E0009" => "词法：字符串或字符字面量未闭合。",
-        "E0010" => "词法：块注释未闭合。",
-        "E0011" => "词法：非法转义序列。",
-        "E0012" => "词法：数字字面量格式非法。",
-        "E0013" => "词法：无法识别的 token。",
-        "E0014" => "词法：未知 attribute 名。",
-        "E0015" => "词法：attribute 参数非法。",
-        "E0020" => "语法：解析遇到意料之外的 token。",
-        "missing_docs" | "E0063" => {
-            "lint missing_docs：公开 item 缺少文档注释；级别由 manifest lints 表控制。"
+fn explain_code(code: &str) -> Option<DiagnosticCode> {
+    let normalized = code.trim().to_ascii_uppercase();
+    match normalized.as_str() {
+        "LARGE_COPY" => Some(DiagnosticCode::LargeCopy),
+        "UNUSED_MUST_USE" => Some(DiagnosticCode::UnusedMustUse),
+        "MISSING_DOCS" => Some(DiagnosticCode::MissingDocs),
+        _ => DiagnosticCode::ALL
+            .iter()
+            .copied()
+            .find(|entry| entry.to_string() == normalized),
+    }
+}
+
+fn explain_lint(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "unused" => {
+            "绑定、参数或导入的名字从未被读取。请移除无用项；有意不使用的名字可加下划线前缀。"
+        }
+        "dead_code" => {
+            "私有函数、静态值或类型从未被引用。请移除无用声明，或让需要的入口实际引用它。"
+        }
+        "non_snake_case" => {
+            "函数、方法、参数、局部绑定、字段或模块不符合 snake_case。请改用小写单词和下划线。"
+        }
+        "non_upper_camel_case" => {
+            "类型、trait、枚举或变体不符合 UpperCamelCase。请改用各单词首字母大写的名称。"
+        }
+        "non_screaming_case" => {
+            "const 或 static 不符合 SCREAMING_SNAKE_CASE。请改用大写单词和下划线。"
+        }
+        "bad_initialism" => "名称中的 initialism 大小写不一致。请按命名规则统一缩写词的大小写。",
+        "long_line" => {
+            "可拆分代码行超过 100 列或独立注释行超过 80 列。请合理换行，可用 gugu fmt 整理代码。"
+        }
+        "use_order" => {
+            "use 区域不符合稳定排序规则。请运行 gugu fmt，或按模块路径与导入名称整理顺序。"
         }
         _ => return None,
     })
@@ -49,36 +65,36 @@ fn explain_text(code: &str) -> Option<&'static str> {
 
 pub(crate) fn run_explain(code: &str, options: &GlobalArgs) -> i32 {
     let format = format_of(options);
-    let normalized = code.trim().to_ascii_uppercase();
-    let registered = DiagnosticCode::ALL
-        .iter()
-        .find(|entry| entry.to_string() == normalized)
-        .map(|entry| (entry.to_string(), format!("{entry:?}")));
-    if registered.is_none() && explain_text(&normalized).is_none() {
-        return fail(format, 2, format!("未登记的诊断码或 lint 名：`{code}`"));
-    }
+    let (code, name, description) = if let Some(registered) = explain_code(code) {
+        (
+            registered.to_string(),
+            format!("{registered:?}"),
+            registered.description(),
+        )
+    } else {
+        let normalized = code.trim().to_ascii_lowercase();
+        let Some(description) = explain_lint(&normalized) else {
+            return fail(format, 2, format!("未登记的诊断码或 lint 名：`{code}`"));
+        };
+        (normalized.clone(), normalized, description)
+    };
     match format {
         OutputFormat::Text => {
-            if let Some((diag_code, name)) = registered {
-                println!("{diag_code} {name}");
+            if code == name {
+                println!("{code}");
             } else {
-                println!("{normalized}");
+                println!("{code} {name}");
             }
-            if let Some(text) = explain_text(&normalized) {
-                println!("{text}");
-            }
+            println!("{description}");
         }
         _ => {
-            let (diag_code, name) = registered
-                .map(|(c, n)| (c.to_string(), n.to_string()))
-                .unwrap_or_else(|| (normalized.clone(), String::new()));
             println!(
                 "{}",
                 json!({
                     "kind": "explain",
-                    "code": diag_code,
+                    "code": code,
                     "name": name,
-                    "description": explain_text(&normalized).unwrap_or(""),
+                    "description": description,
                 })
             );
         }
@@ -974,9 +990,33 @@ mod tests {
     }
 
     #[test]
-    fn explain_text_covers_registered_codes() {
-        assert!(explain_text("E0001").is_some());
-        assert!(explain_text("E0063").is_some());
-        assert!(explain_text("E9999").is_none());
+    fn explain_covers_registered_codes_and_lint_aliases() {
+        for code in DiagnosticCode::ALL {
+            assert_eq!(explain_code(&code.to_string()), Some(code));
+            assert!(!code.description().is_empty(), "{code} 缺少解释");
+        }
+        for (lint, code) in [
+            ("missing_docs", DiagnosticCode::MissingDocs),
+            ("large_copy", DiagnosticCode::LargeCopy),
+            ("unused_must_use", DiagnosticCode::UnusedMustUse),
+        ] {
+            assert_eq!(explain_code(lint), Some(code));
+            assert_eq!(explain_code(&lint.to_ascii_uppercase()), Some(code));
+        }
+        assert_eq!(explain_code(" e0038 "), Some(DiagnosticCode::InvalidType));
+        assert!(explain_code("E9999").is_none());
+        for lint in [
+            "unused",
+            "dead_code",
+            "non_snake_case",
+            "non_upper_camel_case",
+            "non_screaming_case",
+            "bad_initialism",
+            "long_line",
+            "use_order",
+        ] {
+            assert!(!explain_lint(lint).expect("已登记 lint 有说明").is_empty());
+        }
+        assert!(explain_lint("not_a_lint").is_none());
     }
 }

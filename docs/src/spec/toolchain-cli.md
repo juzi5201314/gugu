@@ -189,7 +189,9 @@ runtime 契约签名的记录目录不计入 executable mono/GIR/LIR body 数量
 
 ### `gugu explain <code>`
 
-解释诊断码或 lint 名。
+解释诊断码或 lint 名。每个已登记诊断码和 lint 都必须提供非空的触发条件与修复建议；编译器内部不变量错误应指引用户报告最小复现。查询不区分大小写，lint 名 `large_copy`、`unused_must_use`、`missing_docs` 分别解析到 `E0056`、`E0061`、`E0063`；其余已登记 lint 使用原名称作为 `code` 和 `name`。
+
+文本输出包含诊断码、登记名称和说明；JSON 输出为含 `kind: "explain"`、`code`、`name`、`description` 的单个对象，说明与文本输出一致。未知诊断码或 lint 名以退出码 `2` 失败。
 
 ### `gugu version`
 
