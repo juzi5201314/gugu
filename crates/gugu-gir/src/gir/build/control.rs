@@ -617,6 +617,44 @@ impl Builder<'_> {
         Ok(Some(dest))
     }
 
+    fn emit_range_for_bounds(&mut self, value: ExprId) -> Result<Option<[LocalId; 2]>, Diagnostic> {
+        let int = self.int_ty();
+        let bounds = [self.temp(int), self.temp(int)];
+        if let hir::ExprKind::Range { start, end } = self.owner.expressions[value.index()].kind {
+            // 字面量直接保存端点，避免先构造聚合再读回；起点须在终点求值前固定。
+            for (expression, bound) in [start, end].into_iter().zip(bounds) {
+                let Some(source) = self.emit_expr(expression)? else {
+                    return Ok(None);
+                };
+                self.assign_copy(Place::local(bound), source);
+            }
+            return Ok(Some(bounds));
+        }
+        let Some(range) = self.emit_expr(value)? else {
+            return Ok(None);
+        };
+        let mut range = Place::local(range);
+        while matches!(
+            self.module.types[self.place_ty(range).index()],
+            hir::Type::Ref(_)
+        ) {
+            range = self.project(range, Projection::Deref);
+        }
+        // 开始遍历时固定端点；原 Range 或引用目标的后续修改不改变本次区间。
+        for (index, bound) in bounds.into_iter().enumerate() {
+            let field = self.project(
+                range,
+                Projection::Field {
+                    index: index as u32,
+                    field_ty: int,
+                    access: Access::Normal,
+                },
+            );
+            self.copy_value(Place::local(bound), field, int);
+        }
+        Ok(Some(bounds))
+    }
+
     fn try_emit_range_for(
         &mut self,
         id: ExprId,
@@ -624,20 +662,17 @@ impl Builder<'_> {
         value: ExprId,
         body: ExprId,
     ) -> Result<Option<Option<LocalId>>, Diagnostic> {
-        let hir::PatternKind::Bind(local) = self.owner.patterns[pattern.index()].kind else {
+        let mut ty = self.expr_ty(value);
+        while let hir::Type::Ref(inner) = self.module.types[ty.index()] {
+            ty = inner;
+        }
+        if !matches!(self.module.types[ty.index()], hir::Type::Range) {
             return Ok(None);
-        };
-        let hir::ExprKind::Range { start, end } = self.owner.expressions[value.index()].kind else {
-            return Ok(None);
-        };
-        let Some(start_local) = self.emit_expr(start)? else {
+        }
+        let Some([iv, end_local]) = self.emit_range_for_bounds(value)? else {
             return Ok(Some(None));
         };
-        let Some(end_local) = self.emit_expr(end)? else {
-            return Ok(Some(None));
-        };
-        let iv = self.temp(self.owner.locals[local.index()].ty);
-        self.assign_copy(Place::local(iv), start_local);
+        let int = self.int_ty();
         let plans = match &self.owner.expressions[id.index()].kind {
             hir::ExprKind::For {
                 initializations, ..
@@ -683,7 +718,7 @@ impl Builder<'_> {
         }
         // 正常结束与 continue 完成清理后共用推进块，不能绕过游标更新。
         self.switch_to(advance);
-        let one = self.const_operand(self.owner.locals[local.index()].ty, ConstValue::Integer(1));
+        let one = self.const_operand(int, ConstValue::Integer(1));
         self.assign(
             Place::local(iv),
             Rvalue::BinaryOp {

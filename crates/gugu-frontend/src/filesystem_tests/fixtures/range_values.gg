@@ -1,0 +1,72 @@
+fn bound_range(end: int) int {
+    let range = 3..end
+    let sum = 0
+    for value in range { sum += value }
+    sum
+}
+
+fn make_range(calls: &int, end: int) Range {
+    *calls += 1
+    0..end
+}
+
+fn returned_range(end: int) int {
+    let calls = 0
+    let sum = 0
+    for value in make_range(&calls, end) {
+        if value == 1 { continue }
+        if value == 4 { break }
+        sum += value
+    }
+    calls * 100 + sum
+}
+
+fn borrowed_range(end: int) int {
+    let range = 0..end
+    let count = 0
+    for _ in &range {
+        range.end = 0
+        count += 1
+    }
+    count
+}
+
+fn literal_range_snapshot(end: int) int {
+    let limit = end
+    let count = 0
+    for _ in 0..limit {
+        limit = 0
+        count += 1
+    }
+    count
+}
+
+fn overwrite_start(start: &int) int {
+    *start = 3
+    4
+}
+
+fn literal_endpoint_order() int {
+    let start = 1
+    let sum = 0
+    for value in start..overwrite_start(&start) { sum += value }
+    sum
+}
+
+fn boundary_ranges() int {
+    let last = 9223372036854775806..9223372036854775807
+    let first = -9223372036854775808..-9223372036854775806
+    let count = 0
+    for _ in last { count += 1 }
+    for _ in first { count += 1 }
+    count
+}
+
+fn main() {
+    _ = bound_range(7)
+    _ = returned_range(7)
+    _ = borrowed_range(4)
+    _ = literal_range_snapshot(4)
+    _ = literal_endpoint_order()
+    _ = boundary_ranges()
+}

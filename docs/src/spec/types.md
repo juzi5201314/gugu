@@ -418,7 +418,7 @@ fn demo(a: dyn Any) {
 | `MaybeUninit[T]` | 可能未初始化的 `T`。布局与 `T` 相同，GC **不**把其中的引用当活根，直到 `assume_init`。见 [unsafe](unsafe.md)。 |
 | `!` | never，见上。不是预导入名字，是记号。 |
 
-`for i in 0..n` 走语言提供的 `Range` 的 `IntoIter`，不是用户写的 impl。
+`for i in 0..n` 走语言提供的 `Range` 的 `IntoIter`，不是用户写的 impl。相同规则适用于绑定到变量、函数返回的 `Range` 及其引用；循环开始时只求值一次迭代对象并保存起止值，循环体修改原区间或端点变量不改变这次遍历。按升序产生 `start <= i < end` 的整数，`start >= end` 时不执行循环体；`_` 模式可以忽略元素，`continue` 仍推进游标。
 
 `Result[T, E]` 与 `Option[T]` 带 `#[must_use]`：丢掉未使用的值是 lint `unused_must_use`。`Join[T]` **不**带：丢掉即分离。`Option` / `Result` 在元素满足约束时必须实现 `Clone`、`Eq`、`Print`、`Debug` 与 `Hash`；元素都 `Ord` 时实现 `Ord`。`Option` 实现 `Default`（值为 `None`），`Result` 不实现 `Default`。
 
