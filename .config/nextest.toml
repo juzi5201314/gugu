@@ -33,7 +33,7 @@ threads-required = 4
 
 # 较重的多轮编译对比用例占六槽；12 槽时最多两个并发，六槽及以下独占。
 [[profile.default.overrides]]
-filter = 'test(/^lir_tests::(stackmap_world_covers_call_poll_suspend_and_select|cached_lir_matches_fresh_output_and_action_identity)$/) | test(/^mono::tests::(public_summary_changes_with_effects_but_not_private_definition_ids|changed_source_with_shared_queries_matches_a_fresh_world)$/) | test(/frontend::semantics_tests::runtime_checks_survive_queries_and_reach_the_backend_plan$/) | test(/frontend::semantics_tests::comptime::action_key_is_deterministic_and_input_sensitive$/)'
+filter = 'test(/^lir_tests::(stackmap_world_covers_call_poll_suspend_and_select|cached_lir_matches_fresh_output_and_action_identity)$/) | test(/^mono::tests::(public_summary_changes_with_effects_but_not_private_definition_ids|changed_source_with_shared_queries_matches_a_fresh_world)$/) | test(/frontend::semantics_tests::runtime_checks_survive_queries_and_reach_the_backend_plan$/) | test(/frontend::semantics_tests::comptime::action_key_is_deterministic_and_input_sensitive$/) | test(/frontend::semantics_tests::expand::len_is_available_in_source_macro_scripts$/) | test(/^filesystem_tests::concurrency::loop_bindings_have_distinct_capture_cells$/) | (package(gugu-frontend) & test(/^filesystem_tests::runtime_entry::/)) | (package(gugu-frontend) & test(/^filesystem_tests::process::public_environment_api_compiles_on_macos$/)) | (package(gugu-frontend) & test(/^filesystem_tests::panic::catch_unwinds_function_and_vtable_adapters_at_suspend_return_sites$/))'
 threads-required = 6
 
 # a64 整程序装配用例每次编译一到两个完整程序（闭世界 LIR + 平台片段 + 镜像），
