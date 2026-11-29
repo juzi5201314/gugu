@@ -56,6 +56,8 @@ pub struct TypeRecord {
     pub metadata: MetadataShape,
     /// PassingClass 位集合：bits=1、identity=2、cow=4、resource=8。
     pub passing: u8,
+    /// 仅标准库 ByteBuffer 的本体拥有 seal 动作；不得向外层聚合传播。
+    pub byte_buffer: bool,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]

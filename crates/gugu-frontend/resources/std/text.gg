@@ -10,37 +10,89 @@ pub struct Bytes {
     data: &[byte],
 }
 
-// 不可变块链让追加为 O(1)，复制缓冲只共享已封存节点；freeze 线性物化一次。
-struct BufferChunk {
-    previous: Option[&BufferChunk],
-    data: Bytes,
-}
-
+// sealed 是首字段，GC value_publish 用 ByteBuffer descriptor 设置它；sealed backing 写入前分离。
 pub struct ByteBuffer {
-    head: Option[&BufferChunk],
+    sealed: bool,
+    data: &[byte],
     length: int,
 }
 
 impl ByteBuffer {
-    pub fn new() ByteBuffer = ByteBuffer { head: None, length: 0 }
-    pub fn len(self: &Self) int = self.length
-    pub fn freeze(self: &Self) Bytes {
-        let data = unsafe { alloc_bytes(self.length) }
-        let end = self.length
-        let cursor = self.head
-        while let Some(chunk) = cursor {
-            end = end - chunk.data.len()
-            _ = chunk.data.copy_to(data[end..])
-            cursor = chunk.previous
-        }
-        unsafe { Bytes::from_owned(data) }
+    pub fn new() ByteBuffer = Self { sealed: false, data: unsafe { alloc_bytes(0) }, length: 0 }
+    pub fn with_capacity(capacity: int) ByteBuffer {
+        if capacity < 0 { panic("negative byte buffer capacity") }
+        Self { sealed: false, data: unsafe { alloc_bytes(capacity) }, length: 0 }
     }
-    pub fn append(self: &Self, source: Bytes) {
-        if source.len() == 0 { return }
-        if source.len() > 9223372036854775807 - self.length { panic("byte buffer overflow") }
-        let chunk = BufferChunk { previous: self.head, data: source }
-        self.head = Some(&chunk)
-        self.length = self.length + source.len()
+    pub fn len(self: &Self) int = self.length
+    pub fn cap(self: &Self) int = self.data.len()
+    pub fn is_empty(self: &Self) bool = self.length == 0
+    pub fn reserve(self: &Self, additional: int) {
+        if additional < 0 { panic("negative byte buffer reserve") }
+        if additional > 9223372036854775807 - self.length { panic("byte buffer overflow") }
+        let required = self.length + additional
+        if required > self.cap() { self.grow(required) }
+    }
+    pub fn clear(self: &Self) { self.length = 0 }
+    pub fn truncate(self: &Self, length: int) {
+        if length < 0 { panic("negative byte buffer length") }
+        if length < self.length { self.length = length }
+    }
+    pub fn get(self: &Self, index: int) Option[byte] {
+        if index < 0 { panic("negative byte buffer index") }
+        if index >= self.length { None } else { Some(self.data[index]) }
+    }
+    pub fn set(self: &Self, index: int, value: byte) {
+        if index < 0 || index >= self.length { panic("byte buffer index out of range") }
+        self.ensure_unique(self.length)
+        self.data[index] = value
+    }
+    pub fn freeze(self: &Self) Bytes {
+        self.sealed = true
+        Bytes { data: self.data[..self.length] }
+    }
+    fn grow(self: &Self, required: int) {
+        let current = self.cap()
+        let doubled = if current == 0 { 8 } else if current > 4611686018427387903 { required } else { current * 2 }
+        let capacity = if required > doubled { required } else { doubled }
+        self.reallocate(capacity)
+    }
+    fn ensure_unique(self: &Self, required: int) {
+        if required > self.cap() { self.grow(required); return }
+        if self.sealed { self.reallocate(self.cap()) }
+    }
+    fn reallocate(self: &Self, capacity: int) {
+        let data = unsafe { alloc_bytes(capacity) }
+        for index in 0..self.length { data[index] = self.data[index] }
+        self.data = data
+        self.sealed = false
+    }
+    fn required(self: &Self, additional: int) int {
+        if additional < 0 || additional > 9223372036854775807 - self.length {
+            panic("byte buffer overflow")
+        }
+        self.length + additional
+    }
+    pub fn push(self: &Self, value: byte) {
+        let required = self.required(1)
+        self.ensure_unique(required)
+        self.data[self.length] = value
+        self.length = required
+    }
+    pub fn extend(self: &Self, source: Bytes) {
+        let count = source.len()
+        if count == 0 { return }
+        let required = self.required(count)
+        self.ensure_unique(required)
+        for index in 0..count { self.data[self.length + index] = source.data[index] }
+        self.length = required
+    }
+    pub fn split_to(self: &Self, length: int) Bytes {
+        if length < 0 || length > self.length { panic("byte buffer split out of range") }
+        let prefix = Bytes { data: self.data[..length] }
+        self.data = self.data[length..]
+        self.length = self.length - length
+        self.sealed = true
+        prefix
     }
 }
 
@@ -128,6 +180,10 @@ impl Bytes {
 
     pub fn len(self: &Self) int = self.data.len()
     pub fn is_empty(self: &Self) bool = self.data.len() == 0
+    pub fn thaw(self: &Self) ByteBuffer {
+        if self.is_empty() { return ByteBuffer::new() }
+        ByteBuffer { sealed: true, data: self.data, length: self.len() }
+    }
 
     pub fn get(self: &Self, index: int) Option[byte] {
         if index < 0 { panic("negative byte index") }

@@ -734,7 +734,7 @@ pub fn build(
                 concrete.fingerprint,
             );
             context.record_dependency(
-                QueryKey::new(QueryKind::FreezeTypeUniverse, 1, mono.graph_fingerprint),
+                QueryKey::new(QueryKind::FreezeTypeUniverse, 2, mono.graph_fingerprint),
                 mono.universe.fingerprint,
             );
             context.record_dependency(

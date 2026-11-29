@@ -355,9 +355,22 @@ pub fn lang_item(module: &hir::Module, definition: hir::DefId) -> Option<Passing
     let name = module.definitions.get(definition.index())?.name.as_str();
     Some(match name {
         "Vec" => PassingClass::IDENTITY,
-        "ByteBuffer" | "Bytes" => PassingClass::COW,
+        "ByteBuffer" if is_std_text_definition(module, definition) => PassingClass::COW,
+        "Bytes" => PassingClass::COW,
         "ResourceCell" => PassingClass::RESOURCE,
         _ => return None,
+    })
+}
+
+fn is_std_text_definition(module: &hir::Module, definition: hir::DefId) -> bool {
+    let Some(item) = module.definitions.get(definition.index()) else {
+        return false;
+    };
+    item.location.as_ref().is_some_and(|location| {
+        module
+            .sources
+            .get(location.source as usize)
+            .is_some_and(|source| source.path == "std/text.gg")
     })
 }
 

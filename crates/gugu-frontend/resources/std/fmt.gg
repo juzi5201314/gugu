@@ -18,7 +18,7 @@ impl Formatter {
         alternate: false, zero: false, width: 0, precision: -1,
     }
     pub fn finish(self: &Self) string = self.text.freeze().to_string_lossy()
-    pub fn write_str(self: &Self, value: string) { self.text.append(Bytes::from_string(value)) }
+    pub fn write_str(self: &Self, value: string) { self.text.extend(Bytes::from_string(value)) }
     pub fn write_char(self: &Self, value: char) { self.write_str(encode_char(value)) }
     pub fn debug_struct(self: &Self, name: string) DebugStruct = DebugStruct { inner: self.builder(name, 0) }
     pub fn debug_tuple(self: &Self, name: string) DebugTuple = DebugTuple { inner: self.builder(name, 1) }

@@ -358,6 +358,7 @@ impl Collector<'_, '_> {
             shape,
             metadata,
             passing,
+            byte_buffer: matches!(ty, Ty::Named(index, _) if self.context.model.nominal[*index].name == "ByteBuffer" && self.std_text_nominal(*index)),
         };
         self.records.insert(key, record);
         Ok(Some(key))
@@ -466,7 +467,8 @@ impl Collector<'_, '_> {
                 let nominal = &self.context.model.nominal[*index];
                 match nominal.name.as_str() {
                     "ResourceCell" => resource,
-                    "ByteBuffer" | "Bytes" => cow,
+                    "ByteBuffer" if self.std_text_nominal(*index) => cow,
+                    "Bytes" => cow,
                     _ => {
                         let variants = self.context.model.variants(ty).ok_or_else(|| {
                             crate::Diagnostic::error(
@@ -498,5 +500,16 @@ impl Collector<'_, '_> {
             Ty::Result(value, error) => self.passing(value)? | self.passing(error)?,
             _ => bits,
         })
+    }
+
+    fn std_text_nominal(&self, index: usize) -> bool {
+        let Some(nominal) = self.context.model.nominal.get(index) else {
+            return false;
+        };
+        self.context
+            .model
+            .modules
+            .get(nominal.definition.module)
+            .is_some_and(|module| module.builtin && module.path == "std.text")
     }
 }

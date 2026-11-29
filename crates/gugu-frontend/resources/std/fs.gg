@@ -201,14 +201,14 @@ impl Read for File {
         if limit < 0 { panic("negative read limit") }
         let data = unsafe { alloc_bytes(limit) }
         let count = self.read(data)?
-        destination.append(unsafe { Bytes::from_owned(data[..count]) })
+        destination.extend(unsafe { Bytes::from_owned(data[..count]) })
         Ok(count)
     }
     fn read_buffer_cancel(self: &Self, destination: &ByteBuffer, limit: int, cancel: &CancelToken) Result[int, Error] {
         if limit < 0 { panic("negative read limit") }
         let data = unsafe { alloc_bytes(limit) }
         let count = self.read_cancel(data, cancel)?
-        destination.append(unsafe { Bytes::from_owned(data[..count]) })
+        destination.extend(unsafe { Bytes::from_owned(data[..count]) })
         Ok(count)
     }
 }

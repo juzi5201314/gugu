@@ -43,12 +43,12 @@ impl Hasher {
     pub fn write_str(self: &Self, value: string) { self.write_bytes(Bytes::from_string(value)) }
     pub fn write_bytes(self: &Self, value: Bytes) {
         self.write_uint(uint(value.len()))
-        self.bytes.append(value)
+        self.bytes.extend(value)
     }
     fn write_word(self: &Self, value: uint, count: int) {
         let data: [byte; 8] = [0; 8]
         for index in 0..count { data[index] = byte(value >> (index * 8)) }
-        self.bytes.append(Bytes::copy_from(data[..count]))
+        self.bytes.extend(Bytes::copy_from(data[..count]))
     }
     pub fn finish(self: &Self) uint {
         let bytes = self.bytes.freeze()

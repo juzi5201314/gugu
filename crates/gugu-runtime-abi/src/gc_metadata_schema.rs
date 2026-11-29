@@ -215,8 +215,8 @@ pub struct GcMetadataWorldV1 {
 }
 
 impl GcMetadataWorldV1 {
-    /// schema 3：root section 改为镜像根记录（四类真实位置 + flags），与 Rust 侧登记范围分开。
-    pub const SCHEMA: u32 = 3;
+    /// schema 4：value program 增加标准库 ByteBuffer 的 backing seal 动作。
+    pub const SCHEMA: u32 = 4;
 }
 
 /// GC metadata demand：进入契约指纹；用于触发 `RuntimeRawModel` 重算。
@@ -392,6 +392,8 @@ pub enum ValueOp {
     RepeatValue = 0x15,
     /// 0x16: `(tag_byte_offset, tag_width, case_count, cases, default_len u32, default)`。
     SwitchValue = 0x16,
+    /// 0x17: 发布 COW byte buffer 时封存其 backing。
+    SealByteBuffer = 0x17,
 }
 
 /// value 动作的类别位：正向类与逆向类不能在同一个 wrapper body 内混用。
@@ -952,6 +954,9 @@ fn value_program_len_at(
                 } else {
                     VALUE_CLASS_FORWARD
                 };
+            }
+            x if x == ValueOp::SealByteBuffer as u8 => {
+                classes |= VALUE_CLASS_FORWARD;
             }
             x if x == ValueOp::RepeatValue as u8 => {
                 let _ = decode_uleb(bytes, &mut index)?;

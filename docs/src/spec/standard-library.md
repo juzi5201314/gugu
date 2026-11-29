@@ -265,6 +265,8 @@ fn split_to(self: &Self, length: int) Bytes
 
 `freeze` 创建覆盖当前内容的 O(1) Bytes 快照并 seal backing；ByteBuffer 本身保留内容，下一次修改时分离。`Bytes.thaw` 创建共享同一 sealed backing 的 ByteBuffer，第一次修改时分离。`split_to(n)` 返回前 n byte 的 Bytes，并把 buffer 换绑到剩余区间；越界或负数 panic。
 
+`with_capacity(n)` 创建长度为零、容量至少为 n 的缓冲区；`reserve(n)` 保证容量至少为当前长度加 n，保留已有内容。负容量、负预留量或长度溢出都会 panic。`clear` 保留容量并把长度置零；`truncate(n)` 只缩短长度，n 不小于当前长度时不改变内容，负数 panic。`get(i)` 对非负越界下标返回 `None`，负数 panic；`set(i, value)` 要求下标位于当前内容内。`push` 与 `extend` 追加内容，所有写入都保持既有副本和 Bytes 快照不变。
+
 ByteBuffer 是高吞吐 I/O 缓冲；`Vec[byte]` 仍是通用共享身份集合。从可写 `&[byte]` 或 Vec 构造 Bytes 必须复制，从 ByteBuffer freeze 则不复制。
 
 ## Unicode 文本

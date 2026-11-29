@@ -194,6 +194,7 @@ pub fn record_of(shape: &StorageShape) -> TypeRecord {
         shape: Shape::Other,
         metadata,
         passing: PassingClass::IDENTITY.bits(),
+        byte_buffer: false,
     }
 }
 

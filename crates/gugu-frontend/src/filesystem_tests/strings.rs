@@ -13,6 +13,97 @@ fn run_case(compiled: &super::Compilation, entry: &str) -> String {
     String::from_utf8(bytes).expect("UTF-8 输出")
 }
 
+#[test]
+fn byte_buffer_operations_preserve_snapshots_and_bounds_on_x64() {
+    check_byte_buffer_operations_preserve_snapshots_and_bounds(TargetName::X86_64Linux);
+}
+
+#[test]
+fn byte_buffer_operations_preserve_snapshots_and_bounds_on_a64() {
+    check_byte_buffer_operations_preserve_snapshots_and_bounds(TargetName::Aarch64Macos);
+}
+
+fn check_byte_buffer_operations_preserve_snapshots_and_bounds(target: TargetName) {
+    use crate::frontend::{self, PrefixMode, SourceInput, cfg::CfgContext};
+
+    let queries = crate::QueryEngine::new();
+    let mut sources = crate::SourceMap::new(vec![
+        crate::SourceSnapshot::from_str("main.gg", include_str!("fixtures/byte_buffer.gg"))
+            .unwrap(),
+    ])
+    .unwrap();
+    let resources = crate::runtime::RuntimeResources::new(
+        crate::testing::provider()
+            .artifact(target)
+            .expect("目标 runtime artifact"),
+    );
+    let frontend = frontend::bootstrap_with(
+        SourceInput::Sources {
+            packages: &[],
+            source_map: &mut sources,
+            entry: "main.gg",
+            source_root: "",
+            package_identity: "single-file",
+            require_main: true,
+            cfg: &CfgContext::target_only(target),
+            external_packages: &Default::default(),
+            embed: None,
+        },
+        &queries,
+        resources,
+        PrefixMode::Install,
+    )
+    .unwrap_or_else(|diagnostics| panic!("{target}: {diagnostics:?}"));
+    let lir = crate::lir::build(
+        &frontend.hir,
+        &frontend.gir,
+        &frontend.mono,
+        target,
+        crate::CompressionPolicyV1::disabled(),
+        crate::target_oracle(target).as_ref(),
+        &queries,
+        &sources,
+        (&frontend.installed, resources.prebuilt()),
+    )
+    .unwrap_or_else(|diagnostics| panic!("{target}: {diagnostics:?}"));
+    let metadata = crate::frontend::gc::derive(
+        &frontend.mono.universe,
+        &frontend.gir,
+        frontend.hir.module(),
+    )
+    .expect("ByteBuffer GC metadata");
+    let mut harness = Harness::from_bodies(frontend.hir.module(), lir.bodies());
+    harness.set_sizes(&frontend.gir);
+    harness.metadata = Some(metadata);
+    let mut memory = vec![0; 262144];
+    harness.reset_for_next_call(&mut memory);
+    assert_eq!(
+        harness.invoke("main.gg", "operations", &[], &mut memory),
+        [1],
+        "{target}"
+    );
+    for (entry, expected) in [
+        ("negative_capacity", "negative byte buffer capacity"),
+        ("negative_reserve", "negative byte buffer reserve"),
+        ("negative_length", "negative byte buffer length"),
+        ("negative_index", "negative byte buffer index"),
+        ("set_out_of_range", "byte buffer index out of range"),
+        ("split_out_of_range", "byte buffer split out of range"),
+    ] {
+        harness.reset_for_next_call(&mut memory);
+        let error = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            harness.invoke("main.gg", entry, &[], &mut memory);
+        }))
+        .expect_err("ByteBuffer 非法输入必须 panic");
+        let message = error.downcast_ref::<String>().expect("运行时 panic 消息");
+        assert!(
+            message.contains("Runtime(Panic)"),
+            "{target} {entry}: {message}"
+        );
+        assert!(message.contains(expected), "{target} {entry}: {message}");
+    }
+}
+
 fn check_bytes_slices_and_iterators(target: TargetName) {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",

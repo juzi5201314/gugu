@@ -2,7 +2,7 @@
  * Copy/Drop两个方向共存在同一程序；每次只执行所需方向，结构wrapper保留字段和variant顺序。
  * Bytes/string backing不可变，快照复制双字表示；资源通过同一descriptor递归获得/释放租约。
  */
-use std.runtime.heap.{heap_word, heap_word32, heap_byte, heap_store_word, copy_bytes, heap_fail}
+use std.runtime.heap.{heap_word, heap_word32, heap_byte, heap_store_byte, heap_store_word, copy_bytes, heap_fail}
 use std.runtime.roots.{gc_types_section, gc_type_record}
 use std.runtime.resource.{acquire_control, release_control, publish_control}
 
@@ -105,7 +105,9 @@ fn program_run(start: uint, end: uint, value: uint, descriptor: uint, mode: uint
             if cursor != end { heap_fail() }
             return
         }
-        if op >= uint(16) && op <= uint(20) {
+        if op == uint(23) {
+            if mode == PUBLISH { heap_store_byte(value, 1) }
+        } else if op >= uint(16) && op <= uint(20) {
             let decoded_offset = uleb(cursor, end)
             let offset = decoded_offset.0
             let decoded_index = uleb(decoded_offset.1, end)

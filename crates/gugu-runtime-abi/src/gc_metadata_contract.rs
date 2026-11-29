@@ -11,8 +11,8 @@ use std::fmt::Write;
 use super::gc_metadata_schema::GcMetadataDemand;
 use super::model::RawModelError;
 
-/// GC metadata 契约段 schema 版本；版本 3 起 root 段是镜像根记录（四类真实位置 + flags）。
-pub const GC_METADATA_SCHEMA: u32 = 3;
+/// GC metadata 契约段 schema 版本；版本 4 起 value program 增加 ByteBuffer backing seal。
+pub const GC_METADATA_SCHEMA: u32 = 4;
 /// GC metadata section 主版本；版本 2 起 root 段编码镜像根记录。
 pub const GC_METADATA_SECTION_VERSION: u16 = 2;
 /// type section 主版本；版本 3 起 `flags` 使用 `gc-metadata.md` 的九位类型旗标表，
@@ -62,7 +62,7 @@ pub const TRACE_OP_NAMES: [&str; 7] = [
 ];
 
 /// Value program op 名称（按 ABI 操作码顺序登记）。
-pub const VALUE_OP_NAMES: [&str; 8] = [
+pub const VALUE_OP_NAMES: [&str; 9] = [
     "end",              // 0x00
     "copy-field",       // 0x10
     "drop-field",       // 0x11
@@ -71,6 +71,7 @@ pub const VALUE_OP_NAMES: [&str; 8] = [
     "release-resource", // 0x14
     "repeat-value",     // 0x15
     "switch-value",     // 0x16
+    "seal-byte-buffer", // 0x17
 ];
 
 /// 已验证的 GC metadata runtime 契约。

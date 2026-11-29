@@ -164,7 +164,7 @@ fn operation(cell: &ResourceCell, buffer: &[byte], write: bool, cancel: uint, de
             Some(output) => {
                 let owned = alloc_bytes(int(received))
                 for index in 0..int(received) { owned[index] = std.ptr.read_unaligned[byte](std.mem.transmute[uint, *byte](data + uint(index))) }
-                output.append(Bytes::from_owned(owned))
+                output.extend(Bytes::from_owned(owned))
             }
             None => { for index in 0..int(received) { buffer[index] = std.ptr.read_unaligned[byte](std.mem.transmute[uint, *byte](data + uint(index))) } }
         }

@@ -680,8 +680,13 @@ value program 用于编译器在 GIR 中展开语义复制、销毁、发布和 
 | `0x14 RELEASE_RESOURCE` | byte offset、glue relocation | 释放租约 |
 | `0x15 REPEAT_VALUE` | base、count、stride、body_len、body | 对固定数组重复字段动作 |
 | `0x16 SWITCH_VALUE` | tag 描述与 case body | 按 enum 活跃变体执行动作 |
+| `0x17 SEAL_BYTE_BUFFER` | 无 | publish 时封存 ByteBuffer backing |
 
 整数编码与 trace program 相同。drop 顺序由 compiler 生成的 instruction 顺序完全决定；结构体字段逆声明顺序、数组逆索引、enum 只处理活跃变体。copy/publish 使用声明顺序。
+
+`0x17 SEAL_BYTE_BUFFER` 无操作数，仅适用于标准库 `ByteBuffer`；publish 模式将其首字节 sealed 标记设为 1，copy/drop/forget 不改该字段。它先于复制语义动作运行，使赋值、按值传参和聚合字段发布后，任一后续写入都能分离共享 backing。它只发布 backing 的不可变性，不执行字段 copy/drop。GC metadata schema 4 为 value program 加入该 opcode。
+
+冻结 `TypeRecord.byte_buffer` 只标记 builtin `std.text.ByteBuffer`，不随 passing 类别向外层聚合传播；聚合使用字段 descriptor 定位真正需要封存的值。`InstantiateGir` schema 14、mono world schema 9 和 `FreezeTypeUniverse` schema 2 使增加该字段以前的缓存失效。
 
 常见小类型直接在 GIR/LIR 中 inline value program；较大或多个调用点共用时调用 `copy_glue`/`drop_glue`/`publish_glue`。两条路径必须由同一个 value program 生成，不能维护第二份字段规则。glue 的 safepoint/effect 由 LIR 显式标注并有正常 stack map。
 
@@ -1011,7 +1016,7 @@ GC metadata verifier 还必须检查 `BarrierReserve.max_card_marks` 与 concret
 ## 实现接入证据 {#implementation-evidence}
 
 `RuntimeRawModel`（query 30）在该阶段升到 schema 12、当前为 schema 23，在同一 `RuntimeRawContractV1` 中并入
-`GcMetadataRuntimeContract`：schema 3（schema 2 起 trace descriptor 带 kind 字节、value program 带两阶段动作；schema 3 起 root 段是镜像根记录，四类真实位置加 `READ_ONLY_AFTER_INIT`/`LAZY_SLOT` 标志）、section 主版本 2、section 魔数 `GUGUGC01`、
+`GcMetadataRuntimeContract`：schema 4（schema 2 起 trace descriptor 带 kind 字节、value program 带两阶段动作；schema 3 起 root 段是镜像根记录，四类真实位置加 `READ_ONLY_AFTER_INIT`/`LAZY_SLOT` 标志；schema 4 起 value program 增加 ByteBuffer backing seal）、section 主版本 2、section 魔数 `GUGUGC01`、
 arena 2 MiB / block 32 KiB / line 128 byte，与 slab/extent 参数同源。
 `GcMetadataDemand` 由冻结类型表（`TypeUniverse.records` 与 `vtables`）推导，
 类型数/vtable 数/trace 与 value program 字节数/根范围计数进入契约 fingerprint，

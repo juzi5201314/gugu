@@ -82,7 +82,7 @@ pub fn run_world(
                 lower_hir_dependency.fingerprint(),
             );
             context.record_dependency(
-                QueryKey::new(QueryKind::FreezeTypeUniverse, 1, mono.graph_fingerprint),
+                QueryKey::new(QueryKind::FreezeTypeUniverse, 2, mono.graph_fingerprint),
                 mono.universe.fingerprint,
             );
             let plan = plan_instances(module, mono)

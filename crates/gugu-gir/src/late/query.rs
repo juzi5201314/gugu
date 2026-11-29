@@ -23,7 +23,7 @@ pub(super) fn run(
     queries: &QueryEngine,
     sources: &SourceMap,
 ) -> Result<(), Vec<Diagnostic>> {
-    let freeze_key = QueryKey::new(QueryKind::FreezeTypeUniverse, 1, world.graph_fingerprint);
+    let freeze_key = QueryKey::new(QueryKind::FreezeTypeUniverse, 2, world.graph_fingerprint);
     let mut fresh_universe = None;
     let frozen = queries
         .compute(freeze_key.clone(), |query| {

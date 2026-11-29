@@ -30,6 +30,7 @@ fn universe_with_record(seed: u8, payload: u64, align: u64) -> ([u8; 32], TypeUn
         shape: Shape::Other,
         metadata: MetadataShape::None,
         passing: 0,
+        byte_buffer: false,
     };
     let mut universe = TypeUniverse {
         records: vec![record],

@@ -1,0 +1,99 @@
+use std.io.{ByteBuffer}
+use std.text.{Bytes}
+
+fn check(value: bool) { if !value { panic("ByteBuffer assertion") } }
+
+fn is_none(value: Option[byte]) bool {
+    match value { None => true, Some(_) => false }
+}
+
+fn same_byte(value: Option[byte], expected: byte) bool {
+    match value { None => false, Some(actual) => actual == expected }
+}
+
+fn append_owned(value: ByteBuffer) ByteBuffer {
+    value.push(byte(33))
+    value
+}
+
+fn replace_owned(value: ByteBuffer) ByteBuffer {
+    value.set(0, byte(81))
+    value
+}
+
+struct Holder { marker: uint, buffer: ByteBuffer }
+
+fn operations() int {
+    let buffer = ByteBuffer::with_capacity(16)
+    check(buffer.is_empty() && buffer.len() == 0 && buffer.cap() == 16)
+    buffer.push(byte(65))
+    buffer.extend(Bytes::from_string("bc"))
+    check(buffer.len() == 3 && same_byte(buffer.get(0), byte(65)))
+    check(same_byte(buffer.get(1), byte(98)) && same_byte(buffer.get(2), byte(99)))
+    check(is_none(buffer.get(3)))
+
+    let snapshot = buffer.freeze()
+    let alias = buffer
+    buffer.set(1, byte(90))
+    check(snapshot.to_string_lossy() == "Abc")
+    check(alias.freeze().to_string_lossy() == "Abc")
+    check(buffer.freeze().to_string_lossy() == "AZc")
+    let passed = append_owned(alias)
+    check(alias.freeze().to_string_lossy() == "Abc")
+    check(passed.freeze().to_string_lossy() == "Abc!")
+
+    let original = ByteBuffer::with_capacity(8)
+    original.extend(Bytes::from_string("ab"))
+    let copied = original
+    original.set(0, byte(99))
+    check(same_byte(copied.get(0), byte(97)) && same_byte(original.get(0), byte(99)))
+    copied.clear()
+    copied.push(byte(100))
+    check(same_byte(original.get(0), byte(99)) && original.len() == 2)
+    let passed_original = ByteBuffer::with_capacity(8)
+    passed_original.extend(Bytes::from_string("ab"))
+    let passed_copy = replace_owned(passed_original)
+    check(same_byte(passed_original.get(0), byte(97)))
+    check(same_byte(passed_copy.get(0), byte(81)))
+
+    let holder = Holder { marker: 17, buffer: ByteBuffer::new() }
+    holder.buffer.extend(Bytes::from_string("x"))
+    let holder_copy = holder
+    holder.buffer.push(byte(121))
+    check(holder.marker == 17 && holder_copy.marker == 17)
+    check(holder.buffer.freeze().to_string_lossy() == "xy")
+    check(holder_copy.buffer.freeze().to_string_lossy() == "x")
+
+    buffer.reserve(100)
+    check(buffer.cap() >= buffer.len() + 100)
+    buffer.truncate(2)
+    buffer.truncate(5)
+    check(buffer.freeze().to_string_lossy() == "AZ")
+    let prefix = buffer.split_to(1)
+    check(prefix.to_string_lossy() == "A" && buffer.freeze().to_string_lossy() == "Z")
+    buffer.extend(Bytes::from_string("q"))
+    buffer.push(byte(33))
+    check(buffer.freeze().to_string_lossy() == "Zq!")
+
+    let thawed = snapshot.thaw()
+    thawed.push(byte(33))
+    check(snapshot.to_string_lossy() == "Abc" && thawed.freeze().to_string_lossy() == "Abc!")
+    buffer.clear()
+    check(buffer.is_empty() && buffer.len() == 0 && is_none(buffer.get(0)))
+    1
+}
+
+#[used]
+fn negative_capacity() int = ByteBuffer::with_capacity(-1).len()
+#[used]
+fn negative_reserve() int { let buffer = ByteBuffer::new(); buffer.reserve(-1); 0 }
+#[used]
+fn negative_length() int { let buffer = ByteBuffer::new(); buffer.truncate(-1); 0 }
+#[used]
+fn negative_index() int { let buffer = ByteBuffer::new(); _ = buffer.get(-1); 0 }
+#[used]
+fn set_out_of_range() int { let buffer = ByteBuffer::new(); buffer.set(0, byte(1)); 0 }
+#[used]
+fn split_out_of_range() int { let buffer = ByteBuffer::new(); _ = buffer.split_to(-1); 0 }
+
+fn main() { _ = operations() }

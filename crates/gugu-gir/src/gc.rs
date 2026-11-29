@@ -528,6 +528,9 @@ impl<'a> ValueEncoder<'a> {
             return Ok(program.clone());
         }
         let mut out = Vec::new();
+        if record.byte_buffer {
+            out.push(ValueOp::SealByteBuffer as u8);
+        }
         self.emit(&record.metadata, 0, ValueDirection::Forward, &mut out)?;
         self.emit(&record.metadata, 0, ValueDirection::Backward, &mut out)?;
         out.push(ValueOp::End as u8);
@@ -884,6 +887,7 @@ mod tests {
                 shape: Shape::Other,
                 metadata: MetadataShape::String,
                 passing: PassingClass::COW.bits(),
+                byte_buffer: false,
             }],
             ..Default::default()
         };

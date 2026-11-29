@@ -78,7 +78,7 @@ pub fn read_buffer(cell: &ResourceCell, destination: &ByteBuffer, limit: int, ca
     if limit < 0 { panic("读取上限不能为负数") }
     let data = unsafe { alloc_bytes(if limit > 65536 { 65536 } else { limit }) }
     let count = read(cell, data, cancel)?
-    destination.append(unsafe { Bytes::from_owned(data[..count]) })
+    destination.extend(unsafe { Bytes::from_owned(data[..count]) })
     Ok(count)
 }
 pub fn shutdown(cell: &ResourceCell, direction: Shutdown) Result[(), Error] {
