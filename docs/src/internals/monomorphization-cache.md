@@ -364,6 +364,11 @@ late comptime 闭包中的类型依赖和 runtime 根递归收集所有具体类
 `StableTypeKey` 字节序排序并分配连续运行时 `TypeId` `0..N`；`N` 必须小于等于 `u32::MAX`。
 结果的规范编码经独立 query fingerprint 形成 `TypeUniverseKey`，并在本次 world 内不可变。
 
+`Never` 与 `MaybeUninit[T]` 不登记语言 `TypeId`；结构 metadata 的字段和数组元素只引用
+实际登记的类型记录，前者没有载荷，后者不参与扫描。`Join[!]`、`Result[!, Panic]` 等外层
+具体类型仍正常登记；普通 `wait` 与 `select` 等待 `Join[!]` 时传空成功载荷描述符，panic
+结果继续按 `Panic` 车道交付，不为 `!` 合成类型记录。
+
 `EvaluateLateComptime` 随后只读取 `TypeUniverseKey`、冻结布局、早期常量与 capability
 registry，按稳定 `LateConstKey` 顺序生成 late 结果表。任何新类型、实例、impl、宏或定义
 依赖都是内部错误。`WholeProgramAnalysis`、`BuildLir`、`RuntimeMetadata` 和 `PlanImage` 只消费

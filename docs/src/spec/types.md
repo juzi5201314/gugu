@@ -325,6 +325,9 @@ type_id_count()       // int；late comptime 常量
 - TAIT / RPIT / APIT：`type_id[Adder]()`（`Adder` 是 `type Adder = impl Trait`）等于**隐藏的具体类型**的编号。两个不透明别名若隐藏同一具体类型，编号相同。
 - `!` 与 `MaybeUninit[T]` **没有** `TypeId`。`type_id[!]`、`type_id[MaybeUninit[int]]` 是编译错误。
 
+`!` 没有编号不妨碍包含它的具体类型拥有编号。例如 `Join[!]` 和 `Result[!, Panic]`
+各自拥有 `TypeId`；等待该协程可以得到 `Err(Panic)`，但不可能得到 `Ok` 载荷。
+
 没有从整数构造 `TypeId` 的安全 API。`transmute` 出越界编号再拿去索引类型表是未定义行为。
 
 `TypeId` 的 `==` / `!=` / 序比较由编译器按类型身份或冻结后的编号直接实现，并实现

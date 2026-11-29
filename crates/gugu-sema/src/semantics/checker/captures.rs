@@ -8,6 +8,7 @@ use super::*;
 pub(super) struct CaptureFrame {
     slots: Vec<Option<CapturedSlot>>,
     coroutine: bool,
+    has_return_value: bool,
 }
 
 struct SavedExecution {
@@ -47,6 +48,7 @@ impl Checker<'_, '_> {
         self.capture_frames.push(CaptureFrame {
             slots: vec![None; self.slots.len()],
             coroutine,
+            has_return_value: false,
         });
         self.state.initialized.fill(false);
         self.state.maybe_initialized.fill(false);
@@ -145,7 +147,20 @@ impl Checker<'_, '_> {
         let saved = self.enter_capture(true);
         self.return_ty = expected_result.cloned().unwrap_or_else(|| self.fresh());
         let result = self.return_ty.clone();
-        self.expression(body, Some(&result));
+        let body_ty = self.expression(body, Some(&result));
+        // 发散尾值不会约束返回变量；只有没有任何 return 值约束时才以块的 ! 定型。
+        if expected_result.is_none()
+            && body_ty == Ty::Never
+            && !self
+                .capture_frames
+                .last()
+                .expect("async 捕获 frame")
+                .has_return_value
+            && let Ty::Var(id) = &result
+            && self.vars[*id as usize].is_none()
+        {
+            self.vars[*id as usize] = Some(Ty::Never);
+        }
         self.run_cleanups(0, true);
         let result = self.resolve(&result);
         self.leave_capture(
@@ -175,6 +190,15 @@ impl Checker<'_, '_> {
             }
         }
         Ty::Join(Box::new(result))
+    }
+
+    pub(super) fn capture_return(&mut self, ty: &Ty) {
+        if self.state.reachable
+            && *ty != Ty::Never
+            && let Some(frame) = self.capture_frames.last_mut()
+        {
+            frame.has_return_value = true;
+        }
     }
 
     pub(super) fn capture_slot(&mut self, slot: usize, read: bool) -> bool {

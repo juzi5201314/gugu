@@ -375,9 +375,12 @@ impl Collector<'_, '_> {
             }
             Ty::Slice(inner) => MetadataShape::Interior(self.child_key(inner)?),
             Ty::String => MetadataShape::String,
-            Ty::Array(inner, count) => MetadataShape::Array {
-                element: self.child_key(inner)?,
-                count: count.known().ok_or_else(|| invalid("数组长度尚未实例化"))?,
+            Ty::Array(inner, count) => match self.visit(inner)? {
+                Some(element) => MetadataShape::Array {
+                    element,
+                    count: count.known().ok_or_else(|| invalid("数组长度尚未实例化"))?,
+                },
+                None => MetadataShape::None,
             },
             Ty::Tuple(_)
             | Ty::Named(..)
@@ -392,10 +395,14 @@ impl Collector<'_, '_> {
                     .variants
                     .into_iter()
                     .map(|fields| {
-                        fields
-                            .into_iter()
-                            .map(|(field, offset)| Ok((self.child_key(&field)?, offset)))
-                            .collect::<Result<Vec<_>, Diagnostic>>()
+                        let mut metadata = Vec::with_capacity(fields.len());
+                        for (field, offset) in fields {
+                            // Never 没有载荷，MaybeUninit 不参与扫描；二者都没有 TypeId。
+                            if let Some(key) = self.visit(&field)? {
+                                metadata.push((key, offset));
+                            }
+                        }
+                        Ok(metadata)
                     })
                     .collect::<Result<Vec<_>, Diagnostic>>()?;
                 let tag = aggregate.tag.map(|layout| {

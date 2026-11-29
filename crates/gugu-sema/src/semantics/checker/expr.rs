@@ -216,6 +216,7 @@ impl Checker<'_, '_> {
                 }
                 let expected = self.return_ty.clone();
                 let ty = value.map_or(Ty::Unit, |v| self.expression(v, Some(&expected)));
+                self.capture_return(&ty);
                 self.unify(&ty, &expected, &expr.span);
                 self.run_cleanups(0, true);
                 if let Some(value) = value {

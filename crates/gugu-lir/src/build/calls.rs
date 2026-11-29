@@ -735,13 +735,7 @@ impl Builder<'_> {
             let zero = self.constant(0, Type::I64);
             self.int_to_raw(zero)
         };
-        let desc = if let Some(ty) = payload_ty {
-            let desc = self.descriptor(ty);
-            self.raw_pointer(desc)
-        } else {
-            let zero = self.constant(0, Type::I64);
-            self.int_to_raw(zero)
-        };
+        let desc = self.payload_descriptor(payload_ty);
         let status = self.runtime(
             target,
             &[handle_bits, pointer, desc],
@@ -779,6 +773,19 @@ impl Builder<'_> {
             .first()
             .and_then(|fields| fields.first())
             .map(|field| field.ty))
+    }
+
+    /// Never 无法交付成功载荷，也没有 TypeId；普通等待与 select 共用空描述符车道。
+    fn payload_descriptor(&mut self, ty: Option<u32>) -> ValueId {
+        if let Some(ty) = ty
+            && !matches!(self.kind(ty), TypeKind::Never)
+        {
+            let descriptor = self.descriptor(ty);
+            self.raw_pointer(descriptor)
+        } else {
+            let zero = self.constant(0, Type::I64);
+            self.int_to_raw(zero)
+        }
     }
 
     /// 状态 1 装 Ok，其余装 Err；`panic` 非空时把 panic 句柄写入 Err 载荷字段。
@@ -1019,7 +1026,7 @@ impl Builder<'_> {
                 .unwrap_or(0);
             let result_bits = self.pointer_bits(pointer);
             self.store_record_word(base, origin + 32, result_bits);
-            let desc = self.descriptor(element);
+            let desc = self.payload_descriptor(Some(element));
             let desc_bits = self.pointer_bits(desc);
             self.store_record_word(base, origin + 40, desc_bits);
             let field_word = self.constant(field, Type::I64);

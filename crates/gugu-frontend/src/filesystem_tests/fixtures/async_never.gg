@@ -1,0 +1,39 @@
+use std.io.{println}
+
+fn waited(task: Join[!]) bool {
+    match task.wait() {
+        Ok(_) => false
+        Err(_) => true
+    }
+}
+
+fn selected(task: Join[!]) bool {
+    select {
+        let result = task.wait() => match result {
+            Ok(_) => false
+            Err(_) => true
+        }
+    }
+}
+
+fn main() {
+    let task = async {
+        println("inside")
+        panic("x")
+    }
+    match task.wait() {
+        Ok(value) => println("ok")
+        Err(_) => println("caught")
+    }
+    let typed: Join[!] = async { panic("never") }
+    let inferred_never: Join[!] = task
+    let expected: Join[int] = async { panic("expected") }
+    let returned = async { return 42 }
+    let inferred: Join[int] = returned
+    _ = expected
+    _ = inferred
+    _ = waited(typed)
+    _ = selected(inferred_never)
+    _ = type_id[Option[!]]()
+    _ = type_id[[!; 0]]()
+}

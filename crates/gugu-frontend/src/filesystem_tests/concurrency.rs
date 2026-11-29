@@ -1,6 +1,55 @@
 use super::{CompileRequest, Compiler, TargetName, harness::Harness};
 use crate::lir::body::{CallTarget, RuntimeCall};
 
+#[test]
+fn diverging_async_blocks_infer_never_or_the_expected_result() {
+    let output = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/async_never.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(output.is_success(), "{:?}", output.diagnostics().items());
+    let mut harness = Harness::new(&output);
+    harness.call_hook = Some(never_wait_calls);
+    let mut memory = vec![0; 65536];
+    assert_eq!(
+        harness.invoke("main.gg", "waited", &[128], &mut memory),
+        [1]
+    );
+    assert_eq!(
+        harness.invoke("main.gg", "selected", &[128], &mut memory),
+        [1]
+    );
+}
+
+#[expect(clippy::ptr_arg, reason = "签名需与 call_hook 一致")]
+fn never_wait_calls(
+    _: &mut Harness<'_>,
+    target: &CallTarget,
+    args: &[u64],
+    memory: &mut Vec<u8>,
+) -> Option<Vec<u64>> {
+    use super::harness::{put, word};
+
+    match target {
+        CallTarget::Runtime(RuntimeCall::JoinWait) => {
+            assert_eq!(&args[1..], &[0, 0]);
+            Some(vec![2])
+        }
+        CallTarget::Runtime(RuntimeCall::JoinPanic) => Some(vec![42]),
+        CallTarget::Runtime(RuntimeCall::SelectCommit { .. }) => {
+            let record = args[0];
+            assert_eq!(word(memory, record + 40), 0);
+            let result = word(memory, record + 32);
+            let field = word(memory, record + 48);
+            put(memory, result, 1);
+            put(memory, result + field, 42);
+            Some(vec![0, 0])
+        }
+        _ => None,
+    }
+}
+
 fn channel_calls(
     harness: &mut Harness<'_>,
     target: &CallTarget,
