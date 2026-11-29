@@ -52,7 +52,7 @@ GIR 和 LIR 分别以一个函数、闭包、初始化器或编译器生成 glue
 - `signature`：规范化参数、返回类型和 effect；
 - `source_scopes`：可恢复到 HIR span 的内联作用域树；
 - `flags`：是否可 panic、可 suspend、可分配、含 unsafe 或属于 runtime glue；
-- `revision`：当前 GIR 为 11、LIR 为 31，concrete GIR schema 为 8。
+- `revision`：当前 GIR 为 11、LIR 为 32，concrete GIR schema 为 8。
 
 HIR 聚合与具体 GIR 布局按声明顺序保存枚举判别值，稳定类型键包含这张表。语义 GIR 的变体编号仍为稠密下标；LIR 在写入 tag 时映射到 repr 值，读取判别值、比较与根初始化时恢复该编号。128 位 repr 的高字为符号扩展，因为语言判别值必须是 `int`；低 64 位足以唯一辨认变体。
 
@@ -185,7 +185,7 @@ terminator 固定为：
 - `Suspend { reason, resume, cancelled, safepoint }`；
 - `SelectCommit { cases, ready, suspend, safepoint }`。
 
-`Panic.location` 固定为原始 panic 表达式位置，包括编译器生成的检查失败与 channel send 取消；它不从 block source 推断。LIR lowering 使用 `SourceMap` 将该位置转为只读常量路径、1-based 行号和列号，通过 `RuntimeCall::Panic` 的显式 ABI lanes 传入镜像 runtime；常量内不含指针，因此复用普通 `Symbol::Data` relocation。`BuildGenericGir` 当前 schema 为 26，包含 defer 的统一调用准备、切片模式长度检查、Range 值端点快照及异常出口的独立存储状态；LIR build schema 为 31，包含协程局部槽定位、动态切片下标、显式枚举判别值及受管静态槽根登记。
+`Panic.location` 固定为原始 panic 表达式位置，包括编译器生成的检查失败与 channel send 取消；它不从 block source 推断。LIR lowering 使用 `SourceMap` 将该位置转为只读常量路径、1-based 行号和列号，通过 `RuntimeCall::Panic` 的显式 ABI lanes 传入镜像 runtime；常量内不含指针，因此复用普通 `Symbol::Data` relocation。`BuildGenericGir` 当前 schema 为 26，包含 defer 的统一调用准备、切片模式长度检查、Range 值端点快照及异常出口的独立存储状态；LIR build schema 为 32，包含协程局部槽定位、动态切片下标、显式枚举判别值、受管静态槽根登记及通道结果的分支构造。
 
 编译器生成的 panic payload 固定为 `string`，即使源码 owner 没有显式引用该类型。HIR primitive type table 必须包含 `string`，具体 GIR 在该 owner 中为消息字面量物化对应类型和布局；不能把缺失的 owner-local 引用降为 `unit`，因为那会使 `RuntimeCall::Panic` 缺少消息 ABI lanes，并破坏 runtime glue 签名校验。冻结类型宇宙对含 panic 检查、panic 效果或 suspend 操作的 owner 登记相同类型键。
 
@@ -233,7 +233,9 @@ Range 原生循环按迭代对象的类型识别，不依赖 HIR 是否仍是区
 完成复制后立即结束 RHS 自有临时租约；调用结果只在正常后继记为已写入，不能因未记录而漏释放。
 
 栈根表是 enum 变体的并集，初始全零可追踪不表示以后能无条件追踪标量载荷。
-LIR query/world schema 与 body revision 为 31，包含逐根动态字节地址、C 聚合自然对齐、零大小 dyn 载荷分配、scoped callback 的 view 参数车道，以及按协程定位的 static、切片模式下标、整数 repr 判别值和受管静态槽的根登记调用。
+LIR query/world schema 与 body revision 为 32，包含逐根动态字节地址、C 聚合自然对齐、零大小 dyn 载荷分配、scoped callback 的 view 参数车道，以及按协程定位的 static、切片模式下标、整数 repr 判别值、受管静态槽的根登记调用和通道结果的分支构造。
+
+`try_send` / `try_recv` 的 Result 按 runtime 状态分别构造成功与失败变体。成功时才复制接收载荷，失败时才写错误判别字；不能把两个变体依次写入同一联合载荷槽，也不能在失败时读取尚未交付的接收临时槽。
 
 `dyn Trait` 擦除为具体值分配受管载荷，并写入编译期 vtable 地址。即使具体值是 ZST，载荷也至少分配一个物理字节，避免零字节分配返回的空地址进入受管引用；类型描述符、`size_of` 与值复制仍按原有零大小布局处理。
 

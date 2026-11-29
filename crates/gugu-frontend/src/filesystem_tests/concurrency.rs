@@ -64,11 +64,66 @@ fn channel_calls(
         RuntimeCall::ChannelSend => "channel_send",
         RuntimeCall::ChannelReceive => "channel_receive",
         RuntimeCall::ChannelClose => "channel_close",
+        RuntimeCall::ChannelTrySend => "channel_try_send",
         RuntimeCall::ChannelTryRecv => "channel_try_recv",
         RuntimeCall::SelectCommit { .. } => "select_commit",
         _ => return None,
     };
     Some(harness.invoke("std/runtime/channel.gg", name, args, memory))
+}
+
+#[test]
+fn channel_try_preserves_payloads_and_error_variants_x64() {
+    channel_try_preserves_payloads_and_error_variants(TargetName::X86_64Linux);
+}
+
+#[test]
+fn channel_try_preserves_payloads_and_error_variants_a64() {
+    channel_try_preserves_payloads_and_error_variants(TargetName::Aarch64Macos);
+}
+
+fn channel_try_preserves_payloads_and_error_variants(target: TargetName) {
+    let output = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/channel_try_payloads.gg"),
+        target,
+    ));
+    assert!(output.is_success(), "{:?}", output.diagnostics().items());
+    let mut harness = Harness::new(&output);
+    let (hir, bodies) = super::harness::runtime_bodies();
+    let runtime = Harness::from_bodies(hir, bodies);
+    harness.bodies.extend(runtime.bodies);
+    harness.names.extend(runtime.names);
+    harness.call_hook = Some(channel_calls);
+    harness.current = 128;
+    let mut memory = vec![0; 65536];
+    // fixture 的载荷只有零字节 unit、8 字节 int 和 16 字节位元组。
+    for size in [0, 8, 16] {
+        super::harness::put(&mut memory, size, size);
+    }
+    super::harness::put(&mut memory, 128 + 16, 512);
+    super::harness::put(&mut memory, 512 + 4048, 32768);
+    for send in [0, 1] {
+        for value in [5, 0x10203, u64::MAX] {
+            assert_eq!(
+                harness.invoke("main.gg", "receive", &[send, value], &mut memory),
+                [value],
+                "{target:?}: try_send={send}, value={value}"
+            );
+        }
+    }
+    for (entry, expected) in [
+        ("tuple_payload", 57),
+        ("unit_payload", 1),
+        ("errors", 1),
+        ("default_then_receive", 7),
+    ] {
+        assert_eq!(
+            harness.invoke("main.gg", entry, &[], &mut memory),
+            [expected],
+            "{target:?}: {entry}"
+        );
+    }
 }
 
 #[test]

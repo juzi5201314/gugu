@@ -813,7 +813,7 @@ impl Builder<'_> {
                 &[ValueType::scalar(Type::I8)],
             )?[0]
         };
-        let address = self.finish_try(ty, payload_ty, payload, status, send)?;
+        let address = self.finish_try(ty, payload_ty, payload, status)?;
         Ok(Computed::Address { ty, address })
     }
 
@@ -824,39 +824,29 @@ impl Builder<'_> {
         payload_ty: Option<u32>,
         payload: Option<ValueId>,
         status: ValueId,
-        send: bool,
     ) -> Result<ValueId, Diagnostic> {
         let address = self.temporary(ty)?;
         self.zero_object(address, ty)?;
         let success = self.constant(1, Type::I8);
         let ok = self.compare_value(crate::body::Condition::Eq, false, status, success);
-        let closed_code = self.constant(2, Type::I8);
-        let closed = self.compare_value(crate::body::Condition::Eq, false, status, closed_code);
-        let ok_tag = self.constant(0, Type::I8);
-        let err_tag = self.constant(1, Type::I8);
-        let tag = self.emit_one(
-            Op::Select,
-            &[ok, ok_tag, err_tag],
-            ValueType::scalar(Type::I8),
-            Origin::None,
-        );
-        self.store(address, tag, 1, false);
-        if !send && let (Some(payload), Some(payload_ty)) = (payload, payload_ty) {
-            let offset = self
-                .fields(ty, 0, 1)
-                .ok()
-                .and_then(|fields| fields.first().copied())
-                .map(|(offset, _)| offset)
-                .unwrap_or(0);
+        let received = self.fresh(self.source.clone(), false);
+        let failed = self.fresh(self.source.clone(), false);
+        let done = self.fresh(self.source.clone(), false);
+        self.branch(ok, received, failed);
+        self.current = received;
+        // Result 变体复用载荷存储；只写当前变体，失败时不读取未交付的临时槽。
+        if let (Some(payload), Some(payload_ty)) = (payload, payload_ty) {
+            let (offset, _) = self.fields(ty, 0, 1)?[0];
             let destination = self.offset(address, offset);
             self.copy_memory(destination, payload, payload_ty)?;
         }
-        let err_at = self
-            .fields(ty, 1, 1)
-            .ok()
-            .and_then(|fields| fields.first().copied())
-            .map(|(offset, _)| offset)
-            .unwrap_or(1);
+        self.jump(done);
+        self.current = failed;
+        let err_tag = self.constant(1, Type::I8);
+        self.store(address, err_tag, 1, false);
+        let (err_at, _) = self.fields(ty, 1, 1)?[0];
+        let closed_code = self.constant(2, Type::I8);
+        let closed = self.compare_value(crate::body::Condition::Eq, false, status, closed_code);
         let closed_tag = self.constant(1, Type::I8);
         let empty_tag = self.constant(0, Type::I8);
         let inner = self.emit_one(
@@ -867,6 +857,8 @@ impl Builder<'_> {
         );
         let err_slot = self.offset(address, err_at);
         self.store(err_slot, inner, 1, false);
+        self.jump(done);
+        self.current = done;
         Ok(address)
     }
 

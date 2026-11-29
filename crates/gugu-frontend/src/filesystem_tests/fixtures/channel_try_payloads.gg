@@ -1,0 +1,85 @@
+fn receive(use_try_send: bool, value: int) int {
+    let channel = chan[int](1)
+    if use_try_send {
+        match channel.try_send(value) {
+            Ok(_) => {}
+            Err(_) => return -1
+        }
+    } else {
+        channel.send(value)
+    }
+    match channel.try_recv() {
+        Ok(value) => value
+        Err(_) => -2
+    }
+}
+
+fn tuple_payload() int {
+    let channel = chan[(int, int)](1)
+    channel.send((5, 7))
+    match channel.try_recv() {
+        Ok(pair) => pair.0 * 10 + pair.1
+        Err(_) => -1
+    }
+}
+
+fn unit_payload() int {
+    let channel = chan[()](1)
+    match channel.try_send(()) {
+        Ok(_) => {}
+        Err(_) => return -1
+    }
+    match channel.try_recv() {
+        Ok(_) => 1
+        Err(_) => -2
+    }
+}
+
+fn errors() int {
+    let channel = chan[int](1)
+    match channel.try_recv() {
+        Err(TryRecvErr::Empty) => {}
+        _ => return -1
+    }
+    channel.send(5)
+    match channel.try_send(7) {
+        Err(TrySendErr::Full) => {}
+        _ => return -2
+    }
+    match channel.try_recv() {
+        Ok(5) => {}
+        _ => return -3
+    }
+    channel.close()
+    match channel.try_recv() {
+        Err(TryRecvErr::Closed) => {}
+        _ => return -4
+    }
+    match channel.try_send(7) {
+        Err(TrySendErr::Closed) => 1
+        _ => -5
+    }
+}
+
+fn default_then_receive() int {
+    let channel = chan[int](1)
+    select {
+        _ => {}
+        let value = channel.recv() => return -1
+    }
+    channel.send(7)
+    select {
+        let value = channel.recv() => match value {
+            Ok(value) => value
+            Err(_) => -2
+        }
+    }
+}
+
+fn main() {
+    _ = receive(false, 5)
+    _ = tuple_payload()
+    _ = unit_payload()
+    _ = errors()
+    _ = default_then_receive()
+}
