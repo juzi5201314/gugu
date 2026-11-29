@@ -13,6 +13,41 @@ fn run_case(compiled: &super::Compilation, entry: &str) -> String {
     String::from_utf8(bytes).expect("UTF-8 输出")
 }
 
+fn check_bytes_slices_and_iterators(target: TargetName) {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/bytes_slice_iter.gg"),
+        target,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    assert_eq!(
+        run_case(&compiled, "main"),
+        "ll\nhello\n0\n108\n108\ntrue\ntrue\ntrue\n169\n"
+    );
+    for entry in ["negative_start", "reversed_range", "past_end"] {
+        let error = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            run_case(&compiled, entry);
+        }))
+        .expect_err("非法 Bytes 区间必须 panic");
+        let message = error.downcast_ref::<String>().expect("运行时 panic 诊断");
+        assert!(message.contains("Runtime(Panic)"), "{target:?}: {message}");
+    }
+}
+
+#[test]
+fn bytes_slices_and_iterators_preserve_snapshot_and_bounds_on_x64() {
+    check_bytes_slices_and_iterators(TargetName::X86_64Linux);
+}
+
+#[test]
+fn bytes_slices_and_iterators_preserve_snapshot_and_bounds_on_a64() {
+    check_bytes_slices_and_iterators(TargetName::Aarch64Macos);
+}
+
 #[test]
 fn string_index_methods_lower_with_scalar_byte_and_panic_semantics() {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(

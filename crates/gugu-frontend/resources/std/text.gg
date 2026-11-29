@@ -134,6 +134,11 @@ impl Bytes {
         if index >= self.data.len() { None } else { Some(self.data[index]) }
     }
 
+    pub fn slice(self: &Self, range: Range) Bytes =
+        Bytes { data: self.data[range.start..range.end] }
+
+    pub fn iter(self: &Self) BytesIter = BytesIter { data: self.data, offset: 0 }
+
     pub fn split_at(self: &Self, index: int) (Bytes, Bytes) {
         if index < 0 || index > self.data.len() { panic("byte split out of range") }
         (Bytes { data: self.data[..index] }, Bytes { data: self.data[index..] })
@@ -165,6 +170,28 @@ impl Bytes {
 
     pub fn to_string(self: &Self) Result[string, EncodingError] = utf8_decode(*self)
     pub fn to_string_lossy(self: &Self) string = utf8_decode_lossy(*self)
+}
+
+// 保留不可变切片快照，逐个复制 byte，不暴露 backing 的可写别名。
+pub struct BytesIter {
+    data: &[byte],
+    offset: int,
+}
+
+impl Iter for BytesIter {
+    type Item = byte
+    fn next(self: &Self) Option[byte] {
+        if self.offset >= self.data.len() { return None }
+        let value = self.data[self.offset]
+        self.offset = self.offset + 1
+        Some(value)
+    }
+}
+
+impl IntoIter for BytesIter {
+    type Item = byte
+    type Iter = BytesIter
+    fn into_iter(self: Self) BytesIter = self
 }
 
 // 合法标量返回正长度；非法序列返回 maximal subpart 的负长度。

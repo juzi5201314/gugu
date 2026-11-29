@@ -1,0 +1,28 @@
+use std.io.{println}
+use std.text.{Bytes}
+
+fn main() {
+    let text = "hello"
+    let bytes = Bytes::from_string(text)
+    let part = bytes.slice(1..4).slice(1..3)
+    println(part.to_string_lossy())
+    println(bytes.slice(0..bytes.len()).to_string_lossy())
+    println(bytes.slice(bytes.len()..bytes.len()).len())
+    let iter = part.iter()
+    text.clear()
+    while let Some(value) = iter.next() { println(value) }
+    println(iter.next() == None)
+    println(iter.next() == None)
+    let empty = Bytes::new().slice(0..0).iter()
+    println(empty.next() == None)
+    for _ in empty { panic("空 Bytes 不应产生元素") }
+    let utf8 = Bytes::from_string("é").slice(1..2)
+    for value in utf8.iter() { println(value) }
+}
+
+#[used]
+fn negative_start() { _ = Bytes::from_string("hello").slice(-1..2) }
+#[used]
+fn reversed_range() { _ = Bytes::from_string("hello").slice(3..2) }
+#[used]
+fn past_end() { _ = Bytes::from_string("hello").slice(0..6) }

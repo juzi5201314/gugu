@@ -238,6 +238,8 @@ fn thaw(self: &Self) ByteBuffer
 
 `string.bytes_view()` 创建零拷贝 Bytes，并 seal string backing。之后修改 string 必须分离，Bytes 内容保持稳定。需要可变 byte 存储时使用 `Vec[byte]` 或 I/O 缓冲类型；从任意可写切片构造 Bytes 必须复制，不能让安全代码通过别名修改快照。
 
+`slice(range)` 返回共享同一不可变 backing 的半开区间快照，区间相对于当前 Bytes，嵌套 slice 仍不复制 byte。必须满足 `0 <= range.start <= range.end <= len()`，否则 panic；空区间合法，byte 边界不要求对齐 UTF-8 字符。`iter()` 返回按索引顺序复制 byte 的迭代器，实现 `Iter[Item = byte]` 和 `IntoIter`，可用于 `for byte in bytes.iter()`；迭代器保留创建时快照，耗尽后的 `next()` 始终返回 `None`。
+
 ## 可变 `ByteBuffer`
 
 `std.io.ByteBuffer` 是 string 的二进制同构：短载荷可以内联，堆 backing 处于 coroutine-local Unique 或 Sealed。赋值和按值传参保持独立值语义；真实复制、`freeze`、跨协程发布或写入共享 GC 图会 seal backing，之后修改任一副本时分离。
