@@ -39,6 +39,11 @@ const SOURCES: &[RuntimeSourceInput<'static>] = &[
         RuntimeSourceRole::Runtime,
     ),
     source(
+        "std/runtime/report.gg",
+        include_str!("../../gugu-frontend/resources/runtime/report.gg"),
+        RuntimeSourceRole::Runtime,
+    ),
+    source(
         "std/runtime/signal.gg",
         include_str!("../../gugu-frontend/resources/runtime/signal.gg"),
         RuntimeSourceRole::Runtime,

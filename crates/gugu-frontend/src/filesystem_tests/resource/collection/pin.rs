@@ -61,6 +61,25 @@ pub(super) fn pinned_old_field_survives_minor_after_young_store() {
     assert_eq!(word(&memory, OLD) & PINNED, PINNED);
     assert_eq!(word(&memory, BARRIER), 0);
     assert_eq!(memory[(OLD + 2097152 + 34840) as usize], 0);
+    // 下一轮 nursery 仍只有一个小对象，必须复用 old 尾部，不能每轮浪费一个块。
+    let next = harness.run("heap", "gc_alloc_slow", &[0, 8, 8, 2], &mut memory)[0];
+    put(&mut memory, next, 74);
+    harness.run(
+        "barrier",
+        "gc_write_barrier",
+        &[OLD + 16, moved, next],
+        &mut memory,
+    );
+    put(&mut memory, OLD + 16, next);
+    harness.run(
+        "collect",
+        "gc_collect_minor",
+        &[PROCESSOR, ROOTS, 1],
+        &mut memory,
+    );
+    assert_eq!(word(&memory, OLD + 16), moved + 32);
+    assert_eq!(word(&memory, moved), 73);
+    assert_eq!(word(&memory, moved + 32), 74);
 }
 
 fn pin_compilation() -> Compilation {

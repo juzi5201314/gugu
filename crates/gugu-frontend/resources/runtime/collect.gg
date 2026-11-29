@@ -62,6 +62,8 @@ pub const COORDINATOR_WORKLIST_COUNT_OFFSET: uint = 72
 /// 页内列表写满后追加宿主页，队列只是缓冲、不是容量上限。
 pub const COORDINATOR_WORKLIST_SPILL_OFFSET: uint = 208
 pub const COORDINATOR_WORKLIST_SPILL_TAIL_OFFSET: uint = 216
+/// 首个 old arena 保留在 +48；额外 arena 以 `{arena,next}` 原始记录串联，随实际存活量增长。
+pub const COORDINATOR_OLD_ARENAS_OFFSET: uint = 224
 pub const GC_WORKLIST_SPILL_ENTRIES: uint = 510
 pub const COORDINATOR_MINOR_CYCLES_OFFSET: uint = 80
 pub const COORDINATOR_EVACUATED_OFFSET: uint = 88
@@ -182,6 +184,28 @@ fn coordinator_create_old(coordinator: uint) uint {
     arena
 }
 
+/// 只检查已登记 arena，不能对任意根向下对齐后探读未映射的侧元数据。
+pub fn gc_old_arena(coordinator: uint, address: uint) uint {
+    let bytes = gc_config_arena_bytes(coordinator_config())
+    let arena = heap_word(coordinator + COORDINATOR_OLD_OFFSET)
+    let node = heap_word(coordinator + COORDINATOR_OLD_ARENAS_OFFSET)
+    loop {
+        if arena != 0 && address >= arena && address - arena < bytes { return arena }
+        if node == 0 { return 0 }
+        arena = heap_word(node)
+        node = heap_word(node + 8)
+    }
+}
+
+fn coordinator_grow_old(coordinator: uint, arena_bytes: uint, block_bytes: uint) uint {
+    let arena = heap_arena_create(arena_bytes, arena_bytes / block_bytes * BLOCK_RECORD_BYTES + LARGE_MAPPING_TABLE_BYTES)
+    let node = mapping.allocate(16)
+    heap_store_word(node, arena)
+    heap_store_word(node + 8, heap_word(coordinator + COORDINATOR_OLD_ARENAS_OFFSET))
+    heap_store_word(coordinator + COORDINATOR_OLD_ARENAS_OFFSET, node)
+    arena
+}
+
 /// 对象是否位于当前 nursery：arena 基址相同即视为 nursery（nursery 是纯分配区，不保存 old 对象）。
 fn coordinator_in_nursery(coordinator: uint, address: uint, arena_bytes: uint) uint {
     let inside = address != 0 && heap_arena_of(address, arena_bytes) == heap_word(coordinator + COORDINATOR_NURSERY_OFFSET)
@@ -250,13 +274,23 @@ fn coordinator_open_range(coordinator: uint, bytes: uint, align: uint) uint {
     let line_bytes = gc_config_line_bytes(config)
     let header = gc_config_object_header_bytes(config)
     let old = heap_word(coordinator + COORDINATOR_OLD_OFFSET)
-    let meta = heap_metadata(old, arena_bytes)
+    let node = heap_word(coordinator + COORDINATOR_OLD_ARENAS_OFFSET)
     let blocks = arena_bytes / block_bytes
     let block: uint = 0
-    while block < blocks && heap_block_state_word(old, arena_bytes, block_bytes, block) != BLOCK_STATE_FREE {
-        block = block + 1
+    loop {
+        block = 0
+        while block < blocks && heap_block_state_word(old, arena_bytes, block_bytes, block) != BLOCK_STATE_FREE {
+            block = block + 1
+        }
+        if block < blocks { break }
+        if node == 0 {
+            old = coordinator_grow_old(coordinator, arena_bytes, block_bytes)
+            block = 0
+            break
+        }
+        old = heap_word(node)
+        node = heap_word(node + 8)
     }
-    if block >= blocks { heap_fail() } else { let _ = 0 }
     heap_open_free_block_meta(old, block, arena_bytes, block_bytes, line_bytes)
     let base = old + block * block_bytes
     let limit = base + block_bytes
@@ -395,8 +429,18 @@ fn coordinator_scan(coordinator: uint, processor: uint, address: uint) {
 /// 已停止 mutator；先 flush 卡片，再按 object-start 扫描覆盖脏卡片的完整对象。
 fn coordinator_remembered(coordinator: uint, processor: uint) {
     barrier.gc_barrier_flush(processor)
-    let config = coordinator_config()
     let arena = heap_word(coordinator + COORDINATOR_OLD_OFFSET)
+    let node = heap_word(coordinator + COORDINATOR_OLD_ARENAS_OFFSET)
+    loop {
+        coordinator_remembered_arena(coordinator, processor, arena)
+        if node == 0 { break }
+        arena = heap_word(node)
+        node = heap_word(node + 8)
+    }
+}
+
+fn coordinator_remembered_arena(coordinator: uint, processor: uint, arena: uint) {
+    let config = coordinator_config()
     let arena_bytes = gc_config_arena_bytes(config)
     let block_bytes = gc_config_block_bytes(config)
     let card_bytes = gc_config_card_bytes(config)
@@ -524,8 +568,6 @@ pub fn gc_collect_minor(processor: uint, roots: uint, capacity: uint) uint {
     let coordinator = gc_coordinator(processor)
     let nursery = heap_tlab_arena(processor, arena_bytes)
     heap_store_word(coordinator + COORDINATOR_NURSERY_OFFSET, nursery)
-    heap_store_word(coordinator + COORDINATOR_EVAC_CURSOR_OFFSET, 0)
-    heap_store_word(coordinator + COORDINATOR_EVAC_LIMIT_OFFSET, 0)
     heap_store_word(coordinator + COORDINATOR_WORKLIST_COUNT_OFFSET, 0)
     heap_store_word(coordinator + COORDINATOR_WORKLIST_SPILL_OFFSET, 0)
     heap_store_word(coordinator + COORDINATOR_WORKLIST_SPILL_TAIL_OFFSET, 0)
@@ -578,9 +620,19 @@ pub fn gc_collect_minor(processor: uint, roots: uint, capacity: uint) uint {
 pub fn gc_heap_live_bytes(processor: uint) uint {
     let config = coordinator_config()
     let nursery = heap_word(processor + PROCESSOR_ARENA_OFFSET)
-    let old = heap_word(gc_coordinator(processor) + COORDINATOR_OLD_OFFSET)
+    let coordinator = gc_coordinator(processor)
+    let old = heap_word(coordinator + COORDINATOR_OLD_OFFSET)
     let nursery_bytes = heap_payload_bytes(nursery, config)
-    let old_bytes = if old == nursery { uint(0) } else { heap_payload_bytes(old, config) }
+    let old_bytes: uint = 0
+    let node = heap_word(coordinator + COORDINATOR_OLD_ARENAS_OFFSET)
+    loop {
+        let bytes = if old == nursery { uint(0) } else { heap_payload_bytes(old, config) }
+        if old_bytes > ~uint(0) - bytes { heap_fail() }
+        old_bytes = old_bytes + bytes
+        if node == 0 { break }
+        old = heap_word(node)
+        node = heap_word(node + 8)
+    }
     if nursery_bytes > ~uint(0) - old_bytes { heap_fail() }
     let local_bytes = nursery_bytes + old_bytes
     let region_bytes = counters.read(processor, counters.REGION_PAYLOAD)
@@ -601,8 +653,15 @@ pub const GC_MAJOR_MAX_WORK: uint = 384
 
 pub fn gc_large_record(coordinator: uint, address: uint) uint {
     let config = coordinator_config()
-    let found = heap_large_lookup(heap_word(coordinator + COORDINATOR_OLD_OFFSET), address, config)
-    if found != 0 { return found }
+    let arena = heap_word(coordinator + COORDINATOR_OLD_OFFSET)
+    let node = heap_word(coordinator + COORDINATOR_OLD_ARENAS_OFFSET)
+    loop {
+        let found = heap_large_lookup(arena, address, config)
+        if found != 0 { return found }
+        if node == 0 { break }
+        arena = heap_word(node)
+        node = heap_word(node + 8)
+    }
     let processor = heap_word(unsafe { std.runtime.current_slot() } + 16)
     heap_large_lookup(heap_word(processor + PROCESSOR_ARENA_OFFSET), address, config)
 }
@@ -635,7 +694,13 @@ fn coordinator_large_tables(coordinator: uint, processor: uint, sweep: bool) {
     let nursery = heap_word(processor + PROCESSOR_ARENA_OFFSET)
     let old = heap_word(coordinator + COORDINATOR_OLD_OFFSET)
     coordinator_large_table(coordinator, processor, nursery, sweep)
-    if old != nursery { coordinator_large_table(coordinator, processor, old, sweep) };
+    let node = heap_word(coordinator + COORDINATOR_OLD_ARENAS_OFFSET)
+    loop {
+        if old != nursery { coordinator_large_table(coordinator, processor, old, sweep) }
+        if node == 0 { break }
+        old = heap_word(node)
+        node = heap_word(node + 8)
+    }
 }
 
 fn coordinator_region_objects(coordinator: uint, processor: uint, control: uint, major: bool) {
@@ -706,6 +771,17 @@ fn coordinator_regions_sweep(coordinator: uint, processor: uint, sweep: bool) {
 
 fn coordinator_mark_object(coordinator: uint, address: uint) {
     let address = if address >> 60 == 10 { shared.shared_payload(address) } else { address }
+    // 普通 old 对象先命中已登记范围，避免每条对象边都扫描各 arena 的大对象表。
+    let config = coordinator_config()
+    let arena = gc_old_arena(coordinator, address)
+    if arena != 0 {
+        let located = heap_resolve_object(address, arena, gc_config_arena_bytes(config), gc_config_granule_bytes(config), gc_config_object_header_bytes(config))
+        if located.2 != 0 {
+            let marked = heap_mark_test_and_set(located.2, arena, gc_config_arena_bytes(config), gc_config_granule_bytes(config), gc_config_object_header_bytes(config))
+            if marked != 0 { coordinator_push(coordinator, located.2) }
+            return
+        }
+    }
     let processor = heap_word(unsafe { std.runtime.current_slot() } + 16)
     let region = heap_region_lookup(processor, address)
     if region.0 != 0 {
@@ -728,13 +804,6 @@ fn coordinator_mark_object(coordinator: uint, address: uint) {
         }
         return
     }
-    let config = coordinator_config()
-    let arena = heap_word(coordinator + COORDINATOR_OLD_OFFSET)
-    let located = heap_resolve_object(address, arena, gc_config_arena_bytes(config), gc_config_granule_bytes(config), gc_config_object_header_bytes(config))
-    if located.2 != 0 {
-        let marked = heap_mark_test_and_set(located.2, arena, gc_config_arena_bytes(config), gc_config_granule_bytes(config), gc_config_object_header_bytes(config))
-        if marked != 0 { coordinator_push(coordinator, located.2) } else { let _ = 0 }
-    } else { let _ = 0 }
 }
 
 fn coordinator_major_scan(coordinator: uint, processor: uint, address: uint) {
@@ -789,9 +858,8 @@ fn finalize_resource(header: uint) {
     }
 }
 
-fn coordinator_sweep_major(coordinator: uint) uint {
+fn coordinator_sweep_major(arena: uint) uint {
     let config = coordinator_config()
-    let arena = heap_word(coordinator + COORDINATOR_OLD_OFFSET)
     let arena_bytes = gc_config_arena_bytes(config)
     let block_bytes = gc_config_block_bytes(config)
     let line_bytes = gc_config_line_bytes(config)
@@ -865,7 +933,13 @@ pub fn gc_collect_major(processor: uint, roots: uint, capacity: uint) uint {
     heap_store_word(coordinator + COORDINATOR_WORKLIST_COUNT_OFFSET, 0)
     heap_store_word(coordinator + COORDINATOR_WORKLIST_SPILL_OFFSET, 0)
     heap_store_word(coordinator + COORDINATOR_WORKLIST_SPILL_TAIL_OFFSET, 0)
-    let _ = heap_mark_begin_arena(processor, arena, arena_bytes)
+    let node = heap_word(coordinator + COORDINATOR_OLD_ARENAS_OFFSET)
+    loop {
+        let _ = heap_mark_begin_arena(processor, arena, arena_bytes)
+        if node == 0 { break }
+        arena = heap_word(node)
+        node = heap_word(node + 8)
+    }
     let index: uint = 0
     while index < written {
         let record = roots + ROOT_SCAN_HEADER_BYTES + index * ROOT_RECORD_BYTES
@@ -887,9 +961,27 @@ pub fn gc_collect_major(processor: uint, roots: uint, capacity: uint) uint {
     coordinator_regions_sweep(coordinator, processor, true)
     coordinator_large_tables(coordinator, processor, true)
     shared.shared_sweep()
-    let reclaimed = coordinator_sweep_major(coordinator)
+    let reclaimed: uint = 0
+    arena = heap_word(coordinator + COORDINATOR_OLD_OFFSET)
+    node = heap_word(coordinator + COORDINATOR_OLD_ARENAS_OFFSET)
+    loop {
+        reclaimed = reclaimed + coordinator_sweep_major(arena)
+        coordinator_trim_old(coordinator, processor, arena, config)
+        if node == 0 { break }
+        arena = heap_word(node)
+        node = heap_word(node + 8)
+    }
     barrier.gc_edge_complete(processor)
     heap_mark_end(processor)
+    heap_store_word(coordinator + COORDINATOR_MAJOR_CYCLES_OFFSET, heap_word(coordinator + COORDINATOR_MAJOR_CYCLES_OFFSET) + 1)
+    heap_store_word(coordinator + COORDINATOR_RECLAIMED_OFFSET, reclaimed)
+    heap_store_word(coordinator + COORDINATOR_LIVE_BYTES_OFFSET, gc_heap_live_bytes(processor))
+    heap_store_word(coordinator + COORDINATOR_MODE_OFFSET, GC_MODE_MUTATOR)
+    0
+}
+
+fn coordinator_trim_old(coordinator: uint, processor: uint, arena: uint, config: uint) {
+    let arena_bytes = gc_config_arena_bytes(config)
     let limit = heap_word(coordinator + COORDINATOR_EVAC_LIMIT_OFFSET)
     if limit > arena && limit <= arena + arena_bytes {
         let block = (limit - arena - 1) / gc_config_block_bytes(config)
@@ -899,11 +991,6 @@ pub fn gc_collect_major(processor: uint, roots: uint, capacity: uint) uint {
         };
     }
     let _ = heap_trim_free_blocks(processor, arena, arena_bytes, gc_config_block_bytes(config))
-    heap_store_word(coordinator + COORDINATOR_MAJOR_CYCLES_OFFSET, heap_word(coordinator + COORDINATOR_MAJOR_CYCLES_OFFSET) + 1)
-    heap_store_word(coordinator + COORDINATOR_RECLAIMED_OFFSET, reclaimed)
-    heap_store_word(coordinator + COORDINATOR_LIVE_BYTES_OFFSET, gc_heap_live_bytes(processor))
-    heap_store_word(coordinator + COORDINATOR_MODE_OFFSET, GC_MODE_MUTATOR)
-    0
 }
 
 /// 根快照合并：把栈图根与 typed 动态根写进收集器的唯一输入。
@@ -1013,7 +1100,7 @@ pub fn gc_dispatch(request: uint, entry_rsp: uint) uint {
         let total = gc_merge_roots(combined, stack, dynamic)
         let _ = gc_append_parked_roots(processor, heap_word(coordinator + COORDINATOR_SAVED_R14_OFFSET), combined, stack)
         status = gc_collect_minor(processor, combined, GC_ROOT_RECORDS)
-        if status == 0 && (from_poll || kind == GC_REQUEST_PRESSURE || kind == GC_REQUEST_MAJOR) {
+        if status == 0 {
             status = gc_collect_major(processor, combined, GC_ROOT_RECORDS)
         }
         if total == 0 { let _ = 0 } else { let _ = total }

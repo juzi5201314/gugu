@@ -5,6 +5,7 @@ use crate::runtime::local_heap_schema::{HeapBlockRecord, HeapBlockState};
 mod compression;
 mod foreign_cage;
 mod large;
+mod old_heap;
 mod pin;
 mod poll;
 mod region;

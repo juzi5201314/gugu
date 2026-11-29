@@ -1,6 +1,7 @@
 use std.runtime.counters as counters
 use std.runtime.compression as compression
 use std.runtime.native_memory as mapping
+use std.runtime.report as report
 use std.runtime.gc.{gc_config_arena_bytes, gc_config_block_bytes, gc_config_card_bytes, gc_config_granule_bytes, gc_config_large_align_limit, gc_config_line_bytes, gc_config_object_header_bytes, GC_REQUEST_ALLOC, PROCESSOR_GC_REQUEST_OFFSET}
 // `std.runtime.collect` 反向依赖本模块、不能互引；此值必须与
 // COORDINATOR_MAJOR_CYCLES_OFFSET 保持一致。
@@ -298,7 +299,7 @@ pub fn heap_store_byte(address: uint, value: uint) {
 
 /// 分配器不变量破坏与空间耗尽：不可捕获的运行期致命退出。
 pub fn heap_fail() {
-    unsafe { std.runtime.process_exit(2) }
+    report.allocation_failure()
 }
 
 /// 从任意地址反推所在块的基址。
@@ -628,7 +629,7 @@ pub fn heap_open_free_block_meta(arena: uint, block: uint, arena_bytes: uint, bl
     heap_open_block_meta_inner(arena, block, arena_bytes, block_bytes, line_bytes, uint(1))
 }
 
-/// 单 managed owner 的 old arena 在清扫后调用；调用方已丢弃 collector 分配游标。
+/// 单 managed owner 的 old arena 在清扫后调用；调用方已撤销落在空闲块内的 collector 分配游标。
 /// 保留 side metadata 与 reservation，只有空闲且无 lease/candidate/对象的块可归还。
 pub fn heap_trim_free_blocks(processor: uint, arena: uint, arena_bytes: uint, block_bytes: uint) uint {
     let block: uint = 0

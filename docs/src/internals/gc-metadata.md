@@ -104,6 +104,10 @@ LocalHeap 的数据段按 `arena_bytes` 对齐；当前记录布局的 side meta
 
 请求的 `header + align - 1 + payload_bytes` 超过单个 Immix block，或 `align` 超过配置的 `large_align_limit` 时，分配器进入 LargeMapping slow path。它以平台页为最小粒度向上取整总范围，按 `max(align, page_bytes)` reserve 并 commit 整段，在 payload 前写入统一的 16 字节 object header、清零 payload，再以 release 顺序将记录状态置为 `ACTIVE`。`payload = align_up(base + header, mapping_align)`；header 的 `payload_size_or_forward` 保存实际 payload 字节数，不能以 block size 或类型静态 size 替代运行时请求。空间或记录槽不足走既有 runtime fatal，不截断、回退到普通 block 或返回伪造地址。
 普通 block slow path 通过 `gc_refill_line(kind, payload_bytes, align, flags)` 取得已对齐 run 起点：先检查当前 TLAB 的 `cursor/limit`，只有请求放不下时才提交并打开下一个 block，同时回写 processor 的 TLAB。返回 0 只表示没有可用 block 或请求不能容纳；`gc_alloc_slow` 不得把它解释成可继续写入的伪地址。
+
+分配器不变量失败统一进入不分配的静态报告入口，按启动时的 text/json/both 配置输出后退出。
+
+coordinator 的首个 old arena 仍位于 `+48`；`+224` 指向按实际需求增长的 `{arena,next}` 原始目录。minor 跨周期保留搬运 cursor/limit，现有 arena 都无空闲块时才登记新 arena；分配触发的 dispatcher 在 minor 后执行 major，防止失效的历史版本一直占据 old 块。根定位、跨代脏卡扫描、major 标记与清扫、pin 定位、LargeMapping 查找和 live bytes 统计均遍历同一目录，不能只处理首个 arena；普通 old 对象先按已登记范围定位，命中后不扫描 region 与 LargeMapping 表。清扫腾空 cursor 所在块时清除该 cursor，然后按统一压力账本归还空闲页。
 动态数组或 `alloc_bytes` 的逻辑长度为零时，LIR 仍保留零长度，但把实际分配 payload 钳位为 8 字节；对象头必须记录非零物理大小，collector 才能解析和搬迁该 backing。不得把最小物理 payload 当作语言级元素数，也不得以放宽 collector 的零大小校验掩盖非法对象头。
 
 镜像当前还提供 `gc_move_one(root)` 这一受限复制原语：读取真实 header 的 type/size，按请求字节数复制 payload，先在新对象完成初始化，再以 forwarding 标志和新 payload 地址发布旧 header；重复命中直接返回既有 forwarding。LargeMapping 不伪装成普通 block 搬迁，调用方必须走其独立 range 生命周期。该原语只负责一个对象的复制与 forwarding 发布，root/field 的回写和 cycle 级 work/credit 仍由 collector 协议负责。

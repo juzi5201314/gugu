@@ -1,0 +1,19 @@
+// 致命报告只读取启动配置和静态字节，不依赖分配器或用户格式化逻辑。
+static mode: uint = 0
+
+pub fn init(diagnostics: uint) { mode = diagnostics }
+pub fn diagnostics() uint = mode
+
+pub fn allocation_failure() {
+    unsafe {
+        if mode != 1 {
+            let message = c"termination[runtime-invariant]: GC allocation invariant failed\n  = exit: runtime-failure (2)\n"
+            _ = std.runtime.report_write(2, message, 93)
+        }
+        if mode != 0 {
+            let message = c"{\"schema\":\"gugu-runtime-report-v1\",\"event\":\"termination\",\"class\":\"runtime-failure\",\"reason\":\"runtime-invariant\",\"message\":\"GC allocation invariant failed\",\"location\":null,\"backtrace\":[],\"exit_code\":2}\n"
+            _ = std.runtime.report_write(2, message, 201)
+        }
+        std.runtime.process_exit(2)
+    }
+}

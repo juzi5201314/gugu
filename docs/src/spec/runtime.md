@@ -189,6 +189,8 @@ Windows 高对齐预约的未使用 padding 属于 reserved address bytes，登�
 分配请求触发 soft limit 时，压力检测与收集执行必须分离：映射提交或释放的中间状态只能发布请求，在收集器栈和根扫描设施就绪、分配事务结束后的安全入口消费，收集期间不得递归触发压力收集。当前 pressure episode 至多启动一次 forced full cycle 决策，且只有在该 episode 真正完成一次 owner drain 之后才允许结束 episode、由下一个 episode 再取得一次 forced cycle 机会；请求的字节数与当前 committed 之和必须先超过 soft limit，仅请求本身越过 limit 时进入 drain 而不是 emergency。forced cycle 完成后若仍高于 clear 水位，runtime继续执行有界 owner drain、forwarding grace、sweep、trim/decommit和有限 assist，不在每次临界分配上重复重扫整堆。仍不能取得 headroom时进入 `OutOfMemory`；占用低于 `pressure_clear_ratio` 且 pending/cache/reclaimable 已完成 owner drain 后，才允许下一 episode 再启动 forced cycle。显式 `std.runtime.collect()` 也不保证所有内存返还宿主，不改变任何存活值或安全引用的语义，也不运行用户 finalizer。cycle 只有在全部 owner 的 root snapshot 收齐、且本地 worklist、已发布 batch、mailbox、barrier buffer、producer epoch、在途转发与未归还 credit 七项收敛条件全为 0 后才允许完成；跨 owner 的可达对象由只携带稳定身份的工作消息交给持有者标记，因此一条 cycle 不会遗漏别的 owner 的对象。mark 未收敛时本轮 cycle 不推进 credit epoch，但这不改变分配成功与否，也不使 `collect()` 失败；堆内存的回收可在后续 cycle 追平。具体 safepoint、heap和 cycle阶段见[GC内部规范](../internals/gc-metadata.md)。
 allocation debt 只影响自动 collection 的节奏；memory limit 触发的 drain、emergency sweep、decommit 和 `OutOfMemory` 规则不受 `GcTarget::Off` 关闭。`GcPacingProfile` 的 `min_growth_budget`、`assist_threshold`、`assist_quantum`、`mark_cost_per_byte`、`gc_cpu_fraction`、`gc_cpu_window_cost`、`remark_cost_budget`、`evacuation_pause_bytes`、`evacuation_pause_roots`、`evacuation_pause_fields`、`pressure_enter_ratio`、`pressure_clear_ratio`、`pressure_poll_bytes`、`owner_drain_items`、`owner_drain_bytes` 和 `owner_drain_interval_bytes` 是编译期登记的实现门禁，与 `CompilerIdentity` 和 runtime tuning profile 一起版本化；它们是内部预算，不是用户可观察的时间单位。具体 debt 公式和 pressure hysteresis 见[内存所有权与消息通道](../internals/memory-messaging.md#allocation-debt-pressure-backpressure)。
 
+分配触发的回收必须同时清扫已经不可达的存活代对象；单个 arena 或一次回收使用的工作缓冲区不是程序总堆量上限。可达数据超过一个 arena 时继续取得受统一内存账本约束的区域，原有引用、内部引用、pin 与资源生命周期保持不变。
+
 轮询消费的压力请求只在当前已提交内存严格超过软上限时才启动收集，等于软上限不触发。
 
 栈增长失败与栈上限的区分是：请求超过逻辑上限属于 `StackOverflow`；请求未超过上限但 runtime 页面分配失败属于 `OutOfMemory`。runtime 栈保护和 emergency report 缓冲区不得依赖当前用户栈仍然可写。
@@ -198,6 +200,8 @@ allocation debt 只影响自动 collection 的节奏；memory limit 触发的 dr
 ## 诊断、回溯与报告
 
 runtime 报告只写 stderr，不写 stdout，不调用用户格式化 trait、异步 I/O 或普通分配器。镜像内 panic 位置格式化使用固定栈缓冲区，不依赖普通值重复初始化或其 runtime 分配路径。默认 `GUGU_RUNTIME_DIAGNOSTICS=text` 输出人类可读报告；`json` 输出稳定的逐行 JSON；`both` 依次输出文本报告和 JSON 报告。报告覆盖 fatal、`main` 返回 `Err` 和未处理 panic。`main` 的 `Err(e)` 自身仍按 `Print` 规则先渲染为程序错误文本；该文本不属于 runtime report。
+
+GC 分配器拒绝内部状态或布局不变量时，也必须先按该格式发布 `runtime-invariant` termination 报告，再以退出码 2 结束；不得仅执行静默退出。
 
 `GUGU_BACKTRACE` 的含义：
 

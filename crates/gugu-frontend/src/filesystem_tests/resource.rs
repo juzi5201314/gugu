@@ -44,6 +44,7 @@ pub(super) struct ResourceHarness<'a> {
     globals: std::collections::HashMap<[u8; 32], u64>,
     next_global: u64,
     submitted: Vec<Vec<u64>>,
+    reports: Vec<Vec<u8>>,
     reclaimed: Vec<u64>,
     completion_error: u64,
     poll_complete: bool,
@@ -98,6 +99,7 @@ impl<'a> ResourceHarness<'a> {
             globals: std::collections::HashMap::new(),
             next_global: 12288,
             submitted: Vec::new(),
+            reports: Vec::new(),
             reclaimed: Vec::new(),
             completion_error: 0,
             poll_complete: false,
@@ -172,7 +174,15 @@ impl<'a> ResourceHarness<'a> {
             body,
             args,
             memory,
-            &mut |target, args, memory| self.call(target, args, memory),
+            &mut |target, args, memory| {
+                if let super::Boundary::Storage(Op::SymbolAddr(Symbol::Data(index))) = target {
+                    let address = memory.len();
+                    memory.extend_from_slice(&body.data[*index as usize].bytes);
+                    vec![address as u64]
+                } else {
+                    self.call(target, args, memory)
+                }
+            },
             budget,
         );
         self.depth -= 1;
@@ -232,6 +242,12 @@ impl<'a> ResourceHarness<'a> {
             }
             super::Boundary::Machine(crate::runtime::RuntimeMachineOp::ProcessExit) => {
                 std::panic::panic_any(RuntimeExit(args[0]));
+            }
+            super::Boundary::Machine(crate::runtime::RuntimeMachineOp::ReportWrite) => {
+                assert_eq!(args[0], 2);
+                self.reports
+                    .push(memory[args[1] as usize..(args[1] + args[2]) as usize].to_vec());
+                return vec![args[2]];
             }
             super::Boundary::Machine(crate::runtime::RuntimeMachineOp::MonotonicNanos) => {
                 return vec![self.clock.pop_front().expect("须登记单调时钟输入")];

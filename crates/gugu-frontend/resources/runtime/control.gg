@@ -1,6 +1,7 @@
 use std.runtime.native_memory.{RUNTIME_LIMIT_OFFSET}
 use std.runtime.heap.{heap_word, heap_store_word, heap_store_word32}
 use std.runtime.gc.{PROCESSOR_GC_REQUEST_OFFSET, GC_REQUEST_POLL, GC_REQUEST_MAJOR}
+use std.runtime.report as report
 
 /* 进程级 runtime 控制的发布存储：setter 按线性化顺序最后发布生效，不建立业务
  * happens-before。memory_limit 直接落在 owner 的活账本（native_memory 的 pressure 消费
@@ -50,15 +51,14 @@ pub fn init_startup(procs: uint, trace: uint, stack_max: uint) {
 
 /* 报告模式：diagnostics 0=text/1=json/2=both，backtrace 0=off/1=triggering/2=full；
  * 值已由启动解析校验，报告路径在 diagnostics 章节消费。*/
-static diagnostics_mode: uint = 0
 static backtrace_mode: uint = 1
 
 pub fn init_diagnostics(diagnostics: uint, backtrace: uint) {
-    diagnostics_mode = diagnostics
+    report.init(diagnostics)
     backtrace_mode = backtrace
 }
 
-pub fn diagnostics() uint = diagnostics_mode
+pub fn diagnostics() uint = report.diagnostics()
 
 pub fn backtrace() uint = backtrace_mode
 
