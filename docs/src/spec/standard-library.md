@@ -1045,7 +1045,7 @@ ShellCommand 只接受裸 string，不提供自动模板、参数转义类型或
 
 ## 环境与虚拟 cwd
 
-`std.env.args()` 返回启动 argv 的不可变 OsString 快照。环境 API 读写真实 OS 进程环境：
+`std.env.args()` 返回启动 argv 的不可变 OsString 快照。`args`、`get`、`vars`、`set` 和 `remove` 都是公开函数，可直接用 `std.env` 完整路径调用，也可通过模块导入调用。环境 API 读写真实 OS 进程环境：
 
 ```text
 fn args() Vec[OsString]

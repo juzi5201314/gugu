@@ -124,6 +124,20 @@ fn status(memory: &mut [u8], kind: u64, value: u64) {
 }
 
 #[test]
+fn public_environment_api_compiles_on_macos() {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/env_public.gg"),
+        TargetName::Aarch64Macos,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+}
+
+#[test]
 fn linux_process_protocol_contracts() {
     let output = protocol(TargetName::X86_64Linux);
     child::child_exit_is_shared_and_cancellation_removes_only_its_waiter(&output);
