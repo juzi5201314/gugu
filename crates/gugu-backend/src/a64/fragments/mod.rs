@@ -52,7 +52,8 @@ pub use native::{
     darwin_monotonic_nanos, darwin_net_close, darwin_parallelism_probe, darwin_startup_call,
     darwin_wall_nanos, linux_environment_symbol, linux_fs_poll, linux_fs_start,
     linux_monotonic_nanos, linux_net_close, linux_parallelism_probe, linux_startup_call,
-    linux_wall_nanos, native_imports, process_native_worker, stack_copy_raw, stack_read_word,
+    linux_wall_nanos, native_imports, process_native_worker, scheduler_idle, stack_copy_raw,
+    stack_read_word,
 };
 pub use poll::safepoint_slow;
 pub use runtime::{

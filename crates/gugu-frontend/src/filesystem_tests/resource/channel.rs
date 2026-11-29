@@ -22,6 +22,84 @@ fn channel_memory() -> Vec<u8> {
 }
 
 #[test]
+fn buffered_channel_full_send_and_empty_receive_resume_after_peer_progress() {
+    let output = channel_program();
+    let mut harness = ResourceHarness::new(&output);
+    let mut memory = channel_memory();
+    put(&mut memory, CHANNEL + 16, 1);
+    put(&mut memory, CHANNEL + 80, PAYLOAD + 32);
+    put(&mut memory, PAYLOAD, 7);
+    assert_eq!(
+        harness.run(
+            "channel",
+            "channel_send",
+            &[CHANNEL, PAYLOAD, 0],
+            &mut memory
+        ),
+        [1]
+    );
+    put(&mut memory, PAYLOAD, 9);
+    harness.on_park = Some(|harness, memory| {
+        assert_eq!(word(memory, CHANNEL + 48), 1);
+        assert_ne!(word(memory, CHANNEL + 56), 0);
+        assert_eq!(
+            harness.run(
+                "channel",
+                "channel_receive",
+                &[CHANNEL, PAYLOAD + 8, 0],
+                memory
+            ),
+            [1]
+        );
+        assert_eq!(word(memory, PAYLOAD + 8), 7);
+    });
+    assert_eq!(
+        harness.run(
+            "channel",
+            "channel_send",
+            &[CHANNEL, PAYLOAD, 0],
+            &mut memory
+        ),
+        [1]
+    );
+    assert_eq!(
+        harness.run(
+            "channel",
+            "channel_receive",
+            &[CHANNEL, PAYLOAD + 8, 0],
+            &mut memory
+        ),
+        [1]
+    );
+    assert_eq!(word(&memory, PAYLOAD + 8), 9);
+    harness.on_park = Some(|harness, memory| {
+        assert_eq!(word(memory, CHANNEL + 48), 0);
+        assert_ne!(word(memory, CHANNEL + 64), 0);
+        put(memory, PAYLOAD, 11);
+        assert_eq!(
+            harness.run(
+                "channel",
+                "channel_try_send",
+                &[CHANNEL, PAYLOAD, 0],
+                memory
+            ),
+            [1]
+        );
+    });
+    assert_eq!(
+        harness.run(
+            "channel",
+            "channel_receive",
+            &[CHANNEL, PAYLOAD + 8, 0],
+            &mut memory
+        ),
+        [1]
+    );
+    assert_eq!(word(&memory, PAYLOAD + 8), 11);
+    assert_eq!(harness.woken, [HOT, HOT]);
+}
+
+#[test]
 fn rendezvous_close_does_not_redeliver_previous_payload() {
     let output = channel_program();
     let mut harness = ResourceHarness::new(&output);

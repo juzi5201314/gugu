@@ -18,6 +18,42 @@ const C_FLOAT: [Xmm; 8] = [
     Xmm::Xmm7,
 ];
 
+pub(super) fn scheduler_idle(target: TargetName) -> Builder {
+    let mut b = Builder::new();
+    match target {
+        TargetName::X86_64Linux => {
+            adjust(&mut b, "sub", Rsp, 16);
+            set(&mut b, Rsp, 0, 0);
+            set(&mut b, Rsp, 8, 1_000_000);
+            address(&mut b, Rdi, Rsp, 0);
+            number(&mut b, Rsi, 0);
+            number(&mut b, Rax, 35);
+            syscall(&mut b);
+            adjust(&mut b, "add", Rsp, 16);
+        }
+        TargetName::X86_64Windows => {
+            adjust(&mut b, "sub", Rsp, 40);
+            number(&mut b, Rcx, 1);
+            win_call(&mut b, "Sleep");
+            adjust(&mut b, "add", Rsp, 40);
+        }
+        TargetName::X86_64Macos => {
+            adjust(&mut b, "sub", Rsp, 24);
+            set(&mut b, Rsp, 0, 0);
+            set(&mut b, Rsp, 8, 1_000_000);
+            address(&mut b, Rdi, Rsp, 0);
+            number(&mut b, Rsi, 0);
+            darwin::c_call(&mut b, "nanosleep");
+            adjust(&mut b, "add", Rsp, 24);
+        }
+        TargetName::Aarch64Linux | TargetName::Aarch64Macos => {
+            unreachable!("aarch64 目标不进入 x64 平台片段")
+        }
+    }
+    ret(&mut b);
+    b
+}
+
 pub(crate) fn build(
     export: &Export,
     target: TargetName,

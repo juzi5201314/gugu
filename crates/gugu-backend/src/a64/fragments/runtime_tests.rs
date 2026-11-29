@@ -14,6 +14,52 @@ use crate::runtime::processor::{PROCESSOR_STATE_OFFSET, PROCESSOR_SYSTEM_SLOT_OF
 const X9: Reg = Reg::x(9);
 const X10: Reg = Reg::x(10);
 
+#[test]
+fn scheduler_idle_waits_one_millisecond_and_restores_stack_and_link() {
+    for platform in [Platform::Linux, Platform::Darwin] {
+        let fragment = scheduler_idle(platform);
+        let code = instructions(&fragment);
+        let mut vm = linux_vm::Vm::new(0, [0; 6]);
+        let original_sp = vm.registers[31];
+        let original_lr = vm.registers[30];
+        let mut calls = 0;
+        let mut check = |vm: &mut linux_vm::Vm| {
+            assert_eq!(vm.registers[31] % 16, 0);
+            assert_eq!(vm.read(vm.registers[0], 8), 0);
+            assert_eq!(vm.read(vm.registers[0] + 8, 8), 1_000_000);
+            assert_eq!(vm.registers[1], 0);
+            vm.registers[0] = 0;
+            calls += 1;
+        };
+        match platform {
+            Platform::Linux => {
+                vm.run_result(&code, |vm| {
+                    assert_eq!(vm.registers[8], 101);
+                    check(vm);
+                });
+            }
+            Platform::Darwin => {
+                vm.run_calls(&code, |vm, pc| {
+                    let target = &fragment
+                        .relocations
+                        .iter()
+                        .find(|site| u64::from(site.offset) == pc)
+                        .unwrap()
+                        .relocation
+                        .target;
+                    assert_eq!(target, &import_stub_symbol("nanosleep"));
+                    check(vm);
+                    vm.registers[1..19].fill(0xbad);
+                    vm.registers[30] = 0xbad;
+                });
+            }
+        }
+        assert_eq!(calls, 1);
+        assert_eq!(vm.registers[31], original_sp);
+        assert_eq!(vm.registers[30], original_lr);
+    }
+}
+
 fn startup_vm(operation: u64) -> linux_vm::Vm {
     let mut vm = linux_vm::Vm::new(0, [0; 6]);
     vm.registers[0] = operation;

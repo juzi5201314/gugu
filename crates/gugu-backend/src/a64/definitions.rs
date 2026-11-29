@@ -27,7 +27,8 @@ pub struct LinuxFeatures {
 }
 
 /// Darwin 侧经 libSystem 调用的额外入口（VM/FD/NET/进程/resolver 导入各自申报）。
-pub(crate) const DARWIN_EXTRA_IMPORTS: [&str; 3] = ["exit", "write", "pthread_threadid_np"];
+pub(crate) const DARWIN_EXTRA_IMPORTS: [&str; 4] =
+    ["exit", "write", "pthread_threadid_np", "nanosleep"];
 
 /// 平台已实现的 `platform_*` VM 原语；guard/unprotect 有片段覆盖，其余保持未绑定。
 const PLATFORM_OPS: [PlatformOp; 6] = [
@@ -98,6 +99,7 @@ pub fn runtime_definitions(platform: Platform, linux: LinuxFeatures) -> Vec<Defi
             pointers: vec![],
         },
         Definition::fragment(rt("thread_id"), fragments::thread_id(platform)),
+        Definition::fragment(rt("scheduler_idle"), fragments::scheduler_idle(platform)),
     ];
     if foreign {
         definitions.push(Definition::fragment(

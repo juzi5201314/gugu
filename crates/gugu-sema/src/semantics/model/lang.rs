@@ -121,11 +121,12 @@ pub enum RuntimeMachineIntrinsic {
     ThreadId,
     /// 从进程入口 envp 扫 auxv 取 AT_PAGESZ；缺失返回 0，调用方不得回退到固定页大小。
     PageSize,
+    SchedulerIdle,
 }
 
 impl RuntimeMachineIntrinsic {
     /// 全部操作的稠密登记顺序；`from_path` 按 `name()` 匹配（与 `PlatformIntrinsic` 同法）。
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 35] = [
         Self::ContextSwitch,
         Self::ContextRestore,
         Self::CurrentSlot,
@@ -160,6 +161,7 @@ impl RuntimeMachineIntrinsic {
         Self::CallbackQueue,
         Self::ThreadId,
         Self::PageSize,
+        Self::SchedulerIdle,
     ];
 
     /// 按规范路径识别 runtime 机器原语；导入别名与再导出保留同一身份。
@@ -205,6 +207,7 @@ impl RuntimeMachineIntrinsic {
             Self::CallbackQueue => "callback_queue",
             Self::ThreadId => "thread_id",
             Self::PageSize => "page_size",
+            Self::SchedulerIdle => "scheduler_idle",
         }
     }
 
@@ -220,7 +223,8 @@ impl RuntimeMachineIntrinsic {
             | Self::ParallelismProbe
             | Self::CageControl
             | Self::CallbackControl
-            | Self::ThreadId => 0,
+            | Self::ThreadId
+            | Self::SchedulerIdle => 0,
             Self::ProcessExit => 1,
             Self::ReportWrite => 3,
             Self::GcConfig => 0,
@@ -300,6 +304,7 @@ impl RuntimeMachineIntrinsic {
                 | Self::CallbackQueue
                 | Self::ThreadId
                 | Self::PageSize
+                | Self::SchedulerIdle
         ) || self.is_atomic()
             || self.is_buffer()
     }

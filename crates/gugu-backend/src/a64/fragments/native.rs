@@ -365,6 +365,42 @@ pub fn darwin_wall_nanos() -> Fragment {
     darwin_clock(0)
 }
 
+/// 在 managed worker 的系统栈上短暂等待，channel 或 signal 唤醒由下次轮询收敛。
+pub fn scheduler_idle(platform: Platform) -> Fragment {
+    let mut b = Builder::default();
+    b.emit("sub.X.imm", [reg(SP), reg(SP), add_imm(32)]);
+    b.memory("str.X.Unsigned", LR, SP, 16);
+    b.memory("str.X.Unsigned", Reg::zr(Width::X), SP, 0);
+    b.emit("movz.X", [reg(Reg::x(10)), movz(0x4240)]);
+    b.emit(
+        "movk.X",
+        [
+            reg(Reg::x(10)),
+            Operand::Wide {
+                imm16: 0xF,
+                shift: 16,
+            },
+        ],
+    );
+    b.memory("str.X.Unsigned", Reg::x(10), SP, 8);
+    match platform {
+        Platform::Linux => {
+            b.add(Reg::x(0), SP, 0);
+            b.emit("movz.X", [reg(Reg::x(1)), movz(0)]);
+            syscall(&mut b, 101);
+        }
+        Platform::Darwin => {
+            b.add(Reg::x(0), SP, 0);
+            b.emit("movz.X", [reg(Reg::x(1)), movz(0)]);
+            darwin_call(&mut b, "nanosleep");
+        }
+    }
+    b.memory("ldr.X.Unsigned", LR, SP, 16);
+    b.add(SP, SP, 32);
+    b.ret();
+    b.finish()
+}
+
 /// `sched_getaffinity(0, 8, mask)` 位计数；失败返回 0，调用方回落到 1。
 pub fn linux_parallelism_probe() -> Fragment {
     let mut b = Builder::default();

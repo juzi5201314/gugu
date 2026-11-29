@@ -201,6 +201,7 @@ pub fn fragments(target: TargetName) -> Vec<FragmentBlob> {
             },
         ),
         blob("thread_id", thread_id(target)),
+        blob("scheduler_idle", exports::scheduler_idle(target)),
         blob("callback_control", callback::control()),
         blob("callback_queue", callback::queue()),
         blob("stack_read_word", stack::read_word()),

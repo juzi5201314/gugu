@@ -126,6 +126,7 @@ pub fn runtime_call_name(call: RuntimeCall) -> &'static str {
         RuntimeCall::ChannelTryRecv => "channel_try_recv",
         RuntimeCall::JoinWait => "join_wait",
         RuntimeCall::JoinPanic => "join_panic",
+        RuntimeCall::PanicTake => "panic_take",
         RuntimeCall::Yield => "yield",
         RuntimeCall::Spawn => "spawn",
         RuntimeCall::SelectCommit { .. } => "select_commit",

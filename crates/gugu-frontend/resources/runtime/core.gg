@@ -506,7 +506,8 @@ fn resume_with_io(state: uint, processor: uint) uint {
         signal.service()
         let ready = resume_ready(state)
         if ready != 0 { return ready }
-        if !filesystem.pending(processor) && !callback_pending() && !network.pending(processor) && !timer.pending() && !signal.pending() { return 0 };
+        if !filesystem.pending(processor) && !callback_pending() && !network.pending(processor) && !timer.pending() && !signal.pending() && live_count(processor) == 0 { return 0 };
+        unsafe { std.runtime.scheduler_idle() }
     }
 }
 unsafe fn resume_main(state: uint) {

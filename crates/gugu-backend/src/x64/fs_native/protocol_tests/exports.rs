@@ -4,6 +4,39 @@ use crate::lir::body::{Call, CallTarget, ForeignArgument, Type, ValueType};
 use crate::lir::exports::{Export, Lane};
 use crate::runtime::callback as q;
 
+#[test]
+fn scheduler_idle_waits_one_millisecond_and_restores_stack() {
+    for (target, call) in [
+        (TargetName::X86_64Linux, "syscall:35"),
+        (TargetName::X86_64Windows, "Sleep"),
+        (TargetName::X86_64Macos, "nanosleep"),
+    ] {
+        let mut machine = Machine::new(&[(call, 0)]);
+        machine.managed = Some(|machine, symbol| {
+            let Symbol::External { name, .. } = symbol else {
+                panic!("预期 Darwin native 调用")
+            };
+            assert_eq!(machine.get(Rsp) % 16, 0);
+            let args = [Rdi, Rsi].map(|reg| machine.get(reg)).to_vec();
+            machine.host(name.strip_prefix(darwin::C_PREFIX).unwrap(), args, false);
+        });
+        assert_eq!(
+            machine.execute(super::super::exports::scheduler_idle(target)),
+            Stop::Return
+        );
+        assert_eq!(machine.get(Rsp), STACK);
+        assert_eq!(machine.calls.len(), 1);
+        let args = &machine.calls[0].1;
+        if target == TargetName::X86_64Windows {
+            assert_eq!(args[0], 1);
+        } else {
+            assert_eq!(machine.word(args[0]), 0);
+            assert_eq!(machine.word(args[0] + 8), 1_000_000);
+            assert_eq!(args[1], 0);
+        }
+    }
+}
+
 fn scalar_export() -> Export {
     let ty = ValueType::scalar(Type::I64);
     let base = crate::lir::exports::DATA_OFFSET;

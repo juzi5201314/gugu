@@ -336,6 +336,8 @@ pub enum RuntimeMachineOp {
     ThreadId,
     /// 从进程入口 envp 扫 auxv 取 AT_PAGESZ；缺失返回 0。当前仅 aarch64-linux 登记实现。
     PageSize,
+    /// 没有 runnable 时短暂让出 OS 线程，避免 scheduler 忙轮询。
+    SchedulerIdle,
 }
 
 impl RuntimeMachineOp {
@@ -368,6 +370,7 @@ impl RuntimeMachineOp {
             Self::CallbackQueue => "callback_queue",
             Self::ThreadId => "thread_id",
             Self::PageSize => "page_size",
+            Self::SchedulerIdle => "scheduler_idle",
         }
     }
 }
@@ -446,6 +449,10 @@ pub const GLUE_DEFS: &[GlueDef] = &[
     },
     GlueDef {
         glue: "page_size",
+        def: GlueDefKind::Fragment,
+    },
+    GlueDef {
+        glue: "scheduler_idle",
         def: GlueDefKind::Fragment,
     },
     GlueDef {
