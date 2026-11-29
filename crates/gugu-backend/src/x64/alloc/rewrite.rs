@@ -328,11 +328,13 @@ fn scratch_pool(frame: &FrameLayout) -> Clobbers {
     Clobbers { gpr, xmm: u32::MAX }
 }
 
-/// 终结符是否需要 epilogue：`Return` 与 `TailCall`。
+/// 返回、尾调用与异常传播都先恢复调用者帧。
 fn terminator_kind(body: &Body, block: &SelectedBlock) -> bool {
     matches!(
         body.blocks[block.id.index()].terminator,
-        crate::lir::body::Terminator::Return { .. } | crate::lir::body::Terminator::TailCall { .. }
+        crate::lir::body::Terminator::Return { .. }
+            | crate::lir::body::Terminator::TailCall { .. }
+            | crate::lir::body::Terminator::ResumePanic { .. }
     )
 }
 

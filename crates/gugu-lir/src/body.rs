@@ -379,6 +379,8 @@ pub enum RuntimeCall {
     JoinWait,
     /// 取走 panic 完成记录的 Panic 句柄；非 panic 结果返回 0 且无副作用。
     JoinPanic,
+    /// 捕获边界取回当前 panic 并清除展开状态。
+    PanicTake,
     Yield,
     Spawn,
     SelectCommit {

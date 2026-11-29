@@ -1613,9 +1613,21 @@ fn gc_enter_fragment() -> FragmentBlob {
     }
 }
 
-/// landing 的 `ResumePanic` 终结符跳到这里：从状态区恢复原报告参数，退出路径不返回。
-fn panic_resume_fragment() -> FragmentBlob {
+/// 当前帧已完成 epilogue；查找调用者 landing 并弹出返回地址，继续原来的展开。
+pub(super) fn panic_resume_sequence() -> Builder {
     let mut builder = Builder::new();
+    builder.emit(
+        "sub",
+        RM64_IMM32,
+        Access::ReadWrite,
+        vec![reg(gpr(Gpr::Rsp)), imm(8)],
+    );
+    builder.emit(
+        "mov",
+        RM64_R64,
+        Access::Read,
+        vec![mem_base(gpr(Gpr::Rsp), 8), reg(gpr(Gpr::R10))],
+    );
     builder.emit(
         "lea",
         MEM_R64,
@@ -1626,58 +1638,38 @@ fn panic_resume_fragment() -> FragmentBlob {
         ],
     );
     builder.emit(
-        "cmp",
-        RM64_IMM32,
-        Access::Read,
-        vec![mem_base(gpr(Gpr::R11), 104), imm(1)],
+        "mov",
+        RM64_R64,
+        Access::Write,
+        vec![reg(gpr(Gpr::Rax)), reg(gpr(Gpr::R10))],
     );
-    let invalid = builder.label();
-    builder.emit("jne", REL32, Access::Read, vec![Operand::Label(invalid)]);
-    for (index, register) in [Gpr::Rax, Gpr::Rbx, Gpr::Rcx, Gpr::Rdx, Gpr::Rdi, Gpr::Rsi]
-        .into_iter()
-        .enumerate()
-    {
-        let offset = crate::runtime::entry::state::PANIC_MESSAGE as i32 + index as i32 * 8;
-        builder.emit(
-            "mov",
-            RM64_R64,
-            Access::Read,
-            vec![mem_base(gpr(Gpr::R11), offset), reg(gpr(register))],
-        );
-    }
-    // 第七个内部整数车道：runtime 状态区地址，panic_unwind 用它区分主/子协程并投递结果。
     builder.emit(
         "mov",
         RM64_R64,
-        Access::Read,
-        vec![reg(gpr(Gpr::R11)), reg(gpr(Gpr::R8))],
+        Access::Write,
+        vec![reg(gpr(Gpr::Rbx)), reg(gpr(Gpr::R11))],
     );
     builder.emit(
         "call",
         REL32,
         Access::Read,
         vec![Operand::Reloc(
-            RelocTarget::Lir(glue_symbol("panic_unwind")),
+            RelocTarget::Lir(glue_symbol("panic_continue")),
             RelocKind::PcRel32,
         )],
     );
-    builder.define(invalid);
     builder.emit(
-        "mov",
-        R32_IMM32,
-        Access::Write,
-        vec![reg(gpr(Gpr::Rax)), imm(2)],
+        "add",
+        RM64_IMM32,
+        Access::ReadWrite,
+        vec![reg(gpr(Gpr::Rsp)), imm(16)],
     );
-    builder.emit(
-        "jmp",
-        REL32,
-        Access::Read,
-        vec![Operand::Reloc(
-            RelocTarget::Lir(glue_symbol("process_exit")),
-            RelocKind::PcRel32,
-        )],
-    );
-    let encoded = finish(builder);
+    builder.emit("jmp", RM64, Access::Read, vec![reg(gpr(Gpr::Rax))]);
+    builder
+}
+
+fn panic_resume_fragment() -> FragmentBlob {
+    let encoded = finish(panic_resume_sequence());
     FragmentBlob {
         alignment: FRAGMENT_ALIGNMENT,
         domain: FragmentDomain::Runtime,

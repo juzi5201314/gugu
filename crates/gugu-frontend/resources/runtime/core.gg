@@ -13,7 +13,6 @@ use std.runtime.timer as timer
 use std.runtime.control as control
 use std.runtime.signal as signal
 use std.runtime.roots.{ROOT_NO_ENTRY}
-#[cfg(arch = "aarch64")]
 use std.runtime.roots as roots
 
 /* Gugu runtime 源树的 bootstrap 编译单元。平台入口和 intrinsic 保持在明确边界内。
@@ -562,51 +561,30 @@ unsafe fn fatal_stack() {
 }
 
 /// 运行期只消费编译器验证过的封闭元数据；任何缺失或越界都属于 fatal，不转用户 panic。
-#[cfg(arch = "aarch64")]
-unsafe fn checked_safepoint(section: uint, length: uint, fragment_base: uint, return_pc: uint, kind: byte) {
+unsafe fn checked_safepoint(section: uint, length: uint, fragment_base: uint, return_pc: uint, kind: uint) {
     unsafe {
+        #[cfg(arch = "aarch64")]
         if section == 0 || length < 72 || return_pc < fragment_base || word(section) != uint(0x31304d5355475547) || word32(section + 8) != uint(0x01080005) || word32(section + 24) != uint(183) || word(section + 64) != length {
             fatal_runtime()
         }
-        let (function, point) = roots.gc_metadata_lookup(section, return_pc - fragment_base, uint(kind))
-        if function == ROOT_NO_ENTRY || point == ROOT_NO_ENTRY { fatal_runtime() }
-    }
-}
-
-#[cfg(not(arch = "aarch64"))]
-unsafe fn checked_safepoint(section: uint, length: uint, fragment_base: uint, return_pc: uint, kind: byte) {
-    unsafe {
-        if length < 72 || return_pc < fragment_base || word(section) != uint(0x31304d5355475547) || word32(section + 8) != uint(0x01080004) {
-            fatal_runtime()
-        }
-        let functions = word32(section + 12)
-        let safepoints = word32(section + 16)
-        let func_at = word(section + 32)
-        let point_at = word(section + 40)
-        if uint(functions) > length / 32 || uint(safepoints) > length / 12 || func_at > length - uint(functions) * 32 || point_at > length - uint(safepoints) * 12 {
-            fatal_runtime()
-        }
-        let pc = return_pc - fragment_base
-        let found = false
-        let index: uint = 0
-        while index < uint(functions) {
-            let record = section + func_at + index * 32
-            let start = word(record)
-            let size = uint(word32(record + 8))
-            if pc >= start && pc - start < size {
-                let first = uint(word32(record + 16))
-                let count = uint(word32(record + 20))
-                if first > uint(safepoints) || count > uint(safepoints) - first { fatal_runtime() }
-                let item: uint = first
-                while item < first + count {
-                    let point = section + point_at + item * 12
-                    if uint(word32(point)) == pc - start && byte_at(point + 8) == kind { found = true }
-                    item = item + 1
-                }
+        #[cfg(not(arch = "aarch64"))]
+        {
+            if length < 72 || return_pc < fragment_base || word(section) != uint(0x31304d5355475547) || word32(section + 8) != uint(0x01080004) {
+                fatal_runtime()
             }
-            index = index + 1
+            let functions = word32(section + 12)
+            let safepoints = word32(section + 16)
+            let func_at = word(section + 32)
+            let point_at = word(section + 40)
+            if uint(functions) > length / 32 || uint(safepoints) > length / 12 || func_at > length - uint(functions) * 32 || point_at > length - uint(safepoints) * 12 {
+                fatal_runtime()
+            }
         }
-        if !found { fatal_runtime() }
+        #[cfg(arch = "aarch64")]
+        let (function, point) = roots.gc_metadata_lookup(section, return_pc - fragment_base, kind)
+        #[cfg(not(arch = "aarch64"))]
+        let (function, point) = roots.gc_metadata_lookup_x64(section, return_pc - fragment_base, kind)
+        if function == ROOT_NO_ENTRY || point == ROOT_NO_ENTRY { fatal_runtime() }
     }
 }
 
@@ -627,7 +605,7 @@ unsafe fn morestack_handle(section: uint, length: uint, fragment_base: uint, sta
         #[cfg(not(arch = "aarch64"))]
         let return_pc = word(cold + 64)
         if slot == 0 || cold == 0 { fatal_runtime() }
-        checked_safepoint(section, length, fragment_base, return_pc, byte(4))
+        checked_safepoint(section, length, fragment_base, return_pc, 4)
         let high = word(slot + 80)
         let old = word(slot + 88)
         let rsp = word(state + 8)
@@ -765,7 +743,6 @@ unsafe fn panic_landing(unwind: uint, length: uint, fragment_base: uint, return_
             }
             index = index + 1
         }
-        fatal_runtime()
         0
     }
 }
@@ -805,12 +782,62 @@ unsafe fn panic_landing(unwind: uint, length: uint, fragment_base: uint, return_
             }
             index = index + 1
         }
-        fatal_runtime()
         0
     }
 }
 
-/// 只在预检过的安全点存下原始 panic 参数；清理完成后由 ResumePanic 报告。
+/// 每次退出一个已清理的调用帧后，查找调用者的异常边；哨兵帧结束本次协程展开。
+#[used]
+pub fn panic_continue(pc: uint, state: uint) uint { unsafe {
+    if word(state + 104) != 1 { fatal_runtime() }
+    let payload = word(state + 112)
+    let bias = word(state + 120)
+    let base = word(payload + 56) + bias
+    let landing = panic_landing(word(payload + 72) + bias, word(payload + 80), base, pc)
+    if landing != 0 {
+        checked_safepoint(word(payload + 48) + bias, word(payload + 64), base, pc, ROOT_NO_ENTRY)
+        return landing
+    }
+    panic_unwind(std.mem.transmute[uint, *byte](word(state + 704)), word(state + 712),
+        std.mem.transmute[uint, *byte](word(state + 720)), word(state + 728),
+        word(state + 736), word(state + 744), state)
+} }
+
+unsafe fn panic_record(message: uint, len: uint, path: uint, path_len: uint, line: uint, column: uint, processor: uint) uint { unsafe {
+    let record = heap_alloc(processor, 48 + len + path_len)
+    copy_bytes(record + 48, message, len)
+    copy_bytes(record + 48 + len, path, path_len)
+    store_word(record, record + 48)
+    store_word(record + 8, len)
+    store_word(record + 16, record + 48 + len)
+    store_word(record + 24, path_len)
+    store_word(record + 32, line)
+    store_word(record + 40, column)
+    record
+} }
+
+unsafe fn panic_clear(state: uint) { unsafe {
+    store_word(state + 704, 0)
+    store_word(state + 712, 0)
+    store_word(state + 720, 0)
+    store_word(state + 728, 0)
+    store_word(state + 736, 0)
+    store_word(state + 744, 0)
+    store_word(state + 104, 0)
+} }
+
+/// 捕获边界取走自持的记录并结束展开；不产生 runtime 报告。
+#[used]
+pub fn panic_take() uint { unsafe {
+    let processor = word(std.runtime.current_slot() + 16)
+    let state = word(processor + 4080)
+    if word(state + 104) != 1 { fatal_runtime() }
+    let record = word(state + 704) - 48
+    panic_clear(state)
+    record
+} }
+
+/// 只在预检过的安全点保存 panic；先复制消息与位置，避免展开弹栈或 GC 后悬空。
 #[used]
 pub fn panic_dispatch(message: *byte, len: uint, path: *byte, path_len: uint, line: uint, column: uint, pc: uint, state: uint) uint {
     unsafe {
@@ -819,11 +846,14 @@ pub fn panic_dispatch(message: *byte, len: uint, path: *byte, path_len: uint, li
         let bias = word(state + 120)
         let section = word(payload + 48) + bias
         let base = word(payload + 56) + bias
-        checked_safepoint(section, word(payload + 64), base, pc, byte(0))
+        checked_safepoint(section, word(payload + 64), base, pc, 0)
         let landing = panic_landing(word(payload + 72) + bias, word(payload + 80), base, pc)
-        store_word(state + 704, std.mem.transmute[*byte, uint](message))
+        if landing == 0 { fatal_runtime() }
+        let record = panic_record(std.mem.transmute[*byte, uint](message), len,
+            std.mem.transmute[*byte, uint](path), path_len, line, column, word(state + 96))
+        store_word(state + 704, word(record))
         store_word(state + 712, len)
-        store_word(state + 720, std.mem.transmute[*byte, uint](path))
+        store_word(state + 720, word(record + 16))
         store_word(state + 728, path_len)
         store_word(state + 736, line)
         store_word(state + 744, column)
@@ -832,7 +862,7 @@ pub fn panic_dispatch(message: *byte, len: uint, path: *byte, path_len: uint, li
     }
 }
 
-/// 未捕获的 panic：主协程照旧报告并终止进程；子协程把完成记录写成 panic 结果。
+/// 未捕获的 panic：主协程照旧报告并终止进程；子协程把预先复制的记录写成 panic 结果。
 ///
 /// Panic 对象是调度堆上的 48 字节记录 `{消息 ptr,len, 位置 ptr,len, line, column}`，
 /// 取走方（`join_wait`/`select` 的 panic 分支、`std.test`）按同一布局还原；分配在调度
@@ -848,17 +878,8 @@ pub fn panic_unwind(message: *byte, len: uint, path: *byte, path_len: uint, line
             std.runtime.process_exit(1)
         }
         let processor = word(state + 96)
-        // 记录把消息与位置字节原地复制到尾部：调度 bump 堆不是 GC 根，
-        // 直接引用动态串会在回收后悬空，记录必须自持其内容。
-        let record = heap_alloc(processor, 48 + len + path_len)
-        copy_bytes(record + 48, std.mem.transmute[*byte, uint](message), len)
-        copy_bytes(record + 48 + len, std.mem.transmute[*byte, uint](path), path_len)
-        store_word(record, record + 48)
-        store_word(record + 8, len)
-        store_word(record + 16, record + 48 + len)
-        store_word(record + 24, path_len)
-        store_word(record + 32, line)
-        store_word(record + 40, column)
+        // panic_dispatch 已将消息与位置复制进调度 bump 堆，记录自持内容且不受 GC 影响。
+        let record = word(state + 704) - 48
         store_word(state + 88, record)
         store_word(state + 16, 0)
         store_word(cold + COROUTINE_COLD_PANIC_RESULT_OFFSET, COROUTINE_COLD_PANIC_WAITED)
@@ -878,13 +899,7 @@ pub fn panic_unwind(message: *byte, len: uint, path: *byte, path_len: uint, line
         }
         store_word(state + 752, 2)
         // 完成记录已经自持消息；交回共享调度槽前结束本次展开并撤去旧栈指针。
-        store_word(state + 704, 0)
-        store_word(state + 712, 0)
-        store_word(state + 720, 0)
-        store_word(state + 728, 0)
-        store_word(state + 736, 0)
-        store_word(state + 744, 0)
-        store_word(state + 104, 0)
+        panic_clear(state)
         std.runtime.context_restore(
             std.mem.transmute[uint, *()](system_context_area(state)),
             std.mem.transmute[uint, *()](word(processor + 4088)),

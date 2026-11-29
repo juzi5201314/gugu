@@ -5,7 +5,13 @@ use crate::{hir, mono::keys::MonoContext};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// 启动与登记机器片段无条件引用的源入口。
-pub const IMAGE_ENTRIES: &[&str] = &["rt0_start", "panic_dispatch", "panic_unwind", "gc_dispatch"];
+pub const IMAGE_ENTRIES: &[&str] = &[
+    "rt0_start",
+    "panic_dispatch",
+    "panic_continue",
+    "panic_unwind",
+    "gc_dispatch",
+];
 
 /// 只入队已落地的源定义；尚未落地的 intrinsic 由最终 LIR glue 门禁拒绝。
 pub fn definition(context: &MonoContext<'_>, glue: &str) -> Option<hir::DefId> {
@@ -146,6 +152,9 @@ pub fn referenced(
                         if coroutine_local(*definition) =>
                     {
                         demand.insert("coroutine_local");
+                    }
+                    IntrinsicOp::PanicTake => {
+                        demand.insert("panic_take");
                     }
                     IntrinsicOp::ChanNew => {
                         demand.insert("channel_new");

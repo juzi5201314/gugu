@@ -268,6 +268,7 @@ impl RuntimeCall {
             | Self::DeferEnvironment
             | Self::DeferPop
             | Self::JoinPanic
+            | Self::PanicTake
             | Self::WideDiv { .. } => (false, false, false, false),
         }
     }

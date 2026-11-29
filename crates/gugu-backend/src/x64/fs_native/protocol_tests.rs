@@ -20,6 +20,7 @@ pub(crate) enum Stop {
     Return,
     Exit,
     Worker,
+    Jump(u64),
 }
 struct HostCall {
     name: &'static str,
@@ -251,6 +252,9 @@ impl Machine {
                                 return Stop::Return;
                             }
                             Operand::Reloc(_, _) => return Stop::Worker,
+                            Operand::Reg(Reg::Gpr(register)) => {
+                                return Stop::Jump(self.get(register));
+                            }
                             _ => panic!("未知跳转"),
                         }
                     }

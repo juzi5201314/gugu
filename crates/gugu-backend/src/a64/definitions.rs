@@ -74,7 +74,7 @@ pub fn runtime_definitions(platform: Platform, linux: LinuxFeatures) -> Vec<Defi
         Definition::fragment(rt("panic"), fragments::panic(&rt("panic_dispatch"))),
         Definition::fragment(
             rt("panic_resume"),
-            fragments::panic_resume(&rt("panic_unwind"), &rt("process_exit")),
+            fragments::panic_resume(&rt("panic_continue")),
         ),
         Definition::fragment(
             rt("main_return"),

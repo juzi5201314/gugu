@@ -233,7 +233,11 @@ impl Builder<'_> {
     ) -> Result<Option<LocalId>, Diagnostic> {
         let dest = self.temp(self.expr_ty(id));
         let normal = self.fresh(false);
-        let unwind = self.intern_plan(self.current_unwind(id), CleanupChain::Unwind)?;
+        let unwind = if self.is_panic_catch() {
+            self.catch_landing()?
+        } else {
+            self.intern_plan(self.current_unwind(id), CleanupChain::Unwind)?
+        };
         let call_kind = self.call_kind(id);
         let scoped_callback = self.is_scoped_callback(id);
         self.terminate(Terminator::Call {
@@ -250,6 +254,45 @@ impl Builder<'_> {
         self.mark_written(Place::local(dest));
         self.set_value(id, dest);
         Ok(Some(dest))
+    }
+
+    fn is_panic_catch(&self) -> bool {
+        let definition = &self.module.definitions[self.owner.definition.index()];
+        definition.name == "catch"
+            && definition.location.as_ref().is_some_and(|location| {
+                self.module.sources[location.source as usize].path == "std/panic.gg"
+            })
+    }
+
+    fn catch_landing(&mut self) -> Result<BlockId, Diagnostic> {
+        let result = self.locals[self.return_local.index()].ty;
+        let hir::Type::Result(_, panic) = self.module.types[result.index()] else {
+            return Err(gir_error("catch 必须返回 Result[T, Panic]"));
+        };
+        let saved = self.current;
+        let live = self.live.clone();
+        let written = self.written.clone();
+        let landing = self.fresh(true);
+        self.switch_to(landing);
+        let payload = self.intrinsic_temp(IntrinsicOp::PanicTake, Vec::new(), Vec::new(), panic);
+        self.assign(
+            Place::local(self.return_local),
+            Rvalue::Aggregate {
+                kind: AggregateKind::Adt {
+                    ty: result,
+                    variant: 1,
+                },
+                operands: vec![copy_of(payload)],
+            },
+        );
+        self.goto(self.return_block);
+        self.current = saved;
+        self.live = live;
+        self.live.resize(self.locals.len(), false);
+        self.written = written;
+        self.written
+            .resize_with(self.locals.len(), || PlaceInit::Unwritten);
+        Ok(landing)
     }
 
     /// 派发签名参数表；签名必须已由语义检查物化为函数类型。

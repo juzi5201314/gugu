@@ -22,6 +22,21 @@ impl Builder<'_> {
         ty: u32,
     ) -> Result<Computed, Diagnostic> {
         match op {
+            g::IntrinsicOp::PanicTake => {
+                let bits =
+                    self.runtime(RuntimeCall::PanicTake, &[], &[ValueType::scalar(Type::I64)])?[0];
+                let raw = self.int_to_raw(bits);
+                let value = self.emit_one(
+                    Op::Convert(Conversion::RawToReference),
+                    &[raw],
+                    ValueType::pointer(Provenance::GcHeap),
+                    Origin::Derived(raw),
+                );
+                Ok(Computed::Values {
+                    ty,
+                    values: vec![value],
+                })
+            }
             g::IntrinsicOp::PackFor => {
                 Err(invalid("pack loop reached LIR before monomorphization"))
             }

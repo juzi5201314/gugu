@@ -838,9 +838,8 @@ pub fn gc_metadata_word(address: uint, bytes: uint) uint {
     roots_byte(address)
 }
 
-/// Exact function/safepoint indices; the sentinel kind selects a caller-return site.
-#[cfg(arch = "aarch64")]
-pub fn gc_metadata_lookup(section: uint, offset: uint, kind: uint) (uint, uint) {
+/// 精确查询函数与安全点下标；哨兵类别按调用者返回点规则匹配各种合法调用类别。
+fn roots_gc_metadata_lookup(section: uint, offset: uint, kind: uint) (uint, uint) {
     let function = roots_find_function(section, offset)
     let point = ROOT_NO_ENTRY
     if function != ROOT_NO_ENTRY {
@@ -853,6 +852,14 @@ pub fn gc_metadata_lookup(section: uint, offset: uint, kind: uint) (uint, uint) 
     }
     (function, point)
 }
+
+#[cfg(arch = "aarch64")]
+pub fn gc_metadata_lookup(section: uint, offset: uint, kind: uint) (uint, uint) =
+    roots_gc_metadata_lookup(section, offset, kind)
+
+#[cfg(not(arch = "aarch64"))]
+pub fn gc_metadata_lookup_x64(section: uint, offset: uint, kind: uint) (uint, uint) =
+    roots_gc_metadata_lookup(section, offset, kind)
 
 #[cfg(arch = "aarch64")]
 pub fn gc_metadata_emit(out: uint, capacity: uint, address: uint, kind: uint, value: uint) {

@@ -703,6 +703,7 @@ fn runtime_machine_call_valid(
         Kind::ContextSwitch => args.len() == 4 && results.is_empty() && args.iter().all(pointer),
         // (restore, hot, processor) 单向恢复入口，不保存可恢复 PC。
         Kind::ContextRestore => args.len() == 3 && results.is_empty() && args.iter().all(pointer),
+        Kind::SchedulerIdle => args.is_empty() && results.is_empty(),
         // 当前协程 slot 指针以机器字返回，Gugu 侧用 `transmute` 取得类型化指针。
         Kind::CurrentSlot
         | Kind::MonotonicNanos

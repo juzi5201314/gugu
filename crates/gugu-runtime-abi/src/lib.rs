@@ -664,6 +664,20 @@ pub const GLUE_DEFS: &[GlueDef] = &[
         def: GlueDefKind::Fragment,
     },
     GlueDef {
+        glue: "panic_continue",
+        def: GlueDefKind::Item {
+            source: "std/runtime/core.gg",
+            item: "panic_continue",
+        },
+    },
+    GlueDef {
+        glue: "panic_take",
+        def: GlueDefKind::Item {
+            source: "std/runtime/core.gg",
+            item: "panic_take",
+        },
+    },
+    GlueDef {
         glue: "defer_push",
         def: GlueDefKind::Item {
             source: "std/runtime/core.gg",

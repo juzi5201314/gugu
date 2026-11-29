@@ -1,0 +1,73 @@
+use std.panic.{catch}
+
+static CLEANUPS: int = 0
+
+fn fail() int {
+    defer { CLEANUPS = CLEANUPS * 10 + 1 }
+    panic("boom")
+}
+
+fn middle() int {
+    defer { CLEANUPS = CLEANUPS * 10 + 2 }
+    fail()
+}
+
+fn probe() int {
+    defer { CLEANUPS = CLEANUPS * 10 + 3 }
+    let first = catch(fn() int { middle() })
+    let value = match first { Ok(v) => v, Err(_) => 40 }
+    let second = catch(fn() int { value + 2 })
+    let recovered = match second { Ok(v) => v, Err(_) => 0 }
+    if CLEANUPS != 12 { return 0 }
+    recovered
+}
+
+fn main() { _ = probe() }
+
+#[used]
+fn cleanup_value() int { CLEANUPS }
+
+#[used]
+fn nested() int {
+    let inner = catch(fn() int {
+        let result = catch(fn() int { panic("inner") })
+        match result { Ok(_) => 0, Err(_) => 7 }
+    })
+    let failed = match inner { Ok(value) => value != 7, Err(_) => true }
+    if failed { return 0 }
+    let outer = catch(fn() int {
+        let result = catch(fn() int { panic("first") })
+        match result { Ok(_) => 0, Err(_) => panic("second") }
+    })
+    match outer { Ok(_) => 0, Err(_) => 1 }
+}
+
+fn erased_failure() fn() int {
+    fn() int { panic("function value") }
+}
+
+#[used]
+fn function_value() int {
+    let f = erased_failure()
+    let result = catch(f)
+    match result { Ok(_) => 0, Err(_) => 1 }
+}
+
+trait Fallible {
+    fn fail(self: &Self) int
+}
+
+struct Failure { value: int }
+
+impl Fallible for Failure {
+    fn fail(self: &Self) int {
+        panic("dynamic method")
+    }
+}
+
+#[used]
+fn dynamic_value() int {
+    let value: dyn Fallible = Failure { value: 1 }
+    let result = catch(fn() int { value.fail() })
+    match result { Ok(_) => 0, Err(_) => 1 }
+}

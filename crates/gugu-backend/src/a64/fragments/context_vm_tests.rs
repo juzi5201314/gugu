@@ -116,7 +116,7 @@ impl Vm {
                     }
                     next = (pc as i64 + displacement) as u64;
                 }
-                "ret" => next = self.get(&args[0]),
+                "ret" | "br" => next = self.get(&args[0]),
                 key if key.starts_with("str.") || key.starts_with("ldr.") => {
                     self.transfer(key, args)
                 }
@@ -160,6 +160,31 @@ impl Vm {
             }
         }
     }
+}
+
+#[test]
+fn panic_resume_passes_restored_lr_and_preserves_caller_stack() {
+    let mut vm = Vm::default();
+    vm.load(
+        0x10000,
+        &panic_resume("panic_continue"),
+        &[("panic_continue", 0x20000)],
+    );
+    vm.gpr[30] = 0xcafe;
+    vm.gpr[31] = 0x8000;
+    vm.gpr[28] = 0x30000;
+    vm.store(
+        0x30000 + crate::runtime::processor::PROCESSOR_STATE_OFFSET as u64,
+        &[0x40000],
+    );
+    assert_eq!(vm.run(0x10000), 0x20000);
+    assert_eq!(vm.gpr[0], 0xcafe);
+    assert_eq!(vm.gpr[1], 0x40000);
+    assert_eq!(vm.gpr[31], 0x8000);
+    let continuation = vm.gpr[30];
+    vm.gpr[0] = 0xbeef;
+    assert_eq!(vm.run(continuation), 0xbeef);
+    assert_eq!(vm.gpr[31], 0x8000);
 }
 
 #[test]

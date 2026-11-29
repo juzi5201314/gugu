@@ -386,6 +386,8 @@ pub enum Rvalue {
 /// compiler 内部 intrinsic 闭集。
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum IntrinsicOp {
+    /// 结束当前 panic 展开并取得拥有消息与位置的 Panic 句柄。
+    PanicTake,
     PackFor,
     SizeOf,
     AlignOf,

@@ -1,0 +1,4 @@
+/// 在当前协程与当前栈执行回调；编译器把回调的异常边接到 Err(Panic)。
+pub fn catch[T, F: Fn() T](f: F) Result[T, Panic] {
+    Ok(f())
+}

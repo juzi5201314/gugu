@@ -74,6 +74,11 @@ const SOURCES: &[RuntimeSourceInput<'static>] = &[
         RuntimeSourceRole::StandardLibrary,
     ),
     source(
+        "std/panic.gg",
+        include_str!("../../gugu-frontend/resources/std/panic.gg"),
+        RuntimeSourceRole::StandardLibrary,
+    ),
+    source(
         "std/error.gg",
         include_str!("../../gugu-frontend/resources/std/error.gg"),
         RuntimeSourceRole::StandardLibrary,

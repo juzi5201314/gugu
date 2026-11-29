@@ -4,6 +4,7 @@ use crate::gir::passing::{self, PassingClass, PassingTable};
 
 /// LocalId 稠密对应 locals；只有部分初始化的聚合才保存投影前缀。
 /// 前缀引用稳定的投影池范围，身份比较使用范围内的实际投影。
+#[derive(Clone)]
 pub(super) enum PlaceInit {
     Unwritten,
     Whole,

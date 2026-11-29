@@ -1229,6 +1229,8 @@ fn SignalSubscription.dropped(self: &Self) uint
 
 `std.panic.panic(message)` 是 `!` 返回的 lang item，必须带 `#[track_caller]`。它恰好接收一个 `string` 实参；其它类型或实参数量都是编译错误。它与 `catch` 共享当前协程的展开边界；未处理时由[运行时与运维语义](runtime.md)产生 `unhandled-panic` 报告。标准库不提供 Go 式 `recover`，也不提供可以抑制 fatal、替换默认报告或改变退出类别的全局 panic hook。被 `catch` 或 `Join.wait()` 处理的 panic 不自动写 runtime 报告。
 
+`std.panic.catch[T, F: Fn() T](f: F) Result[T, Panic]` 同步调用 `f`，正常完成返回 `Ok(T)`；发生 panic 时逐层运行回调调用链中的 defer，并以 `Err(Panic)` 返回。边界外的 defer 保持登记，直到外层作用域退出；捕获后可以继续执行并再次捕获新的 panic。嵌套 `catch` 由最近的边界处理，panic 消息与原始位置在展开结束后仍有效。通过函数值或动态接口方法进入的调用同样沿当前调用链传播到最近的捕获边界。
+
 ```text
 #[track_caller]
 fn panic(message: string) !

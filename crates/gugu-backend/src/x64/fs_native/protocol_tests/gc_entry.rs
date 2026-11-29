@@ -10,6 +10,28 @@ const MUTATOR_SLOT: u64 = 128;
 const SYSTEM_SLOT: u64 = 384;
 const ROOT_SLOT: u64 = STACK + 24;
 
+#[test]
+fn panic_resume_consumes_restored_caller_return_pc_and_jumps_to_landing() {
+    let mut machine = Machine::new(&[]);
+    machine.put(STACK, 0xcafe);
+    machine.managed = Some(|machine, symbol| {
+        assert_eq!(
+            *symbol,
+            crate::x64::mangle::runtime_symbol("panic_continue")
+        );
+        assert_eq!(machine.get(Rax), 0xcafe);
+        assert_eq!(machine.get(Rbx), 0xfeed);
+        assert_eq!(machine.get(Rsp), STACK - 8);
+        assert_eq!(machine.get(Rsp) % 16, 0);
+        machine.set_reg(Rax, 0xbeef);
+    });
+    assert_eq!(
+        machine.execute(crate::x64::fragments::panic_resume_sequence()),
+        Stop::Jump(0xbeef)
+    );
+    assert_eq!(machine.get(Rsp), STACK + 8);
+}
+
 fn dispatcher(machine: &mut Machine, symbol: &Symbol) {
     assert_eq!(*symbol, crate::x64::mangle::runtime_symbol("gc_dispatch"));
     assert_eq!(machine.get(Rdi), REQUEST);
