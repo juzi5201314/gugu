@@ -682,7 +682,9 @@ fn redact_absolute_path_tokens(message: &str) -> String {
         .split_whitespace()
         .map(|token| {
             let trimmed = token.trim_matches(|character: char| "`'\"(),;".contains(character));
-            if trimmed.starts_with('/') || is_windows_absolute(trimmed) {
+            if !matches!(trimmed, "///" | "//!")
+                && (trimmed.starts_with('/') || is_windows_absolute(trimmed))
+            {
                 "<path>".to_owned()
             } else {
                 token.to_owned()
@@ -773,6 +775,23 @@ pub(crate) fn redact_secrets(message: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn json_diagnostics_preserve_doc_markers_and_redact_real_paths() {
+        let cwd = Path::new("/workspace");
+        for marker in ["///", "//!"] {
+            let message = format!("公共项缺少 `{marker}` 文档");
+            assert_eq!(sanitize_message(&message, None, cwd), message);
+        }
+        assert_eq!(
+            sanitize_message(
+                "读取 /private/source.gg 或 C:\\private\\source.gg 失败",
+                None,
+                cwd
+            ),
+            "读取 <path> 或 <path> 失败"
+        );
+    }
 
     #[test]
     fn text_cli_errors_preserve_search_paths_and_redact_credentials() {

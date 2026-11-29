@@ -260,6 +260,8 @@ NDJSON，每行一个 JSON 对象。信封：
 
 NDJSON 的 `file` 与诊断消息只能包含逻辑相对路径；工作区外的路径使用 `<external>/` 加文件名。诊断、进度和错误 payload 不得包含凭据、token、密码或私钥，检测到敏感键值时使用 `<redacted>`。
 
+路径脱敏必须保留消息中的语言记号：文档注释标记 `///`、`//!` 不是绝对路径，文本与 JSON 诊断都按原样显示这些标记。
+
 `gugu version --format json` 与 `gugu --version --format json` 是版本契约规定的单个 JSON 对象，不使用事件信封；`text` 与两种版本入口输出相同的版本首行。
 
 ## 退出码
