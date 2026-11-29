@@ -3,6 +3,80 @@
 use crate::FrontendOutput;
 use crate::mono::{MonoWorldV1, digest_of};
 
+#[test]
+fn main_result_entry_root_is_the_unit_adapter() {
+    let output = compile(
+        &[(
+            "main.gg",
+            include_str!("../../../gugu-frontend/src/filesystem_tests/fixtures/main_ok.gg"),
+        )],
+        &crate::QueryEngine::new(),
+    );
+    let world = &output.mono;
+    let entry = world
+        .roots
+        .iter()
+        .zip(&world.root_categories)
+        .find_map(|(key, category)| {
+            (*category == crate::mono::roots::RootCategoryV1::Entry).then_some(key)
+        })
+        .unwrap();
+    let adapter = world
+        .instances
+        .iter()
+        .find(|instance| digest_of(&instance.mono_key) == *entry)
+        .unwrap();
+    let main = world
+        .instances
+        .iter()
+        .find(|instance| instance.symbol == "main")
+        .unwrap();
+    assert_eq!(adapter.symbol, "$entry");
+    assert!(adapter.callees.contains(&digest_of(&main.mono_key)));
+    assert!(!world.roots.contains(&digest_of(&main.mono_key)));
+}
+
+#[test]
+fn main_and_entry_adapter_keep_distinct_owners_at_identical_source_offsets() {
+    let output = compile(
+        &[(
+            "main.gg",
+            include_str!("../../../gugu-frontend/src/filesystem_tests/fixtures/main_same_span.gg"),
+        )],
+        &crate::QueryEngine::new(),
+    );
+    let module = output.hir.module();
+    let main = module.entry.unwrap();
+    let adapter = module
+        .definitions
+        .iter()
+        .position(|definition| definition.name == "$entry")
+        .map(|index| crate::hir::DefId(u32::try_from(index).unwrap()))
+        .unwrap();
+    let main_location = module.definitions[main.index()].location.as_ref().unwrap();
+    let adapter_location = module.definitions[adapter.index()]
+        .location
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        (main_location.start, main_location.end),
+        (adapter_location.start, adapter_location.end),
+        "fixture 必须与合成入口具有相同字节范围"
+    );
+    assert_ne!(main_location.source, adapter_location.source);
+    let result = |owner| {
+        let body = output
+            .gir
+            .bodies
+            .iter()
+            .find(|body| body.owner == owner)
+            .unwrap();
+        &module.types[body.signature.result.index()]
+    };
+    assert!(matches!(result(main), crate::hir::Type::Result(..)));
+    assert!(matches!(result(adapter), crate::hir::Type::Unit));
+}
+
 fn compile(sources: &[(&str, &str)], queries: &crate::QueryEngine) -> FrontendOutput {
     let mut map = crate::SourceMap::new(
         sources

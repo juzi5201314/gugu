@@ -491,8 +491,8 @@ pub fn rt0_start(params: *Rt0Params, bias: uint) uint {
         network.shutdown(processor_addr)
         process_context.shutdown()
         mapping.verify_drained(processor_addr)
-        // 自然退出类别：仍有未处理的分离 panic 时提升为非零退出（已被 wait 取走的不计）。
-        if word(state + 768) != 0 { 1 } else { 0 }
+        // 自然退出类别：main 返回 Err 或仍有未处理的分离 panic 时失败；已被 wait 取走的 panic 不计。
+        std.runtime.report.exit_code(word(state + 768))
     }
 }
 fn resume_with_io(state: uint, processor: uint) uint {

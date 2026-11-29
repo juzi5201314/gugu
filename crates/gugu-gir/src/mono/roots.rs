@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// `CollectMonoRoots` 结果 schema。
-pub const ROOTS_SCHEMA: u32 = 4;
+pub const ROOTS_SCHEMA: u32 = 5;
 
 /// 一个根实例种子：key、工作条目与类别。
 #[derive(Clone)]
@@ -121,6 +121,16 @@ fn compute_roots(
     let mut seeds: BTreeMap<[u8; 32], RootSeed> = BTreeMap::new();
     // 入口：可执行 `main`。
     if let Some(entry) = context.module.entry {
+        let module = context.module.definitions[entry.index()].module;
+        let entry = context
+            .module
+            .definitions
+            .iter()
+            .enumerate()
+            .find(|(_, definition)| {
+                definition.module == module && definition.name == crate::entry::ADAPTER_NAME
+            })
+            .map_or(entry, |(index, _)| hir::DefId(index as u32));
         push(context, interner, &mut seeds, entry, RootCategoryV1::Entry)?;
     }
     if context.module.entry.is_some() {

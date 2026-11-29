@@ -1,0 +1,1 @@
+fn main() Result[(), std.io.Error] { Err(std.io.Error::InvalidInput) }

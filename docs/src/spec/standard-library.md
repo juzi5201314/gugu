@@ -77,6 +77,8 @@ trait Error {
 
 `message()` 供人阅读，不是稳定机器协议；程序必须匹配具体错误的枚举变体或 kind，不能解析消息文本。`source()` 返回直接原因，没有原因时返回 `None`。错误链必须无环。具体错误另外实现 `Print` 与 `Debug`。
 
+`std.io.Error` 的 `Print` 输出与其 `message()` 相同，便于 `main` 的错误返回和显式日志使用同一错误描述。
+
 `?` 仍按[表达式与语句](expressions.md)要求传播相同错误类型；跨领域转换必须显式构造、`map` 或由调用者声明的转换完成，标准库不提供隐式错误装箱。
 
 ## comptime capability registry {#comptime-capability-registry}

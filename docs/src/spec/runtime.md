@@ -106,7 +106,7 @@ runtime 可以使用多于 `parallelism` 的 OS 线程处理阻塞系统调用�
 
 主协程正常返回后，runtime 不隐式取消用户协程，也不因为 channel、锁、`select {}` 或外部调用永久阻塞而推断死锁。需要提前结束必须由程序显式取消任务、关闭资源或调用 `std.process.exit`。
 
-主协程尚未返回时也遵守相同规则：满 channel 的 `send`、空 channel 的 `recv` 即使没有其它就绪协程或外部等待源，也只保持等待，不触发 runtime invariant 终止。
+主协程尚未返回时也遵守相同规则：满 channel 的 `send`、空 channel 的 `recv` 即使没有其它就绪协程或外部等待源，也只保持等待，不触发 runtime invariant 终止。`Result[(), E]` 的入口结果必须完整交付后再决定退出类别；`Ok(())` 与 `Err(e)` 均遵守普通返回值的布局与清理规则，`Err(e)` 的错误文本按 `Print` 写入 stderr。
 
 `Child.detach()` 或最后一个 Child lease 释放后，子进程不受 Gugu 自然退出规则强制终止；runtime supervisor 只保留必要的 OS 观察能力并回收终止记录。显式 `Child.close()` 仍按[标准库](standard-library.md)的强制终止语义执行。
 

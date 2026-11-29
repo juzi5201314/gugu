@@ -30,6 +30,7 @@ mod printing;
 mod process;
 mod resource;
 mod root_trace;
+mod runtime_entry;
 mod scoped_views;
 mod secure_hashing;
 mod select_cleanup;

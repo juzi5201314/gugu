@@ -84,6 +84,8 @@ allocator 永远不把普通 value 分配到这四个寄存器。`r14`/`r15` 在
 
 ### 参数与返回
 
+用户 `main` 的显式返回类型保留普通 Gugu ABI，包括聚合 `Result` 的 sret 指针。前端在同一模块生成不可由源码命名的 `$entry` unit 适配器，单态化 `Entry` 根指向它；适配器正常调用 `main` 后，经 `std.runtime.__complete_main` 对 `()` 或 `Result[(), E: Print]` 分派。`Err` 先格式化到 stderr，再由报告模块记录 `main-error`；rt0 在其它用户协程结束后读取该记录决定退出码 1。机器入口无需读取枚举标签或猜测错误载荷布局。
+
 内部整数/pointer 参数寄存器依次为：
 
 ```text

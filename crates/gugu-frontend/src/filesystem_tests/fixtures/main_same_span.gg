@@ -1,0 +1,1 @@
+fn main() Result[(), string] { Err("same-source-range") }

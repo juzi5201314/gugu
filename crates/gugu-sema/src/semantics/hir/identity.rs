@@ -117,7 +117,16 @@ pub(super) fn collect(
     for (module, parsed) in model.modules.iter().enumerate() {
         for (index, item) in parsed.arena.items.iter().enumerate() {
             if parsed.configured.item_active(ast::ItemId(index as u32)) {
-                item_by_span.insert((module, item.span.start(), item.span.end()), index);
+                item_by_span.insert(
+                    (
+                        module,
+                        item.span.file(),
+                        item.span.expansion(),
+                        item.span.start(),
+                        item.span.end(),
+                    ),
+                    index,
+                );
             }
         }
     }
@@ -129,7 +138,13 @@ pub(super) fn collect(
             continue;
         }
         let span = candidate.span.as_ref().expect("源码声明有位置");
-        if let Some(&item) = item_by_span.get(&(candidate.module, span.start(), span.end())) {
+        if let Some(&item) = item_by_span.get(&(
+            candidate.module,
+            span.file(),
+            span.expansion(),
+            span.start(),
+            span.end(),
+        )) {
             items[candidate.module][item] = Some(index);
             named_items[index] = Some(DefRef {
                 module: candidate.module,

@@ -128,6 +128,26 @@ pub struct TraceConfig {
 
 use std.runtime.control as control
 
+// 编译器入口适配器使用同一条类型检查与格式化路径接收 main 的返回值。
+pub trait __MainCompletion {
+    fn __complete(self)
+}
+impl __MainCompletion for () {
+    fn __complete(self) {}
+}
+impl[E: Print] __MainCompletion for Result[(), E] {
+    fn __complete(self) {
+        match self {
+            Ok(_) => (),
+            Err(error) => {
+                std.io.eprintln(error)
+                std.runtime.report.main_error()
+            },
+        }
+    }
+}
+pub fn __complete_main[T: __MainCompletion](value: T) { value.__complete() }
+
 pub fn available_parallelism() uint = control.host_parallelism()
 
 pub fn parallelism() uint = control.parallelism()

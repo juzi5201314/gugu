@@ -22,6 +22,7 @@ use target::TargetName;
 
 pub mod analysis;
 pub mod contract;
+mod entry;
 pub mod functions;
 pub mod gc;
 pub mod gir;
@@ -469,6 +470,7 @@ fn check_sources(
             Some(span),
         )]);
     }
+    entry::install(&mut modules, source_map, cfg, entry_function)?;
     if !derive_gir {
         let sema_prefix = prefix.as_ref().map(prefix::BuiltinPrefix::sema);
         let names =

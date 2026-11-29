@@ -1,8 +1,24 @@
 // 致命报告只读取启动配置和静态字节，不依赖分配器或用户格式化逻辑。
 static mode: uint = 0
+static failed_main: bool = false
 
 pub fn init(diagnostics: uint) { mode = diagnostics }
 pub fn diagnostics() uint = mode
+pub fn exit_code(detached_panics: uint) uint = if detached_panics != 0 || failed_main { 1 } else { 0 }
+
+pub fn main_error() {
+    failed_main = true
+    unsafe {
+        if mode != 1 {
+            let message = c"termination[main-error]: main returned Err\n  = exit: program-failure (1)\n"
+            _ = std.runtime.report_write(2, message, 73)
+        }
+        if mode != 0 {
+            let message = c"{\"schema\":\"gugu-runtime-report-v1\",\"event\":\"termination\",\"class\":\"program-failure\",\"reason\":\"main-error\",\"message\":\"main returned Err\",\"location\":null,\"backtrace\":[],\"exit_code\":1}\n"
+            _ = std.runtime.report_write(2, message, 181)
+        }
+    }
+}
 
 pub fn allocation_failure() {
     unsafe {

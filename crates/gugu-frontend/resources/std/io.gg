@@ -131,7 +131,7 @@ impl Error for Error {
 }
 
 impl Print for Error {
-    fn print(self: &Self, out: &Formatter) {}
+    fn print(self: &Self, out: &Formatter) { out.write_str(self.message()) }
 }
 
 impl Debug for Error {
