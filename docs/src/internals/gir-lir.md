@@ -34,6 +34,8 @@ AST -> HIR -> generic GIR -> monomorphic GIR -> LIR -> x86_64 machine code
 
 不得绕过 GIR 直接从 HIR 生成机器码，也不得在 LIR 中重新执行 trait 选择、早期/late comptime 求值或语言级模式匹配。
 
+defer 调用的注册复用普通调用的实参传递与变参物化路径，把齐次切片或异构元组参数包保存在 cleanup 动作中；执行阶段消费相同的具体函数签名与外调效应，不再另建省略参数打包的调用路径。
+
 ## 权威边界
 
 [值传递](../spec/passing.md)、[表达式](../spec/expressions.md)、[内存](../spec/memory.md)、[并发](../spec/concurrency.md)和[运行时](../spec/runtime.md)唯一规定 copy、defer、panic、GC可达性、等待与外部边界的可观察结果。HIR向 GIR提供已经按这些章节生成的语义计划；本章只固定计划的显式 CFG/operation表示和优化器不得破坏的不变量，不重新决定哪些出口执行哪些动作。
@@ -181,7 +183,7 @@ terminator 固定为：
 - `Suspend { reason, resume, cancelled, safepoint }`；
 - `SelectCommit { cases, ready, suspend, safepoint }`。
 
-`Panic.location` 固定为原始 panic 表达式位置，包括编译器生成的检查失败与 channel send 取消；它不从 block source 推断。LIR lowering 使用 `SourceMap` 将该位置转为只读常量路径、1-based 行号和列号，通过 `RuntimeCall::Panic` 的显式 ABI lanes 传入镜像 runtime；常量内不含指针，因此复用普通 `Symbol::Data` relocation。`BuildGenericGir` 当前 schema 为 22、GIR revision 为 11，包含实际 callback 调用的 `scoped_callback` 标记；LIR build schema 为 29。
+`Panic.location` 固定为原始 panic 表达式位置，包括编译器生成的检查失败与 channel send 取消；它不从 block source 推断。LIR lowering 使用 `SourceMap` 将该位置转为只读常量路径、1-based 行号和列号，通过 `RuntimeCall::Panic` 的显式 ABI lanes 传入镜像 runtime；常量内不含指针，因此复用普通 `Symbol::Data` relocation。`BuildGenericGir` 当前 schema 为 24，包含 defer 的统一调用准备及切片模式长度检查；LIR build schema 为 30，包含协程局部槽定位、动态切片下标及显式枚举判别值。
 
 编译器生成的 panic payload 固定为 `string`，即使源码 owner 没有显式引用该类型。HIR primitive type table 必须包含 `string`，具体 GIR 在该 owner 中为消息字面量物化对应类型和布局；不能把缺失的 owner-local 引用降为 `unit`，因为那会使 `RuntimeCall::Panic` 缺少消息 ABI lanes，并破坏 runtime glue 签名校验。冻结类型宇宙对含 panic 检查、panic 效果或 suspend 操作的 owner 登记相同类型键。
 

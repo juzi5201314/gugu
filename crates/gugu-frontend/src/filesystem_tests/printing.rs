@@ -97,6 +97,37 @@ fn hello_fixture_uses_standard_output_on_linux_and_windows() {
 }
 
 #[test]
+fn deferred_variadic_calls_save_arguments_and_keep_output_abi() {
+    for target in [TargetName::X86_64Linux, TargetName::X86_64Windows] {
+        let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+            "main.gg",
+            include_str!("fixtures/defer_variadic.gg"),
+            target,
+        ));
+        assert!(
+            compiled.is_success(),
+            "{:?}",
+            compiled.diagnostics().items()
+        );
+        assert_eq!(
+            invoke_compiled(&compiled, "main", &[], 262144),
+            vec![
+                (1, b"body:99\n".to_vec()),
+                (1, b"6\n".to_vec()),
+                (1, b"\n".to_vec()),
+                (2, b"err:".to_vec()),
+                (2, b"error:11\n".to_vec()),
+                (1, b"plain:".to_vec()),
+                (1, b"saved:11:true\n".to_vec()),
+                (1, b"after\n".to_vec()),
+                (1, b"ret:11\n".to_vec()),
+            ],
+            "{target}"
+        );
+    }
+}
+
+#[test]
 fn print_and_write_retry_contracts() {
     let source = r#"
 use std.io.{print, println, eprint, eprintln}

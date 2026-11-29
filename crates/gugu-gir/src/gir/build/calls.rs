@@ -57,7 +57,7 @@ impl Builder<'_> {
     }
 
     /// 变参调用：把尾部实参物化成被调者最后一个参数。
-    fn materialize_variadic(
+    pub(super) fn materialize_variadic(
         &mut self,
         id: ExprId,
         target: &hir::CallTarget,
@@ -124,7 +124,7 @@ impl Builder<'_> {
         }
     }
 
-    fn prepare_call(
+    pub(super) fn prepare_call(
         &mut self,
         id: ExprId,
         target: &hir::CallTarget,
@@ -364,7 +364,7 @@ impl Builder<'_> {
         Ok(dest)
     }
 
-    fn call_kind(&self, id: ExprId) -> CallKind {
+    pub(super) fn call_kind(&self, id: ExprId) -> CallKind {
         self.owner
             .foreign_calls
             .iter()

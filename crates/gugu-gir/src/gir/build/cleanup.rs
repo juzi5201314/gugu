@@ -197,67 +197,27 @@ impl Builder<'_> {
                 target,
                 receiver,
                 arguments,
-            } => {
-                let (callee, args) =
-                    self.prepare_saved_call(target.clone(), *receiver, arguments.clone())?;
-                let destination = Place::local(self.temp(self.expr_ty(body)));
-                Ok(SavedCleanup::Call {
-                    callee,
-                    args,
-                    destination,
-                    call_kind: CallKind::Managed,
-                    site: crate::mono::instantiate::CallSite::Expression(body.0),
-                })
             }
-            hir::ExprKind::SpawnCall {
+            | hir::ExprKind::SpawnCall {
                 target,
                 receiver,
                 arguments,
             } => {
-                let (callee, args) =
-                    self.prepare_saved_call(target.clone(), *receiver, arguments.clone())?;
+                let target = target.clone();
+                let (callee, mut args) =
+                    self.prepare_call(body, &target, *receiver, arguments.clone())?;
+                self.materialize_variadic(body, &target, &mut args)?;
                 let destination = Place::local(self.temp(self.expr_ty(body)));
                 Ok(SavedCleanup::Call {
                     callee,
                     args,
                     destination,
-                    call_kind: CallKind::Managed,
+                    call_kind: self.call_kind(body),
                     site: crate::mono::instantiate::CallSite::Expression(body.0),
                 })
             }
             _ => Ok(SavedCleanup::Body(body)),
         }
-    }
-
-    fn prepare_saved_call(
-        &mut self,
-        target: hir::CallTarget,
-        receiver: Option<ExprId>,
-        arguments: Range<u32>,
-    ) -> Result<(Callee, Vec<Operand>), Diagnostic> {
-        let callee = match target {
-            hir::CallTarget::Value(value) => {
-                let local = self
-                    .emit_expr(value)?
-                    .unwrap_or_else(|| self.temp(self.primitives.unit));
-                Callee::Value(copy_of(local))
-            }
-            hir::CallTarget::Dispatch(dispatch) => Callee::Dispatch(dispatch),
-            hir::CallTarget::Builtin(builtin) => Callee::Builtin(builtin),
-            hir::CallTarget::Constructor { .. } => Callee::Builtin(hir::Builtin::Some),
-        };
-        let mut args = Vec::new();
-        if let Some(receiver) = receiver
-            && let Some(local) = self.emit_expr(receiver)?
-        {
-            args.push(copy_of(local));
-        }
-        for argument in expr_range(self.owner, &arguments) {
-            if let Some(local) = self.emit_expr(argument)? {
-                args.push(copy_of(local));
-            }
-        }
-        Ok((callee, args))
     }
 
     fn push_chain(&mut self, action: u32) -> Result<(), Diagnostic> {

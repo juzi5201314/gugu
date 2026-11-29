@@ -1,0 +1,28 @@
+use std.io.{print, println, eprint, eprintln}
+
+fn next(value: &int) int {
+    *value += 1
+    *value
+}
+
+fn total(...values: &[int]) {
+    let sum = 0
+    for value in values { sum += value }
+    println(sum)
+}
+
+fn main() {
+    let n = 10
+    defer ret println("ret:", next(&n))
+    {
+        defer println("saved:", n, ":", true)
+        defer print("plain:")
+        defer eprintln("error:", n)
+        defer eprint("err:")
+        defer println()
+        defer total(1, 2, 3)
+        n = 99
+        println("body:", n)
+    }
+    println("after")
+}
