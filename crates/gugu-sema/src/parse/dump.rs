@@ -162,6 +162,9 @@ fn dump_variant(
             }
         }
     }
+    if let Some(discriminant) = variant.discriminant {
+        dump_expr(out, arena, intern, discriminant, indent + 1);
+    }
 }
 
 fn dump_ty(out: &mut String, arena: &AstArena, id: super::super::ast::TyId, indent: usize) {

@@ -27,9 +27,12 @@ fn merge_classes(types: &[TypeLayout], ty: u32, base: u64, classes: &mut [u8; 2]
         TypeKind::Aggregate {
             tag_bytes,
             variants,
+            ..
         } => {
             if *tag_bytes != 0 {
-                classes[(base / 8) as usize] = 2;
+                for at in base / 8..=(base + u64::from(*tag_bytes) - 1) / 8 {
+                    classes[at as usize] = 2;
+                }
             }
             variants
                 .iter()
@@ -226,12 +229,14 @@ fn homogeneous(types: &[TypeLayout], ty: u32, base: u64, hfa: &mut crate::foreig
         TypeKind::Aggregate {
             tag_bytes: 0,
             variants,
+            ..
         } if value.c_repr == Some(crate::gir::concrete::CRepresentation::Union) => {
             homogeneous_union(types, variants.iter().flatten(), base, hfa)
         }
         TypeKind::Aggregate {
             tag_bytes: 0,
             variants,
+            ..
         } if variants.len() == 1 => variants[0]
             .iter()
             .all(|field| homogeneous(types, field.ty, base + field.offset, hfa)),

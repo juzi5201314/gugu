@@ -399,6 +399,7 @@ impl Builder<'_, '_> {
             self.output.aggregates.push(hir::Aggregate {
                 definition: owner,
                 variants,
+                discriminants: nominal.discriminants.clone(),
                 representation: hir::Representation {
                     flags,
                     align: repr.align,

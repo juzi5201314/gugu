@@ -92,6 +92,7 @@ pub enum Obligation {
 pub struct Aggregate {
     pub definition: DefId,
     pub variants: Vec<Variant>,
+    pub discriminants: Vec<i64>,
     pub representation: Representation,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

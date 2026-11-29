@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 mod attributes;
 mod const_generics;
 mod derive;
+mod discriminants;
 pub use crate::array_length::ArrayLength;
 pub use attributes::Representation;
 mod lang;
@@ -280,6 +281,7 @@ impl<'a> Model<'a> {
                         .unwrap_or_default(),
                     params,
                     variants: Vec::new(),
+                    discriminants: Vec::new(),
                     is_enum: matches!(item.kind, ItemKind::Enum { .. }),
                 });
             }
@@ -378,6 +380,7 @@ impl<'a> Model<'a> {
             };
             model.nominal[index].variants = variants.map_err(|e| vec![e])?;
         }
+        model.collect_discriminants().map_err(|error| vec![error])?;
         for (module, parsed) in modules.iter().enumerate() {
             for (index, item) in parsed.arena.items.iter().enumerate() {
                 if !parsed.configured.item_active(ItemId(index as u32)) {

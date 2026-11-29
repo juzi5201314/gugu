@@ -6,6 +6,38 @@ use gugu_gir::{
 };
 
 #[test]
+fn enum_discriminants_preserve_both_128_bit_c_abi_lanes() {
+    for signed in [false, true] {
+        let types = vec![TypeLayout {
+            key: [0; 32],
+            layout: Some(Layout {
+                size: 16,
+                align: 16,
+            }),
+            kind: TypeKind::Aggregate {
+                tag_bytes: 16,
+                discriminants: vec![if signed { -2 } else { 4 }],
+                variants: vec![Vec::new()],
+            },
+            passing: PassingClass::BITS,
+            transparent: false,
+            packed: false,
+            c_repr: Some(crate::gir::concrete::CRepresentation::Integer { signed, bits: 128 }),
+        }];
+        let layout = classify(&types, 0, false);
+        assert!(!layout.memory);
+        assert_eq!(
+            layout.lanes,
+            [
+                (0, 8, ValueType::scalar(Type::I64)),
+                (8, 8, ValueType::scalar(Type::I64))
+            ]
+        );
+        assert_eq!(describe(&types, 0).kind, Kind::Integer { signed });
+    }
+}
+
+#[test]
 fn packed_member_alignment_is_not_restored_by_outer_alignment() {
     let wide = TypeLayout {
         key: [0; 32],
@@ -29,6 +61,7 @@ fn packed_member_alignment_is_not_restored_by_outer_alignment() {
             layout: Some(Layout { size: 16, align }),
             kind: TypeKind::Aggregate {
                 tag_bytes: 0,
+                discriminants: Vec::new(),
                 variants: vec![vec![Field { ty: 0, offset: 0 }]],
             },
             ..types[0].clone()
@@ -45,6 +78,7 @@ fn packed_member_alignment_is_not_restored_by_outer_alignment() {
         packed: false,
         kind: TypeKind::Aggregate {
             tag_bytes: 0,
+            discriminants: Vec::new(),
             variants: vec![vec![Field { ty: 3, offset: 0 }]],
         },
         ..types[0].clone()
@@ -81,6 +115,7 @@ fn canonical_hfa_excludes_tail_and_nested_padding_but_keeps_dense_overalignment(
             layout: Some(Layout { size, align }),
             kind: TypeKind::Aggregate {
                 tag_bytes: 0,
+                discriminants: Vec::new(),
                 variants: vec![
                     fields
                         .into_iter()
@@ -122,6 +157,7 @@ fn canonical_hfa_excludes_tail_and_nested_padding_but_keeps_dense_overalignment(
         (
             TypeKind::Aggregate {
                 tag_bytes: 0,
+                discriminants: Vec::new(),
                 variants: vec![vec![Field { ty: 0, offset: 0 }, Field { ty: 2, offset: 0 }]],
             },
             Some(crate::gir::concrete::CRepresentation::Union),

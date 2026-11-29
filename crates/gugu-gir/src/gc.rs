@@ -311,7 +311,7 @@ fn collect_flat_words(
             }
             Ok(true)
         }
-        MetadataShape::Aggregate { tag, variants } => {
+        MetadataShape::Aggregate { tag, variants, .. } => {
             if tag.is_some() {
                 return Ok(false);
             }
@@ -444,6 +444,7 @@ fn emit_trace(
         MetadataShape::Aggregate {
             tag: None,
             variants,
+            ..
         } => {
             for variant in variants {
                 for (child, offset) in variant {
@@ -454,6 +455,7 @@ fn emit_trace(
         }
         MetadataShape::Aggregate {
             tag: Some((tag_offset, width)),
+            discriminants,
             variants,
         } => {
             let mut bodies = Vec::with_capacity(variants.len());
@@ -469,8 +471,10 @@ fn emit_trace(
                 out,
                 u64::try_from(bodies.len()).expect("trace case 数量适配 uleb"),
             );
-            for (index, body) in bodies.iter().enumerate() {
-                out.extend_from_slice(&(index as u64).to_le_bytes());
+            let mut cases: Vec<_> = discriminants.iter().zip(&bodies).collect();
+            cases.sort_unstable_by_key(|(tag, _)| **tag);
+            for (tag, body) in cases {
+                out.extend_from_slice(&tag.to_le_bytes());
                 out.extend_from_slice(
                     &u32::try_from(body.len())
                         .expect("trace case 适配 u32")
@@ -478,7 +482,7 @@ fn emit_trace(
                 );
                 out.extend_from_slice(body);
             }
-            // 前端只产生稠密判别值；未命中任何 case 的 tag 属于违反类型系统，因此 default
+            // 未命中任何 case 的 tag 属于违反类型系统，因此 default
             // 为空动作而不是复述 variant 0，避免在非法 tag 上扫描无关字节。
             out.extend_from_slice(&1u32.to_le_bytes());
             out.push(TraceOp::End as u8);
@@ -581,6 +585,7 @@ impl<'a> ValueEncoder<'a> {
             MetadataShape::Aggregate {
                 tag: None,
                 variants,
+                ..
             } => {
                 for variant in variants {
                     let mut ordered = variant.iter().collect::<Vec<_>>();
@@ -596,6 +601,7 @@ impl<'a> ValueEncoder<'a> {
             }
             MetadataShape::Aggregate {
                 tag: Some((tag_offset, width)),
+                discriminants,
                 variants,
             } => {
                 let mut bodies = Vec::with_capacity(variants.len());
@@ -620,8 +626,10 @@ impl<'a> ValueEncoder<'a> {
                         out,
                         u64::try_from(bodies.len()).expect("value case 数量适配 uleb"),
                     );
-                    for (index, body) in bodies.iter().enumerate() {
-                        out.extend_from_slice(&(index as u64).to_le_bytes());
+                    let mut cases: Vec<_> = discriminants.iter().zip(&bodies).collect();
+                    cases.sort_unstable_by_key(|(tag, _)| **tag);
+                    for (tag, body) in cases {
+                        out.extend_from_slice(&tag.to_le_bytes());
                         out.extend_from_slice(
                             &u32::try_from(body.len())
                                 .expect("value case 适配 u32")
@@ -861,6 +869,60 @@ mod tests {
     fn derive_source(source: &str) -> GcMetadataBundle {
         let output = compile_frontend(source);
         derive(&output.mono.universe, &output.gir, output.hir.module()).expect("GC metadata 可推导")
+    }
+
+    #[test]
+    fn enum_discriminants_select_gc_and_value_cases_by_stored_tags() {
+        use crate::late::universe::{Shape, TypeRecord};
+        let universe = TypeUniverse {
+            records: vec![TypeRecord {
+                key: [1; 32],
+                canonical: Vec::new(),
+                name: "string".into(),
+                layout: Some((24, 8)),
+                children: Vec::new(),
+                shape: Shape::Other,
+                metadata: MetadataShape::String,
+                passing: PassingClass::COW.bits(),
+            }],
+            ..Default::default()
+        };
+        // 声明顺序与无符号存储次序不同，两个分支的动作也不同。
+        let shape = MetadataShape::Aggregate {
+            tag: Some((0, 1)),
+            discriminants: vec![254, 9],
+            variants: vec![vec![([1; 32], 8)], Vec::new()],
+        };
+        let trace = trace_program_for(&shape, 0, &universe).unwrap();
+        let mut value = Vec::new();
+        ValueEncoder::new(&universe)
+            .emit(&shape, 0, ValueDirection::Forward, &mut value)
+            .unwrap();
+        assert_eq!(trace[0], TraceOp::Switch as u8);
+        assert_eq!(value[0], ValueOp::SwitchValue as u8);
+        for program in [&trace, &value] {
+            let mut cursor = 1;
+            assert_eq!(
+                crate::runtime::gc_metadata_schema::decode_uleb(program, &mut cursor).unwrap(),
+                0
+            );
+            assert_eq!(
+                crate::runtime::gc_metadata_schema::decode_uleb(program, &mut cursor).unwrap(),
+                1
+            );
+            assert_eq!(
+                crate::runtime::gc_metadata_schema::decode_uleb(program, &mut cursor).unwrap(),
+                2
+            );
+            for (expected, empty) in [(9, true), (254, false)] {
+                let tag = u64::from_le_bytes(program[cursor..cursor + 8].try_into().unwrap());
+                let length =
+                    u32::from_le_bytes(program[cursor + 8..cursor + 12].try_into().unwrap());
+                assert_eq!(tag, expected);
+                assert_eq!(length == 1, empty, "排序必须保留 tag 对应的字段动作");
+                cursor += 12 + length as usize;
+            }
+        }
     }
 
     /// 取某类型 trace descriptor 中第一条 SWITCH 的 `(tag_byte_offset, tag_width)`。

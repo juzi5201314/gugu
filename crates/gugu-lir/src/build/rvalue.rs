@@ -359,11 +359,7 @@ impl Builder<'_> {
             }
             Rvalue::Discriminant(place) => {
                 let (pointer, source_ty) = self.address(*place)?;
-                let TypeKind::Aggregate { tag_bytes, .. } = self.kind(source_ty) else {
-                    return Err(invalid("判别值读取要求 enum 布局"));
-                };
-                let tag = super::storage::integer_type(u16::from(*tag_bytes) * 8);
-                let value = self.load(pointer, ValueType::scalar(tag), 1, false);
+                let value = self.variant_index(pointer, source_ty)?;
                 let target = self
                     .scalar_lanes(ty)
                     .ok_or_else(|| invalid("判别结果缺少标量类型"))?[0]
@@ -556,22 +552,6 @@ impl Builder<'_> {
         }
         if tagged && let Some(slot) = self.value_slot(address) {
             self.root_init_value(slot, 0, ty, address, Some(variant))?;
-        }
-        Ok(())
-    }
-
-    fn discriminant_store(
-        &mut self,
-        address: ValueId,
-        ty: u32,
-        variant: u32,
-    ) -> Result<(), Diagnostic> {
-        if let TypeKind::Aggregate { tag_bytes, .. } = self.kind(ty)
-            && *tag_bytes != 0
-        {
-            let width = super::storage::integer_type(u16::from(*tag_bytes) * 8);
-            let value = self.constant(u64::from(variant), width);
-            self.store(address, value, 1, false);
         }
         Ok(())
     }

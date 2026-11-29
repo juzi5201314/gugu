@@ -2,6 +2,7 @@
 mod array_init;
 mod calls;
 mod comparison;
+mod discriminants;
 pub(crate) mod foreign;
 mod intrinsics;
 mod memory;

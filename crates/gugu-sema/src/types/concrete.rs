@@ -6,6 +6,7 @@ use super::{
 
 pub struct AggregateLayout {
     pub tag: Option<Layout>,
+    pub discriminants: Vec<i64>,
     pub variants: Vec<Vec<(Ty, u64)>>,
 }
 
@@ -84,8 +85,16 @@ impl Layouts<'_, '_> {
                     .ok_or_else(|| invalid("枚举字段偏移溢出"))?;
             }
         }
+        let discriminants = if tag.is_none() {
+            Vec::new()
+        } else if let Ty::Named(index, _) = ty {
+            self.model.nominal[*index].discriminants.clone()
+        } else {
+            (0..fields.len()).map(|index| index as i64).collect()
+        };
         Ok(AggregateLayout {
             tag,
+            discriminants,
             variants: fields,
         })
     }

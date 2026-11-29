@@ -13,6 +13,7 @@ mod dependency_tests;
 mod derive;
 mod docs_examples;
 mod dyn_erasure;
+mod enum_discriminants;
 mod float_formatting;
 mod for_continue;
 mod formatting;

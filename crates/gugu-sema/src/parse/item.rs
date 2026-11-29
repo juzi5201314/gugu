@@ -367,6 +367,7 @@ impl Parser<'_> {
         } else {
             VariantKind::Unit
         };
+        let discriminant = self.eat(TokenKind::Eq).then(|| self.parse_expression());
         Variant {
             id: mark.id,
             span: self.finish_span(mark),
@@ -374,6 +375,7 @@ impl Parser<'_> {
             name: self.interned_symbol(name_tok),
             name_span: self.token_span(name_tok),
             kind,
+            discriminant,
         }
     }
 

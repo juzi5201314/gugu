@@ -12,7 +12,7 @@ use crate::{Diagnostic, DiagnosticCode};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-pub const SCHEMA: u32 = 6;
+pub const SCHEMA: u32 = 7;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Field {
@@ -43,6 +43,7 @@ pub enum TypeKind {
     },
     Aggregate {
         tag_bytes: u8,
+        discriminants: Vec<i64>,
         variants: Vec<Vec<Field>>,
     },
     Function {
@@ -188,7 +189,17 @@ impl ConcreteBody {
             }) {
                 return Err(invalid("具体类型布局不合法"));
             }
-            if let TypeKind::Aggregate { variants, .. } = &ty.kind {
+            if let TypeKind::Aggregate {
+                tag_bytes,
+                discriminants,
+                variants,
+            } = &ty.kind
+            {
+                if (*tag_bytes == 0 && !discriminants.is_empty())
+                    || (*tag_bytes != 0 && discriminants.len() != variants.len())
+                {
+                    return Err(invalid("具体判别值表与变体不一致"));
+                }
                 for field in variants.iter().flatten() {
                     let field_ty = self
                         .types

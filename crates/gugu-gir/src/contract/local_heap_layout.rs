@@ -92,6 +92,7 @@ impl Verifier<'_> {
                 TypeKind::Aggregate {
                     tag_bytes: 0,
                     variants,
+                    ..
                 },
             ) => self.walk_aggregate(*definition, ty, variants),
             (hir::Type::Int { .. } | hir::Type::Unit, _) => Ok(()),

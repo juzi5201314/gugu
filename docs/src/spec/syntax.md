@@ -64,9 +64,7 @@ field               ::= visibility? IDENT ":" type ;
 
 enum_declaration    ::= "enum" IDENT generic_parameters? "{" variant_list? "}" ;
 variant_list        ::= variant (variant_separator variant)* [variant_separator] ;
-variant              ::= IDENT
-                      | IDENT "(" type_list? ")"
-                      | IDENT "{" field_list? "}" ;
+variant              ::= IDENT ("(" type_list? ")" | "{" field_list? "}")? ["=" expression] ;
 
 union_declaration   ::= "union" IDENT generic_parameters? "{" field_list? "}" ;
 

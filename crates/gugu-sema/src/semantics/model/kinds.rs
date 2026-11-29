@@ -177,6 +177,8 @@ pub struct Nominal {
     pub name: String,
     pub params: Vec<String>,
     pub variants: Vec<Constructor>,
+    /// 枚举按稠密变体编号索引；规范限定判别值为 int，非枚举为空。
+    pub discriminants: Vec<i64>,
     pub is_enum: bool,
     pub repr: Representation,
 }

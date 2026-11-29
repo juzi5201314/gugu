@@ -38,8 +38,8 @@ use query::{QueryEngine, QueryKey, QueryKind};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-/// LIR query 与 world 的 schema。29：保留 scoped callback 的参数车道。
-pub const SCHEMA: u32 = 29;
+/// LIR query 与 world 的 schema。30：协程局部槽、枚举判别值与动态切片模式。
+pub const SCHEMA: u32 = 30;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 struct World {

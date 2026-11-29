@@ -612,6 +612,7 @@ opcode 固定为：
 `body_len`、`default_len` 为小端 `u32`；其余整数除 `count_width`/`tag_width` 外使用 ULEB128。field/tag width 只允许 1、2、4、8，按目标小端读取。
 
 `SWITCH` 的每个 case 依次编码 `tag_value: u64`、`body_len: u32`、`body`，case 按无符号 tag 严格递增。子 program 使用当前 payload 作为基准，因而字段偏移是绝对的；nested `REPEAT` 才改变子基准。
+枚举的 `SWITCH` 与 `SWITCH_VALUE` 使用实际 repr 判别值并按其无符号位模式排序，不能以变体顺序替代；有符号窄整数仅编码存储宽度内的位。128 位 repr 的判别值限定为 `int`，因此选择分支只读取唯一确定变体的低 64 位。
 在 Repeat 元素内部，Switch 的 tag 和 RepeatField 的 count 均相对当前元素基址读取；游标的元素偏移以 word 保存，读取这些 byte offset 字段前必须乘以 8，不能重新以最外层对象地址为基准。
 
 program 必须恰以 `END` 结束，END 后无非 padding 字节；嵌套深度不超过 32，单 program 小于 4 GiB。每次 direct/interior 范围和每个动态 repeat 的最终范围都必须在 object payload size 内。动态 count 与 stride 的乘加使用 checked arithmetic；越界进入 `RuntimeInvariant` fatal。

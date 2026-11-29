@@ -437,8 +437,8 @@ impl Builder<'_> {
                         }
                         return Ok(());
                     }
-                    let tag_ty = integer_type(u16::from(tag_bytes) * 8);
-                    let tag = self.load(pointer, ValueType::scalar(tag_ty), 1, false);
+                    let tag_ty = Type::I64;
+                    let tag = self.variant_index(pointer, ty)?;
                     let done = self.fresh(self.source.clone(), false);
                     for (index, fields) in variants.into_iter().enumerate() {
                         if fields.iter().all(|field| self.roots(field.ty).is_empty()) {

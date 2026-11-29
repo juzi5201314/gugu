@@ -543,6 +543,9 @@ impl Configurator<'_> {
                 VariantKind::Unit => {}
                 VariantKind::Tuple(fields) | VariantKind::Struct(fields) => self.fields(fields),
             }
+            if let Some(discriminant) = variant.discriminant {
+                self.expr(discriminant, false);
+            }
         }
     }
 

@@ -241,6 +241,7 @@ impl<'a, 'm> Builder<'a, 'm> {
                 tag_bytes: layout
                     .tag
                     .map_or(0, |tag| u8::try_from(tag.size).expect("tag 不超过 16 字节")),
+                discriminants: layout.discriminants,
                 variants,
             },
             passing,

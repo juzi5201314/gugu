@@ -1,0 +1,21 @@
+enum Bad { A = 1 }
+// ---
+#[repr(C)] enum Bad { A = 1 }
+// ---
+#[repr(u8)] enum Bad { A = 1, B = 1 }
+// ---
+#[repr(u8)] enum Bad { A = 256 }
+// ---
+#[repr(i8)] enum Bad { A = -129 }
+// ---
+#[repr(u8)] enum Bad { A = -1 }
+// ---
+#[repr(u8)] enum Bad { A = 255, B }
+// ---
+#[repr(i8)] enum Bad { A = 127, B }
+// ---
+#[repr(u8)] enum Bad { A = true }
+// ---
+#[repr(i128)] enum Bad { A = 9223372036854775808 }
+// ---
+#[repr(i128)] enum Bad { A = 9223372036854775807, B }

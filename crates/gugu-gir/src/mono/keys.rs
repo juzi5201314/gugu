@@ -405,6 +405,10 @@ impl<'a> MonoContext<'a> {
                     }
                     None => out.push(0),
                 }
+                encode_u64(out, nominal.discriminants.len() as u64);
+                for discriminant in &nominal.discriminants {
+                    out.extend_from_slice(&discriminant.to_le_bytes());
+                }
                 encode_u64(out, arguments.len() as u64);
                 for argument in arguments {
                     self.encode_type_into(argument, out)?;

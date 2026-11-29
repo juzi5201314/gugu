@@ -13,7 +13,8 @@ impl Builder<'_> {
         right: Computed,
         equality: bool,
     ) -> Result<ValueId, Diagnostic> {
-        match self.kind(left.ty()).clone() {
+        let ty = left.ty();
+        match self.kind(ty).clone() {
             TypeKind::Unit => Ok(self.constant(0, Type::I64)),
             TypeKind::String => {
                 let mut arguments = self.explicit_abi_values(left)?;
@@ -32,13 +33,14 @@ impl Builder<'_> {
             TypeKind::Aggregate {
                 tag_bytes,
                 variants,
+                ..
             } => {
                 let left = self.computed_address(left)?;
                 let right = self.computed_address(right)?;
                 if tag_bytes == 0 {
                     self.fields_result(&variants[0], left, right, equality)
                 } else {
-                    self.variant_result(tag_bytes, &variants, left, right, equality)
+                    self.variant_result(ty, &variants, left, right, equality)
                 }
             }
             _ if equality => self.scalar_equality(left, right),
@@ -149,7 +151,7 @@ impl Builder<'_> {
 
     fn variant_result(
         &mut self,
-        tag_bytes: u8,
+        ty: u32,
         variants: &[Vec<Field>],
         left: ValueId,
         right: ValueId,
@@ -158,8 +160,8 @@ impl Builder<'_> {
         if variants.is_empty() {
             return Err(invalid("无变体类型没有可比较值"));
         }
-        let left_tag = self.load_bits(left, u64::from(tag_bytes));
-        let right_tag = self.load_bits(right, u64::from(tag_bytes));
+        let left_tag = self.variant_index(left, ty)?;
+        let right_tag = self.variant_index(right, ty)?;
         let less = self.compare_value(Condition::Lt, false, left_tag, right_tag);
         let minus_one = self.constant(u64::MAX, Type::I64);
         let one = self.constant(1, Type::I64);

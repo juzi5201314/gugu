@@ -1,0 +1,39 @@
+use std.mem.{transmute}
+
+const FIRST: int = 1
+#[repr(u8)]
+enum Small { A = FIRST, B = 4, C }
+#[repr(i8)]
+enum Signed { Low = -2, Next, High = 4 }
+#[repr(i128)]
+enum Wide { Low = -2, High = 4 }
+#[repr(u16)]
+enum Payload { None = 9, Value(int) = 2, Last }
+
+#[used]
+fn small_tag(which: int) int {
+    let value = if which == 0 { Small::A } else if which == 1 { Small::B } else { Small::C }
+    unsafe { let tag: u8 = transmute(value)
+        int(tag) }
+}
+
+#[used]
+fn signed_tag(which: int) int {
+    let value = if which == 0 { Signed::Low } else { Signed::Next }
+    unsafe { let tag: i8 = transmute(value)
+        int(tag) }
+}
+
+#[used]
+fn wide_tag() int {
+    unsafe { let tag: i128 = transmute(Wide::Low)
+        if tag == -2 { 1 } else { 0 } }
+}
+
+#[used]
+fn payload_match(which: int) int {
+    let value = if which == 0 { Payload::None } else if which == 1 { Payload::Value(42) } else { Payload::Last }
+    match value { Payload::None => 9, Payload::Value(n) => n, Payload::Last => 3 }
+}
+
+fn main() {}

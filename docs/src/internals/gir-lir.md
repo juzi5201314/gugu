@@ -48,7 +48,9 @@ GIR 和 LIR 分别以一个函数、闭包、初始化器或编译器生成 glue
 - `signature`：规范化参数、返回类型和 effect；
 - `source_scopes`：可恢复到 HIR span 的内联作用域树；
 - `flags`：是否可 panic、可 suspend、可分配、含 unsafe 或属于 runtime glue；
-- `revision`：当前 GIR 为 11、LIR 为 29，concrete GIR schema 为 2。
+- `revision`：当前 GIR 为 11、LIR 为 30，concrete GIR schema 为 7。
+
+HIR 聚合与具体 GIR 布局按声明顺序保存枚举判别值，稳定类型键包含这张表。语义 GIR 的变体编号仍为稠密下标；LIR 在写入 tag 时映射到 repr 值，读取判别值、比较与根初始化时恢复该编号。128 位 repr 的高字为符号扩展，因为语言判别值必须是 `int`；低 64 位足以唯一辨认变体。
 
 HIR `Location` 在当前 `SourceMap` 中恢复为保留文件编号、字节范围与展开身份的 `Span`。GIR 表达式 lowering、单态化派发/调用绑定和机器指令选择在失败边界附加当前位置；已有更精确范围时原样保留。query 错误缓存写入前完成位置归属，恢复时按逻辑路径绑定当前源码快照，不能缓存仅含错误文本的用户表达式失败。
 
@@ -221,7 +223,7 @@ HIR同样提供保持源码臂优先级的 pattern matrix。GIR把它编译成�
 完成复制后立即结束 RHS 自有临时租约；调用结果只在正常后继记为已写入，不能因未记录而漏释放。
 
 栈根表是 enum 变体的并集，初始全零可追踪不表示以后能无条件追踪标量载荷。
-LIR query/world schema 与 body revision 为 29，包含逐根动态字节地址、C 聚合自然对齐、零大小 dyn 载荷分配，以及 scoped callback 的 view 参数车道。
+LIR query/world schema 与 body revision 为 30，包含逐根动态字节地址、C 聚合自然对齐、零大小 dyn 载荷分配、scoped callback 的 view 参数车道，以及按协程定位的 static、切片模式下标和整数 repr 判别值。
 
 `dyn Trait` 擦除为具体值分配受管载荷，并写入编译期 vtable 地址。即使具体值是 ZST，载荷也至少分配一个物理字节，避免零字节分配返回的空地址进入受管引用；类型描述符、`size_of` 与值复制仍按原有零大小布局处理。
 

@@ -149,6 +149,7 @@ impl Verifier<'_> {
                 TypeKind::Aggregate {
                     tag_bytes: 0,
                     variants,
+                    ..
                 },
             ) => {
                 let definition_value = &self.module.definitions[definition.index()];

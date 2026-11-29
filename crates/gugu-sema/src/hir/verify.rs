@@ -124,6 +124,13 @@ impl Module {
             {
                 return Err(invalid("聚合字段或布局属性不完整"));
             }
+            let is_enum =
+                self.definitions[aggregate.definition.index()].kind == DefinitionKind::Enum;
+            if (is_enum && aggregate.discriminants.len() != aggregate.variants.len())
+                || (!is_enum && !aggregate.discriminants.is_empty())
+            {
+                return Err(invalid("聚合判别值表与变体不一致"));
+            }
         }
         for interface in &self.interfaces {
             if !self.definition(interface.definition)

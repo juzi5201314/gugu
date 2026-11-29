@@ -16,6 +16,7 @@ pub enum MetadataShape {
     },
     Aggregate {
         tag: Option<(u64, u8)>,
+        discriminants: Vec<u64>,
         variants: Vec<Vec<(StableTypeKey, u64)>>,
     },
     /// payload 从字 0 起连续 `count` 个 managed 直接指针字。

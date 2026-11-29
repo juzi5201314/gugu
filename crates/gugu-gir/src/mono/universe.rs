@@ -399,10 +399,21 @@ impl Collector<'_, '_> {
                     })
                     .collect::<Result<Vec<_>, Diagnostic>>()?;
                 let tag = aggregate.tag.map(|layout| {
-                    let width = u8::try_from(layout.size).expect("tag 宽度适配 u8");
+                    // 判别值限定为 int，128 位 repr 的高字只复制符号，低字足以唯一选择变体。
+                    let width = u8::try_from(layout.size.min(8)).expect("tag 宽度适配 u8");
                     (0, width)
                 });
-                MetadataShape::Aggregate { tag, variants }
+                let mask = tag.map_or(u64::MAX, |(_, width)| u64::MAX >> (64 - width * 8));
+                let discriminants = aggregate
+                    .discriminants
+                    .into_iter()
+                    .map(|value| value as u64 & mask)
+                    .collect();
+                MetadataShape::Aggregate {
+                    tag,
+                    discriminants,
+                    variants,
+                }
             }
             Ty::MaybeUninit(_)
             | Ty::Ptr(_)

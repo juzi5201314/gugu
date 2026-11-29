@@ -66,3 +66,31 @@ fn type_diagnostics_point_to_the_innermost_invalid_source() {
         }
     }
 }
+
+#[test]
+fn enum_discriminants_reject_missing_repr_duplicates_and_overflow() {
+    let fixture = include_str!("fixtures/enum_discriminants_invalid.gg");
+    let expected = [
+        "显式枚举判别值需要整数 repr",
+        "显式枚举判别值需要整数 repr",
+        "枚举判别值不能重复",
+        "枚举判别值超出整数 repr 范围",
+        "枚举判别值超出整数 repr 范围",
+        "枚举判别值超出整数 repr 范围",
+        "枚举判别值超出整数 repr 范围",
+        "枚举判别值超出整数 repr 范围",
+        "整数",
+        "枚举判别值必须是合法 int 值",
+        "隐式枚举判别值溢出",
+    ];
+    let cases: Vec<_> = fixture.split("// ---").collect();
+    assert_eq!(cases.len(), expected.len());
+    for (source, message) in cases.into_iter().zip(expected) {
+        let errors = diagnostics(source);
+        assert!(
+            errors.iter().any(|error| error.message().contains(message)),
+            "{source}\n{errors:?}"
+        );
+        assert!(errors.iter().all(|error| error.span().is_some()));
+    }
+}

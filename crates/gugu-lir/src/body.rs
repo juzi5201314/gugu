@@ -21,7 +21,8 @@ use std::{num::NonZeroU32, ops::Range};
 /// 27：合并数组初始化的动态逐根字节地址与 C 聚合自然对齐。
 /// 28：零大小 dyn 载荷仍分配有效对象。
 /// 29：调用保留 compiler-owned scoped callback 的 view 参数车道。
-pub const REVISION: u32 = 29;
+/// 30：协程局部槽、显式枚举判别值与动态切片模式按实际存储降级。
+pub const REVISION: u32 = 30;
 
 macro_rules! ids {
     ($($name:ident),* $(,)?) => { $(

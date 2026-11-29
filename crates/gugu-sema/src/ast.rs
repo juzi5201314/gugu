@@ -212,6 +212,7 @@ pub struct Variant {
     pub name: Symbol,
     pub name_span: Span,
     pub kind: VariantKind,
+    pub discriminant: Option<ExprId>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
