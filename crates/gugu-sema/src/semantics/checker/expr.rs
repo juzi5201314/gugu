@@ -167,6 +167,7 @@ impl Checker<'_, '_> {
                 self.dereference(ty, &expr.span)
             }
             ExprKind::Unary { op, expr: inner } => {
+                let expected = expected.filter(|ty| !matches!(self.resolve(ty), Ty::Dyn(_)));
                 let ty = self.expression(inner, expected);
                 let valid = match op {
                     UnOp::Not => ty == Ty::Bool,

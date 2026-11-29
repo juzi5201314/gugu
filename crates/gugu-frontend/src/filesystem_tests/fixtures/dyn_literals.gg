@@ -1,0 +1,22 @@
+fn integer(value: dyn Any, expected: int) bool {
+    value.is::[int]() && value.downcast_copy::[int]() == Some(expected)
+}
+
+fn floating(value: dyn Any, expected: float) bool {
+    if !value.is::[float]() { return false }
+    match value.downcast_copy::[float]() { Some(actual) => actual == expected, None => false }
+}
+
+fn second[T](first: T, second: T) T { _ = first; second }
+
+#[used]
+fn check() bool {
+    let value: dyn Any = 42
+    let inferred = second(value, 7)
+    integer(42, 42) && integer(-7, -7) && integer(40 + 2, 42) &&
+        floating(4.2, 4.2) && floating(-4.2, -4.2) && floating(2.0 + 0.5, 2.5) &&
+        value.is::[int]() && value.downcast_copy::[int]() == Some(42) &&
+        inferred.is::[int]() && inferred.downcast_copy::[int]() == Some(7)
+}
+
+fn main() { _ = check() }

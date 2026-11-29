@@ -63,7 +63,7 @@ query 依赖，不靠可变的全局 phase 回跳：
 
 函数项实例化从声明的原始签名代入捕获参数与显式实参一次。方法选择已替换的调用点签名只用于恢复绑定，不能再次对它应用 impl 的同名参数绑定；否则 `T = Option[T]` 会错误展开成 `Option[Option[T]]`。
 
-`TypeCheck` schema 32 使旧的接收者借用、泛型签名替换与派生字段约束检查结果失效；内建物化语义表使用相同版本。
+`TypeCheck` schema 34 使未按具体数值类型默认化的 dyn 字面量检查结果失效；内建物化语义表使用相同版本。
 
 `abstract_analysis` 在 `LowerHir` 冻结之后消费 generic GIR body。当前管线为
 `BuildGenericGir` → `mono::close` → `late::run` → `attach_fragments` →
@@ -296,7 +296,7 @@ parser 必须满足：
 
 TypeCheck query 输入覆盖规范路径、源码内容、cfg 和稳定名称解析结果。schema verifier 验证后的 `CheckedSemantics` 只用于布局和 HIR 形成，不再作为后端的平行输入。`LowerHir` query 登记真实 TypeCheck 依赖 fingerprint，并加入入口和源码展开上下文；成功结果经完整 HIR verifier 后序列化。当前 schema 为 5：owner 携带显式清理计划表与 `return_plan`，模块类型表在存在定义时 intern `Unit`/`Never`/`Bool`/`Ptr(Unit)`，规范指纹域为 `gugu-validated-hir-v2`；query 只构造、校验并冻结 Module，不再嵌套单态化、late 或全程序分析。缓存命中重新验证 Module、输入身份和规范字节，不能从缓存直接恢复 `Validated` 凭据。失败诊断保存级别、顺序、附注、展开身份及逻辑文件字节范围，并在命中时重绑定当前 `SourceMap`。任何检查失败均中止 BuildIr 及后续产物路径。
 
-`TypeCheck` query schema 为 31，`LowerHir` query schema 为 17，分别使旧的错误源范围与旧的 `Vec` 下标派发结果失效；此处的 query 版本独立于 HIR Module schema。comptime evaluator revision 为 16，并进入 registry 摘要，使早期常量及源码宏诊断重算。诊断位置或 lowering 行为变化必须更新对应版本，不能仅依赖用户源码摘要触发失效。
+`TypeCheck` 与 `LowerHir` 的 query 版本独立于 HIR Module schema。comptime evaluator revision 为 16，并进入 registry 摘要，使早期常量及源码宏诊断重算。诊断位置或 lowering 行为变化必须更新对应版本，不能仅依赖用户源码摘要触发失效。
 
 镜像计划只从冻结 HIR 读取入口、owner 数量和域隔离的 BLAKE3 指纹；原先仅生成 `main -> ReturnUnit` 的 `ir.rs` 已删除。GIR cleanup CFG 已接入；外部桥接执行和汇编机器编码尚未物化。隐藏类型只向布局和单态化揭露，外部调用按声明约束检查；运行时稠密 TypeId 分配属于冻结类型集合，vtable 物化和实际容器分配属于后续 lowering。
 

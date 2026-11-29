@@ -76,6 +76,7 @@ impl Checker<'_, '_> {
         } else {
             NumberKind::Integer
         };
+        let expected = expected.filter(|ty| !matches!(self.resolve(ty), Ty::Dyn(_)));
         let result =
             expected.map_or_else(|| ty.clone(), |expected| self.unify(&ty, expected, span));
         self.literals.push((ty, lit, negative, span.clone()));

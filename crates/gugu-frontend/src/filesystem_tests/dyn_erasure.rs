@@ -2,6 +2,38 @@ use super::{CompileRequest, Compiler, Op, TargetName, named};
 use crate::lir::body::Definition;
 
 #[test]
+fn dyn_numeric_literals_default_before_erasure() {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/dyn_literals.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    let body = named(&compiled, "check");
+    let allocations: Vec<_> = body
+        .instructions
+        .iter()
+        .filter(|instruction| matches!(instruction.op, Op::GcAlloc { .. }))
+        .collect();
+    assert!(!allocations.is_empty(), "dyn Any 字面量必须物化具体载荷");
+    for allocation in allocations {
+        let bytes = *body.args(&allocation.arguments).last().unwrap();
+        let Definition::Instruction { instruction, .. } = body.values[bytes.index()].definition
+        else {
+            panic!("dyn Any 载荷大小必须是编译期常量");
+        };
+        let Op::IConst(bytes) = body.instructions[instruction.index()].op else {
+            panic!("dyn Any 载荷大小必须是整数常量");
+        };
+        assert!(bytes > 0, "数值默认化必须先于 dyn Any 擦除");
+    }
+}
+
+#[test]
 fn zero_sized_dyn_payload_has_nonzero_allocation() {
     let compilation = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",

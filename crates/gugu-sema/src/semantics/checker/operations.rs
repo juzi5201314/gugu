@@ -17,6 +17,7 @@ impl Checker<'_, '_> {
             Some(Ty::Bool)
         } else {
             expected
+                .filter(|ty| !matches!(self.resolve(ty), Ty::Dyn(_)))
                 .filter(|_| {
                     !matches!(
                         op,
