@@ -345,6 +345,28 @@ pub fn join_panic(handle: uint) uint {
 
 fn record(base: uint, index: uint) uint = base + index * 64
 
+/// 胜出分支返回前撤去本轮全部等待；败选源稍后完成不得再次唤醒旧协程。
+fn unregister_select(base: uint, count: uint, hot: uint) {
+    let index: uint = 0
+    while index < count {
+        let at = record(base, index)
+        let op = word(at)
+        let handle = word(at + 8)
+        if op == 2 {
+            let waiter = word(handle + 48) + COROUTINE_COLD_JOIN_WAITER_OFFSET
+            if word(waiter) == hot { store_word(waiter, 0) }
+        } else {
+            let link = if op == 0 { handle + 56 } else { handle + 64 }
+            while word(link) != 0 {
+                let node = word(link)
+                if word(node) == hot { store_word(link, word(node + 48)) }
+                else { link = node + 48 }
+            }
+        }
+        index = index + 1
+    }
+}
+
 fn commit_case(base: uint, index: uint) byte {
     let at = record(base, index)
     let op = word(at)
@@ -413,5 +435,8 @@ pub fn select_commit(records: *(), count: uint, has_default: byte) (uint, uint) 
         cursor = cursor + 1
     }
     park_current()
-    (word(current_hot() + 40), 0)
+    let hot = current_hot()
+    let winner = word(hot + 40)
+    unregister_select(base, count, hot)
+    (winner, 0)
 }

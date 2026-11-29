@@ -30,6 +30,7 @@ mod resource;
 mod root_trace;
 mod scoped_views;
 mod secure_hashing;
+mod select_cleanup;
 mod sequence_collections;
 mod signal;
 mod slice_patterns;

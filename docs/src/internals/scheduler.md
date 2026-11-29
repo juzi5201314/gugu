@@ -329,6 +329,8 @@ result写入Release，恢复coroutine以Acquire取得后读取。一个wait gene
 
 ## `select` 提交
 
+镜像内 `channel.select_commit` 在阻塞恢复后、返回胜出编号前逐项撤去当前协程的登记：Join 清除匹配的 `join_waiter`，channel 从相应队列摘除该协程的所有 wait-node，保留其它等待者及其 FIFO 顺序。`timeout` 的 timer 分支胜出后，operation 的迟到完成因此不能把已经结束的主协程重新放进 runnable 队列。
+
 GIR lowering 为每个当前 `select` 的候选保存其结果 place、模式和分支 body，按排除 default 后的候选序号生成 ready 分派。操作数求值完成后，才把当前候选连续追加到 owner 的 case 池；操作数中嵌套的 `select` 拥有独立范围。不得在整函数的 case 表中用局部 arm 编号查找首个匹配，否则后续和嵌套 `select` 会读到别次操作的结果。
 
 镜像内无缓冲 channel 的等待节点用 `flags` 记录本次配对是否完成：初始化为 0，发送/接收完成载荷复制后写 1，再唤醒。`park_on` 恢复后读取该节点状态；close 只排空并唤醒尚在队列中的节点，不改写已配对节点的成功状态。缓冲 channel 恢复后继续重查 ring 与关闭状态。
