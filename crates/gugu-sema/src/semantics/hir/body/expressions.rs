@@ -65,7 +65,7 @@ impl BodyBuilder<'_, '_, '_, '_> {
         self.expression_map[source.0 as usize] = Some(id);
         let previous_scope = self.scope;
         match expression.kind {
-            ast::ExprKind::Block { .. } => {
+            ast::ExprKind::Block { .. } | ast::ExprKind::FString { .. } => {
                 self.new_scope(hir::ScopeKind::Block, &expression.span)?;
             }
             ast::ExprKind::Loop(_) | ast::ExprKind::While { .. } | ast::ExprKind::For { .. } => {

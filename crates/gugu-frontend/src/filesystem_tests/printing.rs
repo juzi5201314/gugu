@@ -128,6 +128,20 @@ fn deferred_variadic_calls_save_arguments_and_keep_output_abi() {
 }
 
 #[test]
+fn loop_defer_keeps_formatting_scope_and_exit_order() {
+    let calls = output(include_str!("fixtures/loop_defer.gg"), &[]);
+    let mut actual = Vec::new();
+    for (fd, bytes) in calls {
+        assert_eq!(fd, 1);
+        actual.extend(bytes);
+    }
+    assert_eq!(
+        actual,
+        b"iter-0\ndefer-0\niter-1\ndefer-1\niter-2\ndefer-2\nwhile-0\nleave-0\nwhile-1\nleave-1\nnested-value-2\nouter\ndone\n"
+    );
+}
+
+#[test]
 fn print_and_write_retry_contracts() {
     let source = r#"
 use std.io.{print, println, eprint, eprintln}

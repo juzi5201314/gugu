@@ -1,0 +1,24 @@
+use std.io.{println}
+
+fn note(value: string) { println(value) }
+
+fn main() {
+    for i in 0..3 {
+        defer note(f"defer-{i}")
+        println(f"iter-{i}")
+    }
+    let i = 0
+    while i < 3 {
+        println(f"while-{i}")
+        defer println(f"leave-{i}")
+        i += 1
+        if i == 1 { continue }
+        if i == 2 { break }
+    }
+    {
+        defer println("outer")
+        let value = f"value-{i}"
+        println(f"nested-{value}")
+    }
+    println("done")
+}
