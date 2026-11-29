@@ -149,6 +149,11 @@ impl[T] Iter for VecIter[T] {
         value
     }
 }
+impl[T] IntoIter for VecIter[T] {
+    type Item = T
+    type Iter = VecIter[T]
+    fn into_iter(self: Self) VecIter[T] = self
+}
 impl[T] IntoIter for Vec[T] {
     type Item = T
     type Iter = VecIter[T]

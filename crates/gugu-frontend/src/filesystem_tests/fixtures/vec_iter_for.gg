@@ -1,0 +1,51 @@
+fn values() Vec[int] {
+    let result = Vec[int]::new()
+    result.push(1)
+    result.push(2)
+    result.push(3)
+    result
+}
+
+fn direct_iter() int {
+    let source = values()
+    let result = 0
+    for value in source.iter() { result = result * 10 + value }
+    result
+}
+
+fn saved_iter() int {
+    let source = values()
+    let iterator = source.iter()
+    let result = 0
+    for value in iterator { result = result * 10 + value }
+    result
+}
+
+fn partial_snapshot() int {
+    let source = values()
+    let iterator = source.iter()
+    _ = iterator.next()
+    source.push(4)
+    _ = source.set(1, 9)
+    let result = 0
+    for value in iterator { result = result * 10 + value }
+    // for 按值复制游标；原迭代器保留已手动消费一个元素的位置。
+    match iterator.next() {
+        Some(value) => result * 10 + value,
+        None => -1,
+    }
+}
+
+fn empty_iter() int {
+    let source = Vec[int]::new()
+    let result = 0
+    for value in source.iter() { result = result + 1 }
+    result
+}
+
+fn main() {
+    _ = direct_iter()
+    _ = saved_iter()
+    _ = partial_snapshot()
+    _ = empty_iter()
+}

@@ -4,6 +4,44 @@ use super::{
 };
 
 #[test]
+fn vec_iter_for_preserves_order_cursor_and_snapshot_on_x64() {
+    check_vec_iter_for_preserves_order_cursor_and_snapshot(TargetName::X86_64Linux);
+}
+
+#[test]
+fn vec_iter_for_preserves_order_cursor_and_snapshot_on_a64() {
+    check_vec_iter_for_preserves_order_cursor_and_snapshot(TargetName::Aarch64Macos);
+}
+
+fn check_vec_iter_for_preserves_order_cursor_and_snapshot(target: TargetName) {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/vec_iter_for.gg"),
+        target,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{target}: {:?}",
+        compiled.diagnostics().items()
+    );
+    let mut harness = Harness::new(&compiled);
+    let mut memory = vec![0; 65536];
+    for (entry, expected) in [
+        ("direct_iter", 123),
+        ("saved_iter", 123),
+        ("partial_snapshot", 232),
+        ("empty_iter", 0),
+    ] {
+        harness.reset_for_next_call(&mut memory);
+        assert_eq!(
+            harness.invoke("main.gg", entry, &[], &mut memory),
+            [expected],
+            "{target}: {entry}"
+        );
+    }
+}
+
+#[test]
 fn vec_builtin_index_requires_standard_identity_and_keeps_helpers_private() {
     for (source, code, message) in [
         (
