@@ -71,7 +71,7 @@ impl Builder<'_> {
                 self.emit_pattern_test(place, *pattern, ok, fail)?;
             }
             hir::PatternKind::Ref(inner) => {
-                let inner_place = self.project(place, Projection::Deref);
+                let inner_place = self.pattern_referent(place, *inner);
                 self.emit_pattern_test(inner_place, *inner, ok, fail)?;
             }
             hir::PatternKind::Literal(literal) => {
@@ -88,18 +88,10 @@ impl Builder<'_> {
             }
             hir::PatternKind::Array {
                 prefix,
-                rest,
                 has_rest,
                 suffix,
-            } => self.test_array(
-                place,
-                prefix.clone(),
-                *rest,
-                *has_rest,
-                suffix.clone(),
-                ok,
-                fail,
-            )?,
+                ..
+            } => self.test_array(place, prefix.clone(), *has_rest, suffix.clone(), ok, fail)?,
             hir::PatternKind::Or(range) => self.test_or(place, range.clone(), ok, fail)?,
         }
         Ok(())
@@ -294,16 +286,11 @@ impl Builder<'_> {
         Ok(())
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "数组模式测试需要前缀/后缀范围与成功/失败出口块"
-    )]
     fn test_array(
         &mut self,
         place: Place,
         prefix: Range<u32>,
-        _rest: Option<hir::LocalId>,
-        _has_rest: bool,
+        has_rest: bool,
         suffix: Range<u32>,
         ok: BlockId,
         fail: BlockId,
@@ -312,6 +299,12 @@ impl Builder<'_> {
             self.owner.pattern_ids[prefix.start as usize..prefix.end as usize].to_vec();
         let suffix_patterns =
             self.owner.pattern_ids[suffix.start as usize..suffix.end as usize].to_vec();
+        self.test_array_length(
+            place,
+            prefix_patterns.len() + suffix_patterns.len(),
+            has_rest,
+            fail,
+        );
         if prefix_patterns.is_empty() && suffix_patterns.is_empty() {
             self.goto(ok);
             return Ok(());
@@ -350,6 +343,50 @@ impl Builder<'_> {
             )?;
         }
         Ok(())
+    }
+
+    fn test_array_length(&mut self, place: Place, count: usize, has_rest: bool, fail: BlockId) {
+        if matches!(
+            self.module.types[self.place_ty(place).index()],
+            hir::Type::Array(..)
+        ) {
+            return;
+        }
+        let length = self.temp(self.int_ty());
+        self.assign(Place::local(length), Rvalue::Len(place));
+        let expected = self.const_operand(self.int_ty(), ConstValue::Integer(count as u128));
+        let condition = self.temp(self.primitives.bool_ty);
+        self.assign(
+            Place::local(condition),
+            Rvalue::Compare {
+                op: if has_rest {
+                    CompareOp::Ge
+                } else {
+                    CompareOp::Eq
+                },
+                left: copy_of(length),
+                right: expected,
+            },
+        );
+        let matched = self.fresh(false);
+        self.terminate(Terminator::SwitchInt {
+            value: copy_of(condition),
+            targets: vec![(1, matched)],
+            otherwise: fail,
+        });
+        self.switch_to(matched);
+    }
+
+    fn pattern_referent(&mut self, place: Place, inner: hir::PatternId) -> Place {
+        // 切片模式保留胖指针，长度判定与尾部投影必须读取同一个运行时长度。
+        if matches!(
+            self.module.types[self.owner.patterns[inner.index()].ty.index()],
+            hir::Type::Slice(_)
+        ) {
+            place
+        } else {
+            self.project(place, Projection::Deref)
+        }
     }
 
     fn test_or(
@@ -401,7 +438,7 @@ impl Builder<'_> {
                 self.bind_pattern(place, *pattern)?;
             }
             hir::PatternKind::Ref(inner) => {
-                let inner_place = self.project(place, Projection::Deref);
+                let inner_place = self.pattern_referent(place, *inner);
                 self.bind_pattern(inner_place, *inner)?;
             }
             hir::PatternKind::Tuple(range) => {
@@ -474,7 +511,12 @@ impl Builder<'_> {
         }
         if let Some(local) = rest {
             let dest = self.hir_to_gir[local.index()];
-            self.assign(Place::local(dest), Rvalue::Use(Operand::Copy(place)));
+            self.bind_array_rest(
+                place,
+                dest,
+                prefix.end - prefix.start,
+                suffix.end - suffix.start,
+            );
         }
         let suffix_len = suffix.end - suffix.start;
         for (index, inner) in self.owner.pattern_ids[suffix.start as usize..suffix.end as usize]
@@ -491,6 +533,44 @@ impl Builder<'_> {
             self.bind_pattern(field, *inner)?;
         }
         Ok(())
+    }
+
+    fn bind_array_rest(&mut self, place: Place, dest: LocalId, prefix: u32, suffix: u32) {
+        let ty = self.locals[dest.index()].ty;
+        if matches!(self.module.types[ty.index()], hir::Type::Array(..)) {
+            let source = self.project(
+                place,
+                Projection::Subslice {
+                    from: u64::from(prefix),
+                    to: u64::from(suffix),
+                    from_end: true,
+                },
+            );
+            let source = self.project(source, Projection::OpaqueCast(ty));
+            self.copy_value(Place::local(dest), source, ty);
+        } else {
+            let length = self.temp(self.int_ty());
+            self.assign(Place::local(length), Rvalue::Len(place));
+            let end = self.temp(self.int_ty());
+            let suffix = self.const_operand(self.int_ty(), ConstValue::Integer(u128::from(suffix)));
+            self.assign(
+                Place::local(end),
+                Rvalue::BinaryOp {
+                    op: BinaryOp::Sub,
+                    left: copy_of(length),
+                    right: suffix,
+                },
+            );
+            let start = self.const_operand(self.int_ty(), ConstValue::Integer(u128::from(prefix)));
+            self.assign(
+                Place::local(dest),
+                Rvalue::Intrinsic {
+                    op: IntrinsicOp::Subslice { slice: true },
+                    operands: vec![Operand::Copy(place), start, copy_of(end)],
+                    types: vec![ty],
+                },
+            );
+        }
     }
 }
 

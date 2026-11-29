@@ -36,6 +36,8 @@ AST -> HIR -> generic GIR -> monomorphic GIR -> LIR -> x86_64 machine code
 
 defer 调用的注册复用普通调用的实参传递与变参物化路径，把齐次切片或异构元组参数包保存在 cleanup 动作中；执行阶段消费相同的具体函数签名与外调效应，不再另建省略参数打包的调用路径。
 
+切片模式在 GIR 中保留引用的胖指针，并先以 `Len` 和长度比较建立成功边，随后才进入前缀与后缀测试、绑定。LIR 的 `ConstantIndex` 对数组使用静态长度，对切片尾部使用胖指针的运行时长度；它不负责决定模式是否匹配。rest 绑定使用既有 `Subslice`，数组子值按对应子数组布局复制，切片保留数据地址和截取后的长度。
+
 ## 权威边界
 
 [值传递](../spec/passing.md)、[表达式](../spec/expressions.md)、[内存](../spec/memory.md)、[并发](../spec/concurrency.md)和[运行时](../spec/runtime.md)唯一规定 copy、defer、panic、GC可达性、等待与外部边界的可观察结果。HIR向 GIR提供已经按这些章节生成的语义计划；本章只固定计划的显式 CFG/operation表示和优化器不得破坏的不变量，不重新决定哪些出口执行哪些动作。

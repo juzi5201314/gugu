@@ -246,30 +246,22 @@ impl Builder<'_> {
                     ty = element;
                 }
                 Projection::ConstantIndex { offset, from_end } => {
-                    let length = self
-                        .static_length(ty)
-                        .ok_or_else(|| invalid("固定下标没有数组长度"))?;
-                    let index = if *from_end {
-                        length
-                            .checked_sub(*offset)
-                            .ok_or_else(|| invalid("反向下标越界"))?
-                    } else {
-                        *offset
-                    };
+                    let index =
+                        self.constant_index(place.local, address, ty, *offset, *from_end)?;
                     let (base, element) = self.index_base(place.local, address, ty)?;
                     let size = self
                         .layout(element)
                         .layout
                         .ok_or_else(|| invalid("数组元素没有布局"))?
                         .size;
-                    address = Some(
-                        self.offset(
-                            base,
-                            index
-                                .checked_mul(size)
-                                .ok_or_else(|| invalid("下标字节偏移溢出"))?,
-                        ),
+                    let size = self.constant(size, Type::I64);
+                    let offset = self.emit_one(
+                        Op::Integer(IntOp::Mul),
+                        &[index, size],
+                        ValueType::scalar(Type::I64),
+                        Origin::None,
                     );
+                    address = Some(self.dynamic_offset(base, offset));
                     ty = element;
                 }
                 Projection::Subslice { from, .. } => {
@@ -294,6 +286,40 @@ impl Builder<'_> {
         address
             .map(|address| (address, ty))
             .ok_or_else(|| invalid("需要地址的 local 没有物化 storage"))
+    }
+
+    fn constant_index(
+        &mut self,
+        local: LocalId,
+        address: Option<ValueId>,
+        ty: u32,
+        offset: u64,
+        from_end: bool,
+    ) -> Result<ValueId, Diagnostic> {
+        if !from_end {
+            return Ok(self.constant(offset, Type::I64));
+        }
+        if let Some(length) = self.static_length(ty) {
+            let index = length
+                .checked_sub(offset)
+                .ok_or_else(|| invalid("反向下标越界"))?;
+            return Ok(self.constant(index, Type::I64));
+        }
+        let slice = match address {
+            Some(address) => Computed::Address { ty, address },
+            None => Computed::Values {
+                ty,
+                values: self.local_values(local)?,
+            },
+        };
+        let length = self.length(slice)?;
+        let offset = self.constant(offset, Type::I64);
+        Ok(self.emit_one(
+            Op::Integer(IntOp::Sub),
+            &[length, offset],
+            ValueType::scalar(Type::I64),
+            Origin::None,
+        ))
     }
 
     fn index_base(

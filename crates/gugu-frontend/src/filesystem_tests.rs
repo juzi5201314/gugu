@@ -31,6 +31,7 @@ mod scoped_views;
 mod secure_hashing;
 mod sequence_collections;
 mod signal;
+mod slice_patterns;
 mod strings;
 mod trace;
 mod try_expression;

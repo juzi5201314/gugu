@@ -1,0 +1,67 @@
+fn ends(s: &[int]) int {
+    match s {
+        [x, .., y] => x * 10 + y
+        _ => -1
+    }
+}
+
+fn exact(s: &[int]) int {
+    match s {
+        [] => 0
+        [1, 2, 3] => 1
+        [1, ..] => 2
+        [.., 4] => 3
+        _ => 4
+    }
+}
+
+fn middle(s: &[int]) int {
+    match s {
+        [1, rest @ .., 4] => {
+            let sum = rest.len() * 100
+            for value in rest { sum += value }
+            sum
+        }
+        _ => -1
+    }
+}
+
+fn case_ends(n: int) int {
+    let a = [1, 2, 3, 4]
+    ends(a[..n])
+}
+
+fn case_exact(n: int) int {
+    let a = [1, 2, 3, 4]
+    exact(a[..n])
+}
+
+fn case_suffix() int {
+    let a = [9, 4]
+    exact(a[..])
+}
+
+fn case_middle(n: int) int {
+    let a = [1, 2, 3, 4]
+    middle(a[..n])
+}
+
+fn case_empty_middle() int {
+    let a = [1, 4]
+    middle(a[..])
+}
+
+fn case_array_rest() int {
+    let a = [1, 2, 3, 4]
+    let [_, rest @ .., _] = a
+    rest.len() * 100 + rest[0] * 10 + rest[1]
+}
+
+fn main() {
+    _ = case_ends(4)
+    _ = case_exact(3)
+    _ = case_suffix()
+    _ = case_middle(4)
+    _ = case_empty_middle()
+    _ = case_array_rest()
+}
