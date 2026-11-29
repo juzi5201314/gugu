@@ -173,6 +173,26 @@ fn comparisons_select_conversions_and_nonzero_division() {
 }
 
 #[test]
+fn pointer_conversions_preserve_address_bits() {
+    for (conversion, provenance) in [
+        (Conversion::PointerCast, Provenance::Foreign),
+        (Conversion::RawToReference, Provenance::GcInterior),
+    ] {
+        let mut f = Fixture::new(&[Type::Ptr], &[Type::I64]);
+        let source = f.param(0, 0);
+        let output = f.op(Op::Convert(conversion), &[source], &[Type::Ptr]);
+        let kind = ValueType::pointer(provenance);
+        f.body.values[output[0].index()].kind = kind;
+        let address_bits = f.op(Op::Convert(Conversion::PointerToInt), &output, &[Type::I64]);
+        f.ret(&address_bits);
+        // 中间值带托管 provenance，使用允许该值类别的生产 runtime 编译入口。
+        let fragment = codegen::compile_runtime(&f.body, &runtime_vm::bindings()).unwrap();
+        let address = 0x1234_5678_9abc_def0;
+        assert_eq!(vm::run(&fragment, &[address])[0], address);
+    }
+}
+
+#[test]
 fn leaf_and_unsupported_operation_errors_are_contextual() {
     let mut f = Fixture::new(&[], &[]);
     f.ret(&[]);

@@ -309,5 +309,10 @@ fn capture_type(
             None,
         ));
     }
+    let ty = if context.module.local_static(owner, local).is_some() {
+        crate::semantics::Ty::Ref(Box::new(ty))
+    } else {
+        ty
+    };
     context.type_key(&ty)
 }

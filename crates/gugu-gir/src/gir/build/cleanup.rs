@@ -85,10 +85,13 @@ impl Builder<'_> {
     fn resume_block(&mut self) -> BlockId {
         let block = self.fresh(true);
         let saved = self.current;
+        // unwind 出口的 StorageDead 只属于异常边，不能让正常路径重复激活已有槽。
+        let live = self.live.clone();
         self.current = block;
         self.dead_unpinned();
         self.terminate(Terminator::ResumePanic);
         self.current = saved;
+        self.live = live;
         block
     }
 

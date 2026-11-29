@@ -1,0 +1,44 @@
+//! 受管静态槽的初始化、修改与根扫描回归。
+static NAME: string = "gugu"
+static PAIR: (string, int) = ("pair", 7)
+static OPTIONAL: Option[string] = Some("optional")
+
+#[used]
+fn name_len() int = NAME.len()
+#[used]
+fn replace_name() { NAME = "changed" }
+#[used]
+fn append_name() { NAME.push_string("!") }
+#[used]
+fn pair_len() int = PAIR.0.len() + PAIR.1
+#[used]
+fn optional_len() int = match OPTIONAL { Some(value) => value.len(), None => 0 }
+#[used]
+fn clear_optional() { OPTIONAL = None }
+#[used]
+fn local_len() int {
+    static VALUE: string = "local"
+    VALUE.len()
+}
+
+fn local_editor() fn() int {
+    static TEXT: string = "text"
+    fn() int {
+        TEXT.push_string("!")
+        TEXT.len()
+    }
+}
+
+#[used]
+fn captured_static() int {
+    let first = local_editor()
+    let second = local_editor()
+    first() + second()
+}
+
+fn main() {
+    _ = name_len()
+    _ = pair_len()
+    _ = optional_len()
+    _ = local_len()
+}

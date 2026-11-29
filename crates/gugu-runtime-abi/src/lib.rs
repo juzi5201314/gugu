@@ -671,6 +671,13 @@ pub const GLUE_DEFS: &[GlueDef] = &[
         },
     },
     GlueDef {
+        glue: "static_root_register",
+        def: GlueDefKind::Item {
+            source: "std/runtime/scheduler.gg",
+            item: "static_root_register",
+        },
+    },
+    GlueDef {
         glue: "defer_action",
         def: GlueDefKind::Item {
             source: "std/runtime/core.gg",

@@ -21,6 +21,7 @@ mod for_continue;
 mod formatting;
 mod harness;
 mod hashing;
+mod managed_statics;
 mod network;
 mod normalization;
 mod panic;

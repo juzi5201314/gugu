@@ -207,7 +207,13 @@ impl Builder<'_> {
                         self.set_place(id, place);
                     }
                     None => {
-                        self.set_place(id, Place::local(self.hir_to_gir[local.index()]));
+                        let place = Place::local(self.hir_to_gir[local.index()]);
+                        let place = if self.module.local_static(self.owner, local).is_some() {
+                            self.project(place, Projection::Deref)
+                        } else {
+                            place
+                        };
+                        self.set_place(id, place);
                     }
                 }
             }

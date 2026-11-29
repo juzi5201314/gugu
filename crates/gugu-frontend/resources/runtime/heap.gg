@@ -3,9 +3,17 @@ use std.runtime.compression as compression
 use std.runtime.native_memory as mapping
 use std.runtime.report as report
 use std.runtime.gc.{gc_config_arena_bytes, gc_config_block_bytes, gc_config_card_bytes, gc_config_granule_bytes, gc_config_large_align_limit, gc_config_line_bytes, gc_config_object_header_bytes, GC_REQUEST_ALLOC, PROCESSOR_GC_REQUEST_OFFSET}
-// `std.runtime.collect` 反向依赖本模块、不能互引；此值必须与
-// COORDINATOR_MAJOR_CYCLES_OFFSET 保持一致。
-const ARENA_MAJOR_CYCLES_OFFSET: uint = 144
+// coordinator 的归属查询与标记队列由 heap 持有，collector 与写屏障共用。
+pub const GC_COORDINATOR_STATE_OFFSET: uint = 760
+pub const COORDINATOR_OLD_OFFSET: uint = 48
+pub const COORDINATOR_WORKLIST_COUNT_OFFSET: uint = 72
+pub const COORDINATOR_MAJOR_CYCLES_OFFSET: uint = 144
+pub const COORDINATOR_WORKLIST_SPILL_OFFSET: uint = 208
+pub const COORDINATOR_WORKLIST_SPILL_TAIL_OFFSET: uint = 216
+pub const COORDINATOR_OLD_ARENAS_OFFSET: uint = 224
+pub const COORDINATOR_WORKLIST_BYTES: uint = 1024
+pub const GC_WORKLIST_CAPACITY: uint = 384
+pub const GC_WORKLIST_SPILL_ENTRIES: uint = 510
 
 /* LocalHeap 的 Immix arena side metadata、object header 与 pin side table 的 Gugu 定义；
  * 与 compiler runtime layout query 逐字段交叉校验。
@@ -744,18 +752,6 @@ pub fn heap_mark_page_cover(arena: uint, arena_bytes: uint, offset: uint, bytes:
         page = page + 1
     }
 }
-/// 根据 payload 地址设置 mark bitmap；bitmap 只记录对象所在 granule，不保存地址。
-pub fn heap_mark_payload(address: uint, arena_bytes: uint, granule_bytes: uint, header_bytes: uint) {
-    if address == 0 { return }
-    let arena = heap_arena_of(address, arena_bytes)
-    if address < arena || address - arena >= arena_bytes { return }
-    let meta = heap_metadata(arena, arena_bytes)
-    if address - arena < header_bytes { return }
-    let granule = (address - arena - header_bytes) / granule_bytes
-    let slot = meta + ARENA_MARK_OFFSET + granule / 64 * 8
-    heap_store_word(slot, heap_word(slot) | uint(1) << (granule % 64))
-}
-
 /// 原子语义由 stop-the-world coordinator 保证；返回 1 表示本周期首次置位。
 pub fn heap_mark_test_and_set(address: uint, arena: uint, arena_bytes: uint, granule_bytes: uint, header_bytes: uint) uint {
     if address < arena + header_bytes || address - arena >= arena_bytes { return 0 }
@@ -879,9 +875,143 @@ pub fn heap_mark_begin_arena(processor: uint, arena: uint, arena_bytes: uint) ui
 
 pub fn heap_shade_target(target: uint, arena_bytes: uint, granule_bytes: uint, header_bytes: uint) {
     if target == 0 || target < header_bytes { return }
-    let control = heap_word(target - header_bytes)
-    if control & CONTROL_LARGE_OBJECT != uint(0) { return }
-    heap_mark_payload(target, arena_bytes, granule_bytes, header_bytes)
+    let processor = unsafe { heap_word(std.runtime.current_slot() + 16) }
+    let nursery = heap_local_arena(processor)
+    if nursery != 0 && target >= nursery && target - nursery < arena_bytes {
+        let payload = heap_owner_payload(target, nursery, arena_bytes, granule_bytes, header_bytes)
+        if payload != 0 { _ = heap_mark_test_and_set(payload, nursery, arena_bytes, granule_bytes, header_bytes) }
+        return
+    }
+    // 与 collector 共用 old/region/large 的精确归属和入队；静态字面量不读取伪对象头。
+    heap_gc_mark_object(heap_gc_coordinator(processor), processor, target)
+}
+
+/// 启动时已发布的 coordinator；读取前验证，禁止把未初始化状态当作页面指针。
+pub fn heap_gc_coordinator(processor: uint) uint {
+    let state = heap_word(processor + 4080)
+    let page = heap_word(state + GC_COORDINATOR_STATE_OFFSET)
+    if page == 0 { heap_fail() }
+    if page < uint(65536) || page > uint(140737488355328) { heap_fail() }
+    page
+}
+
+/// 只查询登记范围，任意静态或栈地址都不能用于探读推算出来的 arena 元数据。
+pub fn heap_gc_old_arena(coordinator: uint, address: uint) uint {
+    let bytes = gc_config_arena_bytes(unsafe { std.runtime.gc_config() })
+    let arena = heap_word(coordinator + COORDINATOR_OLD_OFFSET)
+    let node = heap_word(coordinator + COORDINATOR_OLD_ARENAS_OFFSET)
+    loop {
+        if arena != 0 && address >= arena && address - arena < bytes { return arena }
+        if node == 0 { return 0 }
+        arena = heap_word(node)
+        node = heap_word(node + 8)
+    }
+}
+
+pub fn heap_gc_large_record(coordinator: uint, address: uint) uint {
+    let config = unsafe { std.runtime.gc_config() }
+    let arena = heap_word(coordinator + COORDINATOR_OLD_OFFSET)
+    let node = heap_word(coordinator + COORDINATOR_OLD_ARENAS_OFFSET)
+    loop {
+        let found = heap_large_lookup(arena, address, config)
+        if found != 0 { return found }
+        if node == 0 { break }
+        arena = heap_word(node)
+        node = heap_word(node + 8)
+    }
+    let processor = heap_word(unsafe { std.runtime.current_slot() } + 16)
+    heap_large_lookup(heap_word(processor + PROCESSOR_ARENA_OFFSET), address, config)
+}
+
+/// 页内工作列表有 384 槽；写满后追加宿主页，不把缓冲容量当作对象图上限。
+pub fn heap_gc_push(coordinator: uint, address: uint) {
+    let count = heap_word(coordinator + COORDINATOR_WORKLIST_COUNT_OFFSET)
+    if count < GC_WORKLIST_CAPACITY {
+        heap_store_word(coordinator + COORDINATOR_WORKLIST_BYTES + count * 8, address)
+        heap_store_word(coordinator + COORDINATOR_WORKLIST_COUNT_OFFSET, count + 1)
+        return
+    }
+    let tail = heap_word(coordinator + COORDINATOR_WORKLIST_SPILL_TAIL_OFFSET)
+    if tail == 0 || heap_word(tail + 8) == GC_WORKLIST_SPILL_ENTRIES {
+        let page = mapping.allocate(uint(4096))
+        if page == 0 { heap_fail() }
+        heap_store_word(page, 0)
+        heap_store_word(page + 8, 0)
+        if tail != 0 { heap_store_word(tail, page) } else {
+            heap_store_word(coordinator + COORDINATOR_WORKLIST_SPILL_OFFSET, page)
+        }
+        heap_store_word(coordinator + COORDINATOR_WORKLIST_SPILL_TAIL_OFFSET, page)
+        tail = page
+    }
+    let used = heap_word(tail + 8)
+    heap_store_word(tail + 16 + used * 8, address)
+    heap_store_word(tail + 8, used + 1)
+}
+
+fn heap_gc_region_objects(coordinator: uint, control: uint) {
+    let base = control - heap_word(control + REGION_CAPACITY_OFFSET)
+    let slot = control + REGION_OBJECT_START_OFFSET
+    while slot < control + REGION_CONTROL_BYTES {
+        let bits = heap_word(slot)
+        let bit: uint = 0
+        while bits != 0 {
+            if bits & 1 != 0 {
+                let payload = base + ((slot - control - REGION_OBJECT_START_OFFSET) * 8 + bit) * 16 + 16
+                heap_gc_push(coordinator, payload)
+            }
+            bit = bit + 1
+            bits = bits >> 1
+        }
+        slot = slot + 8
+    }
+}
+
+pub fn heap_gc_region_mark(coordinator: uint, control: uint) {
+    let epoch = heap_word(coordinator + COORDINATOR_MAJOR_CYCLES_OFFSET) + 1
+    let current = control
+    loop {
+        if heap_word(current + REGION_MARK_EPOCH_OFFSET) == epoch { return }
+        heap_store_word(current + REGION_MARK_EPOCH_OFFSET, epoch)
+        heap_gc_region_objects(coordinator, current)
+        // TurnRegion 的 +48 是计数；只有 user arena 的后续区域随首区域同生共死。
+        if heap_word32(current + REGION_STATE_OFFSET) & REGION_STATE_ARENA_BIT == 0 { return }
+        let next = heap_word(current + REGION_ARENA_NEXT_OFFSET)
+        if next == 0 { return }
+        current = next
+    }
+}
+
+/// 标记已解码的地址：首次标记后入同一工作列表，非托管地址不读取对象头。
+pub fn heap_gc_mark_object(coordinator: uint, processor: uint, address: uint) {
+    let config = unsafe { std.runtime.gc_config() }
+    let arena = heap_gc_old_arena(coordinator, address)
+    if arena != 0 {
+        let located = heap_resolve_object(address, arena, gc_config_arena_bytes(config), gc_config_granule_bytes(config), gc_config_object_header_bytes(config))
+        if located.2 != 0 {
+            let marked = heap_mark_test_and_set(located.2, arena, gc_config_arena_bytes(config), gc_config_granule_bytes(config), gc_config_object_header_bytes(config))
+            if marked != 0 { heap_gc_push(coordinator, located.2) }
+            return
+        }
+    }
+    let region = heap_region_lookup(processor, address)
+    if region.0 != 0 {
+        heap_gc_region_mark(coordinator, region.0)
+        return
+    }
+    // user arena 句柄可以根到区域数据段的内部地址，不必位于某个对象内。
+    let extent = heap_region_extent_lookup(processor, address)
+    if extent != 0 {
+        heap_gc_region_mark(coordinator, extent)
+        return
+    }
+    let record = heap_gc_large_record(coordinator, address)
+    if record != 0 {
+        let epoch = heap_word(coordinator + COORDINATOR_MAJOR_CYCLES_OFFSET) + 1
+        if heap_word(record + 40) != epoch {
+            heap_store_word(record + 40, epoch)
+            heap_gc_push(coordinator, heap_word(record + 8))
+        }
+    }
 }
 
 /// 本切片单 arena 的基址；`heap_boot` 写入，屏障与收集器从这里解析卡片归属。
@@ -951,7 +1081,7 @@ pub fn heap_owner_payload(field: uint, arena: uint, arena_bytes: uint, granule_b
     if field < arena || field - arena >= arena_bytes { return 0 }
     if field - arena < header_bytes { return 0 }
     let meta = heap_metadata(arena, arena_bytes)
-    // 账本口径：bitmap 的 granule 下标是 `payload - arena - header`（与 `heap_mark_payload`
+    // 账本口径：bitmap 的 granule 下标是 `payload - arena - header`（与 `heap_mark_test_and_set`
     // 一致），因此 header 基址是 `arena + granule * granule_bytes`，payload 起点再加一个 header。
     let offset = field - arena - header_bytes
     let page = offset / LARGE_MAPPING_PAGE_BYTES
@@ -1153,7 +1283,7 @@ pub fn gc_alloc_slow(kind: uint, bytes: uint, granular: uint, bits: uint) uint {
         }
         heap_store_word(processor + 3520, aligned + bytes)
         let arena = heap_arena_of(aligned, arena_bytes)
-        // object-start/mark/page-cover 账本一律以 **arena 相对偏移**为下标（与 `heap_mark_payload`
+        // object-start/mark/page-cover 账本一律以 **arena 相对偏移**为下标（与 `heap_mark_test_and_set`
         // 的 `address - arena - header` 口径一致）；这里曾误用 block 相对偏移，导致账本写到了别的页。
         let header_offset = aligned - arena - header
         heap_mark_object_start(arena, arena_bytes, header_offset, granule_bytes)
@@ -1493,8 +1623,8 @@ pub fn gc_region_transfer(plan: uint) {
 
 // ── UserArena：std.mem.LocalArena/SyncArena ──
 // 与 TurnRegion 共用控制页布局与全局链表：区域数据段按区域字节数对齐、控制页紧随；对象
-// （16B 头 + payload + object-start 位图）与 `gc_region_slow` 一致，`coordinator_region_*`
-// 的标记/扫描/清扫原样适用——句柄的 `&byte` 字段是指向数据段的内部根（extend 型查找命中
+// （16B 头 + payload + object-start 位图）与 `gc_region_slow` 一致，区域标记、扫描与清扫
+// 内核原样适用——句柄的 `&byte` 字段是指向数据段的内部根（extend 型查找命中
 // 即标区域），句柄不可达后区域由 GC sweep 回收。差别只在游标与归属：arena 的 cursor 存在
 // 自己的控制页而非 processor；LocalArena 记 owner 协程并校验；SyncArena 用 CAS 推进。
 pub const REGION_ARENA_OWNER_OFFSET: uint = 32
@@ -1551,7 +1681,7 @@ fn gc_arena_region_open(processor: uint, region_bytes: uint, owner: uint, arena_
         // mark_epoch!=epoch 把它释放掉。高位 BORN 位让 mark 仍能识别它是新区域：
         // sweep 按低位比较（视为已标记），mark 完整比较（正常进扫描路径）。
         let coordinator = heap_region_head_slot(processor) - COORDINATOR_REGION_HEAD_OFFSET
-        heap_store_word(control + REGION_MARK_EPOCH_OFFSET, (heap_word(coordinator + ARENA_MAJOR_CYCLES_OFFSET) + uint(1)) | REGION_MARK_BORN_BIT)
+        heap_store_word(control + REGION_MARK_EPOCH_OFFSET, (heap_word(coordinator + COORDINATOR_MAJOR_CYCLES_OFFSET) + uint(1)) | REGION_MARK_BORN_BIT)
         let head = heap_region_head_slot(processor)
         loop {
             let next = heap_word(head)

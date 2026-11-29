@@ -291,6 +291,7 @@ fn convert(
         Conversion::Truncate if to < from => b.normalize(source.0, dest.0, to, false),
         Conversion::Bitcast
         | Conversion::PointerCast
+        | Conversion::RawToReference
         | Conversion::PointerToInt
         | Conversion::IntToPointer
             if from == to =>

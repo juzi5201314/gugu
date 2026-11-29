@@ -44,7 +44,7 @@ impl<'a, 'm> Builder<'a, 'm> {
 
     pub(super) fn address_type(&mut self, source: hir::TypeId) -> Result<hir::TypeId, Diagnostic> {
         let value = self.context.type_at(source, self.substitutions)?;
-        self.intern(&Ty::Ptr(Box::new(value))).map(hir::TypeId)
+        self.intern(&Ty::Ref(Box::new(value))).map(hir::TypeId)
     }
 
     pub(super) fn finish(mut self) -> Result<Vec<TypeLayout>, Diagnostic> {

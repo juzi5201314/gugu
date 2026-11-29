@@ -9,11 +9,21 @@ use super::{
 use crate::semantics::{Ty, comptime::eval::ConstantValue};
 
 pub(super) fn types(
+    context: &MonoContext<'_>,
     body: &mut GirBody,
     calls: &[ConcreteCall],
     layouts: &mut layout::Builder<'_, '_>,
 ) -> Result<(), Diagnostic> {
     let mut overrides = vec![None; body.locals.len()];
+    let owner = &context.module.owners[context.owner_of[body.owner.index()].expect("GIR owner")];
+    for (index, local) in body.locals.iter().enumerate() {
+        if local
+            .hir_local
+            .is_some_and(|local| context.module.local_static(owner, local).is_some())
+        {
+            overrides[index] = Some(layouts.address_type(local.ty)?);
+        }
+    }
     for statement in &body.statements {
         if let StatementKind::Assign(
             place,

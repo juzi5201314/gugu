@@ -116,6 +116,27 @@ pub struct Module {
 }
 
 impl Module {
+    /// 沿捕获源身份查找局部静态声明；嵌套闭包始终引用同一个声明槽。
+    pub fn local_static(&self, owner: &Owner, local: LocalId) -> Option<DefId> {
+        if let Some(capture) = owner.captures.iter().find(|capture| capture.local == local) {
+            let source = self
+                .owners
+                .iter()
+                .find(|owner| owner.definition == capture.owner)?;
+            return self.local_static(source, capture.source);
+        }
+        owner
+            .statements
+            .iter()
+            .find_map(|statement| match statement.kind {
+                StatementKind::Static {
+                    local: source,
+                    definition,
+                } if source == local => Some(definition),
+                _ => None,
+            })
+    }
+
     /// 把物化 HIR 的不可变表固化为共享前缀，之后只允许会话侧追加。
     pub fn share(&mut self) {
         self.types.share();

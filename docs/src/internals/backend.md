@@ -927,6 +927,8 @@ function assembler 同时保留 ADRP/ADD 地址重定位与 call 重定位；无
   会在调用点前回收其位置。间接/派发的 tail call、`captures_arguments`（runtime
   目标除外）与 `foreign_arguments` 仍拒绝。整数除余仍要求静态非零除数证明；
   窄宽度的非法 carry/wide、非法转换和超帧范围显式拒绝。
+- 等宽 `PointerCast` 与 `RawToReference` 共用寄存器复制，保留完整地址位模式；
+  来源类别的变更保存在 LIR provenance 中，不产生对象复制或运行时调用。
 
 这些拒绝不隐藏为 no-op；特别是泛型 SIMD 与动态除零检查不是已实现的 PR 6/8 能力。
 

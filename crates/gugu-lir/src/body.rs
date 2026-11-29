@@ -22,7 +22,8 @@ use std::{num::NonZeroU32, ops::Range};
 /// 28：零大小 dyn 载荷仍分配有效对象。
 /// 29：调用保留 compiler-owned scoped callback 的 view 参数车道。
 /// 30：协程局部槽、显式枚举判别值与动态切片模式按实际存储降级。
-pub const REVISION: u32 = 30;
+/// 31：受管静态槽发布前登记 GC 根，并统一静态引用 ABI。
+pub const REVISION: u32 = 31;
 
 macro_rules! ids {
     ($($name:ident),* $(,)?) => { $(
@@ -410,6 +411,7 @@ pub enum RuntimeCall {
     ArenaAllocSync,
     /// 按连续静态槽编号取得当前协程独有的初始化位与值槽。
     CoroutineLocal,
+    StaticRootRegister,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

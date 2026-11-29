@@ -135,6 +135,7 @@ pub fn runtime_call_name(call: RuntimeCall) -> &'static str {
         RuntimeCall::Panic => "panic",
         RuntimeCall::DeferPush => "defer_push",
         RuntimeCall::CoroutineLocal => "coroutine_local",
+        RuntimeCall::StaticRootRegister => "static_root_register",
         RuntimeCall::DeferAction => "defer_action",
         RuntimeCall::DeferEnvironment => "defer_environment",
         RuntimeCall::DeferPop => "defer_pop",

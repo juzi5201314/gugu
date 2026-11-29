@@ -41,7 +41,8 @@ pub const COROUTINE_PACK_INTEGER_LANES: uint = 9
 pub const COROUTINE_PACK_FLOAT_OFFSET: uint = 72
 pub const COROUTINE_PACK_FLOAT_STRIDE: uint = 16
 
-/// typed 动态根登记表：表头 + 固定容量记录。所有常量与 `dynamic_roots_schema.rs` 逐项一致。
+/// typed 动态根登记表：表头 + 基础动态槽预算，静态根另按闭世界数量一次预留。
+/// 所有常量与 `dynamic_roots_schema.rs` 逐项一致。
 ///
 /// 发布与结清都以稳定身份（热记录地址）为单位；表地址写在处理器槽 4064。`descriptor` 为 0
 /// 只表示该类别尚未接线描述符，不表示「载荷无根」。
@@ -59,6 +60,8 @@ pub const DYNAMIC_ROOT_KIND_SPAWN_PAYLOAD: uint = 0
 pub const DYNAMIC_ROOT_KIND_RESULT: uint = 1
 /// channel 环槽：载荷槽是环内那条槽本身，描述是元素类型的受管车道表地址。
 pub const DYNAMIC_ROOT_KIND_CHANNEL_SLOT: uint = 2
+/// 静态值槽：描述是 TypeId，slot 指向 initialized 位字。
+pub const DYNAMIC_ROOT_KIND_STATIC_SLOT: uint = 3
 /// 处理器页里动态根表地址的槽位；与 `PROCESSOR_DYNAMIC_ROOTS_OFFSET` 一致。
 pub const PROCESSOR_DYNAMIC_ROOTS_OFFSET: uint = 4064
 /// 冷记录的载荷发布状态字（与 Rust 侧 `CoroutineCold` 同偏移同语义）。
@@ -99,6 +102,27 @@ pub const COROUTINE_COLD_LOCALS_OFFSET: uint = 400
 pub const COROUTINE_COLD_RESULT_BYTES: uint = 16
 
 fn proc_of(hot: uint) uint = word(hot + 16)
+
+/// 先登记未发布的稳定槽；初始化器写完完整值后再 release 置 initialized 位字。
+pub fn static_root_register(block: uint, kind: uint, count: uint) { unsafe {
+    let processor = proc_of(std.runtime.current_slot())
+    reserve_static_roots(processor, count)
+    dynamic_root_publish(processor, block, block, kind, 1, DYNAMIC_ROOT_KIND_STATIC_SLOT)
+} }
+
+/// 静态实例数量在闭世界中固定；首次登记时一次预留，保持原动态根预算不变。
+fn reserve_static_roots(processor: uint, count: uint) {
+    let table = dynamic_root_table(processor)
+    let capacity = DYNAMIC_ROOT_CAPACITY + count
+    if word(table) >= capacity { return }
+    let bytes = DYNAMIC_ROOT_TABLE_HEADER_BYTES + capacity * DYNAMIC_ROOT_RECORD_BYTES
+    let old_bytes = DYNAMIC_ROOT_TABLE_HEADER_BYTES + word(table) * DYNAMIC_ROOT_RECORD_BYTES
+    let enlarged = heap_alloc(processor, bytes)
+    copy_bytes(enlarged, table, old_bytes)
+    zero_range(enlarged, old_bytes, bytes)
+    store_word(enlarged, capacity)
+    store_word(processor + PROCESSOR_DYNAMIC_ROOTS_OFFSET, enlarged)
+}
 
 /// 编译期固定槽数和连续编号；控制表随 cold 存活，受管值由协程根与逃逸引用保活。
 pub fn coroutine_local(index: uint, count: uint, kind: uint, bytes: uint, align: uint) uint { unsafe {

@@ -57,6 +57,9 @@ pub fn referenced(
     if coroutine_local(body.owner) {
         demand.insert("coroutine_local");
     }
+    if body.kind == crate::gir::body::BodyKind::StaticInit && !coroutine_local(body.owner) {
+        demand.insert("static_root_register");
+    }
     for statement in &body.statements {
         use crate::gir::body::{ResourceActionKind as Resource, ValueActionKind as Value};
         match &statement.kind {

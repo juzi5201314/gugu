@@ -35,19 +35,23 @@ pub fn collect(context: &MonoContext<'_>, entry: &WalkEntry) -> Result<Collected
         ids.extend(owner.expression_types.iter().copied());
         ids.extend(owner.expression_inputs.iter().copied());
         ids.extend(owner.locals.iter().map(|local| local.ty));
-        // 静态访问在 GIR 物化时把 `StaticRef` 槽改写为 `*T`：该指针类型同样是具体类型，
-        // 必须在冻结前入表。来源有两处：`let` 绑定静态的槽位，与直接解析到静态定义的表达式。
+        // 静态访问及其捕获在 GIR 物化时把别名槽改写为 `&T`，冻结前登记同一引用类型。
         let static_slot = |id: hir::TypeId, collector: &mut Collector<'_, '_>| {
             let ty = context.type_at(id, &entry.bindings)?;
             let ty = concrete(context, &ty)?;
             if is_concrete(&ty) {
-                collector.visit(&Ty::Ptr(Box::new(ty.into_owned())))?;
+                collector.visit(&Ty::Ref(Box::new(ty.into_owned())))?;
             }
             Ok::<(), Diagnostic>(())
         };
         for statement in &owner.statements {
             if let hir::StatementKind::Static { local, .. } = &statement.kind {
                 static_slot(owner.locals[local.index()].ty, &mut collector)?;
+            }
+        }
+        for capture in &owner.captures {
+            if context.module.local_static(owner, capture.local).is_some() {
+                static_slot(owner.locals[capture.local.index()].ty, &mut collector)?;
             }
         }
         for (index, expression) in owner.expressions.iter().enumerate() {

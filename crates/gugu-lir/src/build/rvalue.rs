@@ -388,6 +388,18 @@ impl Builder<'_> {
                         ValueType::pointer(Provenance::Raw),
                         Origin::Derived(pointer),
                     )
+                } else if matches!(
+                    self.machine_type(pointer).provenance,
+                    Some(Provenance::Foreign | Provenance::Raw)
+                ) {
+                    // 静态槽与合法裸指针解引用形成安全引用时，显式进入引用 ABI。
+                    let raw = self.raw_pointer(pointer);
+                    self.emit_one(
+                        Op::Convert(Conversion::RawToReference),
+                        &[raw],
+                        ValueType::pointer(Provenance::GcInterior),
+                        Origin::Derived(raw),
+                    )
                 } else {
                     pointer
                 };

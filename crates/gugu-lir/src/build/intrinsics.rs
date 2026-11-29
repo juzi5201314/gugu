@@ -153,11 +153,15 @@ impl Builder<'_> {
                 let declared = *types
                     .first()
                     .ok_or_else(|| invalid("静态引用缺少声明的值类型"))?;
-                if self.has_managed_fields(declared.0) {
-                    return Err(invalid("managed 静态值的发布路径尚未接线"));
-                }
                 let block = self.static_block(*definition, declared.0)?;
                 let address = self.static_value(*definition, block);
+                let raw = self.raw_pointer(address);
+                let address = self.emit_one(
+                    Op::Convert(crate::body::Conversion::RawToReference),
+                    &[raw],
+                    ValueType::pointer(Provenance::GcInterior),
+                    Origin::Derived(raw),
+                );
                 Ok(Computed::Values {
                     ty,
                     values: vec![address],

@@ -2,6 +2,53 @@ use super::*;
 const PIN_PAGE: u64 = 73728;
 const PINNED: u64 = 0x8000000000;
 
+#[test]
+fn nonheap_reference_barriers_shade_targets_without_heap_metadata() {
+    let mut harness = runtime_harness();
+    harness.gc_config = CONFIG;
+    harness.block_budget = 32768;
+    let (mut memory, meta) = graph_memory();
+    put(&mut memory, PROCESSOR + 3576, 98304);
+    put(&mut memory, PROCESSOR + 3560, 73728);
+    put(&mut memory, PROCESSOR + 3600, 1);
+    put(&mut memory, PROCESSOR + 3584, 1);
+    // 两个根槽都不属于受管堆；高地址刻意没有模拟内存，探读其伪 arena 必须失败。
+    for slot in [81920, 0x1_0000_0000] {
+        put(&mut memory, meta + 16408, 0);
+        put(&mut memory, COORDINATOR + 72, 0);
+        harness.run(
+            "barrier",
+            "gc_write_barrier",
+            &[slot, ARENA + 48, ARENA + 80],
+            &mut memory,
+        );
+        assert_eq!(word(&memory, meta + 16408), 0b10100);
+        assert_eq!(word(&memory, COORDINATOR + 72), 2);
+        assert_eq!(word(&memory, 98304), 0, "根槽不产生堆卡片");
+        assert_eq!(word(&memory, 73728), 0, "根槽不产生对象间边记录");
+    }
+    put(&mut memory, meta + 16408, 0);
+    put(&mut memory, COORDINATOR + 72, 0);
+    put(&mut memory, PROCESSOR + 3584, 0);
+    harness.run(
+        "barrier",
+        "gc_write_barrier",
+        &[81920, ARENA + 48, ARENA + 80],
+        &mut memory,
+    );
+    assert_eq!(word(&memory, meta + 16408), 0b100, "已扫描栈只保留旧值");
+    assert_eq!(word(&memory, COORDINATOR + 72), 1);
+    put(&mut memory, PROCESSOR + 3584, 1);
+    harness.run(
+        "barrier",
+        "gc_write_barrier",
+        &[81920, 0x1_0000_1000, 0x1_0000_2000],
+        &mut memory,
+    );
+    assert_eq!(word(&memory, meta + 16408), 0b100, "静态常量没有堆头");
+    assert_eq!(word(&memory, COORDINATOR + 72), 1);
+}
+
 pub(super) fn pinned_old_field_survives_minor_after_young_store() {
     const OLD: u64 = 2097152;
     const YOUNG: u64 = 4194304;

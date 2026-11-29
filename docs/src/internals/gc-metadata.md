@@ -74,9 +74,9 @@ turn 私有的 managed allocation；它不进入普通 mark bitmap，也不能�
 的 ResourceCell。region 的 object-start metadata 仍按 concrete `TypeId` 记录，使 promote
 和验证可以使用同一 trace/value program。当前控制区为 384 字节：104 为 next、112 为 major epoch、120 为活动对象 pin 数，128 起的 256 字节保存 32 KiB 区域的 object-start 位图。coordinator+176 保存登记链；快慢分配都在同一分配操作中发布对象起点，reset 和 transfer 均要求 pin 数为零。
 
-`std.mem.LocalArena`/`SyncArena` 的用户区域与 TurnRegion 复用同一控制页布局与全局登记链：数据段按区域字节数对齐、控制页紧随，对象头（16 字节）与 object-start 位图公式一致，因此 `coordinator_region_*` 的标记/扫描/清扫原样适用。差别是三个槽位按 arena 语义重载：+32 记 owner 协程槽（LocalArena 校验，`gc_arena_owner_check`；SyncArena 恒 0 放行），+40 记 arena 自己的 bump cursor（替代 processor 侧 cursor，SyncArena 用 CAS 推进），+48 记 arena 内部区域链（`gc_arena_grow` 追加、reset/destroy 遍历整条链）；+96 仍是真实的 payload 小计，+104 仍是全局登记链 `heap_region_lookup` 所需。句柄 `_region` 指向数据段末尾（control-16），不是对象起点——`heap_region_extent_lookup` 只做区域覆盖范围的查找，内部根命中即经 `coordinator_region_mark` 整区保活；句柄不可达后区域按 `mark_epoch != epoch` 清扫。
+`std.mem.LocalArena`/`SyncArena` 的用户区域与 TurnRegion 复用同一控制页布局与全局登记链：数据段按区域字节数对齐、控制页紧随，对象头（16 字节）与 object-start 位图公式一致，因此区域标记、扫描与清扫内核原样适用。差别是三个槽位按 arena 语义重载：+32 记 owner 协程槽（LocalArena 校验，`gc_arena_owner_check`；SyncArena 恒 0 放行），+40 记 arena 自己的 bump cursor（替代 processor 侧 cursor，SyncArena 用 CAS 推进），+48 记 arena 内部区域链（`gc_arena_grow` 追加、reset/destroy 遍历整条链）；+96 仍是真实的 payload 小计，+104 仍是全局登记链 `heap_region_lookup` 所需。句柄 `_region` 指向数据段末尾（control-16），不是对象起点——`heap_region_extent_lookup` 只做区域覆盖范围的查找，内部根命中即经 `heap_gc_region_mark` 整区保活；句柄不可达后区域按 `mark_epoch != epoch` 清扫。
 
-区域链方向固定为**旧尾指向新尾**：`gc_arena_grow` 打开的新区域 NEXT 为 0，由调用方把 `control.ARENA_NEXT` 写成新区域——`gc_arena_alloc` 为无竞争路径直存，`gc_arena_alloc_sync` 用 CAS 竞争 0→grown 槽位，失败的分配者沿用胜者链接的区域；反方向链接会在多协程 grow 下形成环。新建区域把 `mark_epoch` 预置为 `(coordinator+144 当前 epoch + 1) | REGION_MARK_BORN_BIT`（1<<63）：裸存 `epoch+1` 会让 `coordinator_region_mark` 的 `== epoch` 早退，跳过区域对象的字段扫描而漏标受管引用；预置"带 born 位的 epoch"使 mark 路径先扫描对象再写入净 epoch，sweep 比较时对 born 位取掩码（`stamped & ~BORN != epoch`），保证新建区域免被同轮 sweep 回收但在下一轮正常老化。控制页只有 256 字节 object-start 位图（2048 granule × 16B = 32 KiB 覆盖），`region_bytes` 因此钳位到 `REGION_BITMAP_COVER_BYTES = 32768`；`bytes + object_header` 超出 32 KiB 的单对象在 `gc_arena_alloc`/`gc_arena_alloc_sync` 入口走 `gc_arena_alloc_managed` 回退到受管堆（`gc_alloc_slow` LocalHeap），位图不得写越控制页。STATE(u32) 高位 `REGION_STATE_ARENA_BIT` 标记 arena 区域——+48 对 TurnRegion 是 RESETS 计数、对 arena 才是链指针，判别只能靠该位；`coordinator_region_mark` 标记到 arena 区域后沿 `ARENA_NEXT` 把整链逐个标记+扫描对象，扩容区域随句柄可达的首区域同生共死（只根首区域时后续区域不再两轮后被误收）。工作列表容量只受宿主内存限制：coordinator 页内队列仍只容纳 384 项，写满后 `coordinator_push` 把条目追加到宿主页链（每页 510 槽，`[0]=next、[8]=count`），minor/major drain 先扫页内条目再按链序扫溢出页并逐页 `mapping.release`；扫描中的追加只发生在链尾，`next` 在扫描后读取、页内上界逐次重读，多区域 arena 或任意 >384 活对象的图不再让回收中止。collect.gg 已依赖 heap.gg 不能反向引用，`ARENA_MAJOR_CYCLES_OFFSET` 与 born 位以本地常量镜像。
+区域链方向固定为**旧尾指向新尾**：`gc_arena_grow` 打开的新区域 NEXT 为 0，由调用方把 `control.ARENA_NEXT` 写成新区域——`gc_arena_alloc` 为无竞争路径直存，`gc_arena_alloc_sync` 用 CAS 竞争 0→grown 槽位，失败的分配者沿用胜者链接的区域；反方向链接会在多协程 grow 下形成环。新建区域把 `mark_epoch` 预置为 `(coordinator+144 当前 epoch + 1) | REGION_MARK_BORN_BIT`（1<<63）：裸存 `epoch+1` 会让 `heap_gc_region_mark` 的 `== epoch` 早退，跳过区域对象的字段扫描而漏标受管引用；预置"带 born 位的 epoch"使 mark 路径先扫描对象再写入净 epoch，sweep 比较时对 born 位取掩码（`stamped & ~BORN != epoch`），保证新建区域免被同轮 sweep 回收但在下一轮正常老化。控制页只有 256 字节 object-start 位图（2048 granule × 16B = 32 KiB 覆盖），`region_bytes` 因此钳位到 `REGION_BITMAP_COVER_BYTES = 32768`；`bytes + object_header` 超出 32 KiB 的单对象在 `gc_arena_alloc`/`gc_arena_alloc_sync` 入口走 `gc_arena_alloc_managed` 回退到受管堆（`gc_alloc_slow` LocalHeap），位图不得写越控制页。STATE(u32) 高位 `REGION_STATE_ARENA_BIT` 标记 arena 区域——+48 对 TurnRegion 是 RESETS 计数、对 arena 才是链指针，判别只能靠该位；`heap_gc_region_mark` 标记到 arena 区域后沿 `ARENA_NEXT` 把整链逐个标记+扫描对象，扩容区域随句柄可达的首区域同生共死（只根首区域时后续区域不再两轮后被误收）。工作列表容量只受宿主内存限制：coordinator 页内队列仍只容纳 384 项，写满后 `heap_gc_push` 把条目追加到宿主页链（每页 510 槽，`[0]=next、[8]=count`），minor/major drain 先扫页内条目再按链序扫溢出页并逐页 `mapping.release`；扫描中的追加只发生在链尾，`next` 在扫描后读取、页内上界逐次重读，多区域 arena 或任意 >384 活对象的图不再让回收中止。collect.gg 单向依赖 heap.gg，coordinator 共享偏移与 born 位由 heap 层定义。
 
 minor 扫描登记区域的对象字段并更新年轻引用。major 按内部根解析精确对象，按 epoch 保留所在区域并将其对象加入同一 trace 工作列表；当前分配区和活动 transfer/pin 区域同样保活。无根、无门禁且已退役的区域先从登记链摘除，再整体释放数据与控制页，分别扣减 heap 与非 heap committed，并撤销 region payload 小计。字段屏障按登记范围识别区域，不推算不存在的 arena metadata。
 
@@ -745,7 +745,7 @@ kind 为 0 global、1 OS-thread-local template、2 coroutine-local template、3 
 
 - 位字只在值完整后可见，读者要么看到旧的 0（随后走初始化路径），要么看到完整值；
 - 初始化器 panic 时位字保持 0，值槽可能含半构造内容，收集器不会扫描它；
-- 值槽只在位字发布后才被 `RootRecord`（`LAZY_SLOT`）纳入扫描。
+- 值槽只在位字发布后才被静态根纳入扫描。
 
 读点守卫由 GIR 在静态引用处合成：`StaticInitialized` 读块首位字，为 0 时以 `CallSite::StaticInit`
 （局部 static 的声明点用 `CallSite::Initializer`）调用初始化器，再经 `StaticRef` 取得值槽地址。
@@ -753,15 +753,25 @@ kind 为 0 global、1 OS-thread-local template、2 coroutine-local template、3 
 初始化器实例**不可被 GIR 内联**：它的发布动作挂在自身 `Return` 降级上，内联只搬语句会让初始化
 静默变成空操作。
 
-持有 `StaticRef` 结果的 local 在具体类型表中物化为 `*T`（`T` 是静态的声明类型），包括 `let` 绑定
-静态的槽位和直接解析到静态定义的表达式两种来源；实例类型收集在冻结前把该指针类型一并登记进
-类型宇宙，否则具体 body 的类型键无法在冻结后解析。
+持有 `StaticRef` 结果的 local 在具体类型表中物化为 `&T`（`T` 是静态的声明类型），包括局部
+静态的绑定槽、传递给嵌套闭包的捕获槽和直接解析到静态定义的表达式；实例类型收集在冻结前把
+该引用类型一并登记进类型宇宙，环境 descriptor 使用相同的类型键。
 
-局部 `static` 的绑定槽只保存存储地址（供闭包捕获），本 owner 内的读写都经同一存储 place，
-因此写入跨调用可见。受管值类型（值槽含受管指针）的静态仍被拒绝，待 `RootRecord` 与 `LAZY_SLOT`
-扫描接线后再放开。
+局部 `static` 的绑定槽直接接收 `StaticRef`，保存对原存储的安全引用；闭包读写经别名解引用，
+因此写入跨调用可见。`StaticRef` 通过显式 `RawToReference` 形成 `GcInterior` 引用，满足方法、
+普通引用和闭包捕获的 ABI。静态读写与借用写入共用安全引用路径，写屏障按已登记的堆范围识别
+非堆静态槽；进程静态地址本身保持不动，其受管字段由静态根扫描。初始化器内部发布仍使用原始槽地址。
+含受管字段的进程静态槽在初始化器写值前调用 `static_root_register`，
+复用 typed 动态根表登记 `STATIC_SLOT`（kind 3）：identity/slot 是稳定块首、descriptor 是冻结
+TypeId、count 为 1。登记期间源值仍由初始化器的精确栈根保活；登记返回后完整复制值并 release
+置位，中间没有安全点。扫描器先检查块首 initialized 位字，再通过既有 `trace` 内核追踪
+当前值，因而支持聚合和枚举变体，重赋值无需重复登记。GC 搬移后回写原值槽的字段地址。
+首次登记按闭世界受管静态实例数量一次扩展既有根表，保留原记录并维持 256 个动态根槽的预算；
+静态根数量不受该动态根预算限制。扩展表与原表均属于进程寿命的 scheduler raw 控制区。
+协程局部槽继续由 `coroutine_local` 登记的受管对象根保活，不重复登记进程静态根。
 
-尚未接线：TLS 局部项的模板块放置与运行期扫描，以及受管静态值的根记录生产者。
+镜像 `RootRecord` 目录仍保留上述布局契约；当前静态值由同一个动态根扫描入口消费，不另建
+并行扫描器。TLS 局部项的模板块放置仍待接线。
 
 根记录的 `location` 是镜像内真实地址，布局后才知道：编译器只产出稳定符号名，写入
 `BlobRelocation { blob, offset, symbol, kind }` 清单（目标 blob、blob 内字节偏移、已登记符号与链接语义），由两个 writer 在
@@ -840,6 +850,7 @@ stack arena、processor stack cache和已经从live coroutine registry摘除的s
 ## write barrier、edge summary 与 remembered set {#write-barrier-edge-summary-remembered-set}
 
 所有可能覆盖 heap managed field 的写入由 LIR `GcWriteBarrier` lowering 成统一 hybrid barrier。
+安全引用写入可能指向静态槽或栈槽；屏障只能在已登记的 nursery、old arena、LargeMapping 或 region 范围内解析对象头，不能按任意地址向下对齐后探读侧元数据。非 heap 根槽保留标记期的旧值 shade 与 grey 栈新值 shade，但没有对象 owner，不产生 card 或对象间 edge。shade 对已登记 nursery 精确定位 payload，其余与 collector 共用 `heap` 层的 old/region/large 标记及工作列表入队内核；静态字面量不拥有 heap header。collector 在进入共用内核前解码 SharedHeap handle，heap 与 barrier 不反向依赖 collector。
 LocalHeap 和 TurnRegion 使用 direct field barrier；SharedHeap handle field 和跨 block edge
 还必须维护 owner-local edge summary：
 

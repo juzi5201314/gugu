@@ -23,6 +23,25 @@ impl Builder<'_> {
             .layout
             .ok_or_else(|| invalid("静态初始化器缺少结果布局"))?;
         let slot = self.static_value(definition, block);
+        if self.has_managed_fields(value_ty)
+            && !self.module.initialization.iter().any(|init| {
+                init.definition == definition && init.domain == crate::hir::StorageDomain::Coroutine
+            })
+        {
+            // 先登记仍未发布的槽；调用期间源值继续由初始化器的栈根保活。
+            // 登记返回后写完整值并置位，中间没有安全点。
+            let key = self.layout(value_ty).key;
+            let kind = self.type_id_value(&key)?;
+            let kind = self.integer_resize(kind, Type::I64, false);
+            let address = self.pointer_bits(block);
+            let count = self.managed_static_count()?;
+            let count = self.constant(count, Type::I64);
+            self.runtime(
+                RuntimeCall::StaticRootRegister,
+                &[address, kind, count],
+                &[],
+            )?;
+        }
         if layout.size != 0 {
             if let Computed::Address { address, .. } = value {
                 self.emit(Op::Memcpy { bytes: layout.size }, &[slot, address], &[]);
@@ -46,6 +65,32 @@ impl Builder<'_> {
             &[],
         );
         Ok(())
+    }
+
+    /// 闭世界内每个受管静态实例最多登记一槽，协程局部值已有独立生命周期根。
+    fn managed_static_count(&self) -> Result<u64, Diagnostic> {
+        let mut count = 0;
+        for instance in &self.mono.instances {
+            if instance.kind != crate::mono::keys::MonoKind::StaticInit
+                || self.module.initialization.iter().any(|init| {
+                    init.definition.0 == instance.definition
+                        && init.domain == crate::hir::StorageDomain::Coroutine
+                })
+            {
+                continue;
+            }
+            let signature = self.module.definitions[instance.definition as usize]
+                .signature
+                .ok_or_else(|| invalid("静态初始化器缺少声明类型"))?;
+            let key = instance
+                .type_bindings
+                .binary_search_by_key(&signature.0, |(id, _)| *id)
+                .map(|index| instance.type_bindings[index].1)
+                .map_err(|_| invalid("静态初始化器缺少冻结类型键"))?;
+            count += u64::from(self.metadata_is_managed(&key, 0));
+        }
+        debug_assert!(count > 0, "正在发布的受管静态必须包含在闭世界计数中");
+        Ok(count)
     }
 
     pub(super) fn runtime(

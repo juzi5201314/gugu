@@ -38,8 +38,8 @@ use query::{QueryEngine, QueryKey, QueryKind};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-/// LIR query 与 world 的 schema。30：协程局部槽、枚举判别值与动态切片模式。
-pub const SCHEMA: u32 = 30;
+/// LIR query 与 world 的 schema，与 body revision 同步。
+pub const SCHEMA: u32 = 31;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 struct World {

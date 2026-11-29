@@ -245,7 +245,9 @@ impl RuntimeCall {
             Self::ValueCopy | Self::CowSnapshot | Self::DowncastCopy | Self::ValueRepeat => {
                 (false, false, true, false)
             }
-            Self::ValuePublish | Self::ResourceTransfer => (false, false, false, true),
+            Self::ValuePublish | Self::ResourceTransfer | Self::StaticRootRegister => {
+                (false, false, false, true)
+            }
             Self::ChannelTrySend | Self::ChannelTryRecv => (false, false, false, true),
             Self::ValueTransfer
             | Self::ForeignCopy

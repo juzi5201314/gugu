@@ -15,14 +15,15 @@
 use std.runtime.counters as counters
 use std.runtime.shared as shared
 use std.runtime.compression as compression
-use std.runtime.heap.{heap_region_head_slot, heap_region_lookup, heap_region_extent_lookup, REGION_NEXT_OFFSET, REGION_MARK_EPOCH_OFFSET, REGION_MARK_BORN_BIT, REGION_PIN_COUNT_OFFSET, REGION_OBJECT_START_OFFSET, REGION_CONTROL_BYTES, REGION_CAPACITY_OFFSET, REGION_PAYLOAD_BYTES_OFFSET, REGION_LEASE_OFFSET, REGION_STATE_OFFSET, REGION_STATE_ARENA_BIT, REGION_ARENA_NEXT_OFFSET}
+use std.runtime.heap.{heap_region_head_slot, REGION_NEXT_OFFSET, REGION_MARK_EPOCH_OFFSET, REGION_MARK_BORN_BIT, REGION_PIN_COUNT_OFFSET, REGION_OBJECT_START_OFFSET, REGION_CONTROL_BYTES, REGION_CAPACITY_OFFSET, REGION_PAYLOAD_BYTES_OFFSET, REGION_LEASE_OFFSET}
 use std.runtime.pin_layout as pinning
 use std.runtime.barrier as barrier
-use std.runtime.heap.{ARENA_CARDS_OFFSET, heap_large_lookup, heap_large_table, LARGE_MAPPING_CAPACITY, LARGE_MAPPING_RECORD_BYTES, LARGE_MAPPING_STATE_ACTIVE, CONTROL_PINNED}
+use std.runtime.heap.{ARENA_CARDS_OFFSET, heap_large_table, LARGE_MAPPING_CAPACITY, LARGE_MAPPING_RECORD_BYTES, LARGE_MAPPING_STATE_ACTIVE, CONTROL_PINNED}
 use std.runtime.native_memory as mapping
 use std.runtime.heap.{heap_tlab_arena}
+use std.runtime.heap.{heap_gc_coordinator, heap_gc_old_arena, heap_gc_large_record, heap_gc_push, heap_gc_region_mark, heap_gc_mark_object}
 use std.runtime.gc.{gc_config_arena_bytes, gc_config_block_bytes, gc_config_card_bytes, gc_config_granule_bytes, gc_config_line_bytes, gc_config_object_header_bytes, gc_config_tenure_age, GC_REQUEST_ALLOC, GC_REQUEST_KIND_OFFSET, GC_REQUEST_MAJOR, GC_REQUEST_PRESSURE, GC_REQUEST_POLL}
-use std.runtime.heap.{copy_bytes, heap_arena_create, heap_arena_of, heap_block_set_state, heap_block_state_word, heap_byte, heap_clear_block_cards, heap_clear_block_object_starts, heap_clear_object_start, heap_clear_page_cover, heap_fail, heap_mark_begin_arena, heap_mark_bit, heap_mark_end, heap_mark_object_start, heap_mark_page_cover, heap_mark_test_and_set, heap_metadata, heap_object_start, heap_open_block, heap_open_block_meta, heap_open_free_block_meta, heap_resolve_object, heap_set_line_state, heap_store_byte, heap_store_word, heap_store_word32, heap_word, heap_word32, header_control, header_type_index, ARENA_ALLOC_CURSOR_OFFSET, ARENA_LINE_LIVE_OFFSET, ARENA_NO_BLOCK, ARENA_OBJECT_START_OFFSET, BLOCK_RECORD_BYTES, BLOCK_STATE_ALLOCATING, BLOCK_STATE_FREE, CONTROL_AGE_MASK, CONTROL_AGE_SHIFT, CONTROL_FORWARDED, GENERATION_AGING, GENERATION_OLD, LARGE_MAPPING_TABLE_BYTES, LINE_FREE, LINE_OCCUPIED, REPRESENTATION_LOCAL_DIRECT}
+use std.runtime.heap.{copy_bytes, heap_arena_create, heap_arena_of, heap_block_set_state, heap_block_state_word, heap_byte, heap_clear_block_cards, heap_clear_block_object_starts, heap_clear_object_start, heap_clear_page_cover, heap_fail, heap_mark_begin_arena, heap_mark_bit, heap_mark_end, heap_mark_object_start, heap_mark_page_cover, heap_metadata, heap_object_start, heap_open_block, heap_open_block_meta, heap_open_free_block_meta, heap_resolve_object, heap_set_line_state, heap_store_byte, heap_store_word, heap_store_word32, heap_word, heap_word32, header_control, header_type_index, ARENA_ALLOC_CURSOR_OFFSET, ARENA_LINE_LIVE_OFFSET, ARENA_NO_BLOCK, ARENA_OBJECT_START_OFFSET, BLOCK_RECORD_BYTES, BLOCK_STATE_ALLOCATING, BLOCK_STATE_FREE, CONTROL_AGE_MASK, CONTROL_AGE_SHIFT, CONTROL_FORWARDED, GENERATION_AGING, GENERATION_OLD, LARGE_MAPPING_TABLE_BYTES, LINE_FREE, LINE_OCCUPIED, REPRESENTATION_LOCAL_DIRECT}
 use std.runtime.roots.{gc_initiator_frame, gc_type_trace, gc_type_trace_length, gc_types_section, gc_visit_dynamic_roots, gc_walk_roots, ROOT_KIND_COMPRESSED, ROOT_KIND_DIRECT, ROOT_KIND_HANDLE, ROOT_KIND_INTERIOR, ROOT_KIND_STACK_INTERIOR, ROOT_RECORD_BYTES, ROOT_SCAN_HEADER_BYTES, SAFEPOINT_KIND_CALL_RETURN, SAFEPOINT_KIND_POLL_RESUME}
 use std.runtime.value.{resource_finalize}
 use std.runtime.roots.{gc_type_record}
@@ -31,7 +32,7 @@ use std.runtime.scheduler.{heap_alloc, PROCESSOR_COROUTINE_REGISTRY_OFFSET}
 use std.runtime.trace.{trace_advance, trace_begin, trace_cursor, trace_grant, trace_last_op, trace_last_word, trace_open, TRACE_COMPLETE, TRACE_OP_INTERIOR, TRACE_PENDING, TRACE_VISIT}
 
 /// runtime 状态区内 coordinator 指针的槽位；与 `entry.rs` 的 `RUNTIME_STATE_COORDINATOR` 同源。
-pub const GC_COORDINATOR_STATE_OFFSET: uint = 760
+pub use std.runtime.heap.{GC_COORDINATOR_STATE_OFFSET}
 
 /// coordinator 页布局。整页从处理器 bump 区取得，生命周期与进程相同，收集器期间不被移动。
 pub const COORDINATOR_MODE_OFFSET: uint = 0
@@ -54,17 +55,16 @@ pub const SYSTEM_SLOT_STACK_CAPACITY_OFFSET: uint = 88
 /// system stack 底部预留：低到这里才需要 morestack，`GcImageConfig` 的遍历深度远小于它。
 pub const GC_SYSTEM_STACK_RESERVE: uint = 8192
 pub const COORDINATOR_NURSERY_OFFSET: uint = 40
-pub const COORDINATOR_OLD_OFFSET: uint = 48
+pub use std.runtime.heap.{COORDINATOR_OLD_OFFSET}
 pub const COORDINATOR_EVAC_CURSOR_OFFSET: uint = 56
 pub const COORDINATOR_EVAC_LIMIT_OFFSET: uint = 64
-pub const COORDINATOR_WORKLIST_COUNT_OFFSET: uint = 72
+pub use std.runtime.heap.{COORDINATOR_WORKLIST_COUNT_OFFSET}
 /// 工作列表溢出页链：`[0]=next、[8]=count、[16..] 为对象地址槽`，每页 510 槽。
 /// 页内列表写满后追加宿主页，队列只是缓冲、不是容量上限。
-pub const COORDINATOR_WORKLIST_SPILL_OFFSET: uint = 208
-pub const COORDINATOR_WORKLIST_SPILL_TAIL_OFFSET: uint = 216
+pub use std.runtime.heap.{COORDINATOR_WORKLIST_SPILL_OFFSET}
+pub use std.runtime.heap.{COORDINATOR_WORKLIST_SPILL_TAIL_OFFSET}
 /// 首个 old arena 保留在 +48；额外 arena 以 `{arena,next}` 原始记录串联，随实际存活量增长。
-pub const COORDINATOR_OLD_ARENAS_OFFSET: uint = 224
-pub const GC_WORKLIST_SPILL_ENTRIES: uint = 510
+pub use std.runtime.heap.{COORDINATOR_OLD_ARENAS_OFFSET}
 pub const COORDINATOR_MINOR_CYCLES_OFFSET: uint = 80
 pub const COORDINATOR_EVACUATED_OFFSET: uint = 88
 pub const COORDINATOR_RECLAIMED_OFFSET: uint = 96
@@ -78,14 +78,13 @@ pub const GC_ROOT_BUFFER_BYTES: uint = 16384
 /// 一片缓冲区能容纳的根记录数：去掉扫描头部后按记录尺寸整除。
 pub const GC_ROOT_RECORDS: uint = (GC_ROOT_BUFFER_BYTES - ROOT_SCAN_HEADER_BYTES) / GC_ROOT_RECORD_BYTES
 /// 工作列表位于 coordinator 页内：`[1024, 4096)` 可容纳 384 个对象地址。
-pub const COORDINATOR_WORKLIST_BYTES: uint = 1024
-pub const GC_WORKLIST_CAPACITY: uint = 384
+pub use std.runtime.heap.{COORDINATOR_WORKLIST_BYTES}
 pub const GC_COORDINATOR_PAGE_BYTES: uint = 4096
 
 /// 收集器模式值：0 是 mutator，1 是 collector。恢复前必须回到 0。
 pub const GC_MODE_MUTATOR: uint = 0
 pub const GC_MODE_COLLECTOR: uint = 1
-pub const COORDINATOR_MAJOR_CYCLES_OFFSET: uint = 144
+pub use std.runtime.heap.{COORDINATOR_MAJOR_CYCLES_OFFSET}
 pub const COORDINATOR_LIVE_BYTES_OFFSET: uint = 152
 pub const COORDINATOR_PAUSE_NANOS_OFFSET: uint = 160
 pub const COORDINATOR_PIN_PAGES_OFFSET: uint = 168
@@ -142,11 +141,7 @@ fn coordinator_config() uint = unsafe { std.runtime.gc_config() }
 /// 因此这里绝不能把「槽非零」当作「已建立」：那会把陈旧垃圾当页面指针，后续写入落到
 /// 未映射地址。槽为空只可能是启动序列被绕过，按 RuntimeInvariant fatal。
 pub fn gc_coordinator(processor: uint) uint {
-    let state = heap_word(processor + 4080)
-    let page = heap_word(state + GC_COORDINATOR_STATE_OFFSET)
-    if page == 0 { heap_fail() } else { let _ = 0 }
-    if page < uint(65536) || page > uint(140737488355328) { heap_fail() } else { let _ = 0 }
-    page
+    heap_gc_coordinator(processor)
 }
 
 fn coordinator_create(processor: uint, state: uint) uint {
@@ -186,15 +181,7 @@ fn coordinator_create_old(coordinator: uint) uint {
 
 /// 只检查已登记 arena，不能对任意根向下对齐后探读未映射的侧元数据。
 pub fn gc_old_arena(coordinator: uint, address: uint) uint {
-    let bytes = gc_config_arena_bytes(coordinator_config())
-    let arena = heap_word(coordinator + COORDINATOR_OLD_OFFSET)
-    let node = heap_word(coordinator + COORDINATOR_OLD_ARENAS_OFFSET)
-    loop {
-        if arena != 0 && address >= arena && address - arena < bytes { return arena }
-        if node == 0 { return 0 }
-        arena = heap_word(node)
-        node = heap_word(node + 8)
-    }
+    heap_gc_old_arena(coordinator, address)
 }
 
 fn coordinator_grow_old(coordinator: uint, arena_bytes: uint, block_bytes: uint) uint {
@@ -235,32 +222,6 @@ fn coordinator_evacuate(coordinator: uint, value: uint) uint {
         let _ = 0
     }
     moved
-}
-
-fn coordinator_push(coordinator: uint, address: uint) {
-    let count = heap_word(coordinator + COORDINATOR_WORKLIST_COUNT_OFFSET)
-    if count < GC_WORKLIST_CAPACITY {
-        heap_store_word(coordinator + COORDINATOR_WORKLIST_BYTES + count * 8, address)
-        heap_store_word(coordinator + COORDINATOR_WORKLIST_COUNT_OFFSET, count + 1)
-        return
-    }
-    /* 页内列表写满后溢出到宿主页链：超过 384 个待扫描对象（多区域 arena、
-       大图）不再让回收中止。追加只发生在链尾，扫描按链序推进到定点。*/
-    let tail = heap_word(coordinator + COORDINATOR_WORKLIST_SPILL_TAIL_OFFSET)
-    if tail == 0 || heap_word(tail + 8) == GC_WORKLIST_SPILL_ENTRIES {
-        let page = mapping.allocate(uint(4096))
-        if page == 0 { heap_fail() }
-        heap_store_word(page, 0)
-        heap_store_word(page + 8, 0)
-        if tail != 0 { heap_store_word(tail, page) } else {
-            heap_store_word(coordinator + COORDINATOR_WORKLIST_SPILL_OFFSET, page)
-        }
-        heap_store_word(coordinator + COORDINATOR_WORKLIST_SPILL_TAIL_OFFSET, page)
-        tail = page
-    }
-    let used = heap_word(tail + 8)
-    heap_store_word(tail + 16 + used * 8, address)
-    heap_store_word(tail + 8, used + 1)
 }
 
 fn coordinator_worklist_entry(coordinator: uint, index: uint) uint =
@@ -359,7 +320,7 @@ fn coordinator_copy(coordinator: uint, source: uint, control: uint, config: uint
     heap_store_word(source - header, control | CONTROL_FORWARDED)
     heap_store_word(source - header + 8, destination)
     heap_store_word(coordinator + COORDINATOR_EVACUATED_OFFSET, heap_word(coordinator + COORDINATOR_EVACUATED_OFFSET) + 1)
-    coordinator_push(coordinator, destination)
+    heap_gc_push(coordinator, destination)
     destination
 }
 
@@ -652,18 +613,7 @@ pub const GC_MARK_TICKET_BYTES: uint = 32
 pub const GC_MAJOR_MAX_WORK: uint = 384
 
 pub fn gc_large_record(coordinator: uint, address: uint) uint {
-    let config = coordinator_config()
-    let arena = heap_word(coordinator + COORDINATOR_OLD_OFFSET)
-    let node = heap_word(coordinator + COORDINATOR_OLD_ARENAS_OFFSET)
-    loop {
-        let found = heap_large_lookup(arena, address, config)
-        if found != 0 { return found }
-        if node == 0 { break }
-        arena = heap_word(node)
-        node = heap_word(node + 8)
-    }
-    let processor = heap_word(unsafe { std.runtime.current_slot() } + 16)
-    heap_large_lookup(heap_word(processor + PROCESSOR_ARENA_OFFSET), address, config)
+    heap_gc_large_record(coordinator, address)
 }
 
 /// minor 扫描所有非移动大对象的字段；major 按 epoch 标记并释放不可达映射。
@@ -703,7 +653,7 @@ fn coordinator_large_tables(coordinator: uint, processor: uint, sweep: bool) {
     }
 }
 
-fn coordinator_region_objects(coordinator: uint, processor: uint, control: uint, major: bool) {
+fn coordinator_region_objects(coordinator: uint, processor: uint, control: uint) {
     let base = control - heap_word(control + REGION_CAPACITY_OFFSET)
     let slot = control + REGION_OBJECT_START_OFFSET
     while slot < control + REGION_CONTROL_BYTES {
@@ -712,8 +662,7 @@ fn coordinator_region_objects(coordinator: uint, processor: uint, control: uint,
         while bits != 0 {
             if bits & 1 != 0 {
                 let payload = base + ((slot - control - REGION_OBJECT_START_OFFSET) * 8 + bit) * 16 + 16
-                if major { coordinator_push(coordinator, payload) }
-                else { coordinator_scan(coordinator, processor, payload) }
+                coordinator_scan(coordinator, processor, payload)
             }
             bit = bit + 1
             bits = bits >> 1
@@ -722,26 +671,10 @@ fn coordinator_region_objects(coordinator: uint, processor: uint, control: uint,
     }
 }
 
-fn coordinator_region_mark(coordinator: uint, processor: uint, control: uint) {
-    let epoch = heap_word(coordinator + COORDINATOR_MAJOR_CYCLES_OFFSET) + 1
-    let current = control
-    loop {
-        if heap_word(current + REGION_MARK_EPOCH_OFFSET) == epoch { return }
-        heap_store_word(current + REGION_MARK_EPOCH_OFFSET, epoch)
-        coordinator_region_objects(coordinator, processor, current, true)
-        /* arena 链：句柄只根到首区域，后续扩容区域随首区域同生共死。+48 对
-           TurnRegion 是 RESETS 计数不是指针，只有 ARENA 位才允许沿链。*/
-        if heap_word32(current + REGION_STATE_OFFSET) & REGION_STATE_ARENA_BIT == 0 { return }
-        let next = heap_word(current + REGION_ARENA_NEXT_OFFSET)
-        if next == 0 { return }
-        current = next
-    }
-}
-
 fn coordinator_regions_minor(coordinator: uint, processor: uint) {
     let control = heap_word(heap_region_head_slot(processor))
     while control != 0 {
-        coordinator_region_objects(coordinator, processor, control, false)
+        coordinator_region_objects(coordinator, processor, control)
         control = heap_word(control + REGION_NEXT_OFFSET)
     }
 }
@@ -756,7 +689,7 @@ fn coordinator_regions_sweep(coordinator: uint, processor: uint, sweep: bool) {
         let base = control - bytes
         let next = heap_word(control + REGION_NEXT_OFFSET)
         let owned = (cursor >= base && cursor <= control) || heap_word32(control + REGION_LEASE_OFFSET) != 0 || heap_word(control + REGION_PIN_COUNT_OFFSET) != 0
-        if !sweep && owned { coordinator_region_mark(coordinator, processor, control) };
+        if !sweep && owned { heap_gc_region_mark(coordinator, control) };
         /* BORN 位让新建区域的首轮 sweep 视为已标记（存活到首次根扫描），但不影响
            mark 路径的完整比较（mark 仍把它当未标记，正常扫描对象）。*/
         let stamped = heap_word(control + REGION_MARK_EPOCH_OFFSET) & ~REGION_MARK_BORN_BIT
@@ -771,39 +704,8 @@ fn coordinator_regions_sweep(coordinator: uint, processor: uint, sweep: bool) {
 
 fn coordinator_mark_object(coordinator: uint, address: uint) {
     let address = if address >> 60 == 10 { shared.shared_payload(address) } else { address }
-    // 普通 old 对象先命中已登记范围，避免每条对象边都扫描各 arena 的大对象表。
-    let config = coordinator_config()
-    let arena = gc_old_arena(coordinator, address)
-    if arena != 0 {
-        let located = heap_resolve_object(address, arena, gc_config_arena_bytes(config), gc_config_granule_bytes(config), gc_config_object_header_bytes(config))
-        if located.2 != 0 {
-            let marked = heap_mark_test_and_set(located.2, arena, gc_config_arena_bytes(config), gc_config_granule_bytes(config), gc_config_object_header_bytes(config))
-            if marked != 0 { coordinator_push(coordinator, located.2) }
-            return
-        }
-    }
     let processor = heap_word(unsafe { std.runtime.current_slot() } + 16)
-    let region = heap_region_lookup(processor, address)
-    if region.0 != 0 {
-        coordinator_region_mark(coordinator, processor, region.0)
-        return
-    }
-    // 指向区域数据段但不在已登记对象上的内部根（user arena 句柄的 `&byte` 字段）：
-    // 命中即整段标记，句柄不可达后区域才进 sweep。
-    let extent = heap_region_extent_lookup(processor, address)
-    if extent != 0 {
-        coordinator_region_mark(coordinator, processor, extent)
-        return
-    }
-    let record = gc_large_record(coordinator, address)
-    if record != 0 {
-        let epoch = heap_word(coordinator + COORDINATOR_MAJOR_CYCLES_OFFSET) + 1
-        if heap_word(record + 40) != epoch {
-            heap_store_word(record + 40, epoch)
-            coordinator_push(coordinator, heap_word(record + 8))
-        }
-        return
-    }
+    heap_gc_mark_object(coordinator, processor, address)
 }
 
 fn coordinator_major_scan(coordinator: uint, processor: uint, address: uint) {

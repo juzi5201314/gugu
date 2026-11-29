@@ -19,7 +19,8 @@
  * `ROOT_SCAN_HEADER_BYTES` 起连续排列。容量不足时只截断写入、不静默丢根：`needed > capacity`
  * 由调用方判定为契约错误。
  */
-use std.runtime.scheduler.{dynamic_root_capacity, dynamic_root_count, dynamic_root_record, COROUTINE_PACK_FLOAT_OFFSET, COROUTINE_PACK_FLOAT_STRIDE, COROUTINE_PACK_INTEGER_LANES, COROUTINE_PACK_LANES, COROUTINE_PACK_TRACE_BITS, COROUTINE_PACK_TRACE_NONE, DYNAMIC_ROOT_COUNT_OFFSET, DYNAMIC_ROOT_DESCRIPTOR_OFFSET, DYNAMIC_ROOT_FLAG_INITIALIZED, DYNAMIC_ROOT_FLAGS_OFFSET, DYNAMIC_ROOT_KIND_CHANNEL_SLOT, DYNAMIC_ROOT_KIND_OFFSET, DYNAMIC_ROOT_KIND_RESULT, DYNAMIC_ROOT_KIND_SPAWN_PAYLOAD, DYNAMIC_ROOT_SLOT_OFFSET}
+use std.runtime.scheduler.{dynamic_root_capacity, dynamic_root_count, dynamic_root_record, COROUTINE_PACK_FLOAT_OFFSET, COROUTINE_PACK_FLOAT_STRIDE, COROUTINE_PACK_INTEGER_LANES, COROUTINE_PACK_LANES, COROUTINE_PACK_TRACE_BITS, COROUTINE_PACK_TRACE_NONE, DYNAMIC_ROOT_COUNT_OFFSET, DYNAMIC_ROOT_DESCRIPTOR_OFFSET, DYNAMIC_ROOT_FLAG_INITIALIZED, DYNAMIC_ROOT_FLAGS_OFFSET, DYNAMIC_ROOT_KIND_CHANNEL_SLOT, DYNAMIC_ROOT_KIND_OFFSET, DYNAMIC_ROOT_KIND_RESULT, DYNAMIC_ROOT_KIND_SPAWN_PAYLOAD, DYNAMIC_ROOT_KIND_STATIC_SLOT, DYNAMIC_ROOT_SLOT_OFFSET}
+use std.runtime.trace.{trace_advance, trace_begin, trace_cursor, trace_grant, trace_last_op, trace_last_word, trace_open, TRACE_COMPLETE, TRACE_OP_INTERIOR, TRACE_PENDING, TRACE_VISIT}
 
 #[repr(C, align(8))]
 pub struct GcRootRecord {
@@ -643,7 +644,7 @@ pub fn gc_visit_dynamic_roots(processor: uint, out: uint, capacity: uint) uint {
             let _ = 0
         } else {
         let kind = roots_word(record + DYNAMIC_ROOT_KIND_OFFSET)
-        if kind != DYNAMIC_ROOT_KIND_SPAWN_PAYLOAD && kind != DYNAMIC_ROOT_KIND_RESULT && kind != DYNAMIC_ROOT_KIND_CHANNEL_SLOT {
+        if kind != DYNAMIC_ROOT_KIND_SPAWN_PAYLOAD && kind != DYNAMIC_ROOT_KIND_RESULT && kind != DYNAMIC_ROOT_KIND_CHANNEL_SLOT && kind != DYNAMIC_ROOT_KIND_STATIC_SLOT {
             roots_fail(uint(10), index, kind, 0, 0, 0)
         }
         let flags = roots_word(record + DYNAMIC_ROOT_FLAGS_OFFSET)
@@ -652,6 +653,8 @@ pub fn gc_visit_dynamic_roots(processor: uint, out: uint, capacity: uint) uint {
         let map = roots_word(record + DYNAMIC_ROOT_DESCRIPTOR_OFFSET)
         if kind == DYNAMIC_ROOT_KIND_CHANNEL_SLOT {
             roots_visit_table(out, capacity, slot, map)
+        } else if kind == DYNAMIC_ROOT_KIND_STATIC_SLOT {
+            roots_visit_static(processor, out, capacity, slot, map)
         } else {
             let lanes = roots_word(record + DYNAMIC_ROOT_COUNT_OFFSET)
             if lanes > COROUTINE_PACK_LANES { roots_fail(uint(12), lanes, COROUTINE_PACK_LANES, slot, 0, 0) }
@@ -676,6 +679,31 @@ pub fn gc_visit_dynamic_roots(processor: uint, out: uint, capacity: uint) uint {
     }
     if visited != expected { roots_fail(uint(17), visited, expected, entries, 0, 0) }
     roots_word(out)
+}
+
+/// 静态槽在初始化发布后使用同一个 trace 内核，按当前枚举判别值选择受管字段。
+fn roots_visit_static(processor: uint, out: uint, capacity: uint, block: uint, kind: uint) {
+    if roots_word(block) == 0 { return }
+    let section = gc_types_section()
+    let bytes = roots_word(gc_type_record(section, kind) + ROOT_TYPE_SIZE_OFFSET)
+    let descriptor = gc_type_trace(section, kind)
+    let length = gc_type_trace_length(section, kind)
+    let cursor = trace_cursor(processor)
+    trace_begin(cursor, uint(64))
+    if trace_open(cursor, descriptor, length) != 0 { return }
+    let complete = false
+    while !complete {
+        let status = trace_advance(cursor, descriptor, length, block + 8, bytes)
+        if status == TRACE_VISIT {
+            let address = block + 8 + trace_last_word(cursor) * 8
+            let root_kind = if trace_last_op(cursor) == TRACE_OP_INTERIOR { ROOT_KIND_INTERIOR } else { ROOT_KIND_DIRECT }
+            roots_emit(out, capacity, address, root_kind, roots_word(address))
+        } else if status == TRACE_PENDING {
+            trace_grant(cursor, uint(64))
+        } else if status == TRACE_COMPLETE {
+            complete = true
+        }
+    }
 }
 
 /// 按元素类型的受管车道表枚举一条内联载荷：表首字是条数，其后每条是 `(偏移, 编码)`。

@@ -285,15 +285,13 @@ impl Builder<'_> {
         )?;
         let dest = self.hir_to_gir[local.index()];
         self.live_local(dest);
-        let ptr = self.intrinsic_temp(
-            IntrinsicOp::StaticRef(definition),
-            Vec::new(),
-            vec![slot_ty],
-            slot_ty,
-        );
         self.assign(
             Place::local(dest),
-            Rvalue::Use(Operand::Copy(Place::local(ptr))),
+            Rvalue::Intrinsic {
+                op: IntrinsicOp::StaticRef(definition),
+                operands: Vec::new(),
+                types: vec![slot_ty],
+            },
         );
         Ok(())
     }
