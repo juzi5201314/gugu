@@ -26,7 +26,7 @@ mod source_tests;
 mod tests;
 
 /// ParseSource query 的 schema 版本。
-pub const PARSE_SOURCE_SCHEMA_VERSION: u32 = 1;
+pub const PARSE_SOURCE_SCHEMA_VERSION: u32 = 2;
 
 /// 单次求值的确定性资源边界，由 compiler profile 固定并进入编译输入。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -151,6 +151,8 @@ Result[ParsedSource, E]
 
 `parse_source` 根据当前 source slot 解析；`parse_expr`、`parse_items`、`parse_type` 和 `parse_pattern` 指定片段类别。解析 intrinsic 只产生语法树，不执行其中的函数、I/O、`unsafe` 或另一个宏。
 
+`ParseSource` schema 2 与 `ExpandSourceMacro` schema 3 同步使旧的插值路径解析结果失效：f-string 顶层的 `::` 按普通路径记号解析，不当作格式说明起始。外层宏查询也升级，避免直接复用由旧解析闸门决定的展开结果。
+
 ## 源码宏展开
 
 ### 展开轮次

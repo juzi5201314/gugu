@@ -675,7 +675,12 @@ impl<'a> Lexer<'a> {
                 self.fstring_interp -= 1;
                 return;
             }
-            if byte == b':' && paren == 0 && bracket == 0 && brace == 0 {
+            if byte == b':'
+                && self.bytes.get(self.pos + 1) != Some(&b':')
+                && paren == 0
+                && bracket == 0
+                && brace == 0
+            {
                 self.scan_format_spec(open);
                 self.fstring_interp -= 1;
                 return;

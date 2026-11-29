@@ -26,7 +26,7 @@ use super::{ParsedModule, cfg, names, semantics};
 pub(crate) mod derive;
 
 /// `ExpandSourceMacro` query 的 schema 版本。
-const EXPAND_SCHEMA_VERSION: u32 = 2;
+const EXPAND_SCHEMA_VERSION: u32 = 3;
 
 /// 展开树深度默认上限与全局硬上限。
 const DEFAULT_DEPTH_LIMIT: u32 = 16;

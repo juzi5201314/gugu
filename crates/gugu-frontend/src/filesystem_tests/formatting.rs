@@ -28,6 +28,14 @@ fn single_line_interpolation_keeps_statement_and_brace_boundaries() {
 }
 
 #[test]
+fn interpolation_paths_preserve_double_colons_and_format_specs() {
+    assert_eq!(
+        super::printing::output(include_str!("fixtures/interpolation_paths.gg"), &[]),
+        [(1, b"7|000f|5\n".to_vec())]
+    );
+}
+
+#[test]
 fn interpolation_binary_expressions_preserve_operator_dispatch_and_order() {
     assert_eq!(
         super::printing::output(include_str!("fixtures/interpolation_binary.gg"), &[]),

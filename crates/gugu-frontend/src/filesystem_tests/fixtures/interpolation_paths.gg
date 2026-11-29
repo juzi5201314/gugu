@@ -1,0 +1,8 @@
+use std.io.{println}
+use std.text.{Bytes}
+
+fn id[comptime n: int]() int = n
+
+fn main() {
+    println(f"{id::[7]()}|{id::[15]():04x}|{Bytes::from_string("hello").len()}")
+}
