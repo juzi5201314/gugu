@@ -24,7 +24,7 @@ pub use types::{
     WORLD_SCHEMA_VERSION,
 };
 
-pub const ANALYSIS_SEMANTICS_REVISION: u32 = 6;
+pub const ANALYSIS_SEMANTICS_REVISION: u32 = 7;
 
 pub fn empty_world() -> AnalysisWorldV1 {
     AnalysisWorldV1 {

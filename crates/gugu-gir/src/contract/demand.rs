@@ -47,6 +47,16 @@ pub fn referenced(
     bindings: &BTreeMap<String, crate::semantics::Ty>,
 ) -> BTreeSet<&'static str> {
     let mut demand = BTreeSet::new();
+    let coroutine_local = |definition| {
+        context.module.initialization.iter().any(|initialization| {
+            initialization.definition == definition
+                && initialization.domain == hir::StorageDomain::Coroutine
+        })
+    };
+    // 初始化器的返回发布与访问点守卫都由 LIR 隐式调用同一个槽定位入口。
+    if coroutine_local(body.owner) {
+        demand.insert("coroutine_local");
+    }
     for statement in &body.statements {
         use crate::gir::body::{ResourceActionKind as Resource, ValueActionKind as Value};
         match &statement.kind {
@@ -128,6 +138,12 @@ pub fn referenced(
                     demand.insert("value_repeat");
                 }
                 Rvalue::Intrinsic { op, .. } => match op {
+                    IntrinsicOp::StaticRef(definition)
+                    | IntrinsicOp::StaticInitialized(definition)
+                        if coroutine_local(*definition) =>
+                    {
+                        demand.insert("coroutine_local");
+                    }
                     IntrinsicOp::ChanNew => {
                         demand.insert("channel_new");
                     }

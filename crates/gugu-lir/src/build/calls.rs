@@ -10,25 +10,19 @@ use crate::{gir::body as g, mono};
 impl Builder<'_> {
     /// 初始化器把结果发布进静态块：先写值槽，再 release 置 initialized flags。
     ///
-    /// 值槽地址就是 `StaticRef` 返回的地址（块首 +8），位字是块首本身。收集器只在位字已发布
+    /// 值槽地址与 `StaticRef` 共用存储定位，位字是控制块首本身。收集器只在位字已发布
     /// 时扫描值槽，因此绝不会读到半初始化的内容；初始化器自己构造完整值再发布，中途 panic
     /// 时位字保持 0。聚合结果按字节从自己的地址复制，多车道标量按车道依次落槽。
     pub(super) fn publish_static(&mut self, value: Computed) -> Result<(), Diagnostic> {
         let definition = crate::hir::DefId(self.instance.definition);
         // 初始化器正文的签名结果就是静态值类型，且已经过具体化改写。
         let value_ty = self.gir.signature.result.0;
-        let symbol = self.static_block(definition, value_ty)?;
+        let block = self.static_block(definition, value_ty)?;
         let layout = self
             .layout(value_ty)
             .layout
             .ok_or_else(|| invalid("静态初始化器缺少结果布局"))?;
-        let block = self.emit_one(
-            Op::SymbolAddr(symbol),
-            &[],
-            ValueType::pointer(Provenance::Foreign),
-            Origin::Symbol,
-        );
-        let slot = self.offset(block, 8);
+        let slot = self.static_value(definition, block);
         if layout.size != 0 {
             if let Computed::Address { address, .. } = value {
                 self.emit(Op::Memcpy { bytes: layout.size }, &[slot, address], &[]);

@@ -664,6 +664,13 @@ pub const GLUE_DEFS: &[GlueDef] = &[
         },
     },
     GlueDef {
+        glue: "coroutine_local",
+        def: GlueDefKind::Item {
+            source: "std/runtime/scheduler.gg",
+            item: "coroutine_local",
+        },
+    },
+    GlueDef {
         glue: "defer_action",
         def: GlueDefKind::Item {
             source: "std/runtime/core.gg",

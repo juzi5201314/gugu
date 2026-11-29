@@ -537,6 +537,7 @@ const _: () = {
     assert!(size_of::<CoroutineContext>() == 48);
     assert!(size_of::<MorestackScratch>() == 208);
     assert!(size_of::<CoroutineCold>() == 576 && align_of::<CoroutineCold>() == 64);
+    assert!(std::mem::offset_of!(CoroutineCold, coroutine_locals) == 400);
     assert!(std::mem::offset_of!(CoroutineCold, payload_state) == 504);
     assert!(size_of::<MorestackMailbox>() == 104 && align_of::<MorestackMailbox>() == 8);
     assert!(std::mem::offset_of!(MorestackMailbox, system_context) == 40);

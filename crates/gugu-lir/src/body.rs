@@ -408,6 +408,8 @@ pub enum RuntimeCall {
     ArenaAlloc,
     /// `SyncArena.alloc`：`gc_arena_alloc_sync(region, kind, bytes, granular)` → payload 指针。
     ArenaAllocSync,
+    /// 按连续静态槽编号取得当前协程独有的初始化位与值槽。
+    CoroutineLocal,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

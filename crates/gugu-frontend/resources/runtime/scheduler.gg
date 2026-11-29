@@ -2,7 +2,7 @@ use std.runtime.barrier.{barrier_init}
 use std.runtime.native_memory as mapping
 use std.runtime.counters as counters
 use std.runtime.compression as compression
-use std.runtime.heap.{copy_bytes, heap_boot, value_size}
+use std.runtime.heap.{copy_bytes, gc_alloc_slow, heap_boot, value_size}
 use std.runtime.trace.{trace_init}
 
 /* 单 OS worker 上的 Classic64 本地队列。
@@ -90,6 +90,8 @@ pub const COROUTINE_COLD_PANIC_WAITED: uint = 1
 pub const COROUTINE_COLD_PANIC_GROUPED: uint = 2
 pub const COROUTINE_COLD_PANIC_DETACHED: uint = 3
 pub const COROUTINE_COLD_BYTES: uint = 576
+/// 协程本地槽表地址；与 `CoroutineCold.coroutine_locals` 的偏移一致。
+pub const COROUTINE_COLD_LOCALS_OFFSET: uint = 400
 /// 结果区的字节数：子协程返回 ABI 只携带两个机器字，结果槽的上界就是它。
 ///
 /// 超过该上界的载荷需要子侧装箱（结果字退化成指向带描述符载荷对象的引用），属显式迁移缺口；
@@ -97,6 +99,44 @@ pub const COROUTINE_COLD_BYTES: uint = 576
 pub const COROUTINE_COLD_RESULT_BYTES: uint = 16
 
 fn proc_of(hot: uint) uint = word(hot + 16)
+
+/// 编译期固定槽数和连续编号；控制表随 cold 存活，受管值由协程根与逃逸引用保活。
+pub fn coroutine_local(index: uint, count: uint, kind: uint, bytes: uint, align: uint) uint { unsafe {
+    let cold = word(std.runtime.current_slot() + 48)
+    let table = word(cold + COROUTINE_COLD_LOCALS_OFFSET)
+    if table == 0 {
+        let processor = proc_of(std.runtime.current_slot())
+        table = heap_alloc(processor, 16 + count * 16)
+        zero_range(table, 0, 16 + count * 16)
+        store_word(table, count)
+        store_word(table + 8, processor)
+        store_word(cold + COROUTINE_COLD_LOCALS_OFFSET, table)
+    }
+    if index >= word(table) || count != word(table) { fail() }
+    let entry = table + 16 + index * 16
+    if word(entry + 8) == 0 {
+        let value = gc_alloc_slow(kind, bytes, align, 2)
+        store_word(entry + 8, value)
+        dynamic_root_publish(word(table + 8), entry, entry + 8, 1, 1, DYNAMIC_ROOT_KIND_RESULT)
+    }
+    entry
+} }
+
+fn release_coroutine_locals(cold: uint) {
+    let table = word(cold + COROUTINE_COLD_LOCALS_OFFSET)
+    if table == 0 { return }
+    let count = word(table)
+    let index: uint = 0
+    while index < count {
+        let entry = table + 16 + index * 16
+        if word(entry + 8) != 0 {
+            dynamic_root_retire(word(table + 8), entry)
+            store_word(entry + 8, 0)
+        }
+        index = index + 1
+    }
+    store_word(cold + COROUTINE_COLD_LOCALS_OFFSET, 0)
+}
 
 /// 动态根登记表首地址；处理器由调用方给出，不做「当前协程」猜测。
 fn dynamic_root_table(processor: uint) uint = word(processor + PROCESSOR_DYNAMIC_ROOTS_OFFSET)
@@ -606,6 +646,7 @@ pub fn callback_complete(node: uint) { unsafe {
 /// 协程返回：结清自己的动态根登记、发布结果、唤醒 Join，并减少存活数。
 pub fn finish_hot(hot: uint, value: uint, second: uint) {
     let cold = word(hot + 48)
+    release_coroutine_locals(cold)
     let processor = proc_of(hot)
     // 归属组的 pending 记账只数存活，不管结果成败；panic 记账见 `panic_unwind` 与 `take_result`。
     let group = word(cold + COROUTINE_COLD_SUBTREE_GROUP_OFFSET)

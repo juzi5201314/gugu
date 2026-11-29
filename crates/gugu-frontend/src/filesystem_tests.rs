@@ -7,6 +7,7 @@ mod collections;
 mod concurrency;
 mod const_generics;
 mod copy;
+mod coroutine_locals;
 mod debug_builders;
 #[path = "dependency_tests.rs"]
 mod dependency_tests;
@@ -391,7 +392,8 @@ fn interpret_traced(
                     | crate::lir::body::Conversion::ZeroExtend
                     | crate::lir::body::Conversion::PointerCast
                     | crate::lir::body::Conversion::PointerToInt
-                    | crate::lir::body::Conversion::IntToPointer,
+                    | crate::lir::body::Conversion::IntToPointer
+                    | crate::lir::body::Conversion::RawToReference,
                 ) => args[0],
                 Op::Integer(op) => match op {
                     IntOp::Add => args[0].wrapping_add(args[1]),

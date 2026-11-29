@@ -153,33 +153,21 @@ impl Builder<'_> {
                 let declared = *types
                     .first()
                     .ok_or_else(|| invalid("静态引用缺少声明的值类型"))?;
-                let symbol = self.static_block(*definition, declared.0)?;
                 if self.has_managed_fields(declared.0) {
                     return Err(invalid("managed 静态值的发布路径尚未接线"));
                 }
-                let block = self.emit_one(
-                    Op::SymbolAddr(symbol),
-                    &[],
-                    ValueType::pointer(Provenance::Foreign),
-                    Origin::Symbol,
-                );
-                // 块的第一个字是 initialized flags，值槽紧跟其后。
+                let block = self.static_block(*definition, declared.0)?;
+                let address = self.static_value(*definition, block);
                 Ok(Computed::Values {
                     ty,
-                    values: vec![self.offset(block, 8)],
+                    values: vec![address],
                 })
             }
             g::IntrinsicOp::StaticInitialized(definition) => {
                 let declared = *types
                     .first()
                     .ok_or_else(|| invalid("静态初始化位读取缺少声明的值类型"))?;
-                let symbol = self.static_block(*definition, declared.0)?;
-                let block = self.emit_one(
-                    Op::SymbolAddr(symbol),
-                    &[],
-                    ValueType::pointer(Provenance::Foreign),
-                    Origin::Symbol,
-                );
+                let block = self.static_block(*definition, declared.0)?;
                 // 位字是块首的 8 字节；读点守卫据此决定是否先跑初始化器。
                 Ok(Computed::Values {
                     ty,
@@ -402,32 +390,77 @@ impl Builder<'_> {
         }
     }
 
-    /// 静态块的规范符：块尺寸取声明的值类型（具体编号）。
+    /// 静态块地址：块尺寸取声明的值类型（具体编号）。
     ///
-    /// `StaticRef`、`StaticInitialized` 与初始化器发布必须生成同一个符号：尺寸出现分歧时
-    /// 链接期只能猜。线程/协程局部项按初始化域标记；块本身始终是可写数据。
+    /// `StaticRef`、`StaticInitialized` 与初始化器发布共用同一存储定位；协程槽编号
+    /// 由初始化表顺序确定且连续，运行时按编号直接访问当前协程的槽表。
     pub(super) fn static_block(
-        &self,
+        &mut self,
         definition: hir::DefId,
         value_ty: u32,
-    ) -> Result<Symbol, Diagnostic> {
+    ) -> Result<ValueId, Diagnostic> {
         let declaration = &self.module.definitions[definition.index()];
         let layout = self
             .layout(value_ty)
             .layout
             .ok_or_else(|| invalid("static 缺少具体布局"))?;
+        let locals = self
+            .module
+            .initialization
+            .iter()
+            .filter(|init| init.domain == hir::StorageDomain::Coroutine);
+        if let Some(index) = locals
+            .clone()
+            .position(|init| init.definition == definition)
+        {
+            let count = locals.count();
+            let key = self.layout(value_ty).key;
+            debug_assert!(index < count, "协程局部槽编号必须属于连续初始化表");
+            let index = self.constant(index as u64, Type::I64);
+            let count = self.constant(count as u64, Type::I64);
+            let kind = self.type_id_value(&key)?;
+            let kind = self.integer_resize(kind, Type::I64, false);
+            let bytes = self.constant(layout.size.max(1), Type::I64);
+            let align = self.constant(layout.align, Type::I64);
+            let address = self.runtime(
+                RuntimeCall::CoroutineLocal,
+                &[index, count, kind, bytes, align],
+                &[ValueType::scalar(Type::I64)],
+            )?[0];
+            let raw = self.int_to_raw(address);
+            // glue 返回控制区的稳定表项；值槽自身由受管指针单独保存。
+            return Ok(self.emit_one(
+                Op::Convert(Conversion::RawToReference),
+                &[raw],
+                ValueType::pointer(Provenance::Foreign),
+                Origin::Derived(raw),
+            ));
+        }
         let thread_local = self.module.initialization.iter().any(|init| {
-            init.definition == definition
-                && matches!(
-                    init.domain,
-                    hir::StorageDomain::Coroutine | hir::StorageDomain::OsThread
-                )
+            init.definition == definition && init.domain == hir::StorageDomain::OsThread
         });
-        Ok(Symbol::Global {
+        let symbol = Symbol::Global {
             key: declaration.key,
             thread_local,
             bytes: layout.size,
-        })
+        };
+        Ok(self.emit_one(
+            Op::SymbolAddr(symbol),
+            &[],
+            ValueType::pointer(Provenance::Foreign),
+            Origin::Symbol,
+        ))
+    }
+
+    pub(super) fn static_value(&mut self, definition: hir::DefId, block: ValueId) -> ValueId {
+        let slot = self.offset(block, 8);
+        if self.module.initialization.iter().any(|init| {
+            init.definition == definition && init.domain == hir::StorageDomain::Coroutine
+        }) {
+            self.load(slot, ValueType::pointer(Provenance::GcHeap), 8, false)
+        } else {
+            slot
+        }
     }
 
     /// glue 返回的 `uint` 槽位地址落成受管引用：I64 → 裸指针 → GcInterior，

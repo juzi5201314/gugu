@@ -238,6 +238,7 @@ impl RuntimeCall {
             Self::ChannelNew
             | Self::Concat
             | Self::DeferPush
+            | Self::CoroutineLocal
             | Self::ArenaNew
             | Self::ArenaAlloc
             | Self::ArenaAllocSync => (false, false, true, true),

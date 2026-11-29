@@ -1,0 +1,33 @@
+static INITIALIZATIONS: int = 0
+
+fn initial() int {
+    INITIALIZATIONS += 1
+    1
+}
+
+#[coroutine_local]
+static LOCAL_N: int = initial()
+#[coroutine_local]
+static SECOND: int = 2
+
+fn read() int = LOCAL_N
+fn write(value: int) { LOCAL_N = value }
+fn second() int = SECOND
+fn initializations() int = INITIALIZATIONS
+
+#[used]
+fn reference() &int = &LOCAL_N
+#[used]
+fn dereference(value: &int) int = *value
+
+fn main() {
+    write(99)
+    let task = async {
+        write(7)
+        read()
+    }
+    _ = task.wait()
+    _ = read()
+    _ = second()
+    _ = initializations()
+}

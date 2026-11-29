@@ -306,7 +306,7 @@ fn eval_rvalue(
             state.effects.allocate = true;
             Interval::UNKNOWN
         }
-        Rvalue::Intrinsic { op, .. } => intrinsic_effects(state, op),
+        Rvalue::Intrinsic { op, .. } => intrinsic_effects(module, state, op),
         _ => Interval::UNKNOWN,
     }
 }
@@ -319,7 +319,18 @@ fn binary_range(op: BinaryOp, left: Interval, right: Interval) -> Interval {
     }
 }
 
-fn intrinsic_effects(state: &mut AbstractState, op: &IntrinsicOp) -> Interval {
+fn intrinsic_effects(module: &Module, state: &mut AbstractState, op: &IntrinsicOp) -> Interval {
+    if let IntrinsicOp::StaticRef(definition) | IntrinsicOp::StaticInitialized(definition) = op {
+        state.effects.reads_hidden = true;
+        if module.initialization.iter().any(|initialization| {
+            initialization.definition == *definition
+                && initialization.domain == hir::StorageDomain::Coroutine
+        }) {
+            state.effects.allocate = true;
+            state.effects.writes_hidden = true;
+            state.bump_heap();
+        }
+    }
     match op {
         IntrinsicOp::Asm(_) | IntrinsicOp::PackFor => state.bump_foreign(),
         IntrinsicOp::Spawn(_) => {
@@ -328,7 +339,6 @@ fn intrinsic_effects(state: &mut AbstractState, op: &IntrinsicOp) -> Interval {
             state.bump_heap();
         }
         IntrinsicOp::StaticRef(definition) => {
-            state.effects.reads_hidden = true;
             state.effects.resource_publish = true;
             for alias in &mut state.alias {
                 if matches!(*alias, AliasClass::Heap) {
@@ -657,5 +667,39 @@ fn compare_bin(op: CompareOp) -> BinOp {
         CompareOp::Le => BinOp::Le,
         CompareOp::Gt => BinOp::Gt,
         CompareOp::Ge => BinOp::Ge,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AbstractState, IntrinsicOp, Module, intrinsic_effects};
+    use crate::hir::{DefId, Initialization, StorageDomain};
+
+    #[test]
+    fn coroutine_local_access_exposes_allocation_effects() {
+        for domain in [
+            StorageDomain::Coroutine,
+            StorageDomain::Process,
+            StorageDomain::OsThread,
+        ] {
+            let mut module = Module::default();
+            module.initialization.push(Initialization {
+                definition: DefId(0),
+                domain,
+            });
+            for op in [
+                IntrinsicOp::StaticRef(DefId(0)),
+                IntrinsicOp::StaticInitialized(DefId(0)),
+            ] {
+                let mut state = AbstractState::entry(0, 0, 0);
+                intrinsic_effects(&module, &mut state, &op);
+                assert!(state.effects.reads_hidden);
+                assert_eq!(state.effects.allocate, domain == StorageDomain::Coroutine);
+                assert_eq!(
+                    state.effects.writes_hidden,
+                    domain == StorageDomain::Coroutine
+                );
+            }
+        }
     }
 }

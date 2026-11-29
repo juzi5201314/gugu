@@ -134,6 +134,7 @@ pub fn runtime_call_name(call: RuntimeCall) -> &'static str {
         RuntimeCall::Utf8Boundary => "utf8_boundary",
         RuntimeCall::Panic => "panic",
         RuntimeCall::DeferPush => "defer_push",
+        RuntimeCall::CoroutineLocal => "coroutine_local",
         RuntimeCall::DeferAction => "defer_action",
         RuntimeCall::DeferEnvironment => "defer_environment",
         RuntimeCall::DeferPop => "defer_pop",
