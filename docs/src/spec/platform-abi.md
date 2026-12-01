@@ -510,7 +510,7 @@ arm64 指令重定位随 Mach-O 请求以记录传递（站点与目标均为节
 
 rt0 和运行时通过 libSystem 调用 Darwin 接口；文件系统、套接字、进程和信号订阅使用同一标准库语义，但原生结构、信号编号和错误码不与 Linux 互换。普通信号由 kqueue 收集；订阅期间的原生处理器不执行用户代码，也不把忽略信号的 disposition 传给通过 exec 启动的子进程。
 
-内部 arm64 文件适配器在原生栈上处理描述符、目录和路径请求。传给 `open` 和文件描述符 `fcntl` 的可变整数实参位于栈上，而非固定参数寄存器；`stat`、`lstat`、`fstat`、`opendir` 和 `readdir` 绑定到 arm64 的无后缀 libSystem 导出。失败把 Darwin errno 写回请求；适配器不负责调度或发布请求完成。
+内部 arm64 文件适配器在原生栈上处理描述符、目录和路径请求。传给 `open` 和文件描述符 `fcntl` 的可变整数实参位于栈上，而非固定参数寄存器；`stat`、`lstat`、`fstat`、`opendir` 和 `readdir` 绑定到 arm64 的无后缀 libSystem 导出。失败把 Darwin errno 写回请求。适配器分两个收尾变体：`fs_native_worker` 是 `fs_start` 以 pthread 创建并 detach 的线程入口，operation 为 `−1`（`~uint(0)`）的 foreign 请求转交 `foreign_native_worker`，由它写出 error，其余操作走文件分派；两条路径写完结果后以 release 语义把 thread_handle 置 1 发布完成。`fs_poll` 以 acquire 语义读取 thread_handle：零为 pending，非零为完成，此后 runtime 才读取 value、error 与 foreign packet 结果。`fd_dispatch` 变体只做文件分派、不发布完成，作为 `callback_file_worker` 的尾巴，foreign 请求由 `callback_file_worker` 自行分流。文件调度仍由 runtime 负责。
 
 每次调用 `readdir` 前清零线程的 errno；返回空指针且 errno 为零表示读完，空指针且 errno 非零表示失败。非空目录项指针借自对应目录流，在下一次读取或关闭该流前有效。
 

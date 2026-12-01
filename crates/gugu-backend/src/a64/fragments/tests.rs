@@ -342,8 +342,24 @@ fn darwin_fd_dispatch_uses_native_packet_and_arm64_libsystem_abi() {
         request,
         NATIVE_REQUEST_ERROR
     ));
-    assert_eq!(fragment.relocations.len(), names.len() + 1);
-    let errno = fragment.relocations.last().unwrap().offset;
+    assert_eq!(fragment.relocations.len(), names.len() + 2);
+    // 线程入口先把 op == −1 转交 foreign worker；不发布 DONE 的变体只有文件分派桩。
+    let (foreign, relocations) = fragment.relocations.split_first().unwrap();
+    assert_eq!(foreign.relocation.kind, RelocKind::Call26);
+    assert_eq!(
+        foreign.relocation.target,
+        crate::x64::mangle::mangle_runtime("foreign_native_worker")
+    );
+    let file_only = darwin_fd_dispatch(false);
+    assert!(
+        file_only
+            .relocations
+            .iter()
+            .map(|site| &site.relocation)
+            .eq(relocations.iter().map(|site| &site.relocation))
+    );
+    assert_done_release_acquire(&code, &instructions(&file_only));
+    let errno = relocations.last().unwrap().offset;
     assert!(memory(
         &code[(errno / 4) as usize..],
         "ldr.W.Unsigned",
@@ -351,7 +367,7 @@ fn darwin_fd_dispatch_uses_native_packet_and_arm64_libsystem_abi() {
         x0,
         0
     ));
-    let clear_call = &fragment.relocations[12];
+    let clear_call = &relocations[12];
     assert_eq!(clear_call.relocation.kind, RelocKind::Call26);
     assert_eq!(clear_call.relocation.target, "__gugu_darwin_c___error");
     let clear = at(&code, clear_call.offset + 4);
@@ -360,8 +376,7 @@ fn darwin_fd_dispatch_uses_native_packet_and_arm64_libsystem_abi() {
         clear.operands,
         [reg(Reg::zr(Width::W)), mem(x0, AddressMode::Unsigned(0))]
     );
-    let calls = fragment
-        .relocations
+    let calls = relocations
         .iter()
         .enumerate()
         .filter_map(|(index, call)| (index != 12).then_some(call));
@@ -437,6 +452,39 @@ fn darwin_fd_dispatch_uses_native_packet_and_arm64_libsystem_abi() {
             errno
         );
     }
+}
+
+/// 字节 VM 不区分内存序，只能靠指令结构固定 DONE 的 release/acquire 配对：线程入口
+/// stlr 发布、fs_poll ldar 读取。退回普通 str/ldr 时，arm64 弱序下 poller 可能先看到
+/// DONE=1，再看到预清零留下的旧 VALUE/ERROR 或旧 packet 结果。
+fn assert_done_release_acquire(published: &[Inst], file_only: &[Inst]) {
+    use crate::runtime::foreign_schema::NATIVE_REQUEST_THREAD_HANDLE as HANDLE;
+    let (request, flag, done, x0) = (Reg::x(19), Reg::x(9), Reg::x(10), Reg::x(0));
+    let expect = |inst: &Inst, kind: &str, operands: &[Operand]| {
+        assert_eq!((form(inst), &inst.operands[..]), (kind, operands));
+    };
+    let derive = [reg(done), reg(request), add_imm(HANDLE)];
+    let releases = |code: &[Inst]| code.iter().filter(|inst| form(inst) == "stlr.X").count();
+    assert_eq!((releases(published), releases(file_only)), (1, 0));
+    let stlr = published
+        .iter()
+        .position(|inst| form(inst) == "stlr.X")
+        .unwrap();
+    expect(&published[stlr - 2], "movz.X", &[reg(flag), movz(1)]);
+    expect(&published[stlr - 1], "add.X.imm", &derive);
+    let release = [reg(flag), mem(done, AddressMode::Base)];
+    expect(&published[stlr], "stlr.X", &release);
+    // 不得以普通 str 写 [x19 + THREAD_HANDLE]；fd_dispatch 变体也不推导完成标志地址。
+    let handle = mem(request, AddressMode::Unsigned(HANDLE as i64));
+    for code in [published, file_only] {
+        assert!(!code.iter().any(|inst| inst.operands.contains(&handle)));
+    }
+    assert!(!file_only.iter().any(|inst| inst.operands == derive));
+    let poll = instructions(&darwin_fs_poll());
+    assert_eq!(poll.len(), 3);
+    expect(&poll[0], "add.X.imm", &[reg(x0), reg(x0), add_imm(HANDLE)]);
+    expect(&poll[1], "ldar.X", &[reg(x0), mem(x0, AddressMode::Base)]);
+    expect(&poll[2], "ret", &[reg(LR)]);
 }
 
 #[test]

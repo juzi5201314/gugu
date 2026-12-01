@@ -1038,10 +1038,10 @@ wait 成功后退出状态被缓存，重复 wait 与 try_wait 观察同一个�
 
 预取消的 wait_cancel 在改变 Child 或 stdin 前返回 Cancelled；在途取消只摘除本等待者。退出完成与取消同轮到达时先消费已提交退出结果。close 发布关闭意图后拒绝新操作，已有 wait 返回同一退出状态；重复 close 返回首次关闭结果。detach 后 wait/kill/close 返回 Closed；close 完成后仅 close 幂等，其它操作返回 Closed。id 始终返回原始 pid。脱离进程仍在运行时，单独的 supervisor 观察记录不阻止 runtime 自然退出，shutdown 不终止脱离进程。
 
-Linux 正常退出 code 为 Some(0..255)、signal 为 None；信号退出 code 为 None、signal 为 Some(sig)。Windows code 是完整 u32 无符号扩展到 int，signal 为 None；退出码 259 也是可收集的正常状态，不能仅凭 STILL_ACTIVE 判断仍运行。success 仅对正常退出码 0 为 true。exit 复用 runtime 的进程终止入口，不运行剩余 defer；Linux 观察低 8 位，Windows 观察低 32 位。
+Linux 与 macOS 正常退出 code 为 Some(0..255)、signal 为 None；信号退出 code 为 None、signal 为 Some(sig)。Windows code 是完整 u32 无符号扩展到 int，signal 为 None；退出码 259 也是可收集的正常状态，不能仅凭 STILL_ACTIVE 判断仍运行。success 仅对正常退出码 0 为 true。exit 复用 runtime 的进程终止入口，不运行剩余 defer；Linux 与 macOS 观察低 8 位，Windows 观察低 32 位。
 管道缓冲读取在 raw 请求暂存区等待完成，只按实际读到的字节数建立托管 Bytes；短读不得把未使用的请求容量长期保留在 ByteBuffer 输出链中。请求释放仍必须晚于 native 完成及唯一一次字节复制，EOF 不追加数据。
 
-ShellCommand.new 在 Linux 固定执行 `/bin/sh -c <script>`，在 Windows 用 GetSystemDirectoryW 取得系统目录下的 `cmd.exe`，固定 `/S /C`；其尾部按 cmd 的原始脚本规则包裹，不套用普通 CRT argv encoder。不读取 `$SHELL`、COMSPEC、PATH 或 PowerShell 偏好。`with` 使用显式 shell executable，并把 leading_args 后的最后一个 argv 元素设为完整 script，复用结构化 argv 编码。
+ShellCommand.new 在 Linux 与 macOS 固定执行 `/bin/sh -c <script>`，在 Windows 用 GetSystemDirectoryW 取得系统目录下的 `cmd.exe`，固定 `/S /C`；其尾部按 cmd 的原始脚本规则包裹，不套用普通 CRT argv encoder。不读取 `$SHELL`、COMSPEC、PATH 或 PowerShell 偏好。`with` 使用显式 shell executable，并把 leading_args 后的最后一个 argv 元素设为完整 script，复用结构化 argv 编码。
 
 ShellCommand 只接受裸 string，不提供自动模板、参数转义类型或动态拼接 lint。script 的 quoting、命令替换、重定向、glob、编码与注入风险全部按所选 shell 解释；包含不可信数据时必须改用结构化 Command。ShellCommand 是普通程序接口；build.gg 只能使用 std.build.run，不能借它绕过 build action 记录和权限门。
 

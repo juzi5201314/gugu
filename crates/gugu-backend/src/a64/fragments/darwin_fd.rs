@@ -1,7 +1,8 @@
-use super::{Builder, Fragment, LR, SP, add_imm, condition, imm, movz, next, reg};
+use super::{Builder, Fragment, LR, SP, add_imm, condition, imm, mem, movz, next, reg};
 use crate::{
     NativeImport,
     a64::{
+        inst::AddressMode,
         macho::import_stub_symbol,
         reg::{Reg, Width},
     },
@@ -10,6 +11,7 @@ use crate::{
         NATIVE_REQUEST_ARGUMENTS, NATIVE_REQUEST_ERROR, NATIVE_REQUEST_OPERATION,
         NATIVE_REQUEST_THREAD_HANDLE, NATIVE_REQUEST_VALUE,
     },
+    x64::mangle,
 };
 
 struct Method {
@@ -82,7 +84,8 @@ pub fn darwin_fd_imports() -> Vec<NativeImport> {
 
 /// x0 = NativeRequest；只在已进入 native 栈后调用，不管理线程。
 /// `publish_done` 区分 x64 `worker(thread)` 两个变体：fs_native_worker 线程入口
-/// 返回前发布 DONE=1，callback_file_worker 路径不发布。
+/// 把 op == −1 的 foreign 请求转交 foreign_native_worker，返回前发布 DONE=1；
+/// callback_file_worker 路径自行分流 foreign 请求，本变体只做文件分派且不发布。
 pub fn darwin_fd_dispatch(publish_done: bool) -> Fragment {
     let mut b = Builder::default();
     b.emit("sub.X.imm", [reg(SP), reg(SP), add_imm(32)]);
@@ -100,6 +103,9 @@ pub fn darwin_fd_dispatch(publish_done: bool) -> Fragment {
     );
     let mut errors = Vec::new();
     let mut exits = Vec::new();
+    if publish_done {
+        exits.push(foreign_request(&mut b, operation));
+    }
     for (number, method) in METHODS.iter().enumerate() {
         b.emit("subs.X.imm", [reg(XZR), reg(operation), add_imm(number)]);
         let skip = branch_cond(&mut b, NE);
@@ -124,15 +130,7 @@ pub fn darwin_fd_dispatch(publish_done: bool) -> Fragment {
         b.patch_branch(at, "b", &[], &[]);
     }
     if publish_done {
-        // 与 x64 worker 同一完成契约：线程入口在返回前发布 DONE=1，
-        // fs_poll 读 [THREAD_HANDLE] 非零即完成。
-        b.emit("movz.X", [reg(Reg::x(9)), movz(1)]);
-        b.memory(
-            "str.X.Unsigned",
-            Reg::x(9),
-            REQUEST,
-            NATIVE_REQUEST_THREAD_HANDLE,
-        );
+        publish(&mut b);
     }
     for (offset, saved) in [(8, REQUEST), (16, FP), (24, LR)] {
         b.memory("ldr.X.Unsigned", saved, SP, offset);
@@ -141,6 +139,26 @@ pub fn darwin_fd_dispatch(publish_done: bool) -> Fragment {
     b.add(SP, SP, 32);
     b.ret();
     b.finish()
+}
+
+/// op == −1（`~uint(0)`）的 foreign 请求：x0 仍是请求指针，foreign worker 自行写
+/// ERROR（成功 0、栈参数非法 EINVAL），返回的跳转越过文件错误回写直达 DONE 发布。
+fn foreign_request(b: &mut Builder, operation: Reg) -> u32 {
+    b.emit("adds.X.imm", [reg(XZR), reg(operation), add_imm(1)]);
+    let file = branch_cond(b, NE);
+    b.external_branch("bl", &mangle::mangle_runtime("foreign_native_worker"));
+    let exit = branch(b);
+    b.patch_branch(file, "b.cond", &[], &[condition(NE)]);
+    exit
+}
+
+/// 与 x64 worker 同一完成契约：线程入口返回前发布 [THREAD_HANDLE] = 1。arm64 弱序下
+/// 用 stlr 发布，使 VALUE/ERROR 与 packet 结果先于 DONE 对 fs_poll 的 ldar 可见。
+fn publish(b: &mut Builder) {
+    let done = Reg::x(10);
+    b.emit("movz.X", [reg(Reg::x(9)), movz(1)]);
+    b.add(done, REQUEST, NATIVE_REQUEST_THREAD_HANDLE);
+    b.emit("stlr.X", [reg(Reg::x(9)), mem(done, AddressMode::Base)]);
 }
 
 fn call_method(b: &mut Builder, method: &Method) {

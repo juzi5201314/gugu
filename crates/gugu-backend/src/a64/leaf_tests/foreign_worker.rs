@@ -166,6 +166,72 @@ fn worker_reads_x6_x7_x8_and_stack_arguments_and_captures_thread_errno() {
 }
 
 #[test]
+fn darwin_thread_entry_routes_foreign_requests_and_publishes_done() {
+    // fs_native_worker 是 Darwin fs_start 的 pthread 入口：op == −1 必须交给 foreign
+    // worker，ERROR 由它清零而非文件分派的 EINVAL，随后发布 DONE 供 fs_poll 观察。
+    let dispatch = raw("dispatch", fragments::darwin_fd_dispatch(true));
+    let worker = raw(
+        &crate::x64::mangle::mangle_runtime("foreign_native_worker"),
+        fragments::foreign_native_worker(Platform::Darwin),
+    );
+    let (tid, errno) = tls(Platform::Darwin);
+    let native = return_constant("native", 7);
+    let stub = return_constant("stub", 0);
+    let files: Vec<_> = fragments::darwin_fd_imports()
+        .into_iter()
+        .filter(|import| import.name != "__error")
+        .map(|import| {
+            let mut file = stub.clone();
+            file.symbol = Platform::Darwin.symbol(&import.name);
+            file
+        })
+        .collect();
+    let native_at = [&dispatch, &worker, &tid, &errno]
+        .iter()
+        .map(|fragment| fragment.bytes.len() as u64)
+        .sum();
+    let mut callees = vec![&worker, &tid, &errno, &native];
+    callees.extend(&files);
+    let request = |field: usize| 0x4000 + field as u64;
+    let mut memory = BTreeMap::new();
+    word(
+        &mut memory,
+        request(schema::NATIVE_REQUEST_OPERATION),
+        u64::MAX,
+    );
+    word(
+        &mut memory,
+        request(schema::NATIVE_REQUEST_ARGUMENTS),
+        0x5000,
+    );
+    word(&mut memory, request(schema::NATIVE_REQUEST_ERROR), 99);
+    word(
+        &mut memory,
+        0x5000 + packet::FOREIGN_PACKET_TARGET as u64,
+        native_at,
+    );
+    word(&mut memory, 0xb000, 73);
+    let (result, _, memory) = vm::execute_seeded(&dispatch, &callees, &[0x4000], memory);
+    assert_eq!(result[0], 0);
+    assert_eq!(
+        read(&memory, 0x5000 + packet::FOREIGN_PACKET_RESULTS as u64),
+        7
+    );
+    assert_eq!(
+        read(&memory, 0x5000 + packet::FOREIGN_PACKET_ERROR as u64),
+        73
+    );
+    assert_eq!(read(&memory, request(schema::NATIVE_REQUEST_ERROR)), 0);
+    assert_eq!(
+        read(&memory, request(schema::NATIVE_REQUEST_THREAD_HANDLE)),
+        1
+    );
+    assert_eq!(read(&memory, 0x4000), 0);
+    let poll = raw("poll", fragments::darwin_fs_poll());
+    assert_eq!(vm::execute_seeded(&poll, &[], &[0x4000], memory).0[0], 1);
+}
+
+#[test]
 fn worker_preserves_all_four_hfa_results_and_rejects_invalid_native_stack_sizes() {
     for platform in [Platform::Linux, Platform::Darwin] {
         let worker = raw("worker", fragments::foreign_native_worker(platform));

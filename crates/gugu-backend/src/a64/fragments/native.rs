@@ -289,10 +289,15 @@ pub fn darwin_fs_start() -> Fragment {
     b.finish()
 }
 
-/// `fs_poll`：x0 = packet；返回 [THREAD_HANDLE] 完成标志。
+/// `fs_poll`：x0 = packet；ldar 读 [THREAD_HANDLE] 完成标志，与线程入口的 stlr 发布
+/// 配对：读到非零后，worker 写出的 VALUE/ERROR 与 packet 结果对本线程可见。
 pub fn darwin_fs_poll() -> Fragment {
     let mut b = Builder::default();
-    load(&mut b, Reg::x(0), Reg::x(0), THREAD_HANDLE);
+    b.add(Reg::x(0), Reg::x(0), THREAD_HANDLE);
+    b.emit(
+        "ldar.X",
+        [reg(Reg::x(0)), mem(Reg::x(0), AddressMode::Base)],
+    );
     b.ret();
     b.finish()
 }
