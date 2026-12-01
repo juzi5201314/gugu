@@ -20,6 +20,17 @@ fn qualified_std_paths_resolve_types_functions_and_reexports() {
 }
 
 #[test]
+fn qualified_std_time_paths_resolve_without_use() {
+    // #154：`std.time` 的类型、关联函数、自由函数与枚举变体都能经完整路径直接访问。
+    assert!(accepts(
+        "fn main() {\n let start: std.time.Instant = std.time.Instant::now()\n\
+         std.time.sleep(std.time.Duration::from_millis(10))\n _ = start.elapsed()\n\
+         let wall = std.time.SystemTime::now()\n\
+         match wall.duration_since(wall) { Ok(_) => (), Err(std.time.Error::ClockWentBackward) => () } }"
+    ));
+}
+
+#[test]
 fn qualified_std_paths_preserve_privacy_and_diagnostic_spans() {
     for path in [
         "std.test.Missing",
