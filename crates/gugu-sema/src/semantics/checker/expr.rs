@@ -27,10 +27,17 @@ impl Checker<'_, '_> {
                     bits: 8,
                 },
                 LitKind::String { .. } | LitKind::RawString { .. } => Ty::String,
-                LitKind::ByteString { .. } => Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int {
-                    signed: false,
-                    bits: 8,
-                })))),
+                // N 是转义解码后的字节数；LIR 把字节 blob 直接当作数组存储，与 embed_file 同一约定。
+                LitKind::ByteString { text } => Ty::Array(
+                    Box::new(Ty::Int {
+                        signed: false,
+                        bits: 8,
+                    }),
+                    super::super::model::ArrayLength::Known(
+                        crate::string::decode_bytes(self.model.name(self.module, text)).len()
+                            as u64,
+                    ),
+                ),
                 LitKind::CString { .. } => Ty::Ptr(Box::new(Ty::Int {
                     signed: false,
                     bits: 8,

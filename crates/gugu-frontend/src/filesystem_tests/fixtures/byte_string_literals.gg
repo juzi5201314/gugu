@@ -1,0 +1,22 @@
+use std.io.{println}
+
+fn slice_len(bytes: &[byte]) int = bytes.len()
+
+fn main() {
+    let word = b"bytes"
+    println(word.len())
+    println(word[0])
+    let escaped: [byte; 5] = b"x\x00\u{4e2d}"
+    println(escaped.len())
+    println(escaped[1])
+    println(escaped[4])
+    let binary: [byte; 1] = b"\xff"
+    println(binary[0])
+    let empty: [byte; 0] = b""
+    println(empty.len())
+    println(slice_len(&escaped))
+    let copy = word
+    copy[0] = 66
+    println(copy[0])
+    println(word[0])
+}

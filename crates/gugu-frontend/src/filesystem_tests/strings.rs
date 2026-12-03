@@ -140,6 +140,24 @@ fn bytes_slices_and_iterators_preserve_snapshot_and_bounds_on_a64() {
 }
 
 #[test]
+fn byte_string_literals_form_byte_arrays() {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/byte_string_literals.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    assert_eq!(
+        run_case(&compiled, "main"),
+        "5\n98\n5\n0\n173\n255\n0\n5\n66\n98\n"
+    );
+}
+
+#[test]
 fn string_index_methods_lower_with_scalar_byte_and_panic_semantics() {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",
