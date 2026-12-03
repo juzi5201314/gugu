@@ -2,6 +2,50 @@ use super::{CompileRequest, Compiler, TargetName, harness::Harness};
 use crate::lir::body::{CallTarget, RuntimeCall};
 
 #[test]
+fn mutex_copies_and_guards_share_the_protected_value() {
+    use super::harness::{put, word};
+    let protocol = super::process::protocol_source(
+        TargetName::X86_64Linux,
+        include_str!("fixtures/mutex_shared.gg"),
+    );
+    let mut harness = protocol.harness();
+    let mut memory = vec![0; 262144];
+    harness.current = 128;
+    put(&mut memory, 128 + 16, 131072);
+    put(&mut memory, 131072 + 4048, 196608);
+    assert_eq!(harness.invoke("main.gg", "shared", &[], &mut memory), [41]);
+    assert_eq!(harness.invoke("main.gg", "guarded", &[], &mut memory), [42]);
+    let shared = harness.invoke("main.gg", "scheduled", &[], &mut memory)[0];
+    assert_eq!(word(&memory, shared), 0);
+    harness.run_scheduled(0, &mut memory);
+    assert_eq!(word(&memory, shared), 41);
+    let mutex = word(&memory, 131072 + 4048);
+    harness.invoke("main.gg", "abandoned", &[], &mut memory);
+    harness.collect_unreachable_resources(&mut memory);
+    assert_eq!(
+        word(&memory, mutex),
+        0,
+        "最后一个 guard 租约结束必须自动解锁"
+    );
+    assert_eq!(word(&memory, mutex + 32), 0);
+    harness.park_hook = Some(|harness, memory| harness.run_scheduled(1, memory));
+    assert_eq!(
+        harness.invoke("main.gg", "conditional", &[], &mut memory),
+        [42]
+    );
+    let error = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        harness.invoke("main.gg", "closed_guard", &[], &mut memory);
+    }))
+    .expect_err("解锁后不能继续通过 guard 取值");
+    assert!(
+        error
+            .downcast_ref::<String>()
+            .unwrap()
+            .contains("MutexGuard 已解锁")
+    );
+}
+
+#[test]
 fn diverging_async_blocks_infer_never_or_the_expected_result() {
     let output = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",

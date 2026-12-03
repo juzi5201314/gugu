@@ -49,7 +49,8 @@ pub struct MutexControl {
     pub owner_coroutine: u64,
     pub wait_q_head: u64,
     pub lock_count: u64,
-    pub padding: [u8; 32],
+    pub active_guard: u64,
+    pub padding: [u8; 24],
 }
 
 #[repr(C, align(64))]
@@ -366,6 +367,10 @@ fn fixed_layouts() -> Vec<SyncRecordLayout> {
                 SyncFieldLayout {
                     name: "lock_count".into(),
                     offset: u32::try_from(offset_of!(MutexControl, lock_count)).expect("u32"),
+                },
+                SyncFieldLayout {
+                    name: "active_guard".into(),
+                    offset: u32::try_from(offset_of!(MutexControl, active_guard)).expect("u32"),
                 },
                 SyncFieldLayout {
                     name: "padding".into(),

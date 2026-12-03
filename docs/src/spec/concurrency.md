@@ -173,6 +173,8 @@ CAS 的失败序按语义能力而非枚举序号判定，合法组合固定如�
 
 最低锁接口由标准库提供：`Mutex[T]` 提供 `new`、`lock`、`get`、`unlock` 与 `with_lock`；`RwLock[T]` 提供对应的读锁/写锁和 `with_read` / `with_write`；`Condvar` 提供 `wait`、`notify_one`、`notify_all`。锁操作阻塞时只挂起当前协程。锁的成功解锁与随后成功加锁建立 happens-before；`Condvar.wait` 原子地释放关联锁、挂起并在返回前重新取得锁。唤醒可以是虚假的，调用者必须循环检查条件。
 
+`Mutex[T]` 按值赋值、传参或捕获进协程时，共享同一锁和同一受保护值；加锁后的写入对随后取得该锁的所有副本可见。`Mutex.get()` 返回共享值的引用，本身不加锁；调用者必须保证访问已同步。`Mutex.unlock()` 提前结束当前加锁对应的资源租约，与该次 `MutexGuard.unlock()` 使用同一幂等关闭操作。
+
 ```text
 struct Mutex[T]
 struct MutexGuard[T]

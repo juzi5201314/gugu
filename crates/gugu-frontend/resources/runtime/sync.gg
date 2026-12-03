@@ -1,4 +1,5 @@
 use std.runtime.scheduler.{park_current, ready_hot}
+use std.runtime.resource.{ResourceCell, create, control_address, close_raw, handle}
 
 /* 同步控制块的 Gugu 定义；与 compiler runtime layout query 逐字段交叉校验。
  * Mutex / RwLock / Condvar / OnceLock / Cancel 均对齐至 64 字节（cache line）。
@@ -10,7 +11,8 @@ pub struct MutexControl {
     pub owner_coroutine: uint,
     pub wait_q_head: uint,
     pub lock_count: uint,
-    pub padding: [byte; 32],
+    pub active_guard: uint,
+    pub padding: [byte; 24],
 }
 
 #[repr(C, align(64))]
@@ -86,6 +88,23 @@ fn pop_waiter(head: uint) uint {
 
 #[used]
 pub fn mutex_new() uint = alloc_cell()
+
+pub fn mutex_guard(cell: uint) ResourceCell {
+    mutex_lock(cell)
+    let guard = create(cell, 7)
+    store_word(cell + 32, control_address(&guard))
+    guard
+}
+
+pub fn mutex_release(cell: uint) {
+    let guard = word(cell + 32)
+    if guard != 0 { close_raw(guard) }
+}
+
+pub fn mutex_guard_release(cell: uint) {
+    store_word(cell + 32, 0)
+    mutex_unlock(cell)
+}
 
 #[used]
 pub fn mutex_lock(cell: uint) {
@@ -186,6 +205,12 @@ pub fn condvar_wait(cond: uint, mutex: uint) {
     push_waiter(cond + 16, unsafe { std.runtime.current_slot() })
     park_current()
     mutex_lock(mutex)
+}
+
+pub fn condvar_wait_guard(cond: uint, guard: &ResourceCell) {
+    let mutex = handle(guard)
+    condvar_wait(cond, mutex)
+    store_word(mutex + 32, control_address(guard))
 }
 
 #[used]

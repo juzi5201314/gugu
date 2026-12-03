@@ -12,14 +12,14 @@ mod snapshot;
 const PIPE: &str = "std/runtime/process_pipe.gg";
 const CONTEXT: &str = "std/runtime/process_context.gg";
 
-struct Protocol {
+pub(super) struct Protocol {
     frontend: crate::frontend::FrontendOutput,
     lir: crate::lir::Validated,
     metadata: crate::frontend::gc::GcMetadataBundle,
 }
 
 impl Protocol {
-    fn harness(&self) -> Harness<'_> {
+    pub(super) fn harness(&self) -> Harness<'_> {
         let mut harness = Harness::from_bodies(self.frontend.hir.module(), self.lir.bodies());
         harness.set_sizes(&self.frontend.gir);
         harness.metadata = Some(self.metadata.clone());
@@ -34,7 +34,7 @@ fn protocol(target: TargetName) -> Protocol {
     )
 }
 
-fn protocol_source(target: TargetName, source: &str) -> Protocol {
+pub(super) fn protocol_source(target: TargetName, source: &str) -> Protocol {
     use crate::frontend::{self, PrefixMode, SourceInput, cfg::CfgContext};
     let queries = crate::QueryEngine::new();
     let mut sources = crate::SourceMap::new(vec![

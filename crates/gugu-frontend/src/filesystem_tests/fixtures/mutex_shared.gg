@@ -1,0 +1,69 @@
+use std.sync.{Mutex, MutexGuard, Condvar}
+
+fn update(lock: Mutex[int]) {
+    let guard = lock.lock()
+    *guard.get() += 41
+    guard.unlock()
+}
+
+#[used]
+fn shared() int {
+    let lock = Mutex::new(0)
+    update(lock)
+    *lock.get()
+}
+
+#[used]
+fn guarded() int {
+    let lock = Mutex::new(1)
+    let guard = lock.lock()
+    let alias = guard
+    *alias.get() = 40
+    guard.unlock()
+    alias.unlock()
+    lock.with_lock(fn(value: &int) int { *value += 2
+        *value })
+}
+
+#[used]
+fn scheduled() &int {
+    let lock = Mutex::new(0)
+    _ = async update(lock)
+    lock.get()
+}
+
+#[used]
+fn abandoned() {
+    let lock = Mutex::new(0)
+    let guard = lock.lock()
+    *guard.get() = 1
+}
+
+#[used]
+fn closed_guard() int {
+    let lock = Mutex::new(0)
+    let guard = lock.lock()
+    guard.unlock()
+    *guard.get()
+}
+
+#[used]
+fn conditional() int {
+    let lock = Mutex::new(1)
+    let cond = Condvar::new()
+    let guard = lock.lock()
+    _ = async {
+        lock.with_lock(fn(value: &int) { *value = 42 })
+        cond.notify_one()
+    }
+    cond.wait(&guard)
+    let result = *guard.get()
+    lock.unlock()
+    result
+}
+
+#[used]
+fn wait(cond: &Condvar, guard: &MutexGuard[int]) { cond.wait(guard) }
+
+fn main() { _ = shared()
+    _ = guarded() }
