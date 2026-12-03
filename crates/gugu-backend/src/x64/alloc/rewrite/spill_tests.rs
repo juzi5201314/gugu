@@ -202,3 +202,53 @@ fn spilled_intermediate_write_is_visible_when_the_final_result_is_dead() {
     assert_eq!(machine.get(Gpr::Rax), 5);
     assert_eq!(machine.word(stack), 5);
 }
+
+#[test]
+fn wide_negation_borrow_survives_spilled_outputs() {
+    use crate::lir::body::{IntOp, ValueType};
+    let value = |reg| SiteValue {
+        ty: ValueType::scalar(Type::I64),
+        reg,
+    };
+    for op in [IntOp::SubBorrow, IntOp::AddCarry] {
+        let lowered = lower::lower(
+            &Op::Integer(op),
+            &[
+                value(Reg::Gpr(Gpr::Rax)),
+                value(Reg::Gpr(Gpr::Rbx)),
+                value(Reg::Gpr(Gpr::Rcx)),
+            ],
+            &[value(Reg::Virtual(0)), value(Reg::Virtual(1))],
+            &lower::probe_source(),
+        )
+        .unwrap();
+        let sequence = allocated(lowered);
+        crate::x64::encode::assemble(&sequence).unwrap();
+        for (left, right, carry) in [
+            (0_u64, 100, 0),
+            (0, 0, 1),
+            (u64::MAX, 1, 1),
+            (u64::MAX, 0, 1),
+        ] {
+            let (partial, first) = if op == IntOp::SubBorrow {
+                left.overflowing_sub(right)
+            } else {
+                left.overflowing_add(right)
+            };
+            let (expected, second) = if op == IntOp::SubBorrow {
+                partial.overflowing_sub(carry)
+            } else {
+                partial.overflowing_add(carry)
+            };
+            let mut machine = Machine::new(&[]);
+            machine.set_reg(Gpr::Rax, left);
+            machine.set_reg(Gpr::Rbx, right);
+            machine.set_reg(Gpr::Rcx, carry);
+            let stack = machine.get(Gpr::Rsp);
+            machine.put(stack + 8, 0);
+            assert_eq!(machine.run(&sequence), Stop::Return);
+            assert_eq!(machine.word(stack), expected);
+            assert_eq!(machine.word(stack + 8), u64::from(first || second));
+        }
+    }
+}

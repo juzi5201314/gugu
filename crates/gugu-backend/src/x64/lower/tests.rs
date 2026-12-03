@@ -117,6 +117,42 @@ fn written_virtual_registers(lowered: &Lowered) -> Vec<u32> {
     written
 }
 
+#[test]
+fn wide_negation_borrow_chain_preserves_negative_values() {
+    use crate::x64::fs_native::protocol_tests::{Machine, Stop};
+    let value = |r| SiteValue {
+        ty: ValueType::scalar(Type::I64),
+        reg: gpr(r),
+    };
+    let mut builder = Builder::new();
+    numeric::lower(
+        &Op::Integer(IntOp::SubBorrow),
+        &[value(Gpr::Rax), value(Gpr::Rbx), value(Gpr::Rax)],
+        &[value(Gpr::R8), value(Gpr::R9)],
+        &mut builder,
+    )
+    .unwrap();
+    numeric::lower(
+        &Op::Integer(IntOp::SubBorrow),
+        &[value(Gpr::Rax), value(Gpr::Rcx), value(Gpr::R9)],
+        &[value(Gpr::Rdx), value(Gpr::R10)],
+        &mut builder,
+    )
+    .unwrap();
+    builder.emit("ret", &[], Access::Read, Vec::new());
+    let lowered = builder.finish();
+    assemble(&lowered.sequence).unwrap();
+    for input in [0_i128, 100, -100, 1 << 64, i128::MIN, i128::MAX] {
+        let mut machine = Machine::new(&[]);
+        machine.set_reg(Gpr::Rax, 0);
+        machine.set_reg(Gpr::Rbx, input as u64);
+        machine.set_reg(Gpr::Rcx, (input >> 64) as u64);
+        assert_eq!(machine.run(&lowered.sequence), Stop::Return);
+        let result = u128::from(machine.get(Gpr::R8)) | (u128::from(machine.get(Gpr::Rdx)) << 64);
+        assert_eq!(result as i128, input.wrapping_neg());
+    }
+}
+
 fn mnemonics(lowered: &Lowered) -> Vec<&'static str> {
     lowered
         .sequence
@@ -545,7 +581,7 @@ fn carry_chain_ors_both_carry_outs() {
     let names = mnemonics(&sum);
     assert_eq!(
         names,
-        ["mov", "add", "setb", "add", "setb", "or", "movzx"],
+        ["mov", "add", "setb", "movzx", "add", "adc"],
         "进位出必须由两次进位相或"
     );
     let borrow = checked(
@@ -554,7 +590,7 @@ fn carry_chain_ors_both_carry_outs() {
         &[Type::I64; 2],
     );
     assert_eq!(mnemonics(&borrow)[1], "sub");
-    assert_eq!(mnemonics(&borrow)[3], "sub");
+    assert_eq!(mnemonics(&borrow)[4], "sub");
     let wide = checked(
         &Op::Integer(IntOp::MulWide),
         &[Type::I64; 2],

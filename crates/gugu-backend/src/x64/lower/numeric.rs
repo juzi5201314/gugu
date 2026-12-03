@@ -605,7 +605,6 @@ fn carry_chain(
         return Err(LoweringError::InvalidOperands);
     };
     let mnemonic = if op == IntOp::AddCarry { "add" } else { "sub" };
-    builder.clobber_gpr(Gpr::R11);
     builder.emit(
         "mov",
         RM64_R64,
@@ -618,7 +617,13 @@ fn carry_chain(
         Access::ReadWrite,
         vec![reg(sum.reg), reg(right.reg)],
     );
-    builder.emit("setb", RM8, Access::Write, vec![reg(gpr(Gpr::R11))]);
+    builder.emit("setb", RM8, Access::Write, vec![reg(carry_out.reg)]);
+    builder.emit(
+        "movzx",
+        RM8_R32,
+        Access::Read,
+        vec![reg(carry_out.reg), reg(carry_out.reg)],
+    );
     // 第二段也用 `add`/`sub`：`adc`/`sbb` 会把上一段的 CF 再加一次，而 `carry_in` 本身是 0/1 值。
     builder.emit(
         mnemonic,
@@ -626,18 +631,13 @@ fn carry_chain(
         Access::ReadWrite,
         vec![reg(sum.reg), reg(carry_in.reg)],
     );
-    builder.emit("setb", RM8, Access::Write, vec![reg(carry_out.reg)]);
+    // carry_in 只有 0/1，两次进位不可能同时发生，和等于或。
+    // 先把第一次进位写入正式结果，避免跨指令使用的固定 scratch 被 spill 重写覆盖。
     builder.emit(
-        "or",
-        RM8_R8,
+        "adc",
+        RM64_IMM8,
         Access::ReadWrite,
-        vec![reg(carry_out.reg), reg(gpr(Gpr::R11))],
-    );
-    builder.emit(
-        "movzx",
-        RM8_R32,
-        Access::Read,
-        vec![reg(carry_out.reg), reg(carry_out.reg)],
+        vec![reg(carry_out.reg), Operand::Imm(0)],
     );
     Ok(())
 }

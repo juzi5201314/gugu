@@ -140,6 +140,8 @@ selector 优先使用能直接编码的 immediate 和 address mode，只有不�
 - i128 加减使用两条 `add/adc` 或 `sub/sbb`，乘除调用 compiler-generated baseline glue；
 - bounds/除零/非法状态进入共享冷 panic stub，携带稳定 source location ID。
 
+x64 的 carry/borrow 为两段进位/借位的或。第一次进位直接以 `setb` 和 `movzx` 写入正式结果，第二段计算后用 `adc result, 0` 合并 CF：进位输入限于 0/1，两次进位不可能同时发生，和等于或。中间结果跟随正常值分配，不跨指令保存在可能被 spill 重写占用的固定 scratch 中。
+
 RIP-relative code/data addressing是镜像内默认。超过 rel32 距离时 image planner 在调用者附近生成 16 字节对齐 veneer：`movabs r11, target; jmp/call r11`。veneer 按 `(source fragment, target symbol, kind)` 去重并进入 stack/unwind 验证。
 
 每个 `LegalizeX86_64` opcode descriptor必须显式携带 `poll_cost: NonZeroU8`，范围1..64；没有条目的 opcode使 backend verifier失败，不能使用隐式默认值。单个 LIR op展开多条机器指令时cost取 descriptor中各指令权重的饱和和；managed asm复用同一 descriptor表。该字段只供 `PollSummary`/`POLL_BUDGET`使用，修改属于 poll policy和backend schema变更。

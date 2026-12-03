@@ -189,7 +189,7 @@ impl Machine {
                     self.store(&ops[0], value);
                     self.set_reg(Rsp, self.get(Rsp) + 8);
                 }
-                "add" | "sub" | "and" | "or" | "shl" | "shr" => {
+                "add" | "adc" | "sub" | "and" | "or" | "shl" | "shr" => {
                     let (a, b) = (self.value(&ops[0]), self.value(&ops[1]));
                     let value = match form.mnemonic {
                         "add" => {
@@ -197,7 +197,17 @@ impl Machine {
                             carry = overflow;
                             result
                         }
-                        "sub" => a.wrapping_sub(b),
+                        "adc" => {
+                            let (sum, first) = a.overflowing_add(b);
+                            let (result, second) = sum.overflowing_add(u64::from(carry));
+                            carry = first || second;
+                            result
+                        }
+                        "sub" => {
+                            let (result, overflow) = a.overflowing_sub(b);
+                            carry = overflow;
+                            result
+                        }
                         "or" => a | b,
                         "shl" => a.wrapping_shl((b & 63) as u32),
                         "shr" => a.wrapping_shr((b & 63) as u32),
@@ -213,6 +223,7 @@ impl Machine {
                     };
                     self.store(dest, left.wrapping_mul(right));
                 }
+                "setb" => self.store(&ops[0], u64::from(carry)),
                 "neg" => self.store(&ops[0], self.value(&ops[0]).wrapping_neg()),
                 "test" => comparison = (self.value(&ops[0]) & self.value(&ops[1]), 0),
                 "cmp" => {

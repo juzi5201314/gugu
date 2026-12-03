@@ -1,0 +1,17 @@
+use std.io.{println}
+
+fn negate(a: i128) i128 = -a
+fn widen(a: int) i128 = i128(a)
+
+fn print_negative() {
+    let literal: i128 = -100
+    println(literal)
+    println(i128(-100))
+    println(-i128(100))
+}
+
+fn main() {
+    _ = negate(100)
+    _ = widen(-100)
+    print_negative()
+}
