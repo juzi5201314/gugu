@@ -187,6 +187,23 @@ fn value_path_callable_fields_preserve_static_roots() {
 }
 
 #[test]
+fn static_field_paths_respect_imports_and_field_visibility() {
+    let declaration = "pub struct Cfg { pub n: int, hidden: int }\n\
+        pub static CFG: Cfg = Cfg { n: 9, hidden: 1 }";
+    for (expression, accepted) in [
+        ("CFG.n = 3\n _ = cb.CFG.n\n _ = &CFG.n", true),
+        ("_ = cb.CFG.hidden", false),
+    ] {
+        let source = format!("use config as cb\nuse config.{{CFG}}\nfn main() {{ {expression} }}");
+        let output = super::frontend(
+            &[("main.gg", &source), ("config.gg", declaration)],
+            &crate::QueryEngine::new(),
+        );
+        assert_eq!(output.is_ok(), accepted, "{expression}: {output:?}");
+    }
+}
+
+#[test]
 fn associated_types_do_not_merge_different_trait_identities() {
     assert!(!accepts(
         "trait Left { type Output }\ntrait Right { type Output }\nstruct Point {}\nimpl Left for Point { type Output = int }\nimpl Right for Point { type Output = int }\nfn f(x: Point::Output) {}\nfn main() {}"

@@ -37,6 +37,7 @@ mod select_cleanup;
 mod sequence_collections;
 mod signal;
 mod slice_patterns;
+mod static_fields;
 mod strings;
 mod trace;
 mod try_expression;

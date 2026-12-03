@@ -1,0 +1,14 @@
+use std.io.{println}
+
+struct Inner { n: int }
+struct Cfg { name: string, inner: Inner }
+static CFG: Cfg = Cfg { name: "g", inner: Inner { n: 9 } }
+
+fn main() {
+    println(f"{CFG.name}:{CFG.inner.n}")
+    CFG.name = "changed"
+    let number = &CFG.inner.n
+    *number = 42
+    println(f"{CFG.name}:{CFG.inner.n}")
+    println(CFG.name.len())
+}

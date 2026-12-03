@@ -41,7 +41,10 @@ impl Checker<'_, '_> {
                     let local_root = local.is_some();
                     let mut ty = match local {
                         Some(ty) => ty,
-                        None => self.value_receiver(&parts[..parts.len() - 1])?,
+                        None => self.value_receiver(
+                            &parts[..parts.len() - 1],
+                            &segments[..segments.len() - 1],
+                        )?,
                     };
                     if local_root {
                         for segment in &segments[1..segments.len() - 1] {
@@ -142,13 +145,17 @@ impl Checker<'_, '_> {
         ))
     }
 
-    fn value_receiver(&mut self, parts: &[&str]) -> Option<Ty> {
+    fn value_receiver(
+        &mut self,
+        parts: &[&str],
+        segments: &[crate::ast::PathSegment],
+    ) -> Option<Ty> {
         if let Ok(Some((ty, constructor))) = self.model.constructor(self.module, parts, None)
             && constructor.fields.is_empty()
         {
             return Some(ty);
         }
-        let definition = self.model.resolve(self.module, parts).ok()?;
+        let (definition, root_len) = self.model.value_path_root(self.module, parts).ok()?;
         if !matches!(
             self.model.modules[definition.module].arena.items[definition.item.0 as usize].kind,
             ItemKind::Static { .. } | ItemKind::Const { .. }
@@ -158,7 +165,15 @@ impl Checker<'_, '_> {
         if !self.dependencies.contains(&definition) {
             self.dependencies.push(definition);
         }
-        self.model.value_type(definition).ok()
+        let mut ty = self.model.value_type(definition).ok()?;
+        for segment in &segments[root_len..] {
+            ty = self.field(
+                &ty,
+                self.model.name(self.module, segment.name),
+                &segment.span,
+            );
+        }
+        Some(ty)
     }
 
     fn concurrency_method(

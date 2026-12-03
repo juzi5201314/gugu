@@ -701,8 +701,8 @@ impl Checker<'_, '_> {
         {
             return ty;
         }
-        match self.model.resolve(self.module, &parts) {
-            Ok(def) => {
+        match self.model.value_path_root(self.module, &parts) {
+            Ok((def, root_len)) => {
                 if matches!(
                     self.model.modules[def.module].arena.items[def.item.0 as usize].kind,
                     ItemKind::Static { .. } | ItemKind::Const { .. }
@@ -711,10 +711,20 @@ impl Checker<'_, '_> {
                     self.dependencies.push(def);
                 }
                 match self.model.value_type_at(def, &p.span) {
-                    Ok(ty) if path_arguments.len != 0 => {
-                        self.path_index(expression, &ty, path_arguments, !read, &p.span)
+                    Ok(mut ty) => {
+                        for segment in &segs[root_len..] {
+                            ty = self.field(
+                                &ty,
+                                self.model.name(self.module, segment.name),
+                                &segment.span,
+                            );
+                        }
+                        if path_arguments.len != 0 {
+                            self.path_index(expression, &ty, path_arguments, !read, &p.span)
+                        } else {
+                            self.instantiate_callable(ty, type_args, &p.span)
+                        }
                     }
-                    Ok(ty) => self.instantiate_callable(ty, type_args, &p.span),
                     Err(error) => {
                         self.errors.push(error);
                         Ty::Error
@@ -820,9 +830,9 @@ impl Checker<'_, '_> {
             .first()
             .is_some_and(|segment| self.state.names.contains_key(&segment.name));
         if !local
-            && let Ok(def) = self
+            && let Ok((def, _)) = self
                 .model
-                .resolve(self.module, &self.model.path(self.module, path))
+                .value_path_root(self.module, &self.model.path(self.module, path))
             && !matches!(
                 self.model.modules[def.module].arena.items[def.item.0 as usize].kind,
                 ItemKind::Static { .. }

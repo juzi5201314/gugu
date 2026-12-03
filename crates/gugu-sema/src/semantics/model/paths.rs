@@ -2,6 +2,28 @@ use super::{DefRef, Model, Visibility};
 use crate::{Diagnostic, DiagnosticCode};
 
 impl Model<'_> {
+    pub(in super::super) fn value_path_root(
+        &self,
+        module: usize,
+        path: &[&str],
+    ) -> Result<(DefRef, usize), Diagnostic> {
+        let error = match self.resolve(module, path) {
+            Ok(definition) => return Ok((definition, path.len())),
+            Err(error) => error,
+        };
+        for length in (1..path.len()).rev() {
+            if let Ok(definition) = self.resolve(module, &path[..length])
+                && matches!(
+                    self.modules[definition.module].arena.items[definition.item.0 as usize].kind,
+                    crate::ast::ItemKind::Static { .. } | crate::ast::ItemKind::Const { .. }
+                )
+            {
+                return Ok((definition, length));
+            }
+        }
+        Err(error)
+    }
+
     pub(super) fn resolve_std_path(
         &self,
         module: usize,

@@ -161,14 +161,18 @@ impl Checker<'_, '_> {
                 .iter()
                 .map(|segment| self.model.name(self.module, segment.name))
                 .collect();
-            let definition = self.model.resolve(self.module, &names).ok()?;
+            let (definition, root_len) = self.model.value_path_root(self.module, &names).ok()?;
             if !matches!(
                 self.model.modules[definition.module].arena.items[definition.item.0 as usize].kind,
                 ItemKind::Static { .. }
             ) {
                 return None;
             }
-            AddressPath::new(self.model.value_type(definition).ok()?)
+            let mut path = AddressPath::new(self.model.value_type(definition).ok()?);
+            for segment in &segments[root_len..] {
+                path.field(self.model, self.model.name(self.module, segment.name))?;
+            }
+            path
         };
         let arguments = segments.last()?.args;
         if arguments.len != 0 {
