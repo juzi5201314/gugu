@@ -73,14 +73,15 @@ fn main() {
 等参数算术。具体实参必须是非负整数编译期常量；类型实参与值实参不能混用。
 函数可从数组实参的长度推断 comptime 泛型参数，也可通过 `f::[int, 3](...)`
 显式指定。参数名在函数体中是 `int` 值，可用于重复数组字面量与局部数组类型。
-不同长度是不同的类型与单态化实例。trait 及 trait impl 的 comptime 泛型参数、
-数组上的 comptime 泛型 trait impl 匹配仍待实现。下方缺口示例的目标语义是：数组 Clone
-按元素产生新的数组值；每个输出元素仅在其 clone 成功后成为已初始化元素，全部完成后输出数组才可读取。
+不同长度是不同的类型与单态化实例。trait 声明本身的 comptime 泛型参数仍待实现；
+trait impl 可以从名义类型实参或数组长度匹配 comptime 参数。下例定义自己的 trait，
+展示按元素 clone 构造数组；标准库已提供数组的 Clone，用户不能覆盖该语言实现。
+每个输出元素仅在其 clone 成功后成为已初始化元素，全部完成后输出数组才可读取。
 
-<!-- docs-example: gap 未解析的编译期名称 -->
 ```gugu
-impl[T: Clone, comptime N: int] Clone for [T; N] {
-    fn clone(self: &Self) [T; N] {
+trait CloneElements { fn clone_elements(self: &Self) Self }
+impl[T: Clone, comptime N: int] CloneElements for [T; N] {
+    fn clone_elements(self: &Self) [T; N] {
         let out: [T; N]
         for i in 0..N {
             out[i] = self[i].clone()

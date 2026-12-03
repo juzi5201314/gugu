@@ -117,6 +117,9 @@ impl Model<'_> {
                 && !(self.modules[def.module].builtin
                     && self.modules[def.module].path == "std.hash"
                     && definition.name == "Hash")
+                && !(self.modules[def.module].builtin
+                    && self.modules[def.module].path == "std.mem"
+                    && matches!(definition.name.as_str(), "Clone" | "Eq"))
             {
                 return Err(self.trait_error(def, "用户 impl 不能覆盖编译器提供的语言实现"));
             }

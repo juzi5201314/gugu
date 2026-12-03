@@ -159,3 +159,34 @@ impl[T] IntoIter for Vec[T] {
     type Iter = VecIter[T]
     fn into_iter(self: Self) VecIter[T] = self.iter()
 }
+
+impl[T: Clone] Clone for Vec[T] {
+    fn clone(self: &Self) Self {
+        let result = Self::new()
+        for value in self.iter() { result.push(value.clone()) }
+        result
+    }
+}
+impl[T: Eq] Eq for Vec[T] {
+    fn eq(self: &Self, other: &Self) bool {
+        if self.len() != other.len() { return false }
+        let right = other.iter()
+        for left in self.iter() {
+            match right.next() {
+                Some(value) => { if left != value { return false } },
+                None => return false,
+            }
+        }
+        true
+    }
+}
+impl[T: Debug] Print for Vec[T] {
+    fn print(self: &Self, out: &Formatter) { self.debug(out) }
+}
+impl[T: Debug] Debug for Vec[T] {
+    fn debug(self: &Self, out: &Formatter) {
+        let builder = out.debug_list()
+        for value in self.iter() { builder.entry(&value) }
+        builder.finish()
+    }
+}

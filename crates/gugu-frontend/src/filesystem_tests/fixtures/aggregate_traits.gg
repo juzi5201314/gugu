@@ -1,0 +1,54 @@
+use std.io.{println}
+
+#[derive(Eq, Print)]
+struct Count { value: int }
+impl Clone for Count {
+    fn clone(self: &Self) Self = Count { value: self.value + 1 }
+}
+trait Length { fn length(self: &Self) int }
+impl[T, comptime N: int] Length for [T; N] {
+    fn length(self: &Self) int = N
+}
+
+fn main() {
+    let option: Option[int] = Some(1)
+    let result: Result[int, string] = Ok(2)
+    let values = Vec[int]::new()
+    values.push(3)
+    values.push(4)
+    println(option == option.clone())
+    println(Option.Some(1) == Option.Some(1))
+    println(Option.Some(1).clone())
+    println(result == result.clone())
+    println(values == values.clone())
+    println([1, 2].clone() == [1, 2])
+    println((1, "s").clone() == (1, "s"))
+    println(f"{option}|{result}|{values}|{[1, 2]}|{(1, "s")}")
+
+    let copied = values.clone()
+    copied[0] = 8
+    println(f"{values}|{copied}")
+    let nested = Vec[Vec[int]]::new()
+    nested.push(values)
+    let deep = nested.clone()
+    deep[0][0] = 9
+    println(f"{nested}|{deep}")
+
+    let count = Count { value: 10 }
+    let c = Some(count).clone()
+    let r: Result[Count, Count] = Err(count)
+    let a = [count, count].clone()
+    let t = (byte(7), count, ()).clone()
+    let v = Vec[Count]::new()
+    v.push(count)
+    match c { Some(value) => println(value.value), None => panic("Some") }
+    match r.clone() { Err(value) => println(value.value), Ok(_) => panic("Err") }
+    println(a[0].value)
+    println(a == [Count { value: 11 }, Count { value: 11 }])
+    println(t.1.value)
+    println(t == (byte(7), Count { value: 11 }, ()))
+    println(v.clone()[0].value)
+    let empty: [Count; 0] = []
+    println(empty.clone().len())
+    println([1, 2, 3].length())
+}

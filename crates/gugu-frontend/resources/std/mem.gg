@@ -4,6 +4,84 @@ use std.runtime.heap.{gc_arena_local_reset, gc_arena_local_destroy, gc_arena_sha
 // 单态化选中内建 Clone 后复用普通取值，按具体类型完成语义复制和 COW 封存。
 fn clone_value[T](value: &T) T = *value
 
+impl[T: Clone] Clone for Option[T] {
+    fn clone(self: &Self) Self {
+        match *self { Some(value) => Some(value.clone()), None => None }
+    }
+}
+impl[T: Clone, E: Clone] Clone for Result[T, E] {
+    fn clone(self: &Self) Self {
+        match *self { Ok(value) => Ok(value.clone()), Err(error) => Err(error.clone()) }
+    }
+}
+impl[T: Clone, comptime N: int] Clone for [T; N] {
+    fn clone(self: &Self) Self {
+        let result = *self
+        for i in 0..N { result[i] = self[i].clone() }
+        result
+    }
+}
+impl[T: Eq] Eq for Option[T] {
+    fn eq(self: &Self, other: &Self) bool {
+        match *self {
+            Some(left) => match *other { Some(right) => left == right, None => false },
+            None => match *other { Some(_) => false, None => true },
+        }
+    }
+}
+impl[T: Eq, E: Eq] Eq for Result[T, E] {
+    fn eq(self: &Self, other: &Self) bool {
+        match *self {
+            Ok(left) => match *other { Ok(right) => left == right, Err(_) => false },
+            Err(left) => match *other { Ok(_) => false, Err(right) => left == right },
+        }
+    }
+}
+impl[T: Eq, comptime N: int] Eq for [T; N] {
+    fn eq(self: &Self, other: &Self) bool {
+        for i in 0..N { if self[i] != other[i] { return false } }
+        true
+    }
+}
+
+// 元组布局按声明顺序自然对齐；异构循环逐个实例化字段类型。
+// clone 调用可能触发 GC，原始地址必须在调用结束后从受管引用重新取得；
+// 字段转换回 &T 后走普通赋值，保留 COW、资源租约与 GC 写屏障。
+fn clone_tuple[Ts: Clone...](values: &Ts) Ts {
+    let result = *values
+    let offset = 0
+    let fields = *values
+    for field in fields { clone_tuple_field(&result, &offset, &field) }
+    result
+}
+fn clone_tuple_field[Ts, T: Clone](result: &Ts, offset: &int, value: &T) {
+    let cloned = value.clone()
+    let alignment = align_of[T]()
+    *offset = (*offset + alignment - 1) / alignment * alignment
+    unsafe {
+        let address = std.mem.transmute[*Ts, uint](std.ptr.addr_of(*result)) + uint(*offset)
+        let target = (&T)((*T)(address))
+        *target = cloned
+    }
+    *offset += size_of[T]()
+}
+fn eq_tuple[Ts: Eq...](values: &Ts, other: &Ts) bool {
+    let offset = 0
+    let fields = *values
+    for field in fields { if !eq_tuple_field(other, &offset, &field) { return false } }
+    true
+}
+fn eq_tuple_field[Ts, T: Eq](other: &Ts, offset: &int, value: &T) bool {
+    let alignment = align_of[T]()
+    *offset = (*offset + alignment - 1) / alignment * alignment
+    let right = unsafe {
+        let address = std.mem.transmute[*Ts, uint](std.ptr.addr_of(*other)) + uint(*offset)
+        (&T)((*T)(address))
+    }
+    *offset += size_of[T]()
+    *value == *right
+}
+
 /// 把输入根内的文件内容按 `[byte; N]` 编译期常量嵌入；路径相对调用
 /// 源文件目录解析，越出编译输入根或读失败都是编译错误。函数体与返回
 /// 类型只作声明占位：真实长度随文件字节数由 comptime evaluator 直接

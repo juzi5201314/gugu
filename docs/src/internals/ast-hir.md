@@ -157,7 +157,7 @@ lexer 输出一个连续 `TokenBuffer`。每个 token 保存 `kind`、半开字�
 
 名称定义回映 AST item 的会话索引同样使用 `(module, SourceFileId, ExpansionId, start, end)`。主入口适配器与源码宏的独立生成文件可以具有和宿主声明完全相同的字节范围；文件与展开身份必须参与映射，不能把合成入口的 body 或签名错配给用户 `main`。
 
-`Clone` 调用保留到单态化选择具体字段实现；不能在 generic GIR 中把未知 `T: Clone` 提前改成浅复制。只有选中语言内建 Clone 后才绑定 `std.mem.clone_value`，借助普通引用取值路径完成具体类型的语义复制与 COW 封存。
+`Clone` 调用保留到单态化选择具体字段实现；不能在 generic GIR 中把未知 `T: Clone` 提前改成浅复制。标量内建 Clone 绑定 `std.mem.clone_value`，借助普通引用取值路径完成具体类型的语义复制与 COW 封存；Option、Result、数组和 Vec 使用标准库泛型 impl 递归调用元素实现。元组 Clone/Eq 绑定 `std.mem` 的异构参数包 helper，按现行 Ordered 元组布局逐字段处理，并在字段 clone 返回后重新从受管引用取得写回地址，避免跨 safepoint 保留原始地址。
 
 点分全局值路径在类型检查与 HIR 构建中共用声明根解析：先匹配完整声明，失败后寻找最长的可见 const/static 前缀，剩余段按普通字段投影。字段访问、赋值、借用与方法接收者保持同一声明依赖和静态存储身份，局部绑定仍优先。
 

@@ -113,7 +113,9 @@ impl Model<'_> {
         let selected = self.select_impl_inner(ty, interface, assumptions, stack, false);
         let name = self.traits.interfaces[interface.id].name.as_str();
         let elements = match (name, ty) {
-            ("Hash" | "Print" | "Debug", Ty::Tuple(elements)) => Some(elements.as_slice()),
+            ("Clone" | "Eq" | "Hash" | "Print" | "Debug", Ty::Tuple(elements)) => {
+                Some(elements.as_slice())
+            }
             ("Print" | "Debug", Ty::Array(element, _)) => {
                 Some(std::slice::from_ref(element.as_ref()))
             }
@@ -129,9 +131,19 @@ impl Model<'_> {
             stack.pop();
             return result;
         }
-        stack.pop();
-        if selected?.is_some() || self.builtin_trait(ty, interface) {
+        if selected
+            .as_ref()
+            .is_ok_and(|selected| selected.is_some() || self.builtin_trait(ty, interface))
+        {
+            stack.pop();
             return Ok(());
+        }
+        let rejected = selected
+            .err()
+            .or_else(|| self.unsatisfied_impl_bound(ty, interface, assumptions, stack));
+        stack.pop();
+        if let Some(error) = rejected {
+            return Err(error);
         }
         Err(self.error(
             0,
@@ -141,6 +153,40 @@ impl Model<'_> {
                 self.traits.interfaces[interface.id].name
             ),
         ))
+    }
+
+    fn unsatisfied_impl_bound(
+        &self,
+        ty: &Ty,
+        interface: &TraitRef,
+        assumptions: &[Obligation],
+        stack: &mut Vec<(Ty, TraitRef)>,
+    ) -> Option<Diagnostic> {
+        for implementation in &self.traits.implementations {
+            let Some(candidate) = &implementation.interface else {
+                continue;
+            };
+            if candidate.id != interface.id {
+                continue;
+            }
+            let mut bindings = BTreeMap::new();
+            if !matches(&implementation.self_ty, ty, &mut bindings)
+                || !match_list(&candidate.arguments, &interface.arguments, &mut bindings)
+            {
+                continue;
+            }
+            for bound in &implementation.obligations {
+                if let Err(error) = self.require_trait_inner(
+                    &substitute(&bound.ty, &bindings),
+                    &bound.interface.substitute(&bindings),
+                    assumptions,
+                    stack,
+                ) {
+                    return Some(error);
+                }
+            }
+        }
+        None
     }
     pub fn select_impl(
         &self,
@@ -546,7 +592,12 @@ impl Model<'_> {
                     vec![ty.clone()]
                 };
                 let interface = TraitRef { id, arguments };
-                if self.builtin_method_trait(ty, &interface, assumptions) {
+                if self.builtin_method_trait(ty, &interface, assumptions)
+                    || matches!(
+                        (definition.name.as_str(), ty),
+                        ("Clone" | "Eq", Ty::Tuple(_))
+                    )
+                {
                     interfaces.push(interface);
                 }
             }
@@ -622,16 +673,33 @@ impl Model<'_> {
                         || declared.contains(&interface)
                         || self.builtin_method_trait(ty, &interface, assumptions) =>
                 {
-                    methods.push(self.resolved_method(
-                        module,
-                        member,
-                        &bindings,
-                        assumptions,
-                        true,
-                    )?);
+                    let mut method =
+                        self.resolved_method(module, member, &bindings, assumptions, true)?;
+                    if ty.contains_inference() {
+                        method.obligations.push(Obligation {
+                            ty: ty.clone(),
+                            interface: interface.clone(),
+                            span: self.modules[module].file.eof_span.clone(),
+                        });
+                    }
+                    methods.push(method);
                 }
                 Err(error) => rejected = Some(error),
-                Ok(None) => {}
+                Ok(None) => {
+                    let error = if definition.definition.is_none()
+                        && matches!(
+                            (definition.name.as_str(), ty),
+                            ("Clone" | "Eq" | "Hash", Ty::Tuple(_))
+                                | ("Print" | "Debug", Ty::Tuple(_) | Ty::Array(..))
+                        ) {
+                        self.require_trait(ty, &interface, assumptions).err()
+                    } else {
+                        self.unsatisfied_impl_bound(ty, &interface, assumptions, &mut Vec::new())
+                    };
+                    if let Some(error) = error {
+                        rejected = Some(error);
+                    }
+                }
             }
             if methods.len() != previous {
                 let method = methods.last_mut().expect("刚刚插入方法");
@@ -660,8 +728,10 @@ impl Model<'_> {
         self.builtin_trait(ty, interface)
             || (matches!(
                 (self.traits.interfaces[interface.id].name.as_str(), ty),
-                ("Hash", Ty::Tuple(_)) | ("Print" | "Debug", Ty::Tuple(_) | Ty::Array(..))
-            ) && self.require_trait(ty, interface, assumptions).is_ok())
+                ("Clone" | "Eq" | "Hash", Ty::Tuple(_))
+                    | ("Print" | "Debug", Ty::Tuple(_) | Ty::Array(..))
+            ) && (ty.contains_inference()
+                || self.require_trait(ty, interface, assumptions).is_ok()))
     }
 
     pub(in super::super) fn resolved_method(

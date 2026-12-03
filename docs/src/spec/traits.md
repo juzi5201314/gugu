@@ -130,6 +130,8 @@ trait Ord {
 
 内建元组和数组比较递归比较元素：Eq 要求所有元素相等，Ord 按元素顺序作词典序比较，以第一个不等元素决定结果；空元组和空数组相等。Option、Result 先按变体声明顺序比较变体，同变体再按载荷字段顺序比较。嵌套 string 比较文本内容，而非 backing 地址。上述规则同样适用于泛型 trait 调用和集合键，不依赖聚合的大小、ABI 车道或存储地址。
 
+`Option`、`Result`、数组和元组的 `Clone` 逐元素调用对应实现并保留变体或形状，包含用户自定义实现；不能用浅复制替代元素的 `clone`。`Vec[T]` 的 `Clone` 创建独立集合并逐项调用 `T.clone`，`Eq` 按长度与元素序列比较。`Vec` 的 `Print` 与 `Debug` 都要求 `T: Debug`，使用 `[元素, ...]` 的结构化表示；嵌套集合遵守同一约束。缺少元素实现时，诊断指出具体元素类型和缺少的 trait。方法调用与 UFCS 接收者在当前引用层没有匹配实现时继续自动解引用；只有匹配的实现缺少约束时才报告该约束错误。
+
 `Hash` 把值的语义字段馈送给调用方选择的 hasher；相等值必须产生相同输入。`Hasher` 与 `Formatter` 都是预导入的标准库名义类型，写入方法随 `std.hash` 与 `std.fmt` 提供。`Hasher::with_seed(uint)` 创建确定性 FoldHash-fast 状态；`write_int`、`write_uint`、`write_bool`、`write_char`、`write_str`、`write_bytes` 追加规范字节流，`finish() uint` 可重复读取且不封闭后续写入。具体编码见[标准库](standard-library.md#collections-and-hash)。用户 `impl Hash` 可调用这些方法，也可通过 `self.field.hash(hasher)` 递归馈送。
 
 ```text
@@ -189,7 +191,7 @@ impl Vec[T] {
 
 - `impl Type { ... }` 给类型挂固有方法与关联函数。同一类型可以有多块固有 `impl`，合并看待。**固有 impl 只能写在该类型的定义模块**（`int` / `Vec` 等语言类型由标准库或编译器；`string` 的定义模块是 `std.text`）。其它模块要给已有类型加方法，只能 `impl Trait for Type`。
 - 类型参数：出现在 Self 或 trait 实参里的 `T` 由此引入，写作 `impl Vec[T]`、`impl Print for Foo[T]`。blanket `impl Trait for T` 必须写成 `impl[T] Trait for T`（可带约束 `impl[T: Print] Trait for T`）。`comptime` 参数同样写在 `impl[...]` 里。
-- 名义类型的 trait impl 可以绑定 comptime 参数，例如 `impl[T, comptime N: int] IntoIter for SmallVec[T, N]`；N 从接收类型的实参匹配，参与方法单态化和关联类型替换。重叠及具体性检查同时比较类型实参与 comptime 值，不能忽略 N，也不能因两个 impl 使用不同参数名而漏报重叠。
+- 名义类型及数组的 trait impl 可以绑定 comptime 参数，例如 `impl[T, comptime N: int] IntoIter for SmallVec[T, N]`；N 从接收类型的实参或数组长度匹配，参与方法单态化和关联类型替换。重叠及具体性检查同时比较类型实参与 comptime 值，不能忽略 N，也不能因两个 impl 使用不同参数名而漏报重叠。
 - 带 `self` 的是方法：`p.len()` 与 `Point::len(p)` 等价（UFCS）。没有隐式 `this`；`self` 必须是第一个参数。
 - 不带 `self` 的是关联函数：`Vec::new()` / `Vec[int]::new()`，没有接收者。能从上下文推断时 `let v: Vec[int] = Vec::new()` 即可。
 - `impl Trait for Type` 给类型实现接口。
