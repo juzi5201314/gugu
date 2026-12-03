@@ -52,7 +52,7 @@ struct Slot {
     ty: Ty,
     storage: u8,
     name: Symbol,
-    range: [u32; 2],
+    location: crate::hir::Location,
 }
 struct LoopState {
     entry_slots: usize,
@@ -117,6 +117,7 @@ struct Checker<'m, 'a> {
     assembly: Vec<super::assembly::AssemblyPlan>,
     borrow_checks: Vec<super::borrow::BorrowCheck>,
     slot_reads: Vec<bool>,
+    local_uses: Vec<crate::hir::Location>,
     must_use_sites: Vec<super::output::MustUseSite>,
     source_literals: Vec<super::output::SourceLiteral>,
     embed_literals: Vec<super::output::EmbedLiteral>,
@@ -127,6 +128,7 @@ struct Checker<'m, 'a> {
 
 pub(super) fn check(
     model: &Model<'_>,
+    sources: &crate::SourceMap,
     early: &super::comptime::EarlyConstTable,
     installed: Option<&crate::sema_prefix::SemaPrefix>,
     target: TargetName,
@@ -191,6 +193,8 @@ pub(super) fn check(
                 checker.finish_native_checks(function);
             }
             checker.finish_must_use();
+            checker.local_uses.sort_unstable();
+            checker.local_uses.dedup();
             let expressions = checker.expressions;
             let mut slots = Vec::with_capacity(checker.slots.len());
             let mut slot_storage = Vec::with_capacity(checker.slots.len());
@@ -200,8 +204,7 @@ pub(super) fn check(
                 slot_storage.push(slot.storage);
                 slot_origins.push(super::output::SlotOrigin {
                     name: model.name(module, slot.name).to_owned(),
-                    start: slot.range[0],
-                    end: slot.range[1],
+                    location: slot.location,
                 });
             }
             bodies.push(super::output::CheckedBody {
@@ -218,6 +221,8 @@ pub(super) fn check(
                 captures: checker.capture_plans,
                 slot_storage,
                 slot_origins,
+                slot_reads: checker.slot_reads,
+                local_uses: checker.local_uses,
                 variadic_calls: checker.variadic_calls,
                 dispatches: checker.dispatches,
                 adjustments: checker.adjustments,
@@ -284,7 +289,7 @@ pub(super) fn check(
             foreign_definitions: model.foreign.definitions.clone(),
             linkage: model.foreign.linkage.clone(),
         };
-        output.verify(model).map_err(|error| vec![error])?;
+        output.verify(model, sources).map_err(|error| vec![error])?;
         Ok(output)
     } else {
         Err(errors)
@@ -368,6 +373,7 @@ impl<'m, 'a> Checker<'m, 'a> {
             assembly: Vec::new(),
             borrow_checks: Vec::new(),
             slot_reads: Vec::new(),
+            local_uses: Vec::new(),
             must_use_sites: Vec::new(),
             source_literals: Vec::new(),
             embed_literals: Vec::new(),
@@ -748,7 +754,7 @@ impl<'m, 'a> Checker<'m, 'a> {
             ty,
             storage: 0,
             name,
-            range: [span.start(), span.end()],
+            location: crate::hir::Location::from_span(span),
         });
         self.state.initialized.resize(id + 1, false);
         self.state.maybe_initialized.resize(id + 1, false);
@@ -817,10 +823,11 @@ impl<'m, 'a> Checker<'m, 'a> {
     }
     fn local(&mut self, name: Symbol, read: bool, span: &Span) -> Option<Ty> {
         let id = *self.state.names.get(&name)?;
-        let read = read && !matches!(self.resolve(&self.slots[id].ty), Ty::MaybeUninit(_));
+        self.local_uses.push(crate::hir::Location::from_span(span));
         if read {
             self.slot_reads[id] = true;
         }
+        let read = read && !matches!(self.resolve(&self.slots[id].ty), Ty::MaybeUninit(_));
         let captured = self.capture_slot(id, read);
         if read
             && !captured

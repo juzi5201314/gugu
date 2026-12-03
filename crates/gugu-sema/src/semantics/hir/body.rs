@@ -9,7 +9,7 @@ mod statements;
 
 struct Facts<'m> {
     body: &'m CheckedBody,
-    bindings: BTreeMap<(&'m str, u32, u32), Vec<usize>>,
+    bindings: BTreeMap<(&'m str, hir::Location), Vec<usize>>,
     dispatch_order: Vec<usize>,
 }
 impl<'m> Facts<'m> {
@@ -17,7 +17,7 @@ impl<'m> Facts<'m> {
         let mut bindings: BTreeMap<_, Vec<_>> = BTreeMap::new();
         for (slot, origin) in body.slot_origins.iter().enumerate() {
             bindings
-                .entry((origin.name.as_str(), origin.start, origin.end))
+                .entry((origin.name.as_str(), origin.location))
                 .or_default()
                 .push(slot);
         }
@@ -324,7 +324,7 @@ impl<'b, 'f, 'm, 'a> BodyBuilder<'b, 'f, 'm, 'a> {
             return Ok(local);
         }
         let origin = &self.facts.body.slot_origins[slot];
-        let group = &self.facts.bindings[&(origin.name.as_str(), origin.start, origin.end)];
+        let group = &self.facts.bindings[&(origin.name.as_str(), origin.location)];
         let id = hir::LocalId(checked_id(self.output.locals.len())?);
         let ty = self.type_id(&self.facts.body.slots[slot])?;
         let mut storage = 0;
@@ -332,16 +332,10 @@ impl<'b, 'f, 'm, 'a> BodyBuilder<'b, 'f, 'm, 'a> {
             self.slots[slot] = Some(id);
             storage |= self.facts.body.slot_storage[slot];
         }
-        let mut location = identity::location(
-            self.compiler.sources,
-            &self.compiler.model.modules[self.module].file.eof_span,
-        )?;
-        location.start = origin.start;
-        location.end = origin.end;
         self.output.locals.push(hir::Local {
             name: origin.name.clone(),
             ty,
-            location,
+            location: origin.location,
             storage,
         });
         self.local_sources.push(Some(slot));
@@ -351,7 +345,7 @@ impl<'b, 'f, 'm, 'a> BodyBuilder<'b, 'f, 'm, 'a> {
     fn source_slot(&self, name: &str, span: &Span) -> Result<usize, Diagnostic> {
         self.facts
             .bindings
-            .get(&(name, span.start(), span.end()))
+            .get(&(name, hir::Location::from_span(span)))
             .and_then(|slots| slots.first())
             .copied()
             .ok_or_else(|| self.error("源码绑定没有已检查槽身份"))

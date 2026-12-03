@@ -18,7 +18,7 @@ fn diagnostics(source: &str) -> Vec<Diagnostic> {
         Ok(model) => model,
         Err(errors) => return errors,
     };
-    super::super::checker::check(&model, &Default::default(), None, cfg.target())
+    super::super::checker::check(&model, &sources, &Default::default(), None, cfg.target())
         .err()
         .unwrap_or_default()
 }

@@ -1134,6 +1134,61 @@ const CASES: &[Case] = &[
         0,
         "缺少 `///` 文档",
     ),
+    warning_row(
+        DiagnosticCode::Unused,
+        Input::Source {
+            path: "src/main.gg",
+            text: "fn main() { let unused = 1 }",
+        },
+        (1, 17),
+        "src/main.gg",
+        0,
+        "unused：",
+    ),
+    warning_row(
+        DiagnosticCode::DeadCode,
+        Input::Source {
+            path: "src/main.gg",
+            text: "fn helper() {}\nfn main() {}",
+        },
+        (1, 4),
+        "src/main.gg",
+        0,
+        "dead_code：",
+    ),
+    warning_row(
+        DiagnosticCode::NonSnakeCase,
+        Input::Source {
+            path: "src/main.gg",
+            text: "//! 模块文档\n/// 函数文档。\npub fn MyFunction() {}\nfn main() {}",
+        },
+        (3, 8),
+        "src/main.gg",
+        0,
+        "non_snake_case：",
+    ),
+    warning_row(
+        DiagnosticCode::NonUpperCamelCase,
+        Input::Source {
+            path: "src/main.gg",
+            text: "//! 模块文档\n/// 类型文档。\npub struct my_type {}\nfn main() {}",
+        },
+        (3, 12),
+        "src/main.gg",
+        0,
+        "non_upper_camel_case：",
+    ),
+    warning_row(
+        DiagnosticCode::NonScreamingCase,
+        Input::Source {
+            path: "src/main.gg",
+            text: "const lower: int = 1\nfn main() {}",
+        },
+        (1, 7),
+        "src/main.gg",
+        0,
+        "non_screaming_case：",
+    ),
 ];
 
 /// 闸门运行器：整表复用一个 compiler 与 query 引擎。
@@ -1463,7 +1518,7 @@ const CASE_GROUPS: &[&[usize]] = &[
     &[40, 41, 42, 43, 44, 45, 46, 47, 48, 49],
     &[50, 51, 52, 53, 54, 55, 56, 57, 58, 59],
     &[60, 61, 62, 63, 64, 66, 67, 68],
-    &[72, 73, 74, 75, 79],
+    &[72, 73, 74, 75, 79, 80, 81, 82, 83, 84],
     &[65],
     &[69],
     &[70],

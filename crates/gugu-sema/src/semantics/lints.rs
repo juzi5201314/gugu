@@ -1,0 +1,274 @@
+//! 诊断消费已完成的名字解析与局部读取事实，不改变类型检查或运行时行为。
+mod naming;
+mod references;
+
+use super::{CheckedSemantics, Model, model::CallableId};
+use crate::attr::{self, LintLevel};
+use crate::names::{DefinitionKind, NameResolution};
+use crate::{Diagnostic, DiagnosticCode, ParsedModule, Severity, SourceMap, Span};
+
+pub(super) fn collect(
+    model: &Model<'_>,
+    names: &NameResolution,
+    checked: &CheckedSemantics,
+    sources: &SourceMap,
+    entry: Option<CallableId>,
+) -> Vec<Diagnostic> {
+    let mut diagnostics = Vec::new();
+    locals(model, checked, sources, &mut diagnostics);
+    let references = references::collect(model, names, checked);
+    imports(model, names, sources, &references, &mut diagnostics);
+    declarations(model, names, sources, &references, entry, &mut diagnostics);
+    module_names(model, sources, &mut diagnostics);
+    diagnostics
+}
+
+fn locals(
+    model: &Model<'_>,
+    checked: &CheckedSemantics,
+    sources: &SourceMap,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    for body in &checked.bodies {
+        let module = &model.modules[body.definition.module];
+        if module.builtin {
+            continue;
+        }
+        let declaration_only = matches!(module.arena.items[body.definition.item.0 as usize].kind,
+            crate::ast::ItemKind::Function(id) if matches!(module.arena.fns[id.0 as usize].body, crate::ast::FnBody::None));
+        debug_assert_eq!(body.slot_origins.len(), body.slot_reads.len());
+        for (origin, read) in body.slot_origins.iter().zip(&body.slot_reads) {
+            let span = origin.location.span(sources);
+            if !declaration_only && !read && !origin.name.starts_with('_') {
+                emit(
+                    module,
+                    sources,
+                    diagnostics,
+                    DiagnosticCode::Unused,
+                    &origin.name,
+                    span.clone(),
+                );
+            }
+            let is_static = body.local_statics.iter().any(|local| {
+                crate::hir::Location::from_span(
+                    &module.arena.stmts[local.statement.0 as usize].span,
+                ) == origin.location
+            });
+            let code = if is_static {
+                DiagnosticCode::NonScreamingCase
+            } else {
+                DiagnosticCode::NonSnakeCase
+            };
+            naming::check(module, sources, diagnostics, code, &origin.name, span);
+        }
+    }
+}
+
+fn declarations(
+    model: &Model<'_>,
+    names: &NameResolution,
+    sources: &SourceMap,
+    references: &references::References,
+    entry: Option<CallableId>,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    for (index, definition) in names.definitions.iter().enumerate() {
+        let module = &model.modules[definition.module.index()];
+        if module.builtin || !module.configured.module_active() {
+            continue;
+        }
+        let Some(name) = &definition.name else {
+            continue;
+        };
+        let span = names.definition_span(index);
+        if let Some(code) = naming::kind(definition.kind) {
+            naming::check(
+                module,
+                sources,
+                diagnostics,
+                code,
+                name,
+                name_span(module, name, span),
+            );
+        }
+        if is_dead(model, definition, span, references, entry) {
+            emit(
+                module,
+                sources,
+                diagnostics,
+                DiagnosticCode::DeadCode,
+                name,
+                name_span(module, name, span),
+            );
+        }
+    }
+}
+
+fn module_names(model: &Model<'_>, sources: &SourceMap, diagnostics: &mut Vec<Diagnostic>) {
+    for module in model
+        .modules
+        .iter()
+        .filter(|m| !m.builtin && m.configured.module_active())
+    {
+        for name in module.local_path().split('.') {
+            naming::check(
+                module,
+                sources,
+                diagnostics,
+                DiagnosticCode::NonSnakeCase,
+                name,
+                module.file.eof_span.clone(),
+            );
+        }
+    }
+}
+
+fn imports(
+    model: &Model<'_>,
+    names: &NameResolution,
+    sources: &SourceMap,
+    references: &references::References,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    // 同一导入可能同时占据类型和值命名空间；按源范围去重，保持诊断确定。
+    let mut reported = std::collections::BTreeSet::new();
+    for (index, import) in names.imports.iter().enumerate() {
+        let module = &model.modules[import.module.index()];
+        let span = names.import_span(index);
+        if module.builtin
+            || import.public
+            || import.alias.starts_with('_')
+            || span == &module.file.eof_span
+            || references.names[import.module.index()].contains(&import.alias)
+            || references.imports[index]
+            || !reported.insert((import.module.index(), span.start(), import.alias.as_str()))
+        {
+            continue;
+        }
+        emit(
+            module,
+            sources,
+            diagnostics,
+            DiagnosticCode::Unused,
+            &import.alias,
+            span.clone(),
+        );
+    }
+}
+
+fn is_dead(
+    model: &Model<'_>,
+    definition: &crate::names::Definition,
+    span: &Span,
+    references: &references::References,
+    entry: Option<CallableId>,
+) -> bool {
+    if !definition.module_binding
+        || definition.visibility == crate::ast::Visibility::Pub
+        || !matches!(
+            definition.kind,
+            DefinitionKind::Function
+                | DefinitionKind::Static
+                | DefinitionKind::Struct
+                | DefinitionKind::Enum
+                | DefinitionKind::Union
+                | DefinitionKind::Trait
+                | DefinitionKind::TypeAlias
+        )
+    {
+        return false;
+    }
+    let module_id = definition.module.index();
+    let module = &model.modules[module_id];
+    let Some((index, item)) = module
+        .arena
+        .items
+        .iter()
+        .enumerate()
+        .find(|(_, item)| &item.span == span)
+    else {
+        return false;
+    };
+    if references.definitions[module_id][index] {
+        return false;
+    }
+    if let crate::ast::ItemKind::Function(function) = item.kind
+        && entry
+            == Some(CallableId {
+                module: module_id,
+                function: function.0,
+            })
+    {
+        return false;
+    }
+    !["test", "bench", "used", "export_name", "lang"]
+        .iter()
+        .any(|name| model.has_attribute(module_id, item.attributes, name))
+}
+
+fn name_span(module: &ParsedModule, name: &str, span: &Span) -> Span {
+    let arena = &module.arena;
+    arena
+        .items
+        .iter()
+        .filter(|item| item.span == *span)
+        .find_map(|item| item.name_span.clone())
+        .or_else(|| {
+            arena
+                .fields
+                .iter()
+                .filter(|field| field.span == *span)
+                .find_map(|field| field.name_span.clone())
+        })
+        .or_else(|| {
+            arena
+                .variants
+                .iter()
+                .find(|variant| {
+                    variant.span == *span && module.tokens.intern.get_str(variant.name) == name
+                })
+                .map(|v| v.name_span.clone())
+        })
+        .unwrap_or_else(|| span.clone())
+}
+
+fn emit(
+    module: &ParsedModule,
+    sources: &SourceMap,
+    out: &mut Vec<Diagnostic>,
+    code: DiagnosticCode,
+    name: &str,
+    span: Span,
+) {
+    let (lint, label, reason) = match code {
+        DiagnosticCode::Unused => (attr::UNUSED, "unused", "从未被读取"),
+        DiagnosticCode::DeadCode => (attr::DEAD_CODE, "dead_code", "私有声明从未被引用"),
+        DiagnosticCode::NonSnakeCase => {
+            (attr::NON_SNAKE_CASE, "non_snake_case", "应使用 snake_case")
+        }
+        DiagnosticCode::NonUpperCamelCase => (
+            attr::NON_UPPER_CAMEL_CASE,
+            "non_upper_camel_case",
+            "应使用 UpperCamelCase",
+        ),
+        DiagnosticCode::NonScreamingCase => (
+            attr::NON_SCREAMING_CASE,
+            "non_screaming_case",
+            "应使用 SCREAMING_SNAKE_CASE",
+        ),
+        _ => unreachable!("语言 lint 闭集"),
+    };
+    let level = attr::lint_level(module, sources, &span, lint);
+    let severity = match level {
+        LintLevel::Allow => return,
+        LintLevel::Warn => Severity::Warning,
+        LintLevel::Deny | LintLevel::Forbid => Severity::Error,
+    };
+    out.push(Diagnostic::new(
+        severity,
+        code,
+        format!("{label}：`{name}` {reason}"),
+        Some(span),
+        u32::MAX,
+    ));
+}

@@ -63,7 +63,7 @@ query 依赖，不靠可变的全局 phase 回跳：
 
 函数项实例化从声明的原始签名代入捕获参数与显式实参一次。方法选择已替换的调用点签名只用于恢复绑定，不能再次对它应用 impl 的同名参数绑定；否则 `T = Option[T]` 会错误展开成 `Option[Option[T]]`。
 
-`TypeCheck` schema 34 使未按具体数值类型默认化的 dyn 字面量检查结果失效；内建物化语义表使用相同版本。
+`TypeCheck` schema 35 在局部槽来源旁保留等长的读取位表，并记录解析到局部槽的源码位置，供 `unused` 区分遮蔽、读取和纯写入；内建物化语义表使用相同版本。局部槽、局部使用与 must-use 位置复用完整 `Location`，包含源文件、展开身份及字节范围；verifier 对照各自源码快照检查范围，HIR 绑定合并也使用完整位置，`LowerHir` schema 21 使旧局部来源结果失效。诊断在类型检查完成后按现行词法级别生成，不把旧级别的诊断冻结进语义缓存。生成代码沿展开调用链继承 lint 级别，各层仅收集同文件、同展开的属性范围。
 
 `abstract_analysis` 在 `LowerHir` 冻结之后消费 generic GIR body。当前管线为
 `BuildGenericGir` → `mono::close` → `late::run` → `attach_fragments` →

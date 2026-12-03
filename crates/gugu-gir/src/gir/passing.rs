@@ -5,7 +5,7 @@
 use super::GirWorldV1;
 use super::body::LargeCopySite;
 use crate::hir::{self, Location, TypeId};
-use crate::source::{ExpansionId, SourceFileId, SourceMap};
+use crate::source::{ExpansionId, SourceMap};
 use crate::{Diagnostic, DiagnosticCode, Severity};
 use crate::{ParsedModule, attr};
 use serde::{Deserialize, Serialize};
@@ -479,29 +479,18 @@ fn lint_site(
     sources: &SourceMap,
     site: &LargeCopySite,
 ) -> Option<Diagnostic> {
-    let file = SourceFileId::new(site.location.source);
-    let parsed = modules.iter().find(|module| module.file.source == file)?;
-    let snapshot = sources.snapshot(file)?;
-    let level = attr::lint_level(
-        snapshot.content(),
-        parsed.file.inner_attributes,
-        &parsed.arena,
-        &parsed.tokens,
-        &parsed.configured,
-        site.location.start,
-        attr::LARGE_COPY,
-    );
+    let span = site.location.span(sources);
+    let mut origin = &span;
+    while origin.expansion() != ExpansionId::ROOT {
+        origin = sources.expansions()[origin.expansion().index() - 1].macro_call();
+    }
+    let parsed = modules
+        .iter()
+        .find(|module| module.file.source == origin.file())?;
+    let level = attr::lint_level(parsed, sources, &span, attr::LARGE_COPY);
     if matches!(level, attr::LintLevel::Allow) {
         return None;
     }
-    let span = sources
-        .span(
-            file,
-            site.location.start as usize,
-            site.location.end as usize,
-            ExpansionId::new(site.location.expansion),
-        )
-        .ok();
     let severity = match level {
         attr::LintLevel::Warn => Severity::Warning,
         attr::LintLevel::Deny | attr::LintLevel::Forbid => Severity::Error,
@@ -514,7 +503,7 @@ fn lint_site(
             "按值传递 {} 字节的位结构体，超过 {LARGE_COPY_BYTES} 字节；可改为 `&T` 或 `#[allow(large_copy)]`",
             site.size
         ),
-        span,
+        Some(span),
         u32::MAX,
     ))
 }

@@ -8,7 +8,7 @@ use super::{
 use crate::{Diagnostic, DiagnosticCode};
 use gugu_base::SharedTable;
 
-pub const SCHEMA_VERSION: u32 = 34;
+pub const SCHEMA_VERSION: u32 = 35;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CheckedSemantics {
@@ -33,6 +33,10 @@ pub struct CheckedBody {
     pub captures: Vec<CapturePlan>,
     pub slot_storage: Vec<u8>,
     pub slot_origins: Vec<SlotOrigin>,
+    /// 与局部槽一一对应的读取位；单纯写入不算读取。
+    pub slot_reads: Vec<bool>,
+    /// 已解析为局部槽的完整源码位置，避免把遮蔽的名字计入导入引用。
+    pub local_uses: Vec<crate::hir::Location>,
     pub variadic_calls: Vec<VariadicCall>,
     pub dispatches: Vec<Dispatch>,
     pub adjustments: Vec<TypeAdjustment>,
@@ -62,18 +66,12 @@ pub struct ArrayInitLoop {
 }
 
 /// 丢掉必须使用的值的源码范围。诊断在 lint 级别解析之后才发射。
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct MustUseSite {
-    pub start: u32,
-    pub end: u32,
-    pub expansion: u32,
-}
+pub type MustUseSite = crate::hir::Location;
 
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SlotOrigin {
     pub name: String,
-    pub start: u32,
-    pub end: u32,
+    pub location: crate::hir::Location,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -290,7 +288,7 @@ pub enum CheckKind {
 }
 
 impl CheckedSemantics {
-    pub fn verify(&self, model: &Model<'_>) -> Result<(), Diagnostic> {
+    pub fn verify(&self, model: &Model<'_>, sources: &crate::SourceMap) -> Result<(), Diagnostic> {
         if self.foreign_definitions != model.foreign.definitions
             || self.linkage != model.foreign.linkage
         {
@@ -348,9 +346,28 @@ impl CheckedSemantics {
             }
             if body.slot_storage.len() != body.slots.len()
                 || body.slot_origins.len() != body.slots.len()
-                || body.slot_origins.iter().any(|origin| {
-                    origin.start > origin.end || origin.end > module.file.eof_span.end()
-                })
+                || body.slot_reads.len() != body.slots.len()
+                || body.local_uses.windows(2).any(|pair| pair[0] >= pair[1])
+                || body
+                    .local_uses
+                    .iter()
+                    .chain(body.slot_origins.iter().map(|origin| &origin.location))
+                    .chain(&body.must_use)
+                    .any(|location| {
+                        let file = crate::SourceFileId::new(location.source);
+                        let Some(snapshot) = sources.snapshot(file) else {
+                            return true;
+                        };
+                        let text = snapshot.content();
+                        location.start > location.end
+                            || !text.is_char_boundary(location.start as usize)
+                            || !text.is_char_boundary(location.end as usize)
+                            || location.expansion != 0
+                                && sources
+                                    .expansions()
+                                    .get(location.expansion as usize - 1)
+                                    .is_none_or(|record| record.generated_source() != file)
+                    })
                 || body
                     .slot_storage
                     .iter()

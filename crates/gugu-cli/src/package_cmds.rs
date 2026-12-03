@@ -28,6 +28,11 @@ fn explain_code(code: &str) -> Option<DiagnosticCode> {
         "LARGE_COPY" => Some(DiagnosticCode::LargeCopy),
         "UNUSED_MUST_USE" => Some(DiagnosticCode::UnusedMustUse),
         "MISSING_DOCS" => Some(DiagnosticCode::MissingDocs),
+        "UNUSED" => Some(DiagnosticCode::Unused),
+        "DEAD_CODE" => Some(DiagnosticCode::DeadCode),
+        "NON_SNAKE_CASE" => Some(DiagnosticCode::NonSnakeCase),
+        "NON_UPPER_CAMEL_CASE" => Some(DiagnosticCode::NonUpperCamelCase),
+        "NON_SCREAMING_CASE" => Some(DiagnosticCode::NonScreamingCase),
         _ => DiagnosticCode::ALL
             .iter()
             .copied()
@@ -37,21 +42,6 @@ fn explain_code(code: &str) -> Option<DiagnosticCode> {
 
 fn explain_lint(name: &str) -> Option<&'static str> {
     Some(match name {
-        "unused" => {
-            "绑定、参数或导入的名字从未被读取。请移除无用项；有意不使用的名字可加下划线前缀。"
-        }
-        "dead_code" => {
-            "私有函数、静态值或类型从未被引用。请移除无用声明，或让需要的入口实际引用它。"
-        }
-        "non_snake_case" => {
-            "函数、方法、参数、局部绑定、字段或模块不符合 snake_case。请改用小写单词和下划线。"
-        }
-        "non_upper_camel_case" => {
-            "类型、trait、枚举或变体不符合 UpperCamelCase。请改用各单词首字母大写的名称。"
-        }
-        "non_screaming_case" => {
-            "const 或 static 不符合 SCREAMING_SNAKE_CASE。请改用大写单词和下划线。"
-        }
         "bad_initialism" => "名称中的 initialism 大小写不一致。请按命名规则统一缩写词的大小写。",
         "long_line" => {
             "可拆分代码行超过 100 列或独立注释行超过 80 列。请合理换行，可用 gugu fmt 整理代码。"
@@ -999,22 +989,18 @@ mod tests {
             ("missing_docs", DiagnosticCode::MissingDocs),
             ("large_copy", DiagnosticCode::LargeCopy),
             ("unused_must_use", DiagnosticCode::UnusedMustUse),
+            ("unused", DiagnosticCode::Unused),
+            ("dead_code", DiagnosticCode::DeadCode),
+            ("non_snake_case", DiagnosticCode::NonSnakeCase),
+            ("non_upper_camel_case", DiagnosticCode::NonUpperCamelCase),
+            ("non_screaming_case", DiagnosticCode::NonScreamingCase),
         ] {
             assert_eq!(explain_code(lint), Some(code));
             assert_eq!(explain_code(&lint.to_ascii_uppercase()), Some(code));
         }
         assert_eq!(explain_code(" e0038 "), Some(DiagnosticCode::InvalidType));
         assert!(explain_code("E9999").is_none());
-        for lint in [
-            "unused",
-            "dead_code",
-            "non_snake_case",
-            "non_upper_camel_case",
-            "non_screaming_case",
-            "bad_initialism",
-            "long_line",
-            "use_order",
-        ] {
+        for lint in ["bad_initialism", "long_line", "use_order"] {
             assert!(!explain_lint(lint).expect("已登记 lint 有说明").is_empty());
         }
         assert!(explain_lint("not_a_lint").is_none());

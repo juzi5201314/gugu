@@ -427,7 +427,7 @@ impl Checker<'_, '_> {
                 param.comptime
                     && param.pat.is_some_and(|pat| {
                         let span = &self.arena().pats[pat.0 as usize].span;
-                        self.slots[slot].range == [span.start(), span.end()]
+                        self.slots[slot].location == crate::hir::Location::from_span(span)
                     })
             })
         {

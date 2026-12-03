@@ -160,6 +160,16 @@ pub enum DiagnosticCode {
     RuntimeGlueBinding,
     /// 对外可见项缺少有意义的 `///` 文档。
     MissingDocs,
+    /// 局部绑定、参数或显式导入从未被读取。
+    Unused,
+    /// 模块私有声明从未被引用。
+    DeadCode,
+    /// 值名称不符合 snake_case。
+    NonSnakeCase,
+    /// 类型名称不符合 UpperCamelCase。
+    NonUpperCamelCase,
+    /// 常量名称不符合 SCREAMING_SNAKE_CASE。
+    NonScreamingCase,
 }
 
 impl fmt::Display for DiagnosticCode {
@@ -228,6 +238,11 @@ impl fmt::Display for DiagnosticCode {
             Self::UnusedMustUse => "E0061",
             Self::RuntimeGlueBinding => "E0062",
             Self::MissingDocs => "E0063",
+            Self::Unused => "E0064",
+            Self::DeadCode => "E0065",
+            Self::NonSnakeCase => "E0066",
+            Self::NonUpperCamelCase => "E0067",
+            Self::NonScreamingCase => "E0068",
         };
         formatter.write_str(code)
     }
@@ -238,7 +253,7 @@ impl DiagnosticCode {
     ///
     /// 新增 variant 必须同时补本表与 [`Self::index`]；`index` 是不带通配分支的穷尽匹配，
     /// 漏项会让测试构建直接编译失败，这是覆盖闸门的编译期半边。
-    pub const ALL: [Self; 63] = [
+    pub const ALL: [Self; 68] = [
         Self::SourceRead,
         Self::MissingMain,
         Self::MalformedSource,
@@ -302,6 +317,11 @@ impl DiagnosticCode {
         Self::UnusedMustUse,
         Self::RuntimeGlueBinding,
         Self::MissingDocs,
+        Self::Unused,
+        Self::DeadCode,
+        Self::NonSnakeCase,
+        Self::NonUpperCamelCase,
+        Self::NonScreamingCase,
     ];
 
     /// 返回该代码在 [`Self::ALL`] 中的稠密下标。
@@ -372,6 +392,11 @@ impl DiagnosticCode {
             Self::UnusedMustUse => 60,
             Self::RuntimeGlueBinding => 61,
             Self::MissingDocs => 62,
+            Self::Unused => 63,
+            Self::DeadCode => 64,
+            Self::NonSnakeCase => 65,
+            Self::NonUpperCamelCase => 66,
+            Self::NonScreamingCase => 67,
         }
     }
 }

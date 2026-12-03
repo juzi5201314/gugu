@@ -11,6 +11,7 @@ mod comptime;
 mod discarded_if;
 mod expand;
 mod hir;
+mod lints;
 #[cfg(feature = "slow-tests")]
 mod opaque;
 mod packs;
@@ -547,6 +548,13 @@ pub(super) fn frontend(
     sources: &[(&str, &str)],
     queries: &crate::QueryEngine,
 ) -> Result<super::FrontendOutput, Vec<crate::Diagnostic>> {
+    frontend_with_sources(sources, queries).map(|(output, _)| output)
+}
+
+pub(super) fn frontend_with_sources(
+    sources: &[(&str, &str)],
+    queries: &crate::QueryEngine,
+) -> Result<(super::FrontendOutput, crate::SourceMap), Vec<crate::Diagnostic>> {
     let mut sources = crate::SourceMap::new(
         sources
             .iter()
@@ -562,7 +570,7 @@ pub(super) fn frontend(
         false,
         Default::default(),
     );
-    super::bootstrap(
+    let output = super::bootstrap(
         super::SourceInput::Sources {
             packages: &[],
             source_map: &mut sources,
@@ -576,7 +584,8 @@ pub(super) fn frontend(
         },
         queries,
         crate::testing::resources(),
-    )
+    )?;
+    Ok((output, sources))
 }
 
 /// 输出里指定模块路径对应的下标。

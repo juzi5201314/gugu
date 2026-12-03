@@ -19,7 +19,7 @@ macro_rules! ids {
 }
 ids!(DefId, TypeId, ExprId, StmtId, PatternId, ScopeId, LocalId);
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 pub struct Location {
     pub source: u32,
     pub start: u32,
@@ -28,6 +28,15 @@ pub struct Location {
 }
 
 impl Location {
+    pub fn from_span(span: &crate::source::Span) -> Self {
+        Self {
+            source: span.file().as_u32(),
+            start: span.start(),
+            end: span.end(),
+            expansion: span.expansion().as_u32(),
+        }
+    }
+
     /// HIR 与当前编译会话共享源码编号；恢复诊断时保留宏展开身份。
     pub fn span(&self, sources: &crate::source::SourceMap) -> crate::source::Span {
         sources

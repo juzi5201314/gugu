@@ -1,0 +1,206 @@
+use crate::{CompileRequest, Compiler, Diagnostic, Severity, TargetName};
+
+fn diagnostics(source: &str) -> Vec<Diagnostic> {
+    Compiler::shared()
+        .compile_sema_for_test(CompileRequest::single_file(
+            "main.gg",
+            source,
+            TargetName::X86_64Linux,
+        ))
+        .diagnostics()
+        .items()
+        .to_vec()
+}
+
+#[test]
+fn unused_reports_bindings_parameters_and_individual_imports() {
+    let found = diagnostics(
+        "use std.io.{print, println}\nfn f(x: int) int = 1\n\
+         fn main() { let unused_var = f(0)\n println(\"hi\") }",
+    );
+    for name in ["print", "x", "unused_var"] {
+        assert!(
+            found.iter().any(|d| {
+                d.message().contains(&format!("unused：`{name}`"))
+                    && d.severity() == Severity::Warning
+            }),
+            "{found:?}"
+        );
+    }
+    assert!(
+        !found
+            .iter()
+            .any(|d| d.message().contains("unused：`println`"))
+    );
+}
+
+#[test]
+fn unused_distinguishes_shadowing_reads_and_writes() {
+    let found = diagnostics(
+        "use std.io.{print}\nfn main() { let print = 1\n _ = print\n\
+         let write_only = 0\n write_only = 2\n let read = 0\n read += 1\n\
+         let _ignored = 3\n let outer = 1\n { let outer = 2\n _ = outer } }",
+    );
+    for name in ["print", "write_only", "outer"] {
+        assert!(
+            found
+                .iter()
+                .any(|d| d.message().contains(&format!("unused：`{name}`"))),
+            "{found:?}"
+        );
+    }
+    for name in ["read", "_ignored"] {
+        assert!(
+            !found
+                .iter()
+                .any(|d| d.message().contains(&format!("unused：`{name}`"))),
+            "{found:?}"
+        );
+    }
+}
+
+#[test]
+fn unused_obeys_levels_and_cfg_and_keeps_capture_reads() {
+    let source = "#![deny(unused)]\nfn main() {\n\
+        #[allow(unused)] let ignored = 1\n #[cfg(false)] let absent = 1\n\
+        let captured = 2\n let f = fn() int = captured\n _ = f()\n let denied = 3\n }";
+    let found = diagnostics(source);
+    let unused = found
+        .iter()
+        .filter(|d| d.message().contains("unused："))
+        .collect::<Vec<_>>();
+    assert_eq!(unused.len(), 1, "{found:?}");
+    assert!(unused[0].message().contains("denied"));
+    assert_eq!(unused[0].severity(), Severity::Error);
+}
+
+#[test]
+fn naming_and_dead_code_lints_are_emitted() {
+    let found =
+        diagnostics("fn MyFunction() {}\nstruct my_type {}\nconst lower: int = 1\nfn main() {}");
+    for lint in [
+        "dead_code",
+        "non_snake_case",
+        "non_upper_camel_case",
+        "non_screaming_case",
+    ] {
+        assert!(
+            found.iter().any(|d| d.message().starts_with(lint)),
+            "{found:?}"
+        );
+    }
+}
+
+#[test]
+fn unused_counts_types_and_ignores_inactive_references() {
+    let found = diagnostics(
+        "use std.io.{Error, print}\nfn consume(_value: Option[Error]) {}\n\
+         #[cfg(false)] fn absent() { print(1) }\nfn main() { consume(None) }",
+    );
+    let unused = found
+        .iter()
+        .filter(|d| d.code() == crate::DiagnosticCode::Unused)
+        .collect::<Vec<_>>();
+    assert_eq!(unused.len(), 1, "{found:?}");
+    assert!(unused[0].message().contains("`print`"));
+}
+
+#[test]
+fn denied_unused_prevents_an_image_plan() {
+    let result = Compiler::shared().compile_full_for_test(CompileRequest::single_file(
+        "main.gg",
+        "#![deny(unused)]\nfn main() { let value = 1 }",
+        TargetName::X86_64Linux,
+    ));
+    assert!(!result.is_success());
+    assert!(result.image_plan().is_none());
+    assert!(
+        result
+            .diagnostics()
+            .items()
+            .iter()
+            .any(|d| d.code() == crate::DiagnosticCode::Unused && d.severity() == Severity::Error)
+    );
+}
+
+#[test]
+fn unused_does_not_require_reads_in_abstract_signatures() {
+    let found = diagnostics(
+        "#![deny(unused)]\ntrait Transform { fn transform(self, value: int) int }\nfn main() {}",
+    );
+    assert!(
+        found
+            .iter()
+            .all(|d| d.code() != crate::DiagnosticCode::Unused),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn naming_levels_apply_to_fields_and_variants() {
+    let found = diagnostics(
+        "#![deny(non_snake_case, non_upper_camel_case)]\n\
+        struct Record { #[allow(non_snake_case)] BadField: int }\n\
+        enum Choice { #[allow(non_upper_camel_case)] bad_variant }\nfn main() {}",
+    );
+    assert!(
+        found.iter().all(|d| d.severity() != Severity::Error),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn unused_counts_maybe_uninit_receiver_access() {
+    let found = diagnostics(
+        "#![deny(unused)]\nuse std.mem.{MaybeUninit}\n\
+        fn main() { let value: MaybeUninit[int] = MaybeUninit::uninit()\n\
+        value.write(4)\n unsafe { let n: int = value.assume_init()\n _ = n } }",
+    );
+    assert!(
+        found.iter().all(|d| d.severity() != Severity::Error),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn generated_lints_preserve_source_locations_and_inherit_levels() {
+    for (outer, inner, expected) in [
+        ("deny", "", Some(Severity::Error)),
+        ("deny", "#[allow(unused)] ", None),
+        ("forbid", "#[allow(unused)] ", Some(Severity::Error)),
+    ] {
+        let source = format!(
+            "#![{outer}(unused)]\ncomptime source {{ std.syntax.parse_items(\"{inner}fn generated(value: int) {{}}\") }}\nfn main() {{ generated(1) }}"
+        );
+        let found = diagnostics(&source);
+        let unused = found
+            .iter()
+            .filter(|d| d.code() == crate::DiagnosticCode::Unused)
+            .collect::<Vec<_>>();
+        if let Some(severity) = expected {
+            assert_eq!(unused.len(), 1, "{found:?}");
+            assert_eq!(unused[0].severity(), severity);
+            let span = unused[0].span().expect("生成参数诊断保留来源");
+            assert!(span.path().to_string_lossy().contains("::macro"));
+            assert_ne!(span.expansion().as_u32(), 0);
+        } else {
+            assert!(unused.is_empty(), "{found:?}");
+            assert!(
+                found.iter().all(|d| d.severity() != Severity::Error),
+                "{found:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn derived_local_uses_can_exceed_the_host_source_length() {
+    let found = diagnostics(
+        "#![deny(unused)]\n#[derive(Eq, Clone, Print)] struct Point { x: int }\n\
+         fn main() { let value = Point { x: 1 }\n _ = value.clone()\n _ = value == value }",
+    );
+    assert!(
+        found.iter().all(|d| d.severity() != Severity::Error),
+        "{found:?}"
+    );
+}

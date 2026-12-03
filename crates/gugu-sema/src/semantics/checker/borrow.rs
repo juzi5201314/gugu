@@ -123,7 +123,7 @@ impl Checker<'_, '_> {
             parameter.comptime
                 && parameter.pat.is_some_and(|pattern| {
                     let span = &self.arena().pats[pattern.0 as usize].span;
-                    local.range == [span.start(), span.end()]
+                    local.location == crate::hir::Location::from_span(span)
                 })
         });
         if parameter

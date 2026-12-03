@@ -4,11 +4,16 @@ use crate::source::{ExpansionId, SourceMap};
 use super::ast::{AstArena, AstRange, AttrKind, Attribute, ExprId, ItemId, StmtId};
 use super::cfg::ConfiguredAst;
 use super::token::{Token, TokenBuffer, TokenKind};
-use crate::Span;
+use crate::{ParsedModule, Span};
 /// `large_copy` 在闭集表中的下标。
 pub const LARGE_COPY: usize = 0;
 /// `unused_must_use` 在闭集表中的下标。
 pub const UNUSED_MUST_USE: usize = 1;
+pub const UNUSED: usize = 2;
+pub const DEAD_CODE: usize = 3;
+pub const NON_SNAKE_CASE: usize = 4;
+pub const NON_UPPER_CAMEL_CASE: usize = 5;
+pub const NON_SCREAMING_CASE: usize = 6;
 /// `missing_docs` 在闭集表中的下标。
 pub const MISSING_DOCS: usize = 8;
 
@@ -188,6 +193,16 @@ pub(super) fn validate_lint_levels(
             );
         }
     }
+    for (index, field) in arena.fields.iter().enumerate() {
+        if configured.field_active(index) {
+            add(field.span.start(), field.span.end(), field.attributes);
+        }
+    }
+    for (index, variant) in arena.variants.iter().enumerate() {
+        if configured.variant_active(index) {
+            add(variant.span.start(), variant.span.end(), variant.attributes);
+        }
+    }
     scopes.sort_by_key(|scope| (scope.start, std::cmp::Reverse(scope.end)));
     let mut stack: Vec<(u32, u16)> = Vec::new();
     for scope in scopes {
@@ -210,81 +225,125 @@ pub(super) fn validate_lint_levels(
 
 /// 词法嵌套范围内 `lint` 的有效级别；默认 `warn`。
 pub fn lint_level(
-    source: &str,
-    inner_attributes: AstRange<Attribute>,
-    arena: &AstArena,
-    tokens: &TokenBuffer,
-    configured: &ConfiguredAst,
-    offset: u32,
+    module: &ParsedModule,
+    sources: &SourceMap,
+    span: &Span,
     lint: usize,
 ) -> LintLevel {
     debug_assert!(lint < NAMES.len());
     let mut level = LintLevel::Warn;
+    let mut locations = vec![span];
+    let mut current = span;
+    while current.expansion() != ExpansionId::ROOT {
+        current = sources.expansions()[current.expansion().index() - 1].macro_call();
+        locations.push(current);
+    }
+    for location in locations.into_iter().rev() {
+        level = local_lint_level(module, sources, location, lint, level);
+    }
+    level
+}
+
+fn local_lint_level(
+    module: &ParsedModule,
+    sources: &SourceMap,
+    location: &Span,
+    lint: usize,
+    mut level: LintLevel,
+) -> LintLevel {
+    let arena = &module.arena;
+    let tokens = &module.tokens;
+    let configured = &module.configured;
+    let same_source =
+        |span: &Span| span.file() == location.file() && span.expansion() == location.expansion();
+    let bit = 1u16 << lint;
     let mut scopes = Vec::new();
     collect_lint_scope(
         &mut scopes,
-        source,
+        sources,
         tokens,
         0,
-        u32::try_from(source.len()).expect("源码长度受 SourceMap 限制"),
-        inner_attributes,
-        arena,
+        0,
+        arena.attrs.iter().filter(|attribute| {
+            matches!(attribute.kind, AttrKind::Inner { .. }) && same_source(&attribute.span)
+        }),
     );
+    // 文件级属性覆盖包括 EOF 在内的整个来源；片段的 inner 属性只作用于该片段。
+    for scope in scopes.drain(..) {
+        level = scope.apply(bit, level);
+    }
     for (index, item) in arena.items.iter().enumerate() {
-        if configured.item_active(ItemId(index as u32)) {
+        if same_source(&item.span)
+            && (configured.item_active(ItemId(index as u32)) || item.span == *location)
+        {
             collect_lint_scope(
                 &mut scopes,
-                source,
+                sources,
                 tokens,
                 item.span.start(),
                 item.span.end(),
-                item.attributes,
-                arena,
+                item.attributes.as_slice(&arena.attrs),
             );
         }
     }
     for (index, expression) in arena.exprs.iter().enumerate() {
-        if configured.expr_active(ExprId(index as u32)) {
+        if same_source(&expression.span)
+            && (configured.expr_active(ExprId(index as u32)) || expression.span == *location)
+        {
             collect_lint_scope(
                 &mut scopes,
-                source,
+                sources,
                 tokens,
                 expression.span.start(),
                 expression.span.end(),
-                expression.attributes,
-                arena,
+                expression.attributes.as_slice(&arena.attrs),
             );
         }
     }
     for (index, statement) in arena.stmts.iter().enumerate() {
-        if configured.stmt_active(StmtId(index as u32)) {
+        if same_source(&statement.span)
+            && (configured.stmt_active(StmtId(index as u32)) || statement.span == *location)
+        {
             collect_lint_scope(
                 &mut scopes,
-                source,
+                sources,
                 tokens,
                 statement.span.start(),
                 statement.span.end(),
-                statement.attributes,
-                arena,
+                statement.attributes.as_slice(&arena.attrs),
+            );
+        }
+    }
+    for (index, field) in arena.fields.iter().enumerate() {
+        if same_source(&field.span) && configured.field_active(index) {
+            collect_lint_scope(
+                &mut scopes,
+                sources,
+                tokens,
+                field.span.start(),
+                field.span.end(),
+                field.attributes.as_slice(&arena.attrs),
+            );
+        }
+    }
+    for (index, variant) in arena.variants.iter().enumerate() {
+        if same_source(&variant.span) && configured.variant_active(index) {
+            collect_lint_scope(
+                &mut scopes,
+                sources,
+                tokens,
+                variant.span.start(),
+                variant.span.end(),
+                variant.attributes.as_slice(&arena.attrs),
             );
         }
     }
     scopes.sort_by_key(|scope| (scope.start, std::cmp::Reverse(scope.end)));
-    let bit = 1u16 << lint;
     for scope in scopes {
-        if offset < scope.start || offset >= scope.end {
+        if location.start() < scope.start || location.start() >= scope.end {
             continue;
         }
-        if scope.forbid & bit != 0 {
-            level = LintLevel::Forbid;
-            continue;
-        }
-        if let Some(next) = scope.level(bit) {
-            if matches!(level, LintLevel::Forbid) {
-                continue;
-            }
-            level = next;
-        }
+        level = scope.apply(bit, level);
     }
     level
 }
@@ -299,6 +358,14 @@ struct LintScope {
 }
 
 impl LintScope {
+    fn apply(self, bit: u16, inherited: LintLevel) -> LintLevel {
+        if inherited == LintLevel::Forbid {
+            inherited
+        } else {
+            self.level(bit).unwrap_or(inherited)
+        }
+    }
+
     fn level(self, bit: u16) -> Option<LintLevel> {
         if self.forbid & bit != 0 {
             Some(LintLevel::Forbid)
@@ -314,14 +381,13 @@ impl LintScope {
     }
 }
 
-fn collect_lint_scope(
+fn collect_lint_scope<'a>(
     scopes: &mut Vec<LintScope>,
-    source: &str,
+    sources: &SourceMap,
     tokens: &TokenBuffer,
     start: u32,
     end: u32,
-    attributes: AstRange<Attribute>,
-    arena: &AstArena,
+    attributes: impl IntoIterator<Item = &'a Attribute>,
 ) {
     let mut scope = LintScope {
         start,
@@ -331,7 +397,7 @@ fn collect_lint_scope(
         warn: 0,
         deny: 0,
     };
-    for attribute in attributes.as_slice(&arena.attrs) {
+    for attribute in attributes {
         let (open, close) = match attribute.kind {
             AttrKind::Outer {
                 token_open,
@@ -343,6 +409,10 @@ fn collect_lint_scope(
             } => (token_open as usize, token_close as usize),
             _ => continue,
         };
+        let source = sources
+            .snapshot(attribute.span.file())
+            .expect("lint 属性源码快照")
+            .content();
         let body = &tokens.tokens[open + 1..close];
         let Some(name) = body.first().map(|token| token.text(source)) else {
             continue;

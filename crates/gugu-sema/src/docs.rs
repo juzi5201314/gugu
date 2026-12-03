@@ -341,16 +341,12 @@ pub fn missing_docs_lints(modules: &[ParsedModule], source_map: &SourceMap) -> V
         if is_generated(module) {
             continue;
         }
-        let Some(snapshot) = source_map.snapshot(module.file.source) else {
-            continue;
-        };
-        let source = snapshot.content();
-        lint_module_docs(module, source_map, source, &mut diagnostics);
+        lint_module_docs(module, source_map, &mut diagnostics);
         for item_id in module.file.items.as_slice(&module.arena.item_ids) {
             if !module.configured.item_active(*item_id) {
                 continue;
             }
-            lint_item(module, source_map, source, *item_id, &mut diagnostics);
+            lint_item(module, source_map, *item_id, &mut diagnostics);
         }
     }
     diagnostics
@@ -359,7 +355,6 @@ pub fn missing_docs_lints(modules: &[ParsedModule], source_map: &SourceMap) -> V
 fn lint_module_docs(
     module: &ParsedModule,
     source_map: &SourceMap,
-    source: &str,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     if doc_text(
@@ -377,7 +372,7 @@ fn lint_module_docs(
     let span = module.arena.items[first.0 as usize].span.clone();
     emit_doc_lint(
         module,
-        source,
+        source_map,
         &span,
         &format!("公共模块 `{}` 缺少 `//!` 模块文档", module.path),
         diagnostics,
@@ -387,7 +382,6 @@ fn lint_module_docs(
 fn lint_item(
     module: &ParsedModule,
     source_map: &SourceMap,
-    source: &str,
     item_id: ItemId,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
@@ -398,12 +392,12 @@ fn lint_item(
     let kind: &str = match &item.kind {
         ItemKind::Function(_) => "函数",
         ItemKind::Struct { body, .. } => {
-            lint_fields(module, source_map, source, body, diagnostics);
+            lint_fields(module, source_map, body, diagnostics);
             "类型"
         }
         ItemKind::Enum { .. } => "类型",
         ItemKind::Union { fields, .. } => {
-            lint_field_range(module, source_map, source, *fields, diagnostics);
+            lint_field_range(module, source_map, *fields, diagnostics);
             "类型"
         }
         ItemKind::TypeAlias { .. } => "类型",
@@ -431,7 +425,7 @@ fn lint_item(
                     .unwrap_or_else(|| member.span.clone());
                 emit_doc_lint(
                     module,
-                    source,
+                    source_map,
                     &span,
                     &format!("公共 trait 方法 `{name}` 缺少 `///` 文档"),
                     diagnostics,
@@ -444,7 +438,7 @@ fn lint_item(
                 if !module.configured.item_active(*member_id) {
                     continue;
                 }
-                lint_item(module, source_map, source, *member_id, diagnostics);
+                lint_item(module, source_map, *member_id, diagnostics);
             }
             "impl"
         }
@@ -463,7 +457,7 @@ fn lint_item(
     let span = item.name_span.clone().unwrap_or_else(|| item.span.clone());
     emit_doc_lint(
         module,
-        source,
+        source_map,
         &span,
         &format!("公共{kind} `{name}` 缺少 `///` 文档"),
         diagnostics,
@@ -473,7 +467,6 @@ fn lint_item(
 fn lint_fields(
     module: &ParsedModule,
     source_map: &SourceMap,
-    source: &str,
     body: &StructBody,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
@@ -482,26 +475,24 @@ fn lint_fields(
         StructBody::Record(fields) => fields.as_slice(&module.arena.fields),
     };
     for field in fields {
-        lint_field(module, source_map, source, field, diagnostics);
+        lint_field(module, source_map, field, diagnostics);
     }
 }
 
 fn lint_field_range(
     module: &ParsedModule,
     source_map: &SourceMap,
-    source: &str,
     fields: AstRange<Field>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     for field in fields.as_slice(&module.arena.fields) {
-        lint_field(module, source_map, source, field, diagnostics);
+        lint_field(module, source_map, field, diagnostics);
     }
 }
 
 fn lint_field(
     module: &ParsedModule,
     source_map: &SourceMap,
-    source: &str,
     field: &Field,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
@@ -519,7 +510,7 @@ fn lint_field(
         .unwrap_or_else(|| field.span.clone());
     emit_doc_lint(
         module,
-        source,
+        source_map,
         &span,
         &format!("公共字段 `{name}` 缺少 `///` 文档"),
         diagnostics,
@@ -528,12 +519,12 @@ fn lint_field(
 
 fn emit_doc_lint(
     module: &ParsedModule,
-    source: &str,
+    sources: &SourceMap,
     span: &Span,
     message: &str,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    let level = lint_level_at(module, source, span.start());
+    let level = attr::lint_level(module, sources, span, attr::MISSING_DOCS);
     let Some(severity) = (match level {
         LintLevel::Allow => None,
         LintLevel::Warn => Some(Severity::Warning),
@@ -548,16 +539,4 @@ fn emit_doc_lint(
         Some(span.clone()),
         0,
     ));
-}
-
-fn lint_level_at(module: &ParsedModule, source: &str, offset: u32) -> LintLevel {
-    attr::lint_level(
-        source,
-        module.file.inner_attributes,
-        &module.arena,
-        &module.tokens,
-        &module.configured,
-        offset,
-        attr::MISSING_DOCS,
-    )
 }

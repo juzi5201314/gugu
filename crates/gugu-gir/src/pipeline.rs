@@ -12,6 +12,7 @@ use crate::Diagnostic;
 /// 字段顺序即管线顺序：早期常量 → 类型检查 → 布局 → HIR → 身份 → 分析 → 单态化 → GIR。
 /// 构建期物化从这里取与用户无关的层，用户编译路径消费同一组字段。
 pub struct DerivedWorld {
+    pub lints: Vec<Diagnostic>,
     pub checked: CheckedSemantics,
     /// 早期常量表：构建期物化读取，用户编译路径只消费冻结进 HIR 的结果。
     pub early: comptime::EarlyConstTable,
@@ -37,6 +38,7 @@ pub fn derive(
     prefix: Option<&super::prefix::BuiltinPrefix<'_>>,
 ) -> Result<DerivedWorld, Vec<Diagnostic>> {
     let SemaWorld {
+        lints,
         model,
         checked,
         early,
@@ -97,6 +99,7 @@ pub fn derive(
     // pass::run 已在全部变换完成后刷新 world 指纹，此处直接消费同一冻结结果。
     let gir_stats = super::gir::pass::run(&mut gir, hir.module(), &analysis_world)?;
     Ok(DerivedWorld {
+        lints,
         checked,
         early,
         layouts,

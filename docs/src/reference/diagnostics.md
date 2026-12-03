@@ -2,7 +2,7 @@
 
 稳定诊断码 `E####` 按签发域分段；`gugu explain E0056` 解释任意码或 lint 名。完整定义散在对应 spec 章节；本表是索引。
 
-`explain` 为所有已登记代码和 lint 提供触发条件与处理建议；`--format json` 的 `description` 与文本说明相同。lint 名 `large_copy`、`unused_must_use`、`missing_docs` 可直接查询，分别对应 `E0056`、`E0061`、`E0063`；其余 lint 用原名称查询。
+`explain` 为所有已登记代码和 lint 提供触发条件与处理建议；`--format json` 的 `description` 与文本说明相同。`large_copy`、`unused_must_use`、`missing_docs` 分别对应 `E0056`、`E0061`、`E0063`；`unused`、`dead_code` 和三个命名 lint 对应 `E0064`–`E0068`，均可用代码或原名称查询。其余 lint 用原名称查询。
 
 ## 源码与词法（E0001–E0019）
 
@@ -37,6 +37,11 @@
 | --- | --- |
 | `E0056` | lint `large_copy`：按值位结构体 >64B，默认 warn，可 `#[allow]` |
 | `E0063` | lint `missing_docs`：公开项缺文档 |
+| `E0064` | lint `unused`：绑定、参数或导入未读取 |
+| `E0065` | lint `dead_code`：模块私有声明未引用 |
+| `E0066` | lint `non_snake_case`：值或模块名不符合 snake_case |
+| `E0067` | lint `non_upper_camel_case`：类型或变体名不符合 UpperCamelCase |
+| `E0068` | lint `non_screaming_case`：常量或静态名不符合 SCREAMING_SNAKE_CASE |
 
 lint 级别 `allow`/`warn`/`deny`/`forbid` 规则见[格式化与代码风格](../spec/format-style.md)与[测试](../spec/testing.md)。
 

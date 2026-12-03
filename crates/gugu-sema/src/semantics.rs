@@ -8,6 +8,7 @@ mod hir;
 pub use hir::{LOWER_SCHEMA, owner_dependency_fingerprint};
 pub mod initialization;
 pub mod linkage;
+mod lints;
 pub mod model;
 mod numeric;
 mod opaque;
@@ -30,6 +31,7 @@ use crate::Diagnostic;
 /// 字段顺序即管线顺序：早期常量 → 类型检查 → 布局 → HIR → 身份。`model` 借用模块表与名称
 /// 解析，单态化上下文需要它；`dependency`/`lower_dependency` 是下游分析的 query 依赖。
 pub struct SemaWorld<'a> {
+    pub lints: Vec<Diagnostic>,
     pub model: model::Model<'a>,
     pub checked: CheckedSemantics,
     /// 早期常量表：构建期物化读取，用户编译路径只消费冻结进 HIR 的结果。
@@ -90,7 +92,9 @@ pub fn check<'a>(
     )?;
     let identities =
         hir::identities(&model, names, &checked, sources, prefix).map_err(|error| vec![error])?;
+    let lints = lints::collect(&model, names, &checked, sources, entry);
     Ok(SemaWorld {
+        lints,
         model,
         checked,
         early,

@@ -490,6 +490,7 @@ fn check_sources(
             .map_err(|errors| expand::reanchor_errors(errors, source_map))?;
             let mut lints = semantics::must_use_lints(&modules, &sema.checked, source_map)
                 .map_err(|errors| expand::reanchor_errors(errors, source_map))?;
+            lints.extend(sema.lints);
             lints.extend(docs::missing_docs_lints(&modules, source_map));
             (
                 sema.layouts,
@@ -531,6 +532,7 @@ fn check_sources(
     )?;
     let mut lints = semantics::must_use_lints(&modules, &derived.checked, source_map)
         .map_err(|errors| expand::reanchor_errors(errors, source_map))?;
+    lints.extend(derived.lints);
     lints.extend(
         gir::large_copy_lints(&modules, &derived.gir, source_map)
             .map_err(|errors| expand::reanchor_errors(errors, source_map))?,

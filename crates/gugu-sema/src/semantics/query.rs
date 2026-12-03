@@ -55,7 +55,7 @@ pub(super) fn check(
             early_dependency.key().clone(),
             early_dependency.fingerprint(),
         );
-        match checker::check(model, early, installed, cfg.target()) {
+        match checker::check(model, sources, early, installed, cfg.target()) {
             Ok(mut output) => {
                 output.input_fingerprint = input_fingerprint;
                 let payload = crate::canonical::to_vec(&output).expect("语义 schema 编码");
@@ -77,7 +77,7 @@ pub(super) fn check(
                     )]
                 })?,
             };
-            output.verify(model).map_err(|error| vec![error])?;
+            output.verify(model, sources).map_err(|error| vec![error])?;
             Ok((
                 output,
                 crate::query::DependencyFingerprint::new(key, result.fingerprint()),

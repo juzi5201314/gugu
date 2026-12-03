@@ -4,7 +4,7 @@ use super::*;
 use crate::ParsedModule;
 use crate::attr::{self, LintLevel};
 use crate::diagnostics::{Diagnostic, Severity};
-use crate::source::{ExpansionId, SourceMap};
+use crate::source::SourceMap;
 
 impl Checker<'_, '_> {
     pub(super) fn finish_must_use(&mut self) {
@@ -12,11 +12,7 @@ impl Checker<'_, '_> {
             let initialized = self.state.initialized.get(index) == Some(&true);
             if initialized && !self.slot_reads[index] && self.slot_type_must_use(index) {
                 let slot = &self.slots[index];
-                self.must_use_sites.push(MustUseSite {
-                    start: slot.range[0],
-                    end: slot.range[1],
-                    expansion: 0,
-                });
+                self.must_use_sites.push(slot.location);
             }
         }
     }
@@ -86,11 +82,7 @@ impl Checker<'_, '_> {
     }
 
     fn note_must_use(&mut self, span: &Span) {
-        self.must_use_sites.push(MustUseSite {
-            start: span.start(),
-            end: span.end(),
-            expansion: span.expansion().as_u32(),
-        });
+        self.must_use_sites.push(MustUseSite::from_span(span));
     }
 }
 
@@ -121,28 +113,11 @@ pub fn lints(
 }
 
 fn lint_site(module: &ParsedModule, sources: &SourceMap, site: &MustUseSite) -> Option<Diagnostic> {
-    let file = module.file.source;
-    let snapshot = sources.snapshot(file)?;
-    let level = attr::lint_level(
-        snapshot.content(),
-        module.file.inner_attributes,
-        &module.arena,
-        &module.tokens,
-        &module.configured,
-        site.start,
-        attr::UNUSED_MUST_USE,
-    );
+    let span = site.span(sources);
+    let level = attr::lint_level(module, sources, &span, attr::UNUSED_MUST_USE);
     if matches!(level, LintLevel::Allow) {
         return None;
     }
-    let span = sources
-        .span(
-            file,
-            site.start as usize,
-            site.end as usize,
-            ExpansionId::new(site.expansion),
-        )
-        .ok();
     Some(Diagnostic::new(
         match level {
             LintLevel::Warn => Severity::Warning,
@@ -151,7 +126,7 @@ fn lint_site(module: &ParsedModule, sources: &SourceMap, site: &MustUseSite) -> 
         },
         DiagnosticCode::UnusedMustUse,
         "丢掉了必须使用的值；用 `_ =` 显式丢弃，或读取该绑定",
-        span,
+        Some(span),
         u32::MAX,
     ))
 }

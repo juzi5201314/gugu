@@ -167,6 +167,19 @@ impl DiagnosticCode {
             Self::MissingDocs => {
                 "lint missing_docs：公开项缺少有意义的文档。请为公开模块补充 //! 文档，为公开声明补充 /// 文档；级别由 manifest lints 表控制。"
             }
+            Self::Unused => "lint unused：绑定、参数或导入从未被读取；明确不用时以 `_` 开头命名。",
+            Self::DeadCode => {
+                "lint dead_code：模块私有函数、静态值或类型从未被引用；请移除无用声明或引用它。"
+            }
+            Self::NonSnakeCase => {
+                "lint non_snake_case：函数、方法、参数、绑定、字段或模块名应使用 snake_case。"
+            }
+            Self::NonUpperCamelCase => {
+                "lint non_upper_camel_case：类型、trait、枚举和变体名应使用 UpperCamelCase。"
+            }
+            Self::NonScreamingCase => {
+                "lint non_screaming_case：const 和 static 名应使用 SCREAMING_SNAKE_CASE。"
+            }
         }
     }
 }

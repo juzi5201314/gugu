@@ -30,7 +30,7 @@ impl Checker<'_, '_> {
                         .any(|parameter| {
                             parameter.variadic
                                 && parameter.variadic_name == Some(segment.name)
-                                && slot.range == [parameter.span.start(), parameter.span.end()]
+                                && slot.location == crate::hir::Location::from_span(&parameter.span)
                         }))
                 .then(|| name.clone())
             })

@@ -153,7 +153,7 @@ fn any_plans_preserve_exact_payload_across_cached_queries() {
     let source = "trait Value { fn value(self) int }\nstruct Point {}\nimpl Value for Point { fn value(self) int = 1 }\nfn main() { let object: dyn Value = Point {}\n let erased: dyn Any = object\n let same: dyn Any = erased\n let restored: Option[&dyn Value] = same.downcast()\n let point: Option[Point] = same.downcast_copy()\n _ = restored\n _ = point }";
     let queries = crate::QueryEngine::new();
     let cold = frontend(&[("main.gg", source)], &queries).unwrap();
-    let warm = frontend(&[("main.gg", source)], &queries).unwrap();
+    let (warm, sources) = super::frontend_with_sources(&[("main.gg", source)], &queries).unwrap();
     assert_eq!(cold.semantics, warm.semantics);
     let model = Model::new(
         &warm.modules,
@@ -200,7 +200,7 @@ fn any_plans_preserve_exact_payload_across_cached_queries() {
         .expect("main 属于会话追加区")
         .reflections[0]
         .kind = ReflectionKind::Downcast(Ty::Never);
-    assert!(corrupted.verify(&model).is_err());
+    assert!(corrupted.verify(&model, &sources).is_err());
 }
 
 #[test]
