@@ -192,10 +192,10 @@ fn cleanup(control: uint) { unsafe {
 } }
 
 /// `capacity` 是不同信号各自的队列深度；同一 signo 未取走时合并而不是占新槽。
-/// 返回值为 ResourceCell 控制页：最后一个句柄 lease 释放等价于 close。
-pub fn subscribe(mask: uint, capacity: uint) uint { unsafe {
+/// 直接返回资源值，使创建者到订阅句柄之间的租约传递保持连续。
+pub fn subscribe(mask: uint, capacity: uint) Option[resource.ResourceCell] { unsafe {
     let page = control()
-    if arm(mask) != 0 { return 0 }
+    if arm(mask) != 0 { return None }
     let sub = control_allocate(SUB_BYTES)
     let i: uint = 0
     while i < SUB_BYTES { put(sub + i, 0)
@@ -205,8 +205,7 @@ pub fn subscribe(mask: uint, capacity: uint) uint { unsafe {
     put(sub + 32, capacity)
     put(sub, word(page))
     put(page, sub)
-    let cell = resource.create(sub, 6)
-    resource.control_address(&cell)
+    Some(resource.create(sub, 6))
 } }
 
 /* 显式 close 与 lease 耗尽走同一路径；service 统一清扫在途等待者。*/

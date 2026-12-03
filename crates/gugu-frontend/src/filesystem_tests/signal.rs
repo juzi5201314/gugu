@@ -9,6 +9,34 @@ const USER1: u64 = 1 << 29;
 const USER2: u64 = 1 << 30;
 const HANDLER: u64 = 0x1234;
 
+#[test]
+fn linux_subscription_returns_a_live_shared_resource_lease() {
+    let protocol = super::process::protocol_source(
+        TargetName::X86_64Linux,
+        include_str!("fixtures/signal_subscription.gg"),
+    );
+    let mut h = protocol.harness();
+    let mut memory = vec![0; 262144];
+    h.current = 128;
+    put(&mut memory, h.current + 16, 131072);
+    h.bridge_hook = Some(subscription_bridge);
+    assert_eq!(h.invoke("main.gg", "subscription", &[], &mut memory), [0]);
+    assert_eq!(h.calls.len(), 2);
+    assert!(h.close_requests.is_empty(), "信号资源不能走文件关闭队列");
+}
+
+#[expect(clippy::ptr_arg, reason = "签名需与 bridge_hook 一致")]
+fn subscription_bridge(h: &mut Harness<'_>, args: &[u64], memory: &mut Vec<u8>) -> Vec<u64> {
+    assert_eq!(word(memory, args[2]), 2);
+    match args[0] {
+        14 => assert_eq!((args[1], args[3], args[4]), (0, 0, 8)),
+        289 => assert_eq!((args[1], args[3], args[4]), (u64::MAX, 8, 524288)),
+        other => panic!("意外信号操作 {other}"),
+    }
+    h.calls.push((args[0], args.to_vec()));
+    vec![if args[0] == 289 { 7 } else { 0 }, 0]
+}
+
 #[expect(clippy::ptr_arg, reason = "签名需与 bridge_hook 一致")]
 fn linux_bridge(h: &mut Harness<'_>, args: &[u64], memory: &mut Vec<u8>) -> Vec<u64> {
     let (operation, value, error) = h.script.pop_front().unwrap();
