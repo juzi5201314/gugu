@@ -11,6 +11,7 @@ mod rvalue;
 mod ssa;
 mod storage;
 mod values;
+mod wide_division;
 
 use super::body::{
     self, Block, BlockId, Body, Definition, Edge, EdgeId, InstId, Instruction, Memory, Op, Origin,

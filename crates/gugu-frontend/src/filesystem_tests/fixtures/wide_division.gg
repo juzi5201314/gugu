@@ -1,0 +1,10 @@
+fn unsigned_div(a: u128, b: u128) u128 = a / b
+fn unsigned_rem(a: u128, b: u128) u128 = a % b
+fn signed_div(a: i128, b: i128) i128 = a / b
+fn signed_rem(a: i128, b: i128) i128 = a % b
+fn main() {
+    _ = unsigned_div(16, 4)
+    _ = unsigned_rem(17, 4)
+    _ = signed_div(-17, 4)
+    _ = signed_rem(-17, 4)
+}

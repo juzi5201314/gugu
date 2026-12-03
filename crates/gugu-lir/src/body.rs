@@ -24,7 +24,8 @@ use std::{num::NonZeroU32, ops::Range};
 /// 30：协程局部槽、显式枚举判别值与动态切片模式按实际存储降级。
 /// 31：受管静态槽发布前登记 GC 根，并统一静态引用 ABI。
 /// 32：通道尝试操作按当前 Result 变体构造载荷。
-pub const REVISION: u32 = 32;
+/// 33：128 位除余使用普通 LIR CFG，不再序列化未实现的 WideDiv runtime 调用。
+pub const REVISION: u32 = 33;
 
 macro_rules! ids {
     ($($name:ident),* $(,)?) => { $(
@@ -397,10 +398,6 @@ pub enum RuntimeCall {
     DeferAction,
     DeferEnvironment,
     DeferPop,
-    WideDiv {
-        signed: bool,
-        remainder: bool,
-    },
     /// 阻塞 I/O 原语。`op`：0 read、1 write、2 seek、3 fill。
     BlockingIo {
         op: u8,

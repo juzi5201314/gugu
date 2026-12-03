@@ -140,7 +140,6 @@ pub fn runtime_call_name(call: RuntimeCall) -> &'static str {
         RuntimeCall::DeferAction => "defer_action",
         RuntimeCall::DeferEnvironment => "defer_environment",
         RuntimeCall::DeferPop => "defer_pop",
-        RuntimeCall::WideDiv { .. } => "wide_div",
         RuntimeCall::BlockingIo { .. } => "blocking_io",
         RuntimeCall::ArenaNew => "gc_arena_new",
         RuntimeCall::ArenaAlloc => "gc_arena_alloc",

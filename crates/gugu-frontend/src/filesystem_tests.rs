@@ -44,6 +44,7 @@ mod trace;
 mod try_expression;
 mod type_names;
 mod unicode;
+mod wide_division;
 mod wide_negation;
 
 use crate::lir::body::{Body, Condition, IntOp, Op, Terminator, Type, range};

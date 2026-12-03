@@ -317,14 +317,9 @@ impl Builder<'_> {
                     self.emit_one(Op::Integer(IntOp::Add), &[high, b], kind, Origin::None),
                 ]
             }
-            BinaryOp::Div | BinaryOp::Rem => self.runtime(
-                RuntimeCall::WideDiv {
-                    signed,
-                    remainder: op == BinaryOp::Rem,
-                },
-                &[left[0], left[1], right[0], right[1]],
-                &[kind, kind],
-            )?,
+            BinaryOp::Div | BinaryOp::Rem => {
+                self.wide_division(left, right, signed, op == BinaryOp::Rem)
+            }
             BinaryOp::Shl | BinaryOp::Shr => self.wide_shift(op, left, right[0], signed),
             _ => (0..2)
                 .map(|index| {

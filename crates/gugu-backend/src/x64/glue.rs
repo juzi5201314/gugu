@@ -199,9 +199,6 @@ impl RuntimeGlueBindings {
         "platform_set_dump_policy",
         "platform_low_memory_hint",
         "platform_huge_page_hint",
-        // `wide_div` 的 signed/remainder 语义烘在 `RuntimeCall` 标志位里，不在调用车道上；
-        // 单一 glue 名无法区分四种语义，由后续实现阶段拆名或改为参数化调用。
-        "wide_div",
         // `blocking_io` 是遗留 trait 接缝（gir-lir.md：文件 I/O 已迁到 `fs_start`/`fs_poll`），
         // 无源码路径发射它；登记以保持目录完整。
         "blocking_io",
