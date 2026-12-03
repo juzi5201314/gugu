@@ -52,7 +52,7 @@ use super::verify;
 /// 版本 8 去掉 payload 里的 LIR world 指纹：输入身份只由 query key 绑定，
 /// 同一 body 在任何 world 里产出同一份 payload。
 /// 版本 9 在缓存失败诊断前绑定 body 源码位置，失效旧的无来源诊断。
-pub const CODEGEN_SCHEMA: u32 = 9;
+pub const CODEGEN_SCHEMA: u32 = 10;
 
 /// 片段 query key 的域。
 const FRAGMENT_KEY_DOMAIN: &str = "gugu-x64-fragment-key-v1";
