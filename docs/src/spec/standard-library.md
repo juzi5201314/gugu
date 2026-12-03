@@ -800,6 +800,8 @@ SocketAddr、`&[SocketAddr]` 与 string 实现 ToSocketAddrs。string 使用 `ho
 
 TcpStream.connect 对单个 SocketAddr 只发起一次连接；对多个地址和 string 解析结果执行固定的 Happy Eyeballs v2 双栈竞速。它保持每个地址族内部的 resolver 顺序并交错 IPv6/IPv4：首个候选立即开始，后续候选间隔 250 ms；当前尝试出现确定性硬失败时立即开始下一候选。第一个成功连接原子获胜并取消其它尝试。ConnectOptions.timeout 是包括 DNS 与全部连接尝试的总时限；None 表示不设 std 时限。全部失败时 ConnectError 保留按启动顺序排列的 `(SocketAddr, io.Error)`，DNS 失败和总超时是独立变体。
 
+对回环地址的连接遵守相同规则：解析与连接协程共享各自的完成状态，返回的成功流持有有效 socket 租约；连接失败返回 `ConnectError`，等待连接完成期间也不能因网络事件处理或资源交接终止进程。
+
 服务端不复用 ToSocketAddrs：`TcpListener.bind` 只接受一个已经确定的数字 SocketAddr，避免域名或地址列表只监听首个成功地址却被误认为覆盖全部地址。监听多个地址时，调用方必须逐个 bind，并在任一失败时自行关闭已经创建的 listener。
 
 ```text

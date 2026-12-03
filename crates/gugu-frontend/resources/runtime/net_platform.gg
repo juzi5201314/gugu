@@ -19,14 +19,9 @@ pub fn cancelled(control: uint) bool { unsafe {
     control != 0 && std.runtime.atomic_load_acquire[uint](std.mem.transmute[uint, *uint](control)) != 0
 } }
 
-#[cfg(any(os = "linux", os = "windows"))]
-pub fn call(op: uint, a: uint, b: uint, c: uint, d: uint, e: uint, f: uint) FsResult {
-    let storage = raw_allocate(REQUEST_BYTES)
-    defer { raw_free(storage, REQUEST_BYTES) }
-    request(storage, op, a, b, c, d, e, f)
-}
-#[cfg(os = "macos")]
+// 同步请求包随调用返回失效；系统栈服务没有用户协程的冷记录与载荷账本。
 pub fn call(op: uint, a: uint, b: uint, c: uint, d: uint, e: uint, f: uint) FsResult { unsafe {
+    #[allow(large_copy)]
     let storage = [uint(0); 16]
     let address = std.mem.transmute[*[uint; 16], uint](std.ptr.addr_of(storage))
     request(address, op, a, b, c, d, e, f)

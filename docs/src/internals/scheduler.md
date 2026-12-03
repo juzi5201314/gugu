@@ -370,6 +370,8 @@ poller每批返回事件时按合法 preferred processor和shard分组，每组�
 
 ## 镜像网络请求
 
+`net_platform.call` 在所有平台使用栈上的固定 128 字节原生请求包，同步调用返回后立即结束其生命周期。该入口同时由用户协程和系统栈网络服务调用，不能通过 `fs_platform.raw_allocate/raw_free` 访问用户协程冷记录中的载荷账本：系统槽没有冷记录。真正跨挂起的网络请求仍使用独立非移动控制页。
+
 `network_service` 保存按需安装的 listener、resolver 服务及平台退出回调。rt0 每轮在文件完成服务之前推进网络事件；是否仍有工作同时检查两个服务的 pending。网络退出先排空共享 native 请求池与资源关闭，再释放 poller/解析服务，最后执行 Winsock 清理及统一 native 映射归零检查。首次绑定失败也必须保留初始化成功后的平台清理登记。当前单 managed processor 实现以零等待 epoll/IOCP 轮询推进，调用协程只进入 Waiting，不占住 processor。
 
 `net_wait` 维护每个 listener 的 FIFO 和全局活动 listener 链。等待者复用 cold+272 的等待区，取消扫描及事件消费每轮最多128项。Linux 只在有等待者时登记 EPOLLIN；收到事件后按队首调用非阻塞 accept4，EAGAIN 不消费等待者，无等待者时不接受内核 backlog。Windows 每个 listener 至多一个 AcceptEx，接收长度为零，通过 provider 的 WSAIoctl 查询扩展入口；同步成功同样等待 IOCP 完成包。取消使用 CancelIoEx，取消返回不代表 OVERLAPPED 可以回收，必须等待对应完成包。成功完成先设置 SO_UPDATE_ACCEPT_CONTEXT，再取得 peer 地址并建立非阻塞流。

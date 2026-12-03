@@ -1,5 +1,59 @@
 //! 固定原生事件解释真实 transport LIR，不建立 socket 或线程。
 use super::*;
+
+#[test]
+fn tcp_connect_local_preserves_public_call_and_resource_lifetimes() {
+    let protocol = super::super::process::protocol_source(
+        TargetName::X86_64Linux,
+        include_str!("../fixtures/tcp_connect_local.gg"),
+    );
+    let mut h = protocol.harness();
+    let mut memory = vec![0; 524288];
+    h.current = 128;
+    put(&mut memory, h.current + 16, 262144);
+    put(&mut memory, 262144 + 4048, 327680);
+    h.script.extend([(8, 9, 0), (0, 42, 0), (21, 0, 0)]);
+    h.park_hook = Some(connect_progress);
+    h.native_hook = Some(connect_address);
+    assert_eq!(h.invoke("main.gg", "connect_local", &[], &mut memory), [1]);
+    assert!(h.script.is_empty());
+    assert_eq!(h.close_requests.len(), 1);
+    assert_eq!(h.close_requests[0][1], 42);
+}
+
+fn connect_progress(h: &mut Harness<'_>, memory: &mut Vec<u8>) {
+    let stage = word(memory, 384);
+    put(memory, 384, stage + 1);
+    match stage {
+        0 | 1 => h.run_scheduled(stage as usize, memory),
+        2 => {
+            h.invoke(TRANSPORT, "service", &[], memory);
+        }
+        3 => {
+            let control = h.close_requests[0][0];
+            h.invoke(
+                "std/runtime/resource_state.gg",
+                "complete_close",
+                &[control, 0],
+                memory,
+            );
+        }
+        _ => panic!("意外网络挂起阶段 {stage}"),
+    }
+}
+
+#[expect(clippy::ptr_arg, reason = "签名需与 native_hook 一致")]
+fn connect_address(_: &mut Harness<'_>, op: u64, request: u64, memory: &mut Vec<u8>) {
+    if op == 21 {
+        assert_eq!(word(memory, request), 42);
+        assert_eq!(word(memory, request + 16), 16);
+        let address = word(memory, request + 8) as usize;
+        assert_eq!(
+            &memory[address..address + 8],
+            &[2, 0, 152, 81, 127, 0, 0, 1]
+        );
+    }
+}
 const TRANSPORT: &str = "std/runtime/net_transport.gg";
 const CONTROL: u64 = 512;
 const CELL: u64 = 64;

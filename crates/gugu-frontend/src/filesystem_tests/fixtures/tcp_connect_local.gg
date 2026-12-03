@@ -1,0 +1,14 @@
+use std.net.{SocketAddr, IpAddr, Ipv4Addr, TcpStream}
+
+#[used]
+fn connect_local() int {
+    let address = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), 38993)
+    match TcpStream::connect(address) {
+        Ok(stream) => {
+            match stream.close() { Ok(_) => 1, Err(_) => 2 }
+        },
+        Err(_) => 3,
+    }
+}
+
+fn main() { _ = connect_local() }

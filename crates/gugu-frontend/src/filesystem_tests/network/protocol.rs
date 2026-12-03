@@ -129,8 +129,36 @@ fn linux_listener_and_bind_option_contracts() {
         include_str!("../../../../gugu-compiler/tests/fixtures/net_bind.gg"),
         TargetName::X86_64Linux,
     );
+    synchronous_network_call_does_not_require_coroutine_cold(&output);
     listener_fifo_cancel_and_close_execute_linux_state_machine(&output);
     bind_options_configure_ipv6_and_reject_invalid_backlog_before_native(&output);
+}
+
+fn synchronous_network_call_does_not_require_coroutine_cold(output: &Compilation) {
+    let mut h = Harness::new(output);
+    let mut memory = vec![0; 65536];
+    assert_eq!(word(&memory, h.current + 48), 0, "系统槽没有协程冷记录");
+    h.call_hook = Some(|h, target, _, _| {
+        if let crate::lir::body::CallTarget::Instance(instance) = target {
+            assert!(
+                !matches!(
+                    h.names.get(instance),
+                    Some(("std/runtime/fs_platform.gg", "raw_allocate" | "raw_free"))
+                ),
+                "系统服务不得访问用户协程的载荷账本"
+            );
+        }
+        None
+    });
+    h.script.push_back((7, 9, 13));
+    assert_eq!(
+        h.invoke(NATIVE, "call", &[7, 42, 2, 3, 4, 5, 6], &mut memory),
+        [9, 13]
+    );
+    assert_eq!(&h.calls[0].1[..6], &[42, 2, 3, 4, 5, 6]);
+    assert!(h.script.is_empty());
+    assert!(h.allocations.is_empty());
+    assert!(h.freed.is_empty(), "同步请求包无需原生映射");
 }
 
 fn listener_fifo_cancel_and_close_execute_linux_state_machine(output: &Compilation) {
@@ -168,6 +196,7 @@ fn windows_accept_cancellation_retains_native_lease_until_completion() {
         include_str!("../../../../gugu-compiler/tests/fixtures/net_bind.gg"),
         TargetName::X86_64Windows,
     );
+    synchronous_network_call_does_not_require_coroutine_cold(&output);
     let mut h = Harness::new(&output);
     let mut memory = vec![0; 262144];
     let (_, control) = setup(&mut h, &mut memory);
