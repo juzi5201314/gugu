@@ -30,7 +30,8 @@ pub const ENCODER_REVISION: u32 = 4;
 /// 区域快分配同步发布 object-start 位图。
 /// 网络短调用与系统 resolver 地址按可达性选择片段。
 /// 进程与环境机器入口以及启动 argv 载荷扩展。
-pub const LOWERING_REVISION: u32 = 22;
+/// vtable 方法槽越过保存具体 TypeId 的八字节类型头。
+pub const LOWERING_REVISION: u32 = 23;
 /// 寄存器分配与 frame 规则 revision：候选过滤、spill 权重、frame 布局顺序与 prologue 形状。
 pub const ALLOCATION_REVISION: u32 = 9;
 /// 栈图、unwind 与 source record 的生成规则 revision。

@@ -508,7 +508,7 @@ lowering 的指令形式索引只包含固定 `FORMS`，查询键由编译器内
 foldhash 固定种子状态，避免每次 emit 使用 SipHash。索引保留表中首个匹配 FormId，
 不遍历哈希表生成代码；规范表序、指令字节、契约指纹和用户 asm 的验证规则保持不变。
 
-编码契约（`ENCODER_SCHEMA = 2`、`ENCODER_REVISION = 2`、`LOWERING_REVISION = 4`、`ALLOCATION_REVISION = 2`、`METADATA_REVISION = 1`）把表、形状不变量与 lowering/分配规则版本一起冻结：`EncoderContract::verify` 校验每个 form 的形状、助记符、特性名与 baseline 归属，`fingerprint` 取域 `gugu-x64-encoder-v1` 下对规范化字节的哈希（域 `gugu-x64-encoder-catalog-v1` 单独标记目录），任何表改动都会改变指纹并进入 action key，分配规则 revision 与 lowering revision 一并进入 fragment key。`Rel8` 是独立操作数种类，覆盖 `jmp`/`jcc` 的 17 个短跳 form；`assemble` 按 form 声明的字段宽度（1 或 4 字节）回填局部标签，超出 rel8 的距离是编码错误。`SelectInstructions` 对封闭 LIR opcode 穷尽 lowering：函数级序列先按 rel32 编码，再按 code offset 只许长变短地收缩为 rel8；外部符号、冷边与 `call` 保持 rel32 reloc。内部符号文本为 `__gugu_<kind>_<64 lowercase hex>`（kind 为 `fn`、`static`、`vtable`、`glue`、`runtime`、`const` 或 `veneer`），C import/export 不加该前缀；符号 key 与 mangled 文本同源，不把已 mangled 的字符串再哈希一次。`LegalizeX86_64` 与函数级选指产出的序列连同约束、clobber、冷边、mangled 符号、**重定位引用的符号名集合**、热/冷块计数、encoded bytes 与[分配产物](#allocation-artifacts)组成 codegen fragment（`CODEGEN_SCHEMA = 5`，键域 `gugu-x64-fragment-key-v1`，世界指纹域 `gugu-x64-fragments-v1`，元数据指纹域 `gugu-x64-metadata-v1`）；fragment 校验会重算该集合，并对带 `__gugu_` 前缀的符号强制上述形状，供镜像规划做内部符号冲突检查。query key 还并入 scheduler/coroutine 契约指纹、`TypeUniverse` 指纹、`LOWERING_REVISION`、`ALLOCATION_REVISION` 与 `METADATA_REVISION`；逐站点记录指令、字节区间、重定位、约束、clobber 与点位范围，并在验证时重算站点序、字节区间、重定位范围、frame 一致性（`stats.frame_size_max == frame.frame_size`、点位段数与站点一致）与片段指纹。镜像计划与 CLI JSON 暴露 `x64-rel8-count`、`x64-hot-block-count`、`x64-cold-block-count`、`x64-entry-symbol`、`x64-frame-size-max`、`x64-spill-slot-count`、`x64-spill-bytes`、`x64-saved-gpr-count`、`x64-reload-count`、`x64-spill-store-count`、`x64-copy-move-count`、`x64-copy-cycle-count`、`x64-peak-live-gpr`、`x64-peak-live-xmm`、`x64-allocated-values`、`coroutine-stack-check-offset` 与 `scheduler-poll-flags-offset`；`x64-entry-symbol` 是 `MonoRoots` 里 `RootCategoryV1::Entry` 实例的那个片段，不能按片段顺序推断（片段按实例键升序，runtime helper 会排在入口前面）。
+编码契约（`ENCODER_SCHEMA = 2`、`ENCODER_REVISION = 2`、`LOWERING_REVISION = 23`、`ALLOCATION_REVISION = 2`、`METADATA_REVISION = 1`）把表、形状不变量与 lowering/分配规则版本一起冻结：`EncoderContract::verify` 校验每个 form 的形状、助记符、特性名与 baseline 归属，`fingerprint` 取域 `gugu-x64-encoder-v1` 下对规范化字节的哈希（域 `gugu-x64-encoder-catalog-v1` 单独标记目录），任何表改动都会改变指纹并进入 action key，分配规则 revision 与 lowering revision 一并进入 fragment key。`Rel8` 是独立操作数种类，覆盖 `jmp`/`jcc` 的 17 个短跳 form；`assemble` 按 form 声明的字段宽度（1 或 4 字节）回填局部标签，超出 rel8 的距离是编码错误。`SelectInstructions` 对封闭 LIR opcode 穷尽 lowering：函数级序列先按 rel32 编码，再按 code offset 只许长变短地收缩为 rel8；外部符号、冷边与 `call` 保持 rel32 reloc。内部符号文本为 `__gugu_<kind>_<64 lowercase hex>`（kind 为 `fn`、`static`、`vtable`、`glue`、`runtime`、`const` 或 `veneer`），C import/export 不加该前缀；符号 key 与 mangled 文本同源，不把已 mangled 的字符串再哈希一次。`LegalizeX86_64` 与函数级选指产出的序列连同约束、clobber、冷边、mangled 符号、**重定位引用的符号名集合**、热/冷块计数、encoded bytes 与[分配产物](#allocation-artifacts)组成 codegen fragment（`CODEGEN_SCHEMA = 5`，键域 `gugu-x64-fragment-key-v1`，世界指纹域 `gugu-x64-fragments-v1`，元数据指纹域 `gugu-x64-metadata-v1`）；fragment 校验会重算该集合，并对带 `__gugu_` 前缀的符号强制上述形状，供镜像规划做内部符号冲突检查。query key 还并入 scheduler/coroutine 契约指纹、`TypeUniverse` 指纹、`LOWERING_REVISION`、`ALLOCATION_REVISION` 与 `METADATA_REVISION`；逐站点记录指令、字节区间、重定位、约束、clobber 与点位范围，并在验证时重算站点序、字节区间、重定位范围、frame 一致性（`stats.frame_size_max == frame.frame_size`、点位段数与站点一致）与片段指纹。镜像计划与 CLI JSON 暴露 `x64-rel8-count`、`x64-hot-block-count`、`x64-cold-block-count`、`x64-entry-symbol`、`x64-frame-size-max`、`x64-spill-slot-count`、`x64-spill-bytes`、`x64-saved-gpr-count`、`x64-reload-count`、`x64-spill-store-count`、`x64-copy-move-count`、`x64-copy-cycle-count`、`x64-peak-live-gpr`、`x64-peak-live-xmm`、`x64-allocated-values`、`coroutine-stack-check-offset` 与 `scheduler-poll-flags-offset`；`x64-entry-symbol` 是 `MonoRoots` 里 `RootCategoryV1::Entry` 实例的那个片段，不能按片段顺序推断（片段按实例键升序，runtime helper 会排在入口前面）。
 
 
 ### A64 独立编码库
@@ -533,7 +533,7 @@ TBZ/TBNZ 的规范形式对位号 0–31 使用 W 视图，对 32–63 使用 X 
 `AddLo12` 符号操作数仅适用于非置标志的 `add.W.imm` 与 `add.X.imm`；共享 verifier
 拒绝 `sub`、`subs`、`adds` 立即数形式上的符号目标，不生成重定位。
 
-`ENCODER_SCHEMA = 1`、`ENCODER_REVISION = 2` 冻结此契约。`contract::verify()` 校验
+`ENCODER_SCHEMA = 1`、`ENCODER_REVISION = 4` 冻结此契约。`contract::verify()` 校验
 目录键唯一、固定值只占固定字段、字段不重叠且不越界，以及任意两行的 mask/match 不会
 同时匹配一个字。域 `gugu-a64-encoder-catalog-v1` 覆盖有序目录、形状、特性与字段；
 域 `gugu-a64-encoder-v1` 覆盖 schema、revision 与目录摘要。目录或规则变动必须提高
@@ -929,7 +929,7 @@ function assembler 同时保留 ADRP/ADD 地址重定位与 call 重定位；无
   缓冲地址处理。间接 callee 不占 ABI 槽，vtable 接收者照常作为实参传递；派发
   源同 x64 `dispatch_source`：`Metadata` lane 直接是 vtable（偏移 0），否则首个
   非 sret 的 `Ptr` 参数是指向胖对的指针，vtable 在其 `+8`（`dyn` 布局 `data@0`、
-  `vtable@8`），槽地址为 vtable `+ slot*8`。目标入口在参数装填前物化到 x8：
+  `vtable@8`），槽地址为 vtable `+ 8 + slot*8`，越过保存具体 `TypeId` 的类型头。目标入口在参数装填前物化到 x8：
   x16/x17 是并行拷贝组的破环与槽间暂存，不能承载跨拷贝的调用目标；间接 callee
   车道虽不在 `arguments` 中，也登记为 `Item::Call` 的 Read 事件，否则 regalloc
   会在调用点前回收其位置。间接/派发的 tail call、`captures_arguments`（runtime

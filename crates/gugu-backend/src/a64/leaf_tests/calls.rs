@@ -545,7 +545,7 @@ fn vtable_dispatch_loads_entry_from_slot() {
         for byte in 0..8 {
             memory.insert(PAIR + 8 + byte, (VTABLE >> (byte * 8)) as u8);
             memory.insert(
-                VTABLE + byte,
+                VTABLE + 8 + byte,
                 ((fragment.bytes.len() as u64) >> (byte * 8)) as u8,
             );
         }

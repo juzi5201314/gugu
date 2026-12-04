@@ -262,6 +262,11 @@ impl BodyBuilder<'_, '_, '_, '_> {
                 .into_iter()
                 .collect();
             self.expression_map[callee.0 as usize] = Some(id);
+            let effects = if operation == hir::Builtin::DowncastCopy {
+                hir::Effects::READ | hir::Effects::WRITE | hir::Effects::ALLOCATE
+            } else {
+                hir::Effects::READ
+            };
             return Ok((
                 hir::ExprKind::Intrinsic {
                     operation,
@@ -269,7 +274,7 @@ impl BodyBuilder<'_, '_, '_, '_> {
                     types,
                     field: None,
                 },
-                hir::Effects::READ,
+                effects,
             ));
         }
         if let Some(result) = self.concurrency_method_call(id, callee, &arguments)? {

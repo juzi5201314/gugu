@@ -379,7 +379,9 @@ impl dyn Any {
 }
 ```
 
-三者比较容器记录的 `TypeId` 与 `type_id[T]()`。相等则 `downcast` 的 `&T` 指向容器保存的 T 槽，`downcast_copy` 按 T 的值语义产生副本；不等则 `None`，不 panic。只要该引用或 `dyn Any` 句柄仍存活，容器和槽就保持有效。
+三者比较容器记录的 `TypeId` 与 `type_id[T]()`。相等则 `downcast` 返回 `Some(&T)`，其中的引用指向容器保存的 T 槽；`downcast_copy` 按 T 的值语义产生副本并返回 `Some(T)`。不等则返回 `None`，不 panic。只要该引用或 `dyn Any` 句柄仍存活，容器和槽就保持有效。
+
+这些恢复方法同样适用于 `&dyn Any` 接收者；目标类型既可通过 `::[T]` 指定，也可由结果的期望类型推断。字面量、局部变量和函数实参进入擦除容器后遵循同一恢复规则，复制恢复仍保留 COW 封存与资源 lease 取得的值语义。
 
 恢复接口类型同样只做精确类型匹配：若容器保存的就是 `dyn Print`，可以取回 `dyn Print`；不能把保存的 `Point` 或另一个接口对象临时转换成 `dyn Print`。要接口对象，应在放入容器前显式按 `dyn Print` 擦除。
 

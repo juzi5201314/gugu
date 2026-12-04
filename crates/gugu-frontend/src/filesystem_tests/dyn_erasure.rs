@@ -2,6 +2,23 @@ use super::{CompileRequest, Compiler, Op, TargetName, named};
 use crate::lir::body::Definition;
 
 #[test]
+fn any_values_and_references_restore_only_the_exact_payload_type() {
+    let compiled = Compiler::shared().compile_full_for_test(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/dyn_any.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    let mut harness = super::harness::Harness::new(&compiled);
+    let mut memory = vec![0; 32768];
+    assert_eq!(harness.invoke("main.gg", "check", &[], &mut memory), [1]);
+}
+
+#[test]
 fn dyn_numeric_literals_default_before_erasure() {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",

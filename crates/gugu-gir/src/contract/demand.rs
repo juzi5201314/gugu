@@ -173,6 +173,10 @@ pub fn referenced(
                         // LIR 发布被 async 捕获的 Resource cell 时标记共享控制页。
                         demand.insert("resource_transfer");
                     }
+                    IntrinsicOp::DowncastCopy => {
+                        // 恢复值必须执行具体载荷类型的语义复制动作。
+                        demand.extend(["resource_acquire", "cow_snapshot"]);
+                    }
                     IntrinsicOp::DeferChainPush { .. } => {
                         demand.insert("defer_push");
                     }

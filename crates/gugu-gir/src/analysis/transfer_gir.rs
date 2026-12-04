@@ -347,6 +347,12 @@ fn intrinsic_effects(module: &Module, state: &mut AbstractState, op: &IntrinsicO
             }
         }
         IntrinsicOp::ChanNew => state.effects.allocate = true,
+        IntrinsicOp::DowncastCopy => {
+            state.effects.allocate = true;
+            state.effects.cow_seal = true;
+            state.effects.alias_heap = true;
+            state.bump_heap();
+        }
         _ => {}
     }
     Interval::UNKNOWN
@@ -674,6 +680,32 @@ fn compare_bin(op: CompareOp) -> BinOp {
 mod tests {
     use super::{AbstractState, IntrinsicOp, Module, intrinsic_effects};
     use crate::hir::{DefId, Initialization, StorageDomain};
+
+    #[test]
+    fn any_copy_invalidates_heap_facts_but_borrowed_recovery_preserves_them() {
+        use crate::analysis::domain::Interval;
+        for op in [
+            IntrinsicOp::Is,
+            IntrinsicOp::Downcast,
+            IntrinsicOp::DowncastCopy,
+        ] {
+            let mut state = AbstractState::entry(1, 0, 0);
+            state.local_len[0] = Interval::point(4);
+            intrinsic_effects(&Module::default(), &mut state, &op);
+            let copying = op == IntrinsicOp::DowncastCopy;
+            assert_eq!(state.effects.allocate, copying);
+            assert_eq!(state.effects.cow_seal, copying);
+            assert_eq!(state.effects.alias_heap, copying);
+            assert_eq!(
+                state.local_len[0],
+                if copying {
+                    Interval::UNKNOWN
+                } else {
+                    Interval::point(4)
+                }
+            );
+        }
+    }
 
     #[test]
     fn coroutine_local_access_exposes_allocation_effects() {

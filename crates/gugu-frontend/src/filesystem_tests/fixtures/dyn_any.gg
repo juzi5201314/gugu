@@ -1,0 +1,53 @@
+use std.any.{Any}
+
+fn probe(value: &dyn Any, expected: int) bool {
+    if !value.is::[int]() || value.is::[float]() { return false }
+    let borrowed: Option[&int] = value.downcast()
+    let copied: Option[int] = value.downcast_copy()
+    match borrowed {
+        Some(number) => *number == expected && copied == Some(expected)
+        None => false
+    }
+}
+
+fn argument(value: dyn Any) bool = probe(&value, 5)
+
+trait Marker {}
+impl Marker for int {}
+
+fn nested() bool {
+    let object: dyn Marker = 7
+    let erased: dyn Any = object
+    erased.is::[dyn Marker]() && !erased.is::[int]() &&
+        erased.downcast_copy::[int]() == None
+}
+
+fn copied_string() bool {
+    let source = "value"
+    let erased: dyn Any = source
+    match erased.downcast_copy::[string]() {
+        Some(text) => text == source
+        None => false
+    }
+}
+
+#[used]
+fn check() bool {
+    let literal: dyn Any = 5
+    let number: int = 5
+    let variable: dyn Any = number
+    let copied: dyn Any = variable
+    let missing_reference = match variable.downcast::[float]() {
+        Some(_) => false
+        None => true
+    }
+    let missing_copy = match variable.downcast_copy::[float]() {
+        Some(_) => false
+        None => true
+    }
+    probe(&literal, 5) && probe(&variable, 5) && probe(&copied, 5) &&
+        argument(number) && argument(5) && nested() && copied_string() &&
+        missing_reference && missing_copy
+}
+
+fn main() { std.test.assert(check()) }

@@ -238,6 +238,7 @@ fn vtable_definitions(
             .methods
             .len()
             .checked_mul(8)
+            .and_then(|bytes| bytes.checked_add(8))
             .ok_or_else(|| fail("A64 vtable size overflow"))?;
         let pointers = vtable
             .methods
@@ -247,12 +248,14 @@ fn vtable_definitions(
                 let instance =
                     crate::lir::vtable_shim::key(&interface, &concrete, &method.instance);
                 Pointer {
-                    offset: (slot * 8) as u64,
+                    offset: (8 + slot * 8) as u64,
                     target: super::abi::symbol(&instance),
                     addend: 0,
                 }
             })
             .collect();
+        let mut content = vec![0; bytes];
+        content[..4].copy_from_slice(&vtable.concrete.to_le_bytes());
         definitions.push(Definition {
             symbol: mangle::mangle_symbol(&Symbol::Vtable {
                 interface,
@@ -262,7 +265,7 @@ fn vtable_definitions(
             // A64 ELF 的静态重定位槽目前必须是 file-backed RW data；mach-O 同样接受
             // 该段。表内容由编译器独占写入，语言层没有可变别名。
             segment: Segment::Data,
-            content: SectionContent::Data(vec![0; bytes.max(1)]),
+            content: SectionContent::Data(content),
             relocations: vec![],
             pointers,
         });

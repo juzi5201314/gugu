@@ -62,6 +62,7 @@ pub(super) struct Harness<'a> {
     pub(super) heap: usize,
     sizes: HashMap<[u8; 32], u64>,
     static_data: HashMap<([u8; 32], u32), u64>,
+    vtables: HashMap<&'a str, (&'a [u8], Option<u64>)>,
     pub(super) names: HashMap<[u8; 32], (&'a str, &'a str)>,
     pub(super) globals: HashMap<[u8; 32], u64>,
     pub(super) script: std::collections::VecDeque<(u64, u64, u64)>,
@@ -92,6 +93,9 @@ impl<'a> Harness<'a> {
         self.heap = 4096;
         self.globals.clear();
         self.static_data.clear();
+        for (_, address) in self.vtables.values_mut() {
+            *address = None;
+        }
         self.script.clear();
         self.calls.clear();
         self.woken.clear();
@@ -110,6 +114,14 @@ impl<'a> Harness<'a> {
             output.lir.as_ref().unwrap().bodies(),
         );
         harness.set_sizes(output.gir.as_ref().unwrap());
+        if let Some(world) = output.x64_world() {
+            harness.vtables = world
+                .constants
+                .iter()
+                .filter(|(name, _)| name.starts_with("__gugu_vtable_"))
+                .map(|(name, bytes)| (name.as_str(), (bytes.as_slice(), None)))
+                .collect();
+        }
         harness
     }
     pub(super) fn set_sizes(&mut self, gir: &crate::frontend::gir::GirWorldV1) {
@@ -189,6 +201,7 @@ impl<'a> Harness<'a> {
                 .collect(),
             globals: HashMap::new(),
             static_data: HashMap::new(),
+            vtables: HashMap::new(),
             script: Default::default(),
             calls: vec![],
             woken: vec![],
@@ -540,6 +553,18 @@ impl<'a> Harness<'a> {
                     )) => vec![],
                     Boundary::Storage(Op::SymbolAddr(Symbol::TypeRecords)) => {
                         vec![self.type_pools[0]]
+                    }
+                    Boundary::Storage(Op::SymbolAddr(symbol @ Symbol::Vtable { .. })) => {
+                        let name = crate::backend::x64::mangle::mangle_symbol(symbol);
+                        if let Some(at) = self.vtables[name.as_str()].1 {
+                            return vec![at];
+                        }
+                        let bytes = self.vtables[name.as_str()].0.len();
+                        let at = self.allocate(memory, bytes);
+                        memory[at as usize..at as usize + bytes]
+                            .copy_from_slice(self.vtables[name.as_str()].0);
+                        self.vtables.get_mut(name.as_str()).unwrap().1 = Some(at);
+                        vec![at]
                     }
                     Boundary::Storage(Op::SymbolAddr(Symbol::TypeNames)) => {
                         vec![self.type_pools[1]]

@@ -318,6 +318,7 @@ pub(crate) fn lower_mode(
 fn vtable_dispatch(call: &Call, args: &[ValueId], slot: u32) -> Result<VtableDispatch, Error> {
     let slot_offset = slot
         .checked_mul(8)
+        .and_then(|offset| offset.checked_add(8))
         .filter(|offset| *offset <= 32_760)
         .ok_or_else(|| crate::a64::error("A64 vtable slot out of immediate range"))?;
     let sret = call.sret.map(|(index, ..)| index);

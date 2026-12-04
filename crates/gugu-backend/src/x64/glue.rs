@@ -181,9 +181,6 @@ impl RuntimeGlueBindings {
     /// 步骤，因此闭合检查对它们放行，其余任何被可达代码引用却无定义的入口都必须阻断。清单
     /// 清空即代表本切片的 GC 执行体全部就位。
     const PENDING_GLUE_IMPL: &'static [&'static str] = &[
-        "type_is",
-        "downcast",
-        "downcast_copy",
         "gc_mark_ticket_batch",
         "gc_edge_delta_batch",
         "gc_forward_shared_handle",

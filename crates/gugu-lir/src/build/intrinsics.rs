@@ -338,20 +338,7 @@ impl Builder<'_> {
                 self.pack_slice(element, operands, ty)
             }
             g::IntrinsicOp::Is | g::IntrinsicOp::Downcast | g::IntrinsicOp::DowncastCopy => {
-                let call = match op {
-                    g::IntrinsicOp::Is => RuntimeCall::TypeIs,
-                    g::IntrinsicOp::Downcast => RuntimeCall::Downcast,
-                    _ => RuntimeCall::DowncastCopy,
-                };
-                let mut args = Vec::new();
-                for operand in operands {
-                    let value = self.operand(operand)?;
-                    args.extend(self.computed_values(value)?);
-                }
-                for target in types {
-                    args.push(self.descriptor(target.0));
-                }
-                self.runtime_result(call, args, ty)
+                self.any_reflection(op, &operands[0], types[0].0, ty)
             }
             g::IntrinsicOp::ChanNew | g::IntrinsicOp::ChanClose => {
                 self.channel_ctor(op, operands, ty)

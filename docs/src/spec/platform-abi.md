@@ -61,7 +61,7 @@ A64 runtime-site lowering 生成 checked entry 与 poll：入口在写栈前按�
 
 栈图 codec/reference walker 显式区分 A64 格式，按物理 xN 编号登记入口寄存器根并按精确返回 PC 扫描；现有 x64 格式与输出保持不变。
 
-内部 A64 runtime 编译边界可为带权威 LIR map 的 managed call 输出栈图及精确 safepoint 的 caller-frame 恢复记录：覆盖标量根、aggregate signature 与 sret、`Invoke`/landing、恰一个 Code-provenance 参数的间接调用和 `Vtable` 动态派发（接收者参数指向 `data@0`/`vtable@8` 胖对，槽地址为 vtable `+ slot*8`，目标入口在参数装填前物化到 x8，该 callee 车道按 `Item::Call` 的 Read 事件登记以防 regalloc 提前回收），以及满足 `#[ffi(leaf)]` 契约的 ForeignLeaf 直接外调（leaf callee 车道在参数装填后物化到 x16，`blr` 进入）。挂起调用使用权威 SuspendResume 栈图。间接/派发 tail call、`captures_arguments`（runtime 目标除外）与 `foreign_arguments` 仍拒绝。
+内部 A64 runtime 编译边界可为带权威 LIR map 的 managed call 输出栈图及精确 safepoint 的 caller-frame 恢复记录：覆盖标量根、aggregate signature 与 sret、`Invoke`/landing、恰一个 Code-provenance 参数的间接调用和 `Vtable` 动态派发（接收者参数指向 `data@0`/`vtable@8` 胖对，槽地址为 vtable `+ 8 + slot*8`，目标入口在参数装填前物化到 x8，该 callee 车道按 `Item::Call` 的 Read 事件登记以防 regalloc 提前回收），以及满足 `#[ffi(leaf)]` 契约的 ForeignLeaf 直接外调（leaf callee 车道在参数装填后物化到 x16，`blr` 进入）。挂起调用使用权威 SuspendResume 栈图。间接/派发 tail call、`captures_arguments`（runtime 目标除外）与 `foreign_arguments` 仍拒绝。
 
 A64 runtime 中省略 CallReturn map 的 poll-free managed leaf 不得进入 morestack/poll 慢路径。
 此类叶的物理帧上限为 4096 字节；直接调用它的 caller 在自己的入口检查中另预留这份容量，

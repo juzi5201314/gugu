@@ -419,7 +419,9 @@ GIR，并在 world 内懒初始化一份只读 PassingTable，供全部实例与
 一类比较收窄。入口按局部整数类型播种位宽边界（例如 `u8` 移位量下界 ≥ 0）；
 调用 unwind 边只在当前状态已可能 panic 时传播，不把 CFG 上的 cleanup 边当成必然 panic。
 
-固定 **`analysis_semantics_revision = 7`**、**公共摘要策略 revision = 2**（与公共摘要对象复用同一版本常量）
+`dyn Any.downcast_copy` 可能执行 COW 封存与资源 lease 取得，摘要保留可能分配、隐藏状态写入和 heap alias 效果，并使跨调用的堆事实失效；`is` 与 `downcast` 只读取类型身份和载荷引用。
+
+固定 **`analysis_semantics_revision = 8`**、**公共摘要策略 revision = 2**（与公共摘要对象复用同一版本常量）
 （默认 SCC 迭代 32、块迭代 256）。SCC 轮次或块迭代超预算 → 该 SCC 摘要取保守值、
 `budget_exhausted = true`，检查保持 `Unknown`；**不是**用户 `Error`。耗尽沿调用边向 caller
 传播：world 的 `exhausted_owners` 列出至少一个实例的自身 SCC 或可达 callee SCC 耗尽的 owner，

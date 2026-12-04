@@ -116,7 +116,7 @@ pub struct VtableDispatch {
     /// vtable 指针相对接收者的偏移：`Metadata` lane 为 0，指向胖对的指针为 8
     /// （`dyn` 值布局 `data@0`、`vtable@8`）。
     pub vtable_offset: u32,
-    /// 目标槽在 vtable 中的字节偏移（`slot * 8`）。
+    /// 目标槽在 vtable 中的字节偏移（越过类型头后为 `8 + slot * 8`）。
     pub slot_offset: u32,
 }
 

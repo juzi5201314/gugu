@@ -1107,17 +1107,20 @@ fn vtable_blobs(
             .methods
             .len()
             .checked_mul(8)
+            .and_then(|bytes| bytes.checked_add(8))
             .ok_or_else(|| vec![invalid("vtable 尺寸溢出")])?;
         for (slot, method) in vtable.methods.iter().enumerate() {
             let instance = crate::lir::vtable_shim::key(&interface, &concrete, &method.instance);
             relocations.push(BlobRelocation {
                 blob: name.clone(),
-                offset: (slot * 8) as u64,
+                offset: (8 + slot * 8) as u64,
                 symbol: super::mangle::mangle_instance(&instance),
                 kind: BlobRelocationKind::Absolute,
             });
         }
-        blobs.push((name, vec![0; bytes.max(1)]));
+        let mut content = vec![0; bytes];
+        content[..4].copy_from_slice(&vtable.concrete.to_le_bytes());
+        blobs.push((name, content));
     }
     Ok((blobs, relocations))
 }

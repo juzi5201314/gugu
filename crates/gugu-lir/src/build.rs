@@ -7,6 +7,7 @@ pub(crate) mod foreign;
 mod intrinsics;
 mod memory;
 mod numeric;
+mod reflection;
 mod rvalue;
 mod ssa;
 mod storage;

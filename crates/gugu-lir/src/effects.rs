@@ -242,9 +242,7 @@ impl RuntimeCall {
             | Self::ArenaNew
             | Self::ArenaAlloc
             | Self::ArenaAllocSync => (false, false, true, true),
-            Self::ValueCopy | Self::CowSnapshot | Self::DowncastCopy | Self::ValueRepeat => {
-                (false, false, true, false)
-            }
+            Self::ValueCopy | Self::CowSnapshot | Self::ValueRepeat => (false, false, true, false),
             Self::ValuePublish | Self::ResourceTransfer | Self::StaticRootRegister => {
                 (false, false, false, true)
             }
@@ -256,8 +254,6 @@ impl RuntimeCall {
             | Self::ResourceAcquire
             | Self::ResourceRelease
             | Self::ResourceFinalize
-            | Self::TypeIs
-            | Self::Downcast
             | Self::ChannelClose
             | Self::SelectCommit {
                 has_default: true, ..

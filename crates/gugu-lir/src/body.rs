@@ -25,7 +25,8 @@ use std::{num::NonZeroU32, ops::Range};
 /// 31：受管静态槽发布前登记 GC 根，并统一静态引用 ABI。
 /// 32：通道尝试操作按当前 Result 变体构造载荷。
 /// 33：128 位除余使用普通 LIR CFG，不再序列化未实现的 WideDiv runtime 调用。
-pub const REVISION: u32 = 33;
+/// 34：Any 恢复读取 vtable 类型头，不再序列化未实现的反射 runtime 调用。
+pub const REVISION: u32 = 35;
 
 macro_rules! ids {
     ($($name:ident),* $(,)?) => { $(
@@ -368,9 +369,6 @@ pub enum RuntimeCall {
     ResourceRelease,
     ResourceTransfer,
     ResourceFinalize,
-    TypeIs,
-    Downcast,
-    DowncastCopy,
     ChannelNew,
     ChannelClose,
     ChannelSend,

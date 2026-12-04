@@ -236,6 +236,7 @@ fn operand_reg(operands: &[SiteValue], index: Option<u32>) -> Result<Reg, Loweri
 /// vtable 槽的字节偏移。
 fn vtable_disp(slot: u32) -> Result<i32, LoweringError> {
     slot.checked_mul(VTABLE_SLOT_BYTES)
+        .and_then(|bytes| bytes.checked_add(8))
         .and_then(|bytes| i32::try_from(bytes).ok())
         .ok_or(LoweringError::InvalidOperands)
 }

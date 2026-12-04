@@ -842,7 +842,7 @@ fn copies_break_cycles_without_losing_sources() {
 
 #[test]
 fn vtable_dispatch_loads_vtable_from_fat_pair() {
-    // 胖对指针形态：先取 `[receiver+8]` 的 vtable，再 `call [vtable + slot*8]`，接收者照常作为实参。
+    // 胖对指针形态：先取 `[receiver+8]` 的 vtable，越过类型头后进入方法槽。
     const VTABLE_PAIR_OFFSET: i32 = 8;
     let dispatch = call(
         CallTarget::Vtable { slot: 2 },
@@ -880,7 +880,7 @@ fn vtable_dispatch_loads_vtable_from_fat_pair() {
                     source.base == Some(Reg::Virtual(0)) && source.disp == VTABLE_PAIR_OFFSET;
             }
             [Operand::Mem(slot)] if mnemonic == "call" => {
-                called_slot = slot.base == Some(Reg::Gpr(Gpr::R11)) && slot.disp == 16;
+                called_slot = slot.base == Some(Reg::Gpr(Gpr::R11)) && slot.disp == 24;
             }
             _ => {}
         }
