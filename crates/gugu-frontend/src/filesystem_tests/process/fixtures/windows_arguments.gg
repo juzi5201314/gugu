@@ -1,0 +1,36 @@
+use std.process.{Command}
+use std.path.{Path, OsString}
+use std.io.{Error}
+
+fn os(value: string) OsString = match OsString::from_string(value) {
+    Ok(value) => value,
+    Err(_) => panic("参数编码失败"),
+}
+
+#[used]
+fn launch(which: int, capture: bool) bool {
+    let command = Command::new(Path::from_string("C:/Windows/System32/cmd.exe"))
+    command.arg(os("/c"))
+    if which == 0 { command.arg(os("echo child-out")) }
+    else if which == 1 {
+        command.arg(os("echo"))
+        command.arg(os("hello-args"))
+    } else if which == 2 {
+        let arguments = [os(""), os("a b"), os("x\"y"), os("tail\\"), os("汉字🙂"),
+            os("space tail\\"), os("a\\\" b"), os("a\tb")]
+        command.args(&arguments)
+    } else if which == 3 {
+        let arguments = [os(""), os("a b"), os("x\"y"), os("tail\\")]
+        command.args(&arguments)
+    } else {
+        let arguments = [os("汉字🙂"), os("space tail\\"), os("a\\\" b"), os("a\tb")]
+        command.args(&arguments)
+    }
+    if capture {
+        match command.output() { Err(Error::NotFound) => true, _ => false }
+    } else {
+        match command.spawn() { Err(Error::NotFound) => true, _ => false }
+    }
+}
+
+fn main() {}

@@ -172,14 +172,24 @@ fn encode_arguments(executable: Path, arguments: Vec[OsString], script: Option[s
 fn push_unit(out: Vec[byte], unit: uint) { out.push(byte(unit & 255))
     out.push(byte(unit >> 8)) }
 #[cfg(os = "windows")]
-fn quoted(out: Vec[byte], value: Bytes) {
+fn encode_argument(out: Vec[byte], value: Bytes, executable: bool) {
     let data = unsafe { value.as_slice() }
-    push_unit(out, 34)
+    let quoted = executable || data.len() == 2
+    if !quoted {
+        for index in 0..(data.len() / 2 - 1) {
+            let unit = uint(data[index * 2]) | (uint(data[index * 2 + 1]) << 8)
+            if unit == 32 || unit == 9 { quoted = true
+                break }
+        }
+    }
+    if quoted { push_unit(out, 34) }
     let index = 0
     let slashes: uint = 0
     while index < data.len() - 2 {
         let unit = uint(data[index]) | (uint(data[index + 1]) << 8)
         index = index + 2
+        // argv[0] 使用 Windows 路径分隔符，避免 cmd 把路径中的 /c 当成开关。
+        if executable && unit == 47 { unit = 92 }
         if unit == 92 { slashes = slashes + 1 }
         else {
             let count = if unit == 34 { slashes * 2 + 1 } else { slashes }
@@ -188,13 +198,14 @@ fn quoted(out: Vec[byte], value: Bytes) {
             slashes = 0
         }
     }
-    for _ in 0..int(slashes * 2) { push_unit(out, 92) }
-    push_unit(out, 34)
+    let trailing = if quoted { slashes * 2 } else { slashes }
+    for _ in 0..int(trailing) { push_unit(out, 92) }
+    if quoted { push_unit(out, 34) }
 }
 #[cfg(os = "windows")]
 fn encode_arguments(executable: Path, arguments: Vec[OsString], script: Option[string]) Result[Vec[Bytes], Error] {
     let out = Vec[byte]::new()
-    quoted(out, native_bytes(executable)?)
+    encode_argument(out, native_bytes(executable)?, true)
     match script {
         Some(script) => {
             for byte in unsafe { Bytes::from_string(" /S /C \"").as_slice() } { push_unit(out, uint(byte)) }
@@ -204,7 +215,7 @@ fn encode_arguments(executable: Path, arguments: Vec[OsString], script: Option[s
             push_unit(out, 34)
         },
         None => { for argument in arguments { push_unit(out, 32)
-            quoted(out, native_bytes(Path::from_os(argument))?) } },
+            encode_argument(out, native_bytes(Path::from_os(argument))?, false) } },
     }
     push_unit(out, 0)
     if out.len() / 2 > 32767 { return Err(Error::InvalidInput) }

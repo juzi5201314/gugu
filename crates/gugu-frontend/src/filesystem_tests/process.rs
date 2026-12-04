@@ -8,6 +8,7 @@ mod environment;
 mod output;
 mod pipe;
 mod snapshot;
+mod windows_arguments;
 
 const PIPE: &str = "std/runtime/process_pipe.gg";
 const CONTEXT: &str = "std/runtime/process_context.gg";

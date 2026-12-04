@@ -972,7 +972,7 @@ Linux 与 macOS 的 UnixDatagram 提供 bind、connect/disconnect、send/send_to
 
 executable 是 Path，不搜索 PATH、不补扩展名、不解释 shell。相对 executable 基于本次子进程 cwd；相对 cwd 覆盖基于捕获的虚拟 cwd。空 executable、NUL、空环境名称和含 `=` 的名称均为 InvalidInput；setter 不返回 Result，故 spawn/output 在任何 OS 副作用前统一验证。空参数和空环境值合法，空值不是删除。
 
-Windows 使用明确非空的 application name 与独立可写 UTF-16 命令行；参数按 Microsoft C argv 引号与反斜杠规则编码，保留空参数，不保证外部程序自定义解析规则。含终止符的命令行超过 32767 个 UTF-16 单元返回 InvalidInput，不截断。
+Windows 使用明确非空的 application name 与独立可写 UTF-16 命令行；参数按 Microsoft C argv 引号与反斜杠规则编码，保留空参数。命令行中的 executable 使用反斜杠路径分隔符并始终加外层引号；普通参数不改写路径分隔符，仅在为空或含空格、制表符时加外层引号。参数内的字面引号仍转义，末尾反斜杠只在存在关闭引号时加倍。因此 `/c`、`echo` 这类独立参数保持原样，`echo child-out` 保持为一个带引号参数。不保证外部程序自定义解析规则，完整 shell 脚本使用 ShellCommand。含终止符的命令行超过 32767 个 UTF-16 单元返回 InvalidInput，不截断。
 
 ```text
 struct Command
