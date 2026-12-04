@@ -34,6 +34,7 @@ mod network;
 mod normalization;
 mod opaque_returns;
 mod panic;
+mod path;
 mod platform;
 mod printing;
 mod process;

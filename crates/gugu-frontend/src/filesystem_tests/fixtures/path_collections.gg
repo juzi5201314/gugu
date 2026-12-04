@@ -1,0 +1,62 @@
+use std.collections.{Vec}
+use std.path.{OsString, Path}
+use std.text.{Bytes}
+
+fn components() bool {
+    let path = Path::from_string("/a//./../猫😀/")
+    let parts: Vec[OsString] = path.components()
+    if parts.len() != 7 { return false }
+    let expected = ["", "a", "", ".", "..", "猫😀", ""]
+    for index in 0..expected.len() {
+        if parts[index].to_string_lossy() != expected[index] { return false };
+    }
+    parts[1] = Path::from_string("changed").as_os()
+    let again = path.components()
+    let empty = Path::from_string("").components()
+    let root = Path::from_string("/").components()
+    again[1].to_string_lossy() == "a" && empty.len() == 1 && empty[0].is_empty() &&
+        root.len() == 2 && root[0].is_empty() && root[1].is_empty()
+}
+
+#[cfg(any(os = "linux", os = "macos"))]
+fn native_units() bool {
+    let raw: [byte; 3] = [255, 47, 128]
+    let text = OsString::from_bytes(Bytes::copy_from(&raw))
+    let units: Vec[u16] = text.to_units()
+    if units.len() != 3 || units[0] != 255 || units[1] != 47 || units[2] != 128 { return false }
+    units[0] = 1
+    let again = text.to_units()
+    let parts = Path::from_os(text).components()
+    if again[0] != 255 || parts.len() != 2 { return false }
+    let left = parts[0].to_units()
+    let right = parts[1].to_units()
+    let slash = Path::from_string("a\\b").components()
+    left.len() == 1 && left[0] == 255 && right.len() == 1 && right[0] == 128 &&
+        slash.len() == 1 && slash[0].to_string_lossy() == "a\\b" &&
+        Path::from_string("").as_os().to_units().is_empty()
+}
+
+#[cfg(os = "windows")]
+fn native_units() bool {
+    let expected: [u16; 6] = [65, 233, 20013, 55357, 56832, 92]
+    let text = Path::from_string("Aé中😀\\").as_os()
+    let units: Vec[u16] = text.to_units()
+    if units.len() != expected.len() { return false }
+    for index in 0..expected.len() {
+        if units[index] != expected[index] { return false };
+    }
+    let roundtrip = match OsString::from_units(&expected) {
+        Ok(value) => value,
+        Err(_) => return false,
+    }
+    units[0] = 1
+    let again = text.to_units()
+    let parts = Path::from_string("C:\\a/\\猫😀\\").components()
+    parts.len() == 5 && parts[0].to_string_lossy() == "C:" &&
+        parts[1].to_string_lossy() == "a" && parts[2].is_empty() &&
+        parts[3].to_string_lossy() == "猫😀" && parts[4].is_empty() &&
+        again[0] == 65 && roundtrip.to_string_lossy() == "Aé中😀\\" &&
+        Path::from_string("").as_os().to_units().is_empty()
+}
+
+fn main() { _ = components(); _ = native_units() }

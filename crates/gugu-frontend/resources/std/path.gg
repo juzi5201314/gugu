@@ -1,4 +1,5 @@
 use std.text.{Bytes, alloc_bytes}
+use std.collections.{Vec}
 use std.io as io
 
 // Linux 保存任意原始字节；Windows 保存严格 UTF-8，native 边界无损转为 UTF-16。
@@ -101,7 +102,33 @@ impl OsString {
     }
 
     pub fn to_bytes(self: &Self) Bytes = self.bytes
-    pub fn to_units(self: &Self) [u16; 0] = []
+
+    #[cfg(any(os = "linux", os = "macos"))]
+    pub fn to_units(self: &Self) Vec[u16] {
+        let result = Vec[u16]::new()
+        let data = unsafe { self.bytes.as_slice() }
+        for index in 0..data.len() { result.push(u16(data[index])) }
+        result
+    }
+
+    #[cfg(os = "windows")]
+    pub fn to_units(self: &Self) Vec[u16] {
+        let result = Vec[u16]::new()
+        let data = unsafe { self.bytes.as_slice() }
+        let index = 0
+        while index < data.len() {
+            let width = encoded_width(data[index])
+            let scalar = decode_scalar(data, index, width)
+            if scalar >= 65536 {
+                scalar = scalar - 65536
+                result.push(u16(55296 + (scalar >> 10)))
+                scalar = 56320 + (scalar & 1023)
+            }
+            result.push(u16(scalar))
+            index = index + width
+        }
+        result
+    }
 
     pub fn to_string(self: &Self) Result[string, UnicodeError] {
         match self.bytes.to_string() {
@@ -262,7 +289,19 @@ impl Path {
         }
     }
 
-    pub fn components(self: &Self) [OsString; 0] = []
+    pub fn components(self: &Self) Vec[OsString] {
+        let result = Vec[OsString]::new()
+        let data = unsafe { self.value.bytes.as_slice() }
+        let start = 0
+        for index in 0..data.len() {
+            if separator(data[index]) {
+                result.push(section(self.value, start, index))
+                start = index + 1
+            };
+        }
+        result.push(section(self.value, start, data.len()))
+        result
+    }
 
     #[cfg(any(os = "linux", os = "macos"))]
     pub fn is_absolute(self: &Self) bool {
@@ -320,6 +359,16 @@ fn encoded_width(first: byte) int {
     4
 }
 
+#[cfg(os = "windows")]
+fn decode_scalar(data: &[byte], start: int, width: int) uint {
+    let scalar = uint(data[start])
+    if width == 2 { scalar = scalar & 31 }
+    if width == 3 { scalar = scalar & 15 }
+    if width == 4 { scalar = scalar & 7 }
+    for part in 1..width { scalar = scalar * 64 + (uint(data[start + part]) & 63) }
+    scalar
+}
+
 #[cfg(any(os = "linux", os = "macos"))]
 pub fn from_native_bytes(bytes: Bytes) Result[OsString, io.Error] = Ok(OsString::from_bytes(bytes))
 
@@ -366,11 +415,7 @@ pub fn native_bytes(path: Path) Result[Bytes, io.Error] {
     let out = 0
     while index < source.len() {
         let width = encoded_width(source[index])
-        let scalar = uint(source[index])
-        if width == 2 { scalar = scalar & 31 }
-        if width == 3 { scalar = scalar & 15 }
-        if width == 4 { scalar = scalar & 7 }
-        for part in 1..width { scalar = scalar * 64 + (uint(source[index + part]) & 63) }
+        let scalar = decode_scalar(source, index, width)
         if scalar >= 65536 {
             scalar = scalar - 65536
             let high = 55296 + (scalar >> 10)
