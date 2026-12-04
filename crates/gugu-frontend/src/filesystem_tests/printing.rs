@@ -393,6 +393,17 @@ fn formatting_fixture_oracle() -> String {
         "values: {} {} {} {} {}\nstrings: {:?}\npadding: {:*>6}|{:<6}|{:^7}|{:#x}\n",
         42, -7, true, 'Z', "hello", "line\n\"\\\t", 42, 42, 42, 42
     );
+    let x = 7;
+    expected.push_str(&format!(
+        "operators: {}|{}|{}|{}|{}|{}|{}\n",
+        x + 1,
+        x - 2,
+        x * 2,
+        x / 2,
+        x % 2,
+        x > 2,
+        2147483647_i64 + 1
+    ));
     macro_rules! floats {
         ($ty:ty, $label:literal) => {{
             let v: $ty = 0.1;

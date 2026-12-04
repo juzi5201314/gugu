@@ -37,10 +37,26 @@ fn interpolation_paths_preserve_double_colons_and_format_specs() {
 
 #[test]
 fn interpolation_binary_expressions_preserve_operator_dispatch_and_order() {
-    assert_eq!(
-        super::printing::output(include_str!("fixtures/interpolation_binary.gg"), &[]),
-        [(1, b"3|3|10|true|true|0003|ab|3|2|7|9\n".to_vec())]
-    );
+    for target in [TargetName::X86_64Linux, TargetName::X86_64Windows] {
+        let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+            "main.gg",
+            include_str!("fixtures/interpolation_binary.gg"),
+            target,
+        ));
+        assert!(
+            compiled.is_success(),
+            "{target}: {:?}",
+            compiled.diagnostics().items()
+        );
+        assert_eq!(
+            super::printing::invoke_compiled(&compiled, "main", &[], 262144),
+            [(
+                1,
+                b"3|3|10|3|2|1|true|true|0003|ab|3|2|2147483648|-1|4|7|9\n".to_vec()
+            )],
+            "{target}"
+        );
+    }
 }
 
 pub(super) fn oracle(spec: &str, value: impl FnOnce(&mut fmt::Formatter)) -> String {

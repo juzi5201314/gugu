@@ -21,6 +21,8 @@ fn main() {
     println(f"strings: {text:?}")
     let n = 42
     println(f"padding: {n:*>6}|{n:<6}|{n:^7}|{n:#x}")
+    let x = 7
+    println(f"operators: {x + 1}|{x - 2}|{x * 2}|{x / 2}|{x % 2}|{x > 2}|{2147483647 + 1}")
     let value = 0.1
     let large = 1e21
     let zero = unsafe { std.mem.transmute[uint, f64](9223372036854775808) }

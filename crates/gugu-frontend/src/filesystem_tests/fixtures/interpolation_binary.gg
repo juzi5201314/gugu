@@ -16,5 +16,5 @@ fn main() {
     let count = 0
     let left = Number { value: 3 }
     let right = Number { value: 4 }
-    println(f"{1 + 2}|{(1 + 2)}|{x * 2}|{x > 0}|{x > 0 && x < 10}|{1 + 2:04x}|{"a" + "b"}|{next(&count) + next(&count)}|{count}|{left + right}|{left + right + 2:?}")
+    println(f"{1 + 2}|{(1 + 2)}|{x * 2}|{x - 2}|{x / 2}|{x % 2}|{x > 0}|{x > 0 && x < 10}|{1 + 2:04x}|{"a" + "b"}|{next(&count) + next(&count)}|{count}|{2147483647 + 1}|{next(&count) - next(&count)}|{count}|{left + right}|{left + right + 2:?}")
 }
