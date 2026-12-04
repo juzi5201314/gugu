@@ -22,7 +22,7 @@ std.build         std.hint
 
 `std.runtime` 与 `std.signal` 是公开的运行时控制和信号订阅 facade；runtime、collector、scheduler、platform 和 intrinsic 的实现模块仍是 `std` 的私有实现，不是 package API。用户不能在清单、依赖别名或源树中定义 `std`，见[包、依赖与构建模型](packages-builds.md)与[声明与模块](declarations.md)。
 
-`std` 的私有实现模块由工具链随 compiler 内建源树注入，与用户源码走同一条解析、cfg 与检查路径。它们不是可导入的 package API：只有 `std` 内部的模块可以互相引用，非 `std` 模块导入 `std.runtime`、`std.platform` 等实现模块一律按保留名拒绝（`E0031`）。用户源码占用内建逻辑路径同样是 `E0031`。
+`std` 的私有实现模块由工具链随 compiler 内建源树注入，与用户源码走同一条解析、cfg 与检查路径。它们不是可导入的 package API：只有 `std` 内部的模块可以互相引用，非 `std` 模块导入 `std.runtime` 的私有子模块、`std.platform` 等实现模块一律按保留名拒绝（`E0031`）；公开的 `std.runtime` facade 可以正常导入。用户源码占用内建逻辑路径同样是 `E0031`。
 
 ## 平台范围与内存账本 {#platform-ranges-ledger}
 
@@ -1173,6 +1173,8 @@ fn trace_config() TraceConfig
 fn set_trace(value: TraceConfig) Result[TraceConfig, RuntimeError]
 ```
 
+观测数据通过 `std.runtime.stats()` 返回的 `RuntimeStats` 字段读取，例如 `std.runtime.stats().heap_live_bytes` 与 `std.runtime.stats().runtime_committed_bytes`；这些字段不是模块自由函数。内存账本分区中的 `live_bytes` 与托管对象载荷统计 `heap_live_bytes` 口径不同，不能互换。
+
 setter 是进程级操作，按调用的线性化顺序采用最后发布的值；不会建立业务数据的 happens-before。`set_parallelism` 的参数必须大于 0，动态降低只回收空闲逻辑处理器；`set_gc_target` 的 `Automatic(p)` 使用非负百分数，`Off` 只关闭堆增长触发；`set_memory_limit(None)` 表示无软上限。所有 setter 在 `Terminating` 中返回 `RuntimeError::Terminating`。`collect()` 等待一个完整 GC 周期完成，但不保证空闲页返还 OS，也不运行 finalizer。
 
 `safepoint_poll()` 是无参数 compiler intrinsic：fast path检查当前 `LogicalProcessor` 的抢占/GC poll word，slow path可以确认 stop、保存 roots、让出 coroutine并在恢复后继续。它不执行 I/O，不在 asm、`#[naked]` 或带函数体的 `#[ffi(dirty_cpu)]` 中可用。
@@ -1193,6 +1195,8 @@ fn root_publish[T](place: T, value: T)
 `heap_committed_bytes` 是 managed heap 数据页的提交量，包含块内未使用页和大对象对齐开销；它与 `runtime_committed_bytes` 分开报告，但两者之和用于 runtime memory limit。`stack_reserved_bytes`、`stack_committed_bytes`与`stack_live_bytes` 分别观察地址 reservation、已提交宿主页和 live coroutine逻辑 stack容量，三者会因亚页共享、cache和decommit而不同；`dirty_cpu_active` 是当前执行 native work的数量，`dirty_cpu_waiting` 是已发布 bridge roots但等待 dirty 额度的调用数。`blocking_bridge_active` 是已取得 BridgeCredit 并执行普通 blocking native 的调用数，`blocking_bridge_waiting` 是 admission waiter 或已发布普通 bridge roots但尚未取得 credit 的调用数，`blocking_bridge_workers` 不超过 `max_blocking_workers`，`blocking_bridge_queue_bytes` 包含 waiter metadata 与排队 payload。timer字段分别统计 active wheel/heap entries、已取消但尚未 compact 的 entries与 overflow heap/runtime slab bytes。上述统计会随并发调度立即变化，不提供取消 native work、强杀线程、固定调度顺序或固定回收时刻的能力。
 
 `std.signal` 把普通 OS 终止通知显式交给用户。没有订阅者时遵循目标 OS 默认动作；订阅不会自动取消根协程、触发 panic 或等待其它用户协程。fatal signal、`SIGKILL`、`SIGSTOP` 和 Windows 不可拦截的同步 fault 不在订阅集合中。
+
+`subscribe` 与 `subscribe_with_capacity` 都支持完整模块路径调用及项导入。空信号列表返回 `InvalidSignal`，零容量返回 `InvalidCapacity`，这些参数错误在访问宿主信号接口前报告；有效订阅尚无事件时 `try_recv()` 返回 `Empty`。
 
 ```text
 enum Signal {

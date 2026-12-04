@@ -8,6 +8,8 @@ fn observe() uint {
     if measured.stack_live_bytes > measured.stack_committed_bytes { panic("stack accounting") }
     if measured.blocking_bridge_workers > 8 { panic("worker cap") }
     _ = measured.gc_pause_total.as_nanos()
+    _ = std.runtime.stats().heap_live_bytes
+    _ = std.runtime.stats().runtime_committed_bytes
     measured.live_coroutines
 }
 fn main() {

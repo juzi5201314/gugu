@@ -1,9 +1,9 @@
-use std.signal.{Signal, Error, subscribe}
+use std.signal.{Signal, Error}
 
 #[used]
 fn subscription() uint {
     let signals = [Signal::Interrupt]
-    match subscribe(&signals) {
+    match std.signal.subscribe(&signals) {
         Ok(sub) => {
             let alias = sub
             match alias.try_recv() { Err(Error::Empty) => (), _ => panic("订阅返回时必须保持打开") }
@@ -12,6 +12,20 @@ fn subscription() uint {
             alias.dropped()
         },
         Err(_) => 99,
+    }
+}
+
+#[used]
+fn invalid_subscription() uint {
+    let empty: [Signal; 0] = []
+    match std.signal.subscribe(&empty) {
+        Err(Error::InvalidSignal) => (),
+        _ => return 1,
+    }
+    let signals = [Signal::Interrupt]
+    match std.signal.subscribe_with_capacity(&signals, 0) {
+        Err(Error::InvalidCapacity) => 0,
+        _ => 2,
     }
 }
 

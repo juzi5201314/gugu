@@ -20,6 +20,11 @@ fn linux_subscription_returns_a_live_shared_resource_lease() {
     h.current = 128;
     put(&mut memory, h.current + 16, 131072);
     h.bridge_hook = Some(subscription_bridge);
+    assert_eq!(
+        h.invoke("main.gg", "invalid_subscription", &[], &mut memory),
+        [0]
+    );
+    assert!(h.calls.is_empty(), "无效订阅不能访问系统信号接口");
     assert_eq!(h.invoke("main.gg", "subscription", &[], &mut memory), [0]);
     assert_eq!(h.calls.len(), 2);
     assert!(h.close_requests.is_empty(), "信号资源不能走文件关闭队列");
