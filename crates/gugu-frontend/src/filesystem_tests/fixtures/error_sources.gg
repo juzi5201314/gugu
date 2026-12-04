@@ -1,0 +1,48 @@
+use std.io.{from_native_error, with_source}
+
+struct MessageError { pub message_text: string }
+
+impl Error for MessageError {
+    fn message(self: &Self) string = self.message_text
+    fn source(self: &Self) Option[&dyn Error] = Option::None
+}
+
+struct WrappedError { cause: dyn Error }
+
+impl Error for WrappedError {
+    fn message(self: &Self) string = "wrapped"
+    fn source(self: &Self) Option[&dyn Error] = Some(&self.cause)
+}
+
+#[used]
+fn check() bool {
+    let native = from_native_error(2)
+    if native.message() != "NotFound" { return false }
+    match native.source() { Some(_) => return false, None => {} }
+
+    let leaf = MessageError { message_text: "leaf" }
+    if leaf.message() != "leaf" { return false }
+    match leaf.source() { Some(_) => return false, None => {} }
+
+    let erased: dyn Error = leaf
+    let wrapped = WrappedError { cause: erased }
+    match wrapped.source() {
+        Some(cause) => {
+            if cause.message() != "leaf" { return false }
+            match cause.source() { Some(_) => return false, None => {} }
+        }
+        None => return false
+    }
+
+    let other = from_native_error(9999)
+    let chained = with_source(&other, native)
+    match chained.source() {
+        Some(cause) => {
+            if cause.message() != "NotFound" { return false }
+            match cause.source() { Some(_) => false, None => true }
+        }
+        None => false
+    }
+}
+
+fn main() { std.test.assert(check()) }

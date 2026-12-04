@@ -235,7 +235,13 @@ fn execute(body: &Body, arguments: &[u64]) -> Vec<u8> {
 #[derive(Debug)]
 enum Boundary<'a> {
     Call(&'a crate::lir::body::CallTarget),
-    Indirect { code: usize },
+    Indirect {
+        code: usize,
+    },
+    Vtable {
+        slot: u32,
+        dispatch: crate::backend::x64::abi::Dispatch,
+    },
     Machine(crate::runtime::RuntimeMachineOp),
     Platform(crate::runtime::platform_schema::PlatformOp),
     Storage(&'a Op),
@@ -249,6 +255,13 @@ fn call_boundary(call: &crate::lir::body::Call) -> Boundary<'_> {
             .position(|parameter| parameter.provenance == Some(crate::lir::body::Provenance::Code))
             .expect("间接调用具有代码车道");
         Boundary::Indirect { code }
+    } else if let crate::lir::body::CallTarget::Vtable { slot } = call.target {
+        let layout = crate::backend::x64::abi::classify_call(call, TargetName::X86_64Linux)
+            .expect("动态调用具有有效 ABI");
+        Boundary::Vtable {
+            slot,
+            dispatch: layout.dispatch.expect("动态调用具有派发位置"),
+        }
     } else {
         Boundary::Call(&call.target)
     }

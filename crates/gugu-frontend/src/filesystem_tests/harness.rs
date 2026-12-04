@@ -63,6 +63,7 @@ pub(super) struct Harness<'a> {
     sizes: HashMap<[u8; 32], u64>,
     static_data: HashMap<([u8; 32], u32), u64>,
     vtables: HashMap<&'a str, (&'a [u8], Option<u64>)>,
+    vtable_relocations: &'a [crate::backend::x64::codegen::BlobRelocation],
     pub(super) names: HashMap<[u8; 32], (&'a str, &'a str)>,
     pub(super) globals: HashMap<[u8; 32], u64>,
     pub(super) script: std::collections::VecDeque<(u64, u64, u64)>,
@@ -116,6 +117,7 @@ impl<'a> Harness<'a> {
         );
         harness.set_sizes(output.gir.as_ref().unwrap());
         if let Some(world) = output.x64_world() {
+            harness.vtable_relocations = &world.blob_relocations;
             harness.vtables = world
                 .constants
                 .iter()
@@ -203,6 +205,7 @@ impl<'a> Harness<'a> {
             globals: HashMap::new(),
             static_data: HashMap::new(),
             vtables: HashMap::new(),
+            vtable_relocations: &[],
             script: Default::default(),
             calls: vec![],
             woken: vec![],
@@ -274,6 +277,17 @@ impl<'a> Harness<'a> {
         assert!(self.heap < memory.len(), "固定测试堆容量");
         memory[at..self.heap].fill(0);
         at as u64
+    }
+    fn function(&mut self, entry: [u8; 32]) -> u64 {
+        let index = self
+            .functions
+            .iter()
+            .position(|value| *value == entry)
+            .unwrap_or_else(|| {
+                self.functions.push(entry);
+                self.functions.len() - 1
+            });
+        u64::try_from(index + 1).unwrap()
     }
     pub(super) fn run_scheduled(&mut self, index: usize, memory: &mut Vec<u8>) {
         let (key, args) = self.scheduled[index].take().expect("任务只执行一次");
@@ -426,15 +440,7 @@ impl<'a> Harness<'a> {
                             } => crate::lir::function_adapter::key(target, *has_environment),
                             _ => unreachable!(),
                         };
-                        let index = self
-                            .functions
-                            .iter()
-                            .position(|value| *value == entry)
-                            .unwrap_or_else(|| {
-                                self.functions.push(entry);
-                                self.functions.len() - 1
-                            });
-                        vec![u64::try_from(index + 1).unwrap()]
+                        vec![self.function(entry)]
                     }
                     Boundary::Indirect { code } => {
                         let key = self.functions[usize::try_from(args[code] - 1).unwrap()];
@@ -444,6 +450,16 @@ impl<'a> Harness<'a> {
                             .filter_map(|(index, &value)| (index != code).then_some(value))
                             .collect();
                         self.run(self.bodies[&key], &arguments, memory)
+                    }
+                    Boundary::Vtable { slot, dispatch } => {
+                        use crate::backend::x64::abi::Dispatch;
+                        let table = match dispatch {
+                            Dispatch::Lane(index) => args[index as usize],
+                            Dispatch::Pairs(index) => word(memory, args[index as usize] + 8),
+                        };
+                        let code = word(memory, table + 8 + u64::from(slot) * 8);
+                        let key = self.functions[usize::try_from(code - 1).unwrap()];
+                        self.run(self.bodies[&key], args, memory)
                     }
                     Boundary::Call(CallTarget::Runtime(RuntimeCall::Spawn)) => {
                         let key = self.functions[usize::try_from(args[0] - 1).unwrap()];
@@ -573,6 +589,22 @@ impl<'a> Harness<'a> {
                         let at = self.allocate(memory, bytes);
                         memory[at as usize..at as usize + bytes]
                             .copy_from_slice(self.vtables[name.as_str()].0);
+                        let relocations = self.vtable_relocations;
+                        for relocation in relocations
+                            .iter()
+                            .filter(|relocation| relocation.blob == name)
+                        {
+                            let entry = *self
+                                .bodies
+                                .keys()
+                                .find(|entry| {
+                                    crate::backend::x64::mangle::mangle_instance(entry)
+                                        == relocation.symbol
+                                })
+                                .expect("vtable relocation 必须指向实际 LIR shim");
+                            let code = self.function(entry);
+                            put(memory, at + relocation.offset, code);
+                        }
                         self.vtables.get_mut(name.as_str()).unwrap().1 = Some(at);
                         vec![at]
                     }

@@ -2,6 +2,46 @@ use super::{CompileRequest, Compiler, Op, TargetName, named};
 use crate::lir::body::Definition;
 
 #[test]
+fn error_sources_support_concrete_and_dynamic_error_chains() {
+    let compiled = Compiler::shared().compile_full_for_test(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/error_sources.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    let mut harness = super::harness::Harness::new(&compiled);
+    let mut memory = vec![0; 32768];
+    assert_eq!(harness.invoke("main.gg", "check", &[], &mut memory), [1]);
+}
+
+#[test]
+fn error_sources_lower_on_windows() {
+    check_error_sources_lowering(TargetName::X86_64Windows);
+}
+
+#[test]
+fn error_sources_lower_on_macos() {
+    check_error_sources_lowering(TargetName::Aarch64Macos);
+}
+
+fn check_error_sources_lowering(target: TargetName) {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/error_sources.gg"),
+        target,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{target:?}: {:?}",
+        compiled.diagnostics().items()
+    );
+}
+
+#[test]
 fn any_values_and_references_restore_only_the_exact_payload_type() {
     let compiled = Compiler::shared().compile_full_for_test(CompileRequest::single_file(
         "main.gg",
