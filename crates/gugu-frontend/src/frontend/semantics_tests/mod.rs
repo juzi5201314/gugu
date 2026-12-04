@@ -11,6 +11,7 @@ mod comptime;
 mod discarded_if;
 mod expand;
 mod hir;
+mod inference;
 mod lints;
 #[cfg(feature = "slow-tests")]
 mod opaque;

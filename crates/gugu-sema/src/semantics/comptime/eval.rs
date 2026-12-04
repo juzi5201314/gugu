@@ -19,6 +19,7 @@ use crate::string;
 use crate::{Diagnostic, DiagnosticCode};
 mod arguments;
 mod array_init;
+mod conversion;
 mod generics;
 #[cfg(test)]
 mod source_tests;
@@ -385,6 +386,17 @@ impl Model<'_> {
         expr: ExprId,
         stack: &mut Vec<DefRef>,
     ) -> Result<Ty, Diagnostic> {
+        self.constant_type_scoped(module, expr, stack, &mut Vec::new(), false)
+    }
+
+    fn constant_type_scoped(
+        &self,
+        module: usize,
+        expr: ExprId,
+        stack: &mut Vec<DefRef>,
+        locals: &mut Vec<(crate::intern::Symbol, Ty)>,
+        lexical: bool,
+    ) -> Result<Ty, Diagnostic> {
         let span = &self.modules[module].arena.exprs[expr.0 as usize].span;
         match self.modules[module].arena.exprs[usize::try_from(expr.0).expect("表达式下标")].kind
         {
@@ -398,11 +410,11 @@ impl Model<'_> {
             ExprKind::Literal(LitKind::Float { .. }) => Ok(Ty::Float(64)),
             ExprKind::Literal(LitKind::String { .. } | LitKind::RawString { .. }) => Ok(Ty::String),
             ExprKind::Paren(inner) | ExprKind::Unary { expr: inner, .. } => {
-                self.constant_type_inner(module, inner, stack)
+                self.constant_type_scoped(module, inner, stack, locals, lexical)
             }
             ExprKind::Binary { lhs, rhs, op } => {
-                let left = self.constant_type_inner(module, lhs, stack)?;
-                let right = self.constant_type_inner(module, rhs, stack)?;
+                let left = self.constant_type_scoped(module, lhs, stack, locals, lexical)?;
+                let right = self.constant_type_scoped(module, rhs, stack, locals, lexical)?;
                 if left != right {
                     return Err(self.error_at(span, "常量操作数类型不一致"));
                 }
@@ -418,6 +430,23 @@ impl Model<'_> {
                 )
             }
             ExprKind::Path(path) => {
+                let arena = &self.modules[module].arena;
+                if let [segment] = arena.paths[path.0 as usize]
+                    .segments
+                    .as_slice(&arena.segments)
+                {
+                    if let Some((_, ty)) =
+                        locals.iter().rev().find(|(name, _)| *name == segment.name)
+                    {
+                        return Ok(ty.clone());
+                    }
+                    if lexical
+                        && let Some(ty) =
+                            self.lexical_constant_type(module, expr, segment.name, stack)?
+                    {
+                        return Ok(ty);
+                    }
+                }
                 let def = match self
                     .constant_member(module, path)?
                     .and_then(|member| member.definition)
@@ -455,15 +484,46 @@ impl Model<'_> {
                 ..
             } => Ok(Ty::TypeId),
             ExprKind::Intrinsic { .. } => Ok(Ty::int()),
-            ExprKind::Comptime(inner) => self.constant_type_inner(module, inner, stack),
+            ExprKind::Comptime(inner) | ExprKind::Unsafe(inner) => {
+                self.constant_type_scoped(module, inner, stack, locals, lexical)
+            }
+            ExprKind::Block { stmts, tail } => {
+                let base = locals.len();
+                let result = self.constant_block_type(module, stmts, tail, stack, locals, lexical);
+                locals.truncate(base);
+                result
+            }
+            ExprKind::If {
+                then_block,
+                else_branch,
+                ..
+            } => {
+                let then_ty =
+                    self.constant_type_scoped(module, then_block, stack, locals, lexical)?;
+                let else_ty = else_branch
+                    .map(|expr| self.constant_type_scoped(module, expr, stack, locals, lexical))
+                    .transpose()?
+                    .unwrap_or(Ty::Unit);
+                if then_ty != else_ty {
+                    return Err(self.error_at(span, "常量条件分支类型不一致"));
+                }
+                Ok(then_ty)
+            }
+            ExprKind::Tuple(elements) if elements.len == 0 => Ok(Ty::Unit),
+            ExprKind::Tuple(elements) => elements
+                .as_slice(&self.modules[module].arena.expr_ids)
+                .iter()
+                .map(|&item| self.constant_type_scoped(module, item, stack, locals, lexical))
+                .collect::<Result<Vec<_>, _>>()
+                .map(Ty::Tuple),
             ExprKind::Array(elements) => {
                 let elements = elements.as_slice(&self.modules[module].arena.expr_ids);
                 let Some((&first, rest)) = elements.split_first() else {
                     return Err(self.error_at(span, "无法推断空数组常量元素类型"));
                 };
-                let element = self.constant_type_inner(module, first, stack)?;
+                let element = self.constant_type_scoped(module, first, stack, locals, lexical)?;
                 for &item in rest {
-                    if self.constant_type_inner(module, item, stack)? != element {
+                    if self.constant_type_scoped(module, item, stack, locals, lexical)? != element {
                         return Err(self.error_at(
                             &self.modules[module].arena.exprs[item.0 as usize].span,
                             "常量数组元素类型不一致",
@@ -476,21 +536,50 @@ impl Model<'_> {
                 ))
             }
             ExprKind::Repeat { elem, count } => {
-                let element = self.constant_type_inner(module, elem, stack)?;
+                let element = self.constant_type_scoped(module, elem, stack, locals, lexical)?;
                 // 长度求值继承当前依赖链，显式类型与函数调用也不能切断循环检测。
                 Ok(Ty::Array(
                     Box::new(element),
                     self.array_length_with_context(module, count, &BTreeMap::new(), stack)?,
                 ))
             }
+            ExprKind::TupleField { base, index } => {
+                let Ty::Tuple(elements) =
+                    self.constant_type_scoped(module, base, stack, locals, lexical)?
+                else {
+                    return Err(self.error_at(span, "常量元组字段要求元组类型"));
+                };
+                elements
+                    .into_iter()
+                    .nth(index as usize)
+                    .ok_or_else(|| self.error_at(span, "常量元组字段越界"))
+            }
+            ExprKind::Index { base, .. } => {
+                let Ty::Array(element, _) =
+                    self.constant_type_scoped(module, base, stack, locals, lexical)?
+                else {
+                    return Err(self.error_at(span, "常量索引要求数组类型"));
+                };
+                Ok(*element)
+            }
+            ExprKind::Field { base, name } => {
+                let base = self.constant_type_scoped(module, base, stack, locals, lexical)?;
+                self.find_field(&base, self.name(module, name))
+                    .map(|(_, ty, _)| ty)
+                    .ok_or_else(|| self.error_at(span, "常量类型没有该字段"))
+            }
             ExprKind::Call { callee, .. } => {
+                if let Some(ty) = self.constant_conversion_type(module, callee, stack)? {
+                    return Ok(ty);
+                }
                 match self.modules[module].arena.exprs[callee.0 as usize].kind {
                     ExprKind::Field { base, name } => {
                         // len 的结果类型不依赖数组长度；接收者与参数由求值路径校验。
                         if self.name(module, name) == "len" {
                             return Ok(Ty::int());
                         }
-                        let receiver = self.constant_type_inner(module, base, stack)?;
+                        let receiver =
+                            self.constant_type_scoped(module, base, stack, locals, lexical)?;
                         if receiver != Ty::TypeId {
                             return Err(self.error_at(span, "无法形成常量调用类型"));
                         }
@@ -538,6 +627,64 @@ impl Model<'_> {
                 }
             }
             _ => Err(self.error_at(span, "无法形成常量类型")),
+        }
+    }
+
+    fn constant_block_type(
+        &self,
+        module: usize,
+        stmts: AstRange<StmtId>,
+        tail: Option<ExprId>,
+        stack: &mut Vec<DefRef>,
+        locals: &mut Vec<(crate::intern::Symbol, Ty)>,
+        lexical: bool,
+    ) -> Result<Ty, Diagnostic> {
+        let arena = &self.modules[module].arena;
+        for statement in stmts.as_slice(&arena.stmt_ids) {
+            let statement = &arena.stmts[statement.0 as usize];
+            if let StmtKind::Let { pat, ty, init, .. } = statement.kind {
+                let ty = match (ty, init) {
+                    (Some(ty), _) => self.form_with_context(module, ty, stack)?,
+                    (None, Some(init)) => {
+                        self.constant_type_scoped(module, init, stack, locals, lexical)?
+                    }
+                    (None, None) => {
+                        return Err(self.error_at(&statement.span, "常量局部绑定缺少类型或初始值"));
+                    }
+                };
+                self.bind_constant_type(module, pat, ty, locals)?;
+            }
+        }
+        tail.map(|tail| self.constant_type_scoped(module, tail, stack, locals, lexical))
+            .transpose()
+            .map(|ty| ty.unwrap_or(Ty::Unit))
+    }
+
+    fn bind_constant_type(
+        &self,
+        module: usize,
+        pattern: PatId,
+        ty: Ty,
+        locals: &mut Vec<(crate::intern::Symbol, Ty)>,
+    ) -> Result<(), Diagnostic> {
+        let arena = &self.modules[module].arena;
+        let pattern = &arena.pats[pattern.0 as usize];
+        match (&pattern.kind, ty) {
+            (PatKind::Wildcard, _) => Ok(()),
+            (PatKind::Ident(name), ty) => {
+                locals.push((*name, ty));
+                Ok(())
+            }
+            (PatKind::Tuple(patterns), Ty::Unit) if patterns.len == 0 => Ok(()),
+            (PatKind::Tuple(patterns), Ty::Tuple(elements))
+                if patterns.len as usize == elements.len() =>
+            {
+                for (&pattern, ty) in patterns.as_slice(&arena.pat_ids).iter().zip(elements) {
+                    self.bind_constant_type(module, pattern, ty, locals)?;
+                }
+                Ok(())
+            }
+            _ => Err(self.error_at(&pattern.span, "常量局部模式与类型不匹配")),
         }
     }
 
@@ -736,6 +883,7 @@ impl Model<'_> {
             ExprKind::Call { callee, args, .. } => {
                 self.call_value(module, expression, callee, args, state)
             }
+            ExprKind::Tuple(elements) if elements.len == 0 => Ok(ConstantValue::Unit),
             ExprKind::Tuple(elements) => {
                 let elements = self.value_list(module, elements, state)?;
                 Ok(ConstantValue::Tuple(elements))
@@ -1052,6 +1200,11 @@ impl Model<'_> {
                     return Err(fail("范围模式端点必须是整数"));
                 };
                 start <= *value && *value <= end
+            }
+            PatKind::Tuple(patterns)
+                if patterns.len == 0 && matches!(value, ConstantValue::Unit) =>
+            {
+                true
             }
             PatKind::Tuple(patterns) => {
                 let ConstantValue::Tuple(elements) = value else {
@@ -1403,6 +1556,40 @@ impl Model<'_> {
     ) -> EvalResult<ConstantValue> {
         let arena = &self.modules[module].arena;
         let span = arena.exprs[expression.0 as usize].span.clone();
+        let mut callee = callee;
+        while let ExprKind::Paren(inner) = arena.exprs[callee.0 as usize].kind {
+            callee = inner;
+        }
+        if let ExprKind::Path(path) = arena.exprs[callee.0 as usize].kind {
+            let parts = self.path(module, path);
+            if let [name] = parts.as_slice()
+                && Ty::primitive(name).is_none()
+                && state.slot(name).is_some()
+            {
+                return Err(self.fail(module, expression, "comptime 局部值不是可调用函数"));
+            }
+        }
+        if let Some(target) =
+            self.constant_conversion_type(module, callee, &mut state.const_stack)?
+        {
+            let [argument] = args.as_slice(&arena.expr_ids) else {
+                return Err(self.fail(module, expression, "类型转换需要一个实参"));
+            };
+            let value = self.value(module, *argument, state)?;
+            let unsigned = matches!((&value, &target), (ConstantValue::Int(_), Ty::Float(_)))
+                && matches!(
+                    self.constant_type_scoped(
+                        module,
+                        *argument,
+                        &mut state.const_stack,
+                        &mut Vec::new(),
+                        true
+                    )?,
+                    Ty::Int { signed: false, .. }
+                );
+            return conversion::convert(value, &target, unsigned)
+                .map_err(|message| self.fail(module, expression, message).into());
+        }
         if let ExprKind::Field { base, name } = arena.exprs[callee.0 as usize].kind {
             let method = self.name(module, name);
             let receiver = self.value(module, base, state)?;
@@ -1844,6 +2031,11 @@ impl Model<'_> {
             PatKind::Ident(name) => {
                 state.alloc(value.heap_bytes(), &span)?;
                 state.bind(self.name(module, name).to_owned(), value.clone());
+                Ok(())
+            }
+            PatKind::Tuple(patterns)
+                if patterns.len == 0 && matches!(value, ConstantValue::Unit) =>
+            {
                 Ok(())
             }
             PatKind::Tuple(patterns) => {

@@ -1,0 +1,32 @@
+const X = comptime { 1 + 2 }
+const LOCAL = comptime {
+    let a = 3
+    let b = { let a = 2; a * 3 }
+    a + b
+}
+const MODULE = 7
+const LEXICAL = comptime { let MODULE = true; OTHER }
+const OTHER = comptime { MODULE }
+const BOOL = comptime { let value = true; value }
+const TEXT = comptime { let value = "gu"; value + value }
+const TUPLE = comptime { let (a, b) = (2, true); (a, b) }
+const UNIT = comptime { let () = (); match () { () => () }; if true { () } else {} }
+const BRANCH = comptime { let value = 1; if value == 1 { X } else { 0 } }
+const LOOP = comptime {
+    let n = 1
+    let value = 1
+    while n <= 5 {
+        value *= n
+        n += 1
+    }
+    value
+}
+fn main() {
+    let y = comptime { 1 + 2 }
+    let total: int = X + y + LOCAL + LEXICAL + BRANCH + LOOP
+    let flag: bool = BOOL
+    let text: string = TEXT
+    let pair: (int, bool) = TUPLE
+    let unit: () = UNIT
+    _ = (total, flag, text, pair, unit)
+}

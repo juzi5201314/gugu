@@ -50,7 +50,8 @@ fn evaluate_last_constant(source: &str) -> Result<ConstantValue, Diagnostic> {
             _ => None,
         })
         .expect("存在待求值常量");
-    model.eval_early_const(0, value, &Ty::int())
+    let ty = model.constant_type(0, value)?;
+    model.eval_early_const(0, value, &ty)
 }
 
 #[test]
@@ -108,4 +109,131 @@ fn array_len_preserves_acyclic_alias_length_dependencies() {
         evaluate_last_constant(source).unwrap(),
         ConstantValue::Int(3)
     );
+}
+
+#[test]
+fn scalar_constructors_preserve_width_rounding_and_inferred_types() {
+    for (expression, expected) in [
+        ("uint(7)", ConstantValue::Int(7)),
+        ("byte(257)", ConstantValue::Int(1)),
+        ("i8(255)", ConstantValue::Int(-1)),
+        ("uint(-1)", ConstantValue::Int(i128::from(u64::MAX))),
+        ("f32(-1.25)", ConstantValue::Float32((-1.25_f32).to_bits())),
+        (
+            "f64(f32(16777217))",
+            ConstantValue::Float(16777216_f64.to_bits()),
+        ),
+        (
+            "f64(9007199254740993)",
+            ConstantValue::Float(9007199254740992_f64.to_bits()),
+        ),
+        ("f32(-0.0)", ConstantValue::Float32((-0.0_f32).to_bits())),
+        ("int(-1.75)", ConstantValue::Int(-1)),
+        ("u8(255.99)", ConstantValue::Int(255)),
+        ("u8(-0.99)", ConstantValue::Int(0)),
+        ("int(char(0x1f431))", ConstantValue::Int(0x1f431)),
+        ("(byte)(257)", ConstantValue::Int(1)),
+    ] {
+        let source = format!("const VALUE = {expression}\nconst OUTPUT = VALUE");
+        assert_eq!(
+            evaluate_last_constant(&source).unwrap(),
+            expected,
+            "{expression}"
+        );
+    }
+    assert_eq!(
+        evaluate_last_constant("type Narrow = i8\nconst VALUE = Narrow(255)\nconst OUTPUT = VALUE")
+            .unwrap(),
+        ConstantValue::Int(-1)
+    );
+}
+
+#[test]
+fn scalar_constructors_reject_invalid_values_and_arities() {
+    for expression in [
+        "uint()",
+        "uint(1, 2)",
+        "uint(true)",
+        "bool(1)",
+        "i8(128.0)",
+        "u8(-1.0)",
+        "int(0.0 / 0.0)",
+        "int(1.0 / 0.0)",
+        "char(0xd800)",
+        "char(0x110000)",
+    ] {
+        let source = format!("const OUTPUT: int = {expression}");
+        assert!(evaluate_last_constant(&source).is_err(), "{expression}");
+    }
+    assert!(
+        evaluate_last_constant("type Narrow = i8\nconst OUTPUT = { let Narrow = 7; Narrow(255) }")
+            .is_err()
+    );
+}
+
+#[test]
+fn scalar_constructors_preserve_unsigned_128_source_types() {
+    for (source, expected) in [
+        ("const OUTPUT = f64(u128(-1))", (u128::MAX as f64).to_bits()),
+        ("const OUTPUT = f64(f32(u128(-1)))", f64::INFINITY.to_bits()),
+        ("const OUTPUT = f64(u128(2.0e38))", 2.0e38_f64.to_bits()),
+        (
+            "const OUTPUT = f64(u128(f32(2.0e38)))",
+            f64::from(2.0e38_f32).to_bits(),
+        ),
+        (
+            "const VALUE = u128(-1)\nconst OUTPUT = f64(VALUE)",
+            (u128::MAX as f64).to_bits(),
+        ),
+        (
+            "const OUTPUT = { let value = u128(-1); f64(value) }",
+            (u128::MAX as f64).to_bits(),
+        ),
+        (
+            "const OUTPUT = { let value: u128 = u128(-1); let copy = value; f64(copy) }",
+            (u128::MAX as f64).to_bits(),
+        ),
+        (
+            "const OUTPUT = { let (value, other) = (u128(-1), 1); f64(value) }",
+            (u128::MAX as f64).to_bits(),
+        ),
+        (
+            "const OUTPUT = { let values = [u128(-1)]; f64(values[0]) }",
+            (u128::MAX as f64).to_bits(),
+        ),
+        (
+            "const OUTPUT = f64((u128(-1), 1).0)",
+            (u128::MAX as f64).to_bits(),
+        ),
+        (
+            "const OUTPUT = { let value = u128(-1); { let value = -1; f64(value) } }",
+            (-1.0_f64).to_bits(),
+        ),
+        (
+            "const OUTPUT = { let value = -1; { let value = u128(-1); f64(value) } }",
+            (u128::MAX as f64).to_bits(),
+        ),
+        (
+            "fn convert(value: u128) f64 = f64(value)\nconst OUTPUT = convert(u128(-1))",
+            (u128::MAX as f64).to_bits(),
+        ),
+        (
+            "fn convert(value: int) f64 = f64(value)\nconst OUTPUT = convert(-1)",
+            (-1.0_f64).to_bits(),
+        ),
+        (
+            "const OUTPUT = { let value = 0.0; for item in 0..2 { value += f64(item) }; value }",
+            1.0_f64.to_bits(),
+        ),
+        (
+            "const OUTPUT = { let result = 0.0; match u128(-1) { value => { result = f64(value) } }; result }",
+            (u128::MAX as f64).to_bits(),
+        ),
+    ] {
+        assert_eq!(
+            evaluate_last_constant(source).unwrap(),
+            ConstantValue::Float(expected),
+            "{source}"
+        );
+    }
 }

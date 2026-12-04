@@ -1,0 +1,236 @@
+//! 早期常量中的标量类型构造，与运行时的位宽和 IEEE 转换规则一致。
+use super::*;
+use crate::ast::GenericArg;
+
+impl Model<'_> {
+    pub(super) fn constant_conversion_type(
+        &self,
+        module: usize,
+        callee: ExprId,
+        stack: &mut Vec<DefRef>,
+    ) -> Result<Option<Ty>, Diagnostic> {
+        let arena = &self.modules[module].arena;
+        match arena.exprs[callee.0 as usize].kind {
+            ExprKind::Paren(inner) => self.constant_conversion_type(module, inner, stack),
+            ExprKind::TypeCallee(ty) => self.form_with_context(module, ty, stack).map(Some),
+            ExprKind::Path(path) => {
+                let parts = self.path(module, path);
+                if let [name] = parts.as_slice()
+                    && let Some(ty) = Ty::primitive(name)
+                {
+                    return Ok(Some(ty));
+                }
+                let Ok(definition) = self.resolve(module, &parts) else {
+                    return Ok(None);
+                };
+                if !matches!(
+                    self.modules[definition.module].arena.items[definition.item.0 as usize].kind,
+                    ItemKind::TypeAlias { .. }
+                ) {
+                    return Ok(None);
+                }
+                let ty = self.form_arg(
+                    module,
+                    GenericArg::Expr(callee),
+                    &self.parameters_at(module, &arena.exprs[callee.0 as usize].span),
+                    stack,
+                )?;
+                Ok(matches!(ty, Ty::Int { .. } | Ty::Float(_) | Ty::Char).then_some(ty))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    pub(super) fn lexical_constant_type(
+        &self,
+        module: usize,
+        expression: ExprId,
+        name: crate::intern::Symbol,
+        stack: &mut Vec<DefRef>,
+    ) -> Result<Option<Ty>, Diagnostic> {
+        let arena = &self.modules[module].arena;
+        let span = &arena.exprs[expression.0 as usize].span;
+        let function = arena
+            .fns
+            .iter()
+            .filter(|function| function.span.contains(span))
+            .min_by_key(|function| function.span.end() - function.span.start());
+        // 仅恢复当前词法作用域里的声明类型，不复制或重新求值局部槽。
+        let mut blocks: Vec<_> = arena
+            .exprs
+            .iter()
+            .filter(|expr| {
+                matches!(
+                    expr.kind,
+                    ExprKind::Block { .. } | ExprKind::For { .. } | ExprKind::Match { .. }
+                ) && expr.span.contains(span)
+                    && function.is_none_or(|function| function.span.contains(&expr.span))
+            })
+            .collect();
+        blocks.sort_unstable_by_key(|block| std::cmp::Reverse(block.span.start()));
+        for block in blocks {
+            let binding = match block.kind {
+                ExprKind::For { pat, iter, body }
+                    if arena.exprs[body.0 as usize].span.contains(span)
+                        && self.constant_pattern_binds(module, pat, name) =>
+                {
+                    let ExprKind::Range { start, .. } = arena.exprs[iter.0 as usize].kind else {
+                        return Err(self.error_at(span, "常量循环要求整数范围"));
+                    };
+                    Some((pat, start))
+                }
+                ExprKind::Match { scrutinee, arms } => arms
+                    .as_slice(&arena.match_arms)
+                    .iter()
+                    .find(|arm| {
+                        arena.exprs[arm.body.0 as usize].span.contains(span)
+                            && self.constant_pattern_binds(module, arm.pat, name)
+                    })
+                    .map(|arm| (arm.pat, scrutinee)),
+                _ => None,
+            };
+            if let Some((pat, value)) = binding {
+                let ty = self.constant_type_scoped(module, value, stack, &mut Vec::new(), true)?;
+                return self
+                    .constant_pattern_binding_type(module, pat, name, ty)
+                    .map(Some);
+            }
+            let ExprKind::Block { stmts, .. } = block.kind else {
+                continue;
+            };
+            for statement in stmts.as_slice(&arena.stmt_ids).iter().rev() {
+                let statement = &arena.stmts[statement.0 as usize];
+                let StmtKind::Let { pat, ty, init, .. } = statement.kind else {
+                    continue;
+                };
+                if statement.span.end() > span.start()
+                    || !self.constant_pattern_binds(module, pat, name)
+                {
+                    continue;
+                }
+                let ty = match (ty, init) {
+                    (Some(ty), _) => self.form_with_context(module, ty, stack)?,
+                    (None, Some(init)) => {
+                        self.constant_type_scoped(module, init, stack, &mut Vec::new(), true)?
+                    }
+                    (None, None) => {
+                        return Err(self.error_at(&statement.span, "常量局部绑定缺少类型或初始值"));
+                    }
+                };
+                return self
+                    .constant_pattern_binding_type(module, pat, name, ty)
+                    .map(Some);
+            }
+        }
+        if let Some(function) = function {
+            for parameter in function.params.as_slice(&arena.params) {
+                if let (Some(pat), Some(ty)) = (parameter.pat, parameter.ty)
+                    && self.constant_pattern_binds(module, pat, name)
+                {
+                    let ty = self.form_with_context(module, ty, stack)?;
+                    return self
+                        .constant_pattern_binding_type(module, pat, name, ty)
+                        .map(Some);
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    fn constant_pattern_binds(
+        &self,
+        module: usize,
+        pattern: PatId,
+        name: crate::intern::Symbol,
+    ) -> bool {
+        let arena = &self.modules[module].arena;
+        match arena.pats[pattern.0 as usize].kind {
+            PatKind::Ident(binding) => binding == name,
+            PatKind::Tuple(patterns) => patterns
+                .as_slice(&arena.pat_ids)
+                .iter()
+                .any(|&pattern| self.constant_pattern_binds(module, pattern, name)),
+            _ => false,
+        }
+    }
+
+    fn constant_pattern_binding_type(
+        &self,
+        module: usize,
+        pattern: PatId,
+        name: crate::intern::Symbol,
+        ty: Ty,
+    ) -> Result<Ty, Diagnostic> {
+        let mut bindings = Vec::new();
+        self.bind_constant_type(module, pattern, ty, &mut bindings)?;
+        Ok(bindings
+            .into_iter()
+            .find(|(binding, _)| *binding == name)
+            .expect("已确认模式包含该绑定")
+            .1)
+    }
+}
+
+pub(super) fn convert(
+    value: ConstantValue,
+    target: &Ty,
+    unsigned: bool,
+) -> Result<ConstantValue, &'static str> {
+    match (value, target) {
+        (value @ ConstantValue::Int(_), Ty::Int { .. }) => Ok(in_type(value, target)),
+        (ConstantValue::Int(value), Ty::Float(32)) => {
+            let value = if unsigned {
+                (value as u128) as f32
+            } else {
+                value as f32
+            };
+            Ok(ConstantValue::Float32(value.to_bits()))
+        }
+        (ConstantValue::Int(value), Ty::Float(64)) => {
+            let value = if unsigned {
+                (value as u128) as f64
+            } else {
+                value as f64
+            };
+            Ok(ConstantValue::Float(value.to_bits()))
+        }
+        (value @ (ConstantValue::Float(_) | ConstantValue::Float32(_)), Ty::Float(_)) => {
+            Ok(in_type(value, target))
+        }
+        (
+            ConstantValue::Float(bits),
+            Ty::Int {
+                signed,
+                bits: width,
+            },
+        ) => float_to_int(f64::from_bits(bits), *signed, *width),
+        (
+            ConstantValue::Float32(bits),
+            Ty::Int {
+                signed,
+                bits: width,
+            },
+        ) => float_to_int(f64::from(f32::from_bits(bits)), *signed, *width),
+        (ConstantValue::Int(value), Ty::Char) => u32::try_from(value)
+            .ok()
+            .and_then(char::from_u32)
+            .map(|value| ConstantValue::Int(i128::from(u32::from(value))))
+            .ok_or("comptime char 转换要求 Unicode 标量值"),
+        _ => Err("comptime 只支持数值标量之间的显式转换"),
+    }
+}
+
+fn float_to_int(value: f64, signed: bool, bits: u16) -> Result<ConstantValue, &'static str> {
+    debug_assert!((1..=128).contains(&bits), "机器整数的位宽在 1 到 128 之间");
+    let value = value.trunc();
+    let upper = 2.0_f64.powi(i32::from(bits) - i32::from(signed));
+    let lower = if signed { -upper } else { 0.0 };
+    if !(lower <= value && value < upper) {
+        return Err("comptime 浮点转整数的截断结果超出目标范围");
+    }
+    Ok(ConstantValue::Int(if signed {
+        value as i128
+    } else {
+        (value as u128) as i128
+    }))
+}
