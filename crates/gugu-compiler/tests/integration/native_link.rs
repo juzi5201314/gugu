@@ -176,6 +176,33 @@ fn dirty_foreign_bridge_reaches_windows_dispatcher() {
 fn native_link_configuration_reaches_linux_image() {
     verify(TargetName::X86_64Linux);
 }
+
+#[test]
+fn linux_user_dynamic_library_uses_target_interpreter_and_bridge_imports() {
+    let output = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS).compile_full_for_test(
+        CompileRequest::single_file(
+            "main.gg",
+            include_str!("../fixtures/user_dynamic_library.gg"),
+            TargetName::X86_64Linux,
+        )
+        .with_native_link(NativeLink {
+            imports: vec![NativeImport::library("libprobe.so")],
+            interpreter: None,
+        }),
+    );
+    assert!(output.is_success(), "{:?}", output.diagnostics().items());
+    let plan = output.image_plan().unwrap();
+    assert_eq!(plan.linux_image_kind(), "dynamic-pie");
+    assert_eq!(plan.linux_interpreter(), "/lib64/ld-linux-x86-64.so.2");
+    for symbol in ["libprobe.so", "native_probe", "libc.so.6", "pthread_create"] {
+        assert!(
+            plan.linux_image()
+                .windows(symbol.len())
+                .any(|bytes| bytes == symbol.as_bytes()),
+            "动态镜像缺少 {symbol}"
+        );
+    }
+}
 #[test]
 fn native_link_configuration_reaches_windows_image() {
     verify(TargetName::X86_64Windows);

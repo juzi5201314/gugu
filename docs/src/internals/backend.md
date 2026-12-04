@@ -397,6 +397,8 @@ fragment relocation 封闭为：
 
 ### Linux ELF64
 
+`NativeLink.with_standard_library` 在 action key 形成前统一补齐动态配置：有导入且未显式给出解释器时采用目标 descriptor 的 `linux_interpreter`；build task 的 Library 项保留装载顺序，并为可达用户 extern 登记 Function 项。普通 ForeignBridge 在已有动态依赖时补齐目标 libc 的线程符号；没有任何动态依赖登记时仍拒绝隐式连接普通外调。
+
 [平台 ABI](../spec/platform-abi.md#executable-image-forms)给出 Linux external image profile。static PIE路径的内部 rt0在读取待重定位 global前由 `AT_PHDR` 与链接期 program header 虚址计算 load bias：`bias = AT_PHDR - phdr_vaddr`。首个 `PT_LOAD` 的 `p_vaddr` 与 `p_offset` 都是 0，`phdr_vaddr` 等于 `e_phoff`（64）。rt0 只解释 writer 生成的 relative relocation，checked 写入 `bias + addend` 并 `mprotect` 封闭 RELRO；未知 relocation、越界 target、重复槽或入口缺失在写出前失败。
 
 镜像固定为 `ET_DYN`、页大小 4096。无动态导入时程序头是 `PT_PHDR`、三个 `PT_LOAD`（RX 含文件头与 rt0、R 为只读逻辑节、RW 为 `.data.rel.ro`）和 `PT_GNU_RELRO`，不写 `PT_INTERP`。RX 前缀依次是 `_start`、8 个 `u64` 的参数块、`ud2` 冷陷阱、48 字节 cage 控制、`write`/`mmap` syscall stub，以及 `ret` / `exit` 兜底。用户片段与 `registered_fragments` 登记的机器片段一起按符号名排序、16 字节对齐接在前缀之后（栈图与展开表的 `code_rva` 由同一次排序得出：glue Item 实例与机器片段共用 `__gugu_runtime_*` 前缀因而交错，只排片段世界会给排在机器片段之后的函数算出偏小的偏移）；栈图里的 `code_rva` 仍相对该片段区，绝对虚址是片段区基址加 `code_rva`。只读节装入下一页，含 `.gugu.stackmap`、`.eh_frame`、`.gugu.src`、`.gugu.types`、`.gugu.meta` 和 4096 字节的处理器前缀。RW 页前 128 字节为 `0xFF` 栈界限，随后是 16 字节一组的 `(slot, addend)`；文件偏移等于虚址。`PcRel32` 与 `Rva32` 在写出前修完，`Abs64` 进入这张表。未解析的 `morestack_or_poll` 接到 `ret` stub，其余未解析的 `__gugu_*` 与未带归档的 C 符号接到 `exit` stub。编译请求目前不携带归档字节；非空 SysV ar 按未解析 C 符号名精确抽取成员，时间戳、uid、gid 为 0。

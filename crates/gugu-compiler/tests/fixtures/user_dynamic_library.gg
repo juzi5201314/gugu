@@ -1,0 +1,9 @@
+unsafe extern "C" fn native_probe(value: uint) uint
+unsafe extern "C" fn __errno_location() *int
+
+fn main() {
+    unsafe {
+        _ = native_probe(7)
+        _ = __errno_location()
+    }
+}

@@ -55,17 +55,20 @@ pub struct NativeLink {
 }
 
 impl NativeLink {
-    /// 内建网络需求在 action key 形成前合并，显式导入仍保留原顺序和冲突校验。
+    /// 目标装载配置与内建需求在 action key 形成前合并，显式导入保留原顺序。
     pub fn with_standard_library(
         mut self,
         target: crate::TargetName,
         lir: &crate::lir::Validated,
     ) -> Self {
-        // `extern "C"` leaf 声明本身就是符号登记；目标系统库提供默认装载对象。
-        // 普通/DirtyCpu bridge 仍按显式 native 链接输入校验，不用默认库掩盖目标归属。
+        // ELF 按 DT_NEEDED 顺序查找符号；build task 声明库后，可达 extern 才登记符号。
+        // 没有用户库登记的普通 bridge 仍报缺少目标导入，leaf 可使用目标系统库。
         let os = target.descriptor().os;
         let is_linux = matches!(os, crate::target::OperatingSystem::Linux);
         let is_windows = matches!(os, crate::target::OperatingSystem::Windows);
+        let declared_library = self.imports.iter().find_map(|import| {
+            (is_linux && import.kind == NativeImportKind::Library).then(|| import.library.clone())
+        });
         let leaf_library = if matches!(os, crate::target::OperatingSystem::Macos) {
             Some("/usr/lib/libSystem.B.dylib")
         } else if is_linux {
@@ -73,47 +76,49 @@ impl NativeLink {
         } else {
             None
         };
-        if let Some(library) = leaf_library {
-            macro_rules! register_leaf {
-                ($call:expr) => {
-                    if matches!(
-                        $call.kind,
-                        gugu_gir::gir::body::CallKind::ForeignLeaf { .. }
-                    ) && let crate::lir::body::CallTarget::External { name, .. } = &$call.target
-                        && !self.imports.iter().any(|import| {
-                            &import.name == name && import.kind == NativeImportKind::Function
-                        })
-                    {
-                        self.imports.push(NativeImport::function(library, name));
-                    }
-                };
-            }
-            for body in lir.bodies() {
-                for instruction in &body.instructions {
-                    match &instruction.op {
-                        crate::lir::body::Op::Call(call)
-                        | crate::lir::body::Op::ForeignCall(call) => register_leaf!(call),
-                        _ => {}
-                    }
-                }
-                for block in &body.blocks {
-                    match &block.terminator {
-                        crate::lir::body::Terminator::Invoke { call, .. }
-                        | crate::lir::body::Terminator::TailCall { call, .. } => {
-                            register_leaf!(call)
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            if is_linux
-                && self
-                    .imports
+        let mut bridge = false;
+        for body in lir.bodies() {
+            use crate::lir::body::{CallTarget, Op, Terminator};
+            use gugu_gir::gir::body::CallKind;
+            let instructions =
+                body.instructions
                     .iter()
-                    .any(|import| import.library == "libc.so.6")
-                && self.interpreter.is_none()
-            {
-                self.interpreter = target.descriptor().linux_interpreter.map(str::to_owned);
+                    .filter_map(|instruction| match &instruction.op {
+                        Op::Call(call) | Op::ForeignCall(call) => Some(call),
+                        _ => None,
+                    });
+            let terminators = body
+                .blocks
+                .iter()
+                .filter_map(|block| match &block.terminator {
+                    Terminator::Invoke { call, .. } | Terminator::TailCall { call, .. } => {
+                        Some(call)
+                    }
+                    _ => None,
+                });
+            for call in instructions.chain(terminators) {
+                let library = match call.kind {
+                    CallKind::ForeignLeaf { .. } => declared_library.as_deref().or(leaf_library),
+                    CallKind::ForeignBridge | CallKind::ForeignBridgeDirtyCpu => {
+                        bridge = true;
+                        declared_library.as_deref()
+                    }
+                    _ => None,
+                };
+                if let Some(library) = library
+                    && let CallTarget::External { name, .. } = &call.target
+                    && !lir.exports().iter().any(|export| &export.name == name)
+                    && !self.imports.iter().any(|import| {
+                        &import.name == name && import.kind == NativeImportKind::Function
+                    })
+                {
+                    self.imports.push(NativeImport::function(library, name));
+                }
+            }
+        }
+        if is_linux && bridge && !self.imports.is_empty() {
+            for name in Self::THREAD_SYMBOLS {
+                self.add_system_import("libc.so.6", name);
             }
         }
         // 内建需求按目标 OS 族分派：Linux 走 libc.so.6 + PT_INTERP，Windows 走 ws2_32/kernel32，
@@ -159,9 +164,6 @@ impl NativeLink {
                 self.add_system_import(library, symbol);
             }
             if is_linux {
-                if self.interpreter.is_none() {
-                    self.interpreter = target.descriptor().linux_interpreter.map(str::to_owned);
-                }
                 for symbol in Self::THREAD_SYMBOLS {
                     self.add_system_import(library, symbol);
                 }
@@ -193,9 +195,6 @@ impl NativeLink {
                 for name in Self::THREAD_SYMBOLS {
                     self.add_system_import("libc.so.6", name);
                 }
-                if self.interpreter.is_none() {
-                    self.interpreter = target.descriptor().linux_interpreter.map(str::to_owned);
-                }
             } else {
                 for &name in crate::x64::fs_native::environment::WINDOWS_SYMBOLS {
                     self.add_system_import("kernel32.dll", name);
@@ -218,26 +217,35 @@ impl NativeLink {
                 for name in Self::THREAD_SYMBOLS {
                     self.add_system_import("libc.so.6", name);
                 }
-                if self.interpreter.is_none() {
-                    self.interpreter = target.descriptor().linux_interpreter.map(str::to_owned);
-                }
             } else {
                 for &name in crate::x64::fs_native::process::WINDOWS_SYMBOLS {
                     self.add_system_import("kernel32.dll", name);
                 }
             }
         }
+        if is_linux && !self.imports.is_empty() && self.interpreter.is_none() {
+            self.interpreter = target.descriptor().linux_interpreter.map(str::to_owned);
+        }
         self
     }
 
     fn add_system_import(&mut self, library: &str, symbol: &str) {
-        if !self.imports.iter().any(|import| {
-            import.library.eq_ignore_ascii_case(library)
-                && import.name == symbol
-                && import.kind == NativeImportKind::Function
-        }) {
-            self.imports.push(NativeImport::function(library, symbol));
+        // 导入符号在整个镜像中唯一；显式符号优先，系统库仍需保留装载依赖。
+        if self
+            .imports
+            .iter()
+            .any(|import| import.name == symbol && import.kind == NativeImportKind::Function)
+        {
+            if !self
+                .imports
+                .iter()
+                .any(|import| import.library.eq_ignore_ascii_case(library))
+            {
+                self.imports.push(NativeImport::library(library));
+            }
+            return;
         }
+        self.imports.push(NativeImport::function(library, symbol));
     }
 
     /// x86_64 glibc 线程入口需要的符号；静态 syscall 文件 worker 不消费这些符号。
