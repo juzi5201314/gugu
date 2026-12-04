@@ -108,6 +108,7 @@ impl Lazy[T] {
 
 - `OnceLock::new()` 是 comptime，可放进 `static`。第一次 `get_or_init` / 成功的 `set` 写入槽；并发调用只跑一次 `f`，其它协程等到完成。返回的 `&T` 指向进程寿命槽。之后通过 `&T` 的并发写仍是数据竞争，除非 `T` 自己同步。成功初始化对随后的 `get` 建立 happens-before。
 - `set` 在已初始化时返回 `Err(v)`（把 `v` 交还），不覆盖。
+- 按值传递或复制 `OnceLock` / `Lazy` 共享同一初始化状态和值槽；`get` 在尚未开始或正在初始化时返回 `None`，不等待。竞争的 `set` / `get_or_init` 等待当前初始化完成后观察其结果。
 - `Lazy::new(f)` 的 `f` 若放进 `static`，必须是不捕获的函数或闭包。第一次 `get` 调用 `f`，规则同 `OnceLock`。
 - `OnceLock` / `Lazy` 的初始化闭包 panic 后进入永久 Failed 状态；后续 `get`、`get_or_init` 或等待只传播同一失败，不重跑闭包，也不提供 reset。初始化成功后才进入 Ready 并建立前述 happens-before。
 - 不要用 `OnceLock` 模拟「每个协程一份」——那是 `#[coroutine_local] static`，见 [声明](declarations.md)。
@@ -173,7 +174,11 @@ CAS 的失败序按语义能力而非枚举序号判定，合法组合固定如�
 
 最低锁接口由标准库提供：`Mutex[T]` 提供 `new`、`lock`、`get`、`unlock` 与 `with_lock`；`RwLock[T]` 提供对应的读锁/写锁和 `with_read` / `with_write`；`Condvar` 提供 `wait`、`notify_one`、`notify_all`。锁操作阻塞时只挂起当前协程。锁的成功解锁与随后成功加锁建立 happens-before；`Condvar.wait` 原子地释放关联锁、挂起并在返回前重新取得锁。唤醒可以是虚假的，调用者必须循环检查条件。
 
+条件变量通知只作用于当前登记的等待操作；`notify_all` 完成后撤销这批登记，后续通知不能重复唤醒已经返回或正在进行其它等待的协程。
+
 `Mutex[T]` 按值赋值、传参或捕获进协程时，共享同一锁和同一受保护值；加锁后的写入对随后取得该锁的所有副本可见。`Mutex.get()` 返回共享值的引用，本身不加锁；调用者必须保证访问已同步。`Mutex.unlock()` 提前结束当前加锁对应的资源租约，与该次 `MutexGuard.unlock()` 使用同一幂等关闭操作。
+
+`RwLock[T]` 的副本同样共享锁与受保护值。每次 `read` / `write` 返回独立的加锁租约；复制该守卫共享该次租约，多次 `unlock` 只释放一次。多个读守卫可同时存在，写守卫必须等所有读租约结束后才能取得锁。
 
 ```text
 struct Mutex[T]

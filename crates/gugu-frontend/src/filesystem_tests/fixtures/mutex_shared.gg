@@ -65,5 +65,8 @@ fn conditional() int {
 #[used]
 fn wait(cond: &Condvar, guard: &MutexGuard[int]) { cond.wait(guard) }
 
+#[used]
+fn notify_all(cond: &Condvar) { cond.notify_all() }
+
 fn main() { _ = shared()
     _ = guarded() }

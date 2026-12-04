@@ -1,0 +1,24 @@
+use std.sync.{Mutex, MutexGuard, RwLock, OnceLock, Lazy, Condvar}
+
+static LOCK: Mutex[int] = Mutex::new(1)
+static RW: RwLock[int] = RwLock::new(2)
+static ONCE: OnceLock[int] = OnceLock[int]::new()
+static LAZY: Lazy[int] = Lazy[int]::new(fn() int = 4)
+
+#[used]
+fn waiting(cond: &Condvar, guard: &MutexGuard[int]) {
+    cond.wait(guard)
+    cond.notify_all()
+}
+
+#[used]
+fn initialized() int {
+    let locked: int = LOCK.with_lock(fn(value: &int) int = *value)
+    let read: int = RW.with_read(fn(value: int) int = value)
+    RW.with_write(fn(value: &int) { *value = 2 })
+    let viewed: int = RW.with_read_ref(fn(value: &int) int = *value)
+    let once = ONCE.get_or_init(fn() int = 3)
+    locked + read + viewed + *once + *LAZY.get()
+}
+
+fn main() { _ = initialized() }

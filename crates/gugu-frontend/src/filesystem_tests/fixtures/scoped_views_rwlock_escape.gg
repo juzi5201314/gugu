@@ -1,0 +1,6 @@
+use std.sync.{RwLock}
+fn main() {
+    let lock = RwLock::new(1)
+    let escaped: &int = lock.with_read_ref(fn(value: &int) &int = value)
+    *escaped = 2
+}

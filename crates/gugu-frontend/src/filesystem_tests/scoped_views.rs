@@ -25,6 +25,8 @@ rejects_scoped! {
     scoped_callback_rejects_raw_transmute => "fixtures/scoped_views_raw.gg",
     scoped_callback_rejects_aggregate_escape => "fixtures/scoped_views_aggregate.gg",
     scoped_callback_rejects_merged_view_copy => "fixtures/scoped_views_merged_copy.gg",
+    scoped_callback_rejects_rwlock_write => "fixtures/scoped_views_rwlock_write.gg",
+    scoped_callback_rejects_rwlock_escape => "fixtures/scoped_views_rwlock_escape.gg",
 }
 
 #[test]

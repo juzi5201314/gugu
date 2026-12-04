@@ -606,11 +606,15 @@ SharedHeap forwarding；scheduler 保留至少一个 worker 处理 poller、time
 
 `std.sync` 原语（Mutex、RwLock、Condvar、OnceLock、Lazy 与 CancelSource/CancelToken）由镜像内 `std/runtime/sync.gg` 挂起和唤醒：
 
+这些状态机与等待队列由[当前单 managed worker](#image-worker)串行执行，原生服务线程不直接调用它们；`park_current` / `ready_hot` 与锁状态移交使用同一 owner。runtime 自动 poll 经 `runtime_poll_defer` 延后到用户安全点，只有显式 `park_current` 让出，因此状态检查、队列变更与移交之间不能被另一协程插入。多 worker 阶段必须整体迁移状态转换、等待登记和 park/ready 交接，不能只把状态字段改成原子而保留单 owner 队列。
+
 `Mutex` 的受保护值由普通 GC 引用保持共享身份，按值复制锁不复制载荷。每次 `lock` 创建 kind 7 的 `ResourceCell`；`MutexControl.active_guard` 保存该次加锁的非持有控制地址，显式 `Mutex.unlock` 与 guard 的最后租约释放都经资源关闭状态机同步解锁，并清空该地址。`Condvar.wait` 只临时释放原生锁，保留该守卫的资源租约，返回前重新加锁。
+
+`RwLock` 同样用 GC 引用共享载荷，每次读锁或写锁创建 kind 8 的独立 `ResourceCell`。资源关闭恰好调用一次 `rwlock_unlock`；读写分别使用 FIFO 队列，写者释放后优先移交给当前排队读者批次，最后一个读者释放后移交给下一写者。移交在唤醒前登记写状态或全部读计数，新读者不能越过已排队写者。`with_read_ref` 的实际 callback 调用登记为 `ScopedRead`，复用 LIR 的跨函数读权限与逃逸校验。
 
 1. **锁与条件变量挂起**：锁争用与 `Condvar.wait` 只把当前协程标成等待并 `park_current`，不占用另一条 OS 线程。唤醒调用 `ready_hot`；
 2. **Non-poisoning**：持锁协程 panic 时不把锁标成 poisoned。显式 `unlock` 或最后一个 guard 租约释放都通过资源关闭路径解锁；完成路径不再走 Rust `release_coroutine_locks`；
-3. **Once**：`once_begin` 在未初始化时把状态写成正在初始化并返回成功；已经在初始化的协程排队。`once_ready` 写成完成并唤醒等待者。`once_fail` 写成失败并唤醒等待者，失败后不再重新开始；
+3. **Once**：`once_begin` 在未初始化时把状态写成正在初始化并返回成功；已经在初始化的协程排队。`once_ready` 写成完成并清空、唤醒等待队列。初始化的 defer 调用 `once_failed`：成功时不动作，panic 展开时保存原始 Panic 记录并发布永久 Failed，再唤醒等待者。`once_state` 观察 Failed 时通过 `once_rethrow` 恢复该记录并走 GIR `ResumePanic`，不重新调用初始化器，也不构造另一条 panic；
 4. **取消**：`cancel_fire` 幂等。它把状态写成已取消并唤醒登记在该单元上的等待者，不杀死其它协程。channel 与 Join 的取消接缝不在这一阶段的镜像路径里。
 
 ## 动态并行度

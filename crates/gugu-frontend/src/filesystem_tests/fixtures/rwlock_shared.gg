@@ -1,0 +1,46 @@
+use std.sync.{RwLock, RwReadGuard, RwWriteGuard}
+
+fn update(lock: RwLock[int]) {
+    let guard: RwWriteGuard[int] = lock.write()
+    *guard.get() = 41
+    guard.unlock()
+}
+
+#[used]
+fn shared() int {
+    let lock = RwLock::new(0)
+    update(lock)
+    let guard: RwReadGuard[int] = lock.read()
+    let alias = guard
+    let value = alias.snapshot()
+    guard.unlock()
+    alias.unlock()
+    value
+}
+
+#[used]
+fn callbacks() int {
+    let lock = RwLock::new(1)
+    lock.with_write(fn(value: &int) { *value = 40 })
+    let copied: int = lock.with_read(fn(value: int) int = value)
+    let viewed: int = lock.with_read_ref(fn(value: &int) int = *value / 20)
+    copied + viewed
+}
+
+#[used]
+fn abandoned() {
+    let lock = RwLock::new(0)
+    let guard = lock.write()
+    *guard.get() = 1
+}
+
+#[used]
+fn closed_guard() int {
+    let lock = RwLock::new(0)
+    let guard = lock.read()
+    guard.unlock()
+    guard.snapshot()
+}
+
+fn main() { _ = shared()
+    _ = callbacks() }

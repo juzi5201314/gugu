@@ -3,6 +3,8 @@ use std.runtime.resource.{ResourceCell, create, control_address, close_raw, hand
 
 /* 同步控制块的 Gugu 定义；与 compiler runtime layout query 逐字段交叉校验。
  * Mutex / RwLock / Condvar / OnceLock / Cancel 均对齐至 64 字节（cache line）。
+ * 当前镜像只有一个 managed worker；状态转换与等待队列由该 owner 串行执行，
+ * native worker 不执行这里的托管代码。多 worker 必须连同 scheduler 的 park/ready 协议迁移。
  */
 
 #[repr(C, align(64))]
@@ -130,14 +132,43 @@ pub fn mutex_unlock(cell: uint) {
 #[used]
 pub fn rwlock_new() uint = alloc_cell()
 
+// 控制块保留区的 +32 是读租约计数，+40/+48 分别是读队列/写队列尾。
+// 每个等待协程只链接一次；队列采用 FIFO，读写批次交替以保证持续竞争者有进展。
+fn rwlock_enqueue(cell: uint, writer: bool) {
+    let head = cell + (if writer { 24 } else { 16 })
+    let tail = cell + (if writer { 48 } else { 40 })
+    let hot = unsafe { std.runtime.current_slot() }
+    store_word(hot + 40, 0)
+    let last = word(tail)
+    if last == 0 { store_word(head, hot) } else { store_word(last + 40, hot) }
+    store_word(tail, hot)
+}
+
+fn rwlock_dequeue(cell: uint, writer: bool) uint {
+    let head = cell + (if writer { 24 } else { 16 })
+    let hot = pop_waiter(head)
+    if word(head) == 0 { store_word(cell + (if writer { 48 } else { 40 }), 0) }
+    hot
+}
+
+pub fn rwlock_read_guard(cell: uint) ResourceCell {
+    rwlock_read(cell)
+    create(cell, 8)
+}
+
+pub fn rwlock_write_guard(cell: uint) ResourceCell {
+    rwlock_write(cell)
+    create(cell, 8)
+}
+
 #[used]
 pub fn rwlock_read(cell: uint) {
-    if word(cell + 16) == 0 && word(cell) != 2 {
+    if word(cell + 24) == 0 && word(cell) != 2 {
         store_word(cell, 1)
         store_word(cell + 32, word(cell + 32) + 1)
         return
     }
-    push_waiter(cell + 16, unsafe { std.runtime.current_slot() })
+    rwlock_enqueue(cell, false)
     park_current()
 }
 
@@ -147,7 +178,7 @@ pub fn rwlock_write(cell: uint) {
         store_word(cell, 2)
         return
     }
-    push_waiter(cell + 24, unsafe { std.runtime.current_slot() })
+    rwlock_enqueue(cell, true)
     park_current()
 }
 
@@ -157,10 +188,22 @@ pub fn rwlock_unlock(cell: uint) {
         store_word(cell + 32, word(cell + 32) - 1)
         return
     }
+    let prefer_readers = word(cell) == 2 && word(cell + 16) != 0
     store_word(cell, 0)
     store_word(cell + 32, 0)
-    let waiter = pop_waiter(cell + 16)
-    if waiter != 0 { ready_hot(waiter) }
+    let writer = if prefer_readers { 0 } else { rwlock_dequeue(cell, true) }
+    if writer != 0 {
+        store_word(cell, 2)
+        ready_hot(writer)
+        return
+    }
+    let reader = rwlock_dequeue(cell, false)
+    while reader != 0 {
+        store_word(cell, 1)
+        store_word(cell + 32, word(cell + 32) + 1)
+        ready_hot(reader)
+        reader = rwlock_dequeue(cell, false)
+    }
 }
 
 #[used]
@@ -168,11 +211,11 @@ pub fn once_new() uint = alloc_cell()
 
 #[used]
 pub fn once_begin(cell: uint) byte {
-    if word(cell) == 2 || word(cell) == 3 { return 0 }
-    if word(cell) == 1 {
+    if once_state(cell) == 2 { return 0 }
+    while word(cell) == 1 {
         push_waiter(cell + 16, unsafe { std.runtime.current_slot() })
         park_current()
-        return 0
+        if once_state(cell) == 2 { return 0 }
     }
     store_word(cell, 1)
     1
@@ -181,19 +224,44 @@ pub fn once_begin(cell: uint) byte {
 #[used]
 pub fn once_ready(cell: uint) {
     store_word(cell, 2)
+    once_wake(cell)
+}
+
+fn once_wake(cell: uint) {
     let waiter = pop_waiter(cell + 16)
     while waiter != 0 {
-        let next = word(waiter + 40)
         ready_hot(waiter)
-        waiter = next
+        waiter = pop_waiter(cell + 16)
     }
 }
 
 #[used]
-pub fn once_fail(cell: uint) {
+pub fn once_failed(cell: uint) {
+    if word(cell) == 2 { return }
+    let processor = word(unsafe { std.runtime.current_slot() } + 16)
+    let state = word(processor + 4080)
+    // core.panic_record 分配进程寿命的调度 bump 堆，记录自持消息和位置且不受 GC 移动。
+    store_word(cell + 24, word(state + 704) - 48)
     store_word(cell, 3)
-    once_ready(cell)
-    store_word(cell, 3)
+    once_wake(cell)
+}
+
+pub fn once_state(cell: uint) uint {
+    if word(cell) == 3 { once_rethrow(word(cell + 24)) }
+    word(cell)
+}
+
+// 恢复原始 panic 记录；编译器将本函数末尾的 panic 降为 ResumePanic。
+fn once_rethrow(record: uint) ! {
+    let processor = word(unsafe { std.runtime.current_slot() } + 16)
+    let state = word(processor + 4080)
+    let offset: uint = 0
+    while offset < 48 {
+        store_word(state + 704 + offset, word(record + offset))
+        offset += 8
+    }
+    store_word(state + 104, 1)
+    panic("OnceLock 初始化失败")
 }
 
 #[used]
@@ -201,8 +269,8 @@ pub fn condvar_new() uint = alloc_cell()
 
 #[used]
 pub fn condvar_wait(cond: uint, mutex: uint) {
-    mutex_unlock(mutex)
     push_waiter(cond + 16, unsafe { std.runtime.current_slot() })
+    mutex_unlock(mutex)
     park_current()
     mutex_lock(mutex)
 }
@@ -223,9 +291,8 @@ pub fn condvar_notify_one(cond: uint) {
 pub fn condvar_notify_all(cond: uint) {
     let waiter = pop_waiter(cond + 16)
     while waiter != 0 {
-        let next = word(waiter + 40)
         ready_hot(waiter)
-        waiter = next
+        waiter = pop_waiter(cond + 16)
     }
 }
 

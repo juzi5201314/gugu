@@ -1,6 +1,7 @@
 use std.runtime.sync.{
     cancel_fire, cancel_new, cancel_is_set, condvar_new, condvar_notify_all, condvar_notify_one, condvar_wait_guard,
-    mutex_guard, mutex_new, mutex_release, rwlock_new, rwlock_read, rwlock_unlock, rwlock_write,
+    mutex_guard, mutex_new, mutex_release, rwlock_new, rwlock_read_guard, rwlock_write_guard,
+    once_new, once_begin, once_ready, once_failed, once_state,
 }
 use std.runtime.resource.{ResourceCell, close_intent, handle}
 
@@ -46,25 +47,60 @@ impl[T] MutexGuard[T] {
 
 pub struct RwLock[T] {
     control: uint,
-    value: T,
+    value: &T,
 }
+
+pub struct RwReadGuard[T] { cell: ResourceCell, value: &T }
+pub struct RwWriteGuard[T] { cell: ResourceCell, value: &T }
+impl[T] !Clone for RwReadGuard[T] {}
+impl[T] !Clone for RwWriteGuard[T] {}
 
 impl[T] RwLock[T] {
     pub fn new(value: T) RwLock[T] {
-        RwLock[T] { control: rwlock_new(), value: value }
+        RwLock[T] { control: rwlock_new(), value: &value }
     }
 
-    pub fn read(self: &Self) {
-        unsafe { rwlock_read(self.control) }
+    pub fn read(self: &Self) RwReadGuard[T] {
+        RwReadGuard[T] { cell: rwlock_read_guard(self.control), value: self.value }
     }
 
-    pub fn write(self: &Self) {
-        unsafe { rwlock_write(self.control) }
+    pub fn write(self: &Self) RwWriteGuard[T] {
+        RwWriteGuard[T] { cell: rwlock_write_guard(self.control), value: self.value }
     }
 
-    pub fn unlock(self: &Self) {
-        unsafe { rwlock_unlock(self.control) }
+    pub fn with_read[R, F: Fn(T) R](self: &Self, f: F) R {
+        let guard = self.read()
+        defer { guard.unlock() }
+        f(guard.snapshot())
     }
+
+    pub fn with_read_ref[R, F: Fn(&T) R](self: &Self, f: F) R {
+        let guard = self.read()
+        defer { guard.unlock() }
+        f(guard.value)
+    }
+
+    pub fn with_write[R, F: Fn(&T) R](self: &Self, f: F) R {
+        let guard = self.write()
+        defer { guard.unlock() }
+        f(guard.get())
+    }
+}
+
+impl[T] RwReadGuard[T] {
+    pub fn snapshot(self: &Self) T {
+        if handle(&self.cell) == ~uint(0) { panic("RwReadGuard 已解锁") }
+        *self.value
+    }
+    pub fn unlock(self: &Self) { close_intent(&self.cell) }
+}
+
+impl[T] RwWriteGuard[T] {
+    pub fn get(self: &Self) &T {
+        if handle(&self.cell) == ~uint(0) { panic("RwWriteGuard 已解锁") }
+        self.value
+    }
+    pub fn unlock(self: &Self) { close_intent(&self.cell) }
 }
 
 pub struct Condvar {
@@ -89,6 +125,46 @@ impl Condvar {
     pub fn notify_all(self: &Self) {
         unsafe { condvar_notify_all(self.control) }
     }
+}
+
+pub struct OnceLock[T] { control: uint, value: &Option[&T] }
+
+impl[T] OnceLock[T] {
+    pub fn new() OnceLock[T] {
+        let value: Option[&T] = None
+        OnceLock[T] { control: once_new(), value: &value }
+    }
+
+    pub fn get(self: &Self) Option[&T] {
+        if once_state(self.control) == 2 { *self.value } else { None }
+    }
+
+    pub fn get_or_init[F: Fn() T](self: &Self, f: F) &T {
+        if once_begin(self.control) != byte(0) {
+            defer { once_failed(self.control) }
+            let value = f()
+            *self.value = Some(&value)
+            once_ready(self.control)
+        }
+        match self.get() { Some(value) => value, None => panic("OnceLock 未完成初始化") }
+    }
+
+    pub fn set(self: &Self, value: T) Result[(), T] {
+        if once_begin(self.control) == byte(0) { return Err(value) }
+        defer { once_failed(self.control) }
+        *self.value = Some(&value)
+        once_ready(self.control)
+        Ok(())
+    }
+}
+
+pub struct Lazy[T] { cell: OnceLock[T], initialize: fn() T }
+
+impl[T] Lazy[T] {
+    pub fn new[F: Fn() T](f: F) Lazy[T] {
+        Lazy[T] { cell: OnceLock[T]::new(), initialize: fn() T = f() }
+    }
+    pub fn get(self: &Self) &T = self.cell.get_or_init(self.initialize)
 }
 
 pub struct CancelSource {

@@ -26,7 +26,7 @@ pub fn install_process_cleanup(child: fn(uint), pipe: fn(uint)) {
 /* kind 6(Signal) 的 cleanup 由信号模块登记；不得分配或挂起当前协程。*/
 pub fn install_signal_cleanup(signal: fn(uint)) { signal_cleanup = Some(signal) }
 
-/// kind为1(File)、2(ReadDir)、4(Child)、5(Pipe)、6(Signal)或7(MutexGuard)；首个值持有一个租约。
+/// kind为1(File)、2(ReadDir)、4(Child)、5(Pipe)、6(Signal)、7(MutexGuard)或8(RwGuard)；首个值持有一个租约。
 pub fn create(native_handle: uint, kind: uint) ResourceCell {
     unsafe {
         let control = allocate(PAGE_BYTES)
@@ -147,6 +147,12 @@ fn request_close(control: uint) {
     if kind == 7 {
         heap_store_word32(control + 8, state | QUEUED)
         std.runtime.sync.mutex_guard_release(heap_word(control + 64))
+        complete_close(control, 0)
+        return
+    }
+    if kind == 8 {
+        heap_store_word32(control + 8, state | QUEUED)
+        std.runtime.sync.rwlock_unlock(heap_word(control + 64))
         complete_close(control, 0)
         return
     }

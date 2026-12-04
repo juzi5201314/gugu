@@ -232,10 +232,8 @@ pub fn for_each_successor(
                 on_edge(cancelled, state);
             }
         }
-        Terminator::Return
-        | Terminator::ResumePanic
-        | Terminator::Abort
-        | Terminator::Unreachable => {}
+        Terminator::ResumePanic => state.effects.panic = true,
+        Terminator::Return | Terminator::Abort | Terminator::Unreachable => {}
     }
 }
 

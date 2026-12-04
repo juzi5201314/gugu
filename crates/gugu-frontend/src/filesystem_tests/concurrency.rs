@@ -2,6 +2,201 @@ use super::{CompileRequest, Compiler, TargetName, harness::Harness};
 use crate::lir::body::{CallTarget, RuntimeCall};
 
 #[test]
+fn synchronization_constructors_accept_static_initializers() {
+    let output = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/sync_static.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(output.is_success(), "{:?}", output.diagnostics().items());
+}
+
+macro_rules! sync_image {
+    ($name:ident, $target:ident) => {
+        #[test]
+        fn $name() {
+            let output = Compiler::shared().compile_full_for_test(CompileRequest::single_file(
+                "main.gg",
+                include_str!("fixtures/sync_static.gg"),
+                TargetName::$target,
+            ));
+            assert!(output.is_success(), "{:?}", output.diagnostics().items());
+            assert!(output.image_plan().is_some());
+        }
+    };
+}
+
+sync_image!(synchronization_image_x64_linux, X86_64Linux);
+sync_image!(synchronization_image_x64_windows, X86_64Windows);
+sync_image!(synchronization_image_x64_macos, X86_64Macos);
+sync_image!(synchronization_image_a64_linux, Aarch64Linux);
+sync_image!(synchronization_image_a64_macos, Aarch64Macos);
+
+#[test]
+fn rwlock_guards_share_values_and_release_their_lease() {
+    use super::harness::{put, word};
+    let protocol = super::process::protocol_source(
+        TargetName::X86_64Linux,
+        include_str!("fixtures/rwlock_shared.gg"),
+    );
+    let mut harness = protocol.harness();
+    let mut memory = vec![0; 262144];
+    harness.current = 128;
+    put(&mut memory, 128 + 16, 131072);
+    put(&mut memory, 131072 + 4048, 196608);
+    assert_eq!(harness.invoke("main.gg", "shared", &[], &mut memory), [41]);
+    assert_eq!(
+        harness.invoke("main.gg", "callbacks", &[], &mut memory),
+        [42]
+    );
+    let lock = word(&memory, 131072 + 4048);
+    harness.invoke("main.gg", "abandoned", &[], &mut memory);
+    harness.collect_unreachable_resources(&mut memory);
+    assert_eq!(word(&memory, lock), 0, "最后一个写守卫租约结束必须解锁");
+    assert!(
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            harness.invoke("main.gg", "closed_guard", &[], &mut memory);
+        }))
+        .is_err()
+    );
+
+    const SYNC: &str = "std/runtime/sync.gg";
+    let lock = harness.invoke(SYNC, "rwlock_new", &[], &mut memory)[0];
+    put(&mut memory, lock, 1);
+    put(&mut memory, lock + 32, 2);
+    put(&mut memory, lock + 24, 256);
+    harness.invoke(SYNC, "rwlock_unlock", &[lock], &mut memory);
+    assert!(harness.woken.is_empty());
+    assert_eq!(word(&memory, lock + 32), 1);
+    harness.invoke(SYNC, "rwlock_unlock", &[lock], &mut memory);
+    assert_eq!(harness.woken, [256]);
+    assert_eq!(word(&memory, lock), 2, "写者被唤醒前已经持锁");
+    put(&mut memory, lock + 16, 512);
+    put(&mut memory, 512 + 40, 768);
+    harness.invoke(SYNC, "rwlock_unlock", &[lock], &mut memory);
+    assert_eq!(harness.woken, [256, 512, 768]);
+    assert_eq!(word(&memory, lock + 32), 2, "每个读者占用一次读租约");
+    assert_eq!(word(&memory, lock + 16), 0);
+
+    let queued = harness.invoke(SYNC, "rwlock_new", &[], &mut memory)[0];
+    harness.invoke(SYNC, "rwlock_read", &[queued], &mut memory);
+    harness.park_hook = Some(|_, _| {});
+    for waiter in [256, 512] {
+        harness.current = waiter;
+        harness.invoke(SYNC, "rwlock_write", &[queued], &mut memory);
+    }
+    harness.current = 768;
+    harness.invoke(SYNC, "rwlock_read", &[queued], &mut memory);
+    harness.woken.clear();
+    for _ in 0..3 {
+        harness.invoke(SYNC, "rwlock_unlock", &[queued], &mut memory);
+    }
+    assert_eq!(harness.woken, [256, 768, 512], "同类 FIFO，读写批次交替");
+}
+
+#[test]
+fn once_lock_and_lazy_publish_a_single_shared_value() {
+    use super::harness::{put, word};
+    let protocol = super::process::protocol_source(
+        TargetName::X86_64Linux,
+        include_str!("fixtures/once_lock.gg"),
+    );
+    let mut harness = protocol.harness();
+    let mut memory = vec![0; 262144];
+    harness.current = 128;
+    put(&mut memory, 128 + 16, 131072);
+    put(&mut memory, 131072 + 4048, 196608);
+    for (entry, expected) in [("initialized", 16), ("lazy_value", 42), ("formed", 42)] {
+        assert_eq!(
+            harness.invoke("main.gg", entry, &[], &mut memory),
+            [expected]
+        );
+    }
+    const SYNC: &str = "std/runtime/sync.gg";
+    let cell = harness.invoke(SYNC, "once_new", &[], &mut memory)[0];
+    put(&mut memory, cell + 16, 256);
+    put(&mut memory, 256 + 40, 512);
+    harness.invoke(SYNC, "once_ready", &[cell], &mut memory);
+    assert_eq!(harness.woken, [256, 512]);
+    assert_eq!(word(&memory, cell + 16), 0, "完成后必须清空等待队列");
+    let failed = harness.invoke(SYNC, "once_new", &[], &mut memory)[0];
+    put(&mut memory, 131072 + 4080, 1024);
+    put(&mut memory, 1024 + 704, 2096);
+    put(&mut memory, failed, 1);
+    put(&mut memory, failed + 16, 768);
+    harness.invoke(SYNC, "once_failed", &[failed], &mut memory);
+    assert_eq!(word(&memory, failed), 3, "失败不能短暂发布为 Ready");
+    assert_eq!(word(&memory, failed + 24), 2048, "保留同一 Panic 记录");
+    assert_eq!(word(&memory, failed + 16), 0);
+    assert_eq!(harness.woken, [256, 512, 768]);
+    harness.call_hook = Some(once_panic_calls);
+    assert_eq!(harness.invoke("main.gg", "failed", &[], &mut memory), [1]);
+
+    let initializing = harness.invoke(SYNC, "once_new", &[], &mut memory)[0];
+    assert_eq!(
+        harness.invoke(SYNC, "once_begin", &[initializing], &mut memory),
+        [1]
+    );
+    put(&mut memory, 64, initializing);
+    harness.park_hook = Some(|harness, memory| {
+        let cell = word(memory, 64);
+        harness.invoke(SYNC, "once_ready", &[cell], memory);
+    });
+    harness.current = 256;
+    assert_eq!(
+        harness.invoke(SYNC, "once_begin", &[initializing], &mut memory),
+        [0]
+    );
+    assert_eq!(
+        word(&memory, initializing + 16),
+        0,
+        "竞争者等待完成后不能再次初始化"
+    );
+}
+
+fn once_panic_calls(
+    harness: &mut Harness<'_>,
+    target: &CallTarget,
+    args: &[u64],
+    memory: &mut Vec<u8>,
+) -> Option<Vec<u64>> {
+    use super::harness::{put, word};
+    let state = 1024;
+    match target {
+        CallTarget::Runtime(RuntimeCall::Panic) => {
+            // 固定调度替身只物化 panic 记录；原生展开由解释器的异常边执行。
+            let record = harness.allocate(memory, 48);
+            for (index, value) in args.iter().enumerate() {
+                put(memory, record + index as u64 * 8, *value);
+            }
+            put(memory, state + 704, record + 48);
+            put(memory, state + 104, 1);
+            std::panic::panic_any(super::root_trace::InterpretedPanic);
+        }
+        CallTarget::Runtime(RuntimeCall::PanicTake) => {
+            assert_eq!(word(memory, state + 104), 1);
+            let record = word(memory, state + 704) - 48;
+            put(memory, state + 104, 0);
+            Some(vec![record])
+        }
+        CallTarget::Instance(key)
+            if harness.names.get(key) == Some(&("std/runtime/sync.gg", "once_rethrow")) =>
+        {
+            // ResumePanic 是原生异常转移；以同一记录注入解释器，不构造新 panic。
+            let body = harness.bodies[key];
+            assert!(body.blocks.iter().any(|block| matches!(
+                block.terminator,
+                crate::lir::body::Terminator::ResumePanic { .. }
+            )));
+            put(memory, state + 704, args[0] + 48);
+            put(memory, state + 104, 1);
+            std::panic::panic_any(super::root_trace::InterpretedPanic);
+        }
+        _ => None,
+    }
+}
+
+#[test]
 fn mutex_copies_and_guards_share_the_protected_value() {
     use super::harness::{put, word};
     let protocol = super::process::protocol_source(
@@ -33,6 +228,16 @@ fn mutex_copies_and_guards_share_the_protected_value() {
         harness.invoke("main.gg", "conditional", &[], &mut memory),
         [42]
     );
+    const SYNC: &str = "std/runtime/sync.gg";
+    let cond = harness.invoke(SYNC, "condvar_new", &[], &mut memory)[0];
+    put(&mut memory, cond + 16, 256);
+    put(&mut memory, 256 + 40, 512);
+    harness.woken.clear();
+    harness.invoke(SYNC, "condvar_notify_all", &[cond], &mut memory);
+    assert_eq!(harness.woken, [256, 512]);
+    assert_eq!(word(&memory, cond + 16), 0, "通知后不能残留旧的等待者");
+    harness.invoke(SYNC, "condvar_notify_all", &[cond], &mut memory);
+    assert_eq!(harness.woken, [256, 512], "重复通知不能再次唤醒旧等待者");
     let error = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         harness.invoke("main.gg", "closed_guard", &[], &mut memory);
     }))
@@ -213,27 +418,34 @@ fn successive_selects_bind_their_own_payloads() {
 }
 
 #[test]
-fn loop_bindings_have_distinct_capture_cells() {
-    for target in [TargetName::X86_64Linux, TargetName::Aarch64Macos] {
-        let output = Compiler::shared().compile_to_lir(CompileRequest::single_file(
-            "main.gg",
-            include_str!("fixtures/loop_captures.gg"),
-            target,
-        ));
-        assert!(output.is_success(), "{:?}", output.diagnostics().items());
-        let mut harness = Harness::new(&output);
-        let mut memory = vec![0; 65536];
-        for (entry, expected) in [
-            ("closures", 33),
-            ("async_slots", 3),
-            ("shared_outer", 16),
-            ("or_pattern", 1),
-        ] {
-            assert_eq!(
-                harness.invoke("main.gg", entry, &[], &mut memory),
-                [expected],
-                "{target:?}: {entry}"
-            );
-        }
+fn loop_bindings_have_distinct_capture_cells_x64() {
+    loop_bindings_have_distinct_capture_cells(TargetName::X86_64Linux);
+}
+
+#[test]
+fn loop_bindings_have_distinct_capture_cells_a64() {
+    loop_bindings_have_distinct_capture_cells(TargetName::Aarch64Macos);
+}
+
+fn loop_bindings_have_distinct_capture_cells(target: TargetName) {
+    let output = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/loop_captures.gg"),
+        target,
+    ));
+    assert!(output.is_success(), "{:?}", output.diagnostics().items());
+    let mut harness = Harness::new(&output);
+    let mut memory = vec![0; 65536];
+    for (entry, expected) in [
+        ("closures", 33),
+        ("async_slots", 3),
+        ("shared_outer", 16),
+        ("or_pattern", 1),
+    ] {
+        assert_eq!(
+            harness.invoke("main.gg", entry, &[], &mut memory),
+            [expected],
+            "{target:?}: {entry}"
+        );
     }
 }

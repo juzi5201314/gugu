@@ -742,6 +742,15 @@ impl Builder<'_> {
         id: ExprId,
         arguments: Range<u32>,
     ) -> Result<Option<LocalId>, Diagnostic> {
+        let definition = &self.module.definitions[self.owner.definition.index()];
+        if definition.name == "once_rethrow"
+            && definition.location.as_ref().is_some_and(|location| {
+                self.module.sources[location.source as usize].path == "std/runtime/sync.gg"
+            })
+        {
+            self.terminate(Terminator::ResumePanic);
+            return Ok(None);
+        }
         let payload = if let Some(argument) = expr_range(self.owner, &arguments).into_iter().next()
         {
             match self.emit_expr(argument)? {

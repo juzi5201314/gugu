@@ -1,0 +1,60 @@
+use std.sync.{OnceLock, Lazy}
+use std.panic.{catch}
+
+#[used]
+fn initialized() int {
+    let cell = OnceLock[int]::new()
+    let alias = cell
+    match cell.get() { Some(_) => return 0, None => {} }
+    match cell.set(7) { Err(_) => return 0, Ok(_) => {} }
+    let rejected = match alias.set(9) { Err(v) => v, Ok(_) => 0 }
+    let calls = 0
+    let value = alias.get_or_init(fn() int { calls += 1
+        10 })
+    if calls != 0 { return 0 }
+    *value + rejected
+}
+
+#[used]
+fn lazy_value() int {
+    let calls = 0
+    let lazy = Lazy[int]::new(fn() int { calls += 1
+        41 })
+    let alias = lazy
+    _ = lazy.get()
+    *alias.get() + calls
+}
+
+#[used]
+fn formed() int {
+    let cell = OnceLock[int]::new()
+    let value = cell.get_or_init(fn() int = 42)
+    *value
+}
+
+#[used]
+fn failed() int {
+    let cell = OnceLock[int]::new()
+    let calls = 0
+    let first: Result[int, Panic] = catch(fn() int {
+        *cell.get_or_init(fn() int { calls += 1
+            panic("初始化失败") })
+    })
+    let initial = match first { Err(failure) => failure, Ok(_) => panic("必须失败") }
+    let second: Result[int, Panic] = catch(fn() int { match cell.get() { Some(value) => *value, None => 0 } })
+    let later = match second { Err(failure) => failure, Ok(_) => panic("不得丢失失败") }
+    let third: Result[int, Panic] = catch(fn() int {
+        *cell.get_or_init(fn() int { calls += 1
+            42 })
+    })
+    let repeated = match third { Err(failure) => failure, Ok(_) => panic("不得重跑初始化器") }
+    let same = unsafe {
+        std.mem.transmute[Panic, uint](initial) == std.mem.transmute[Panic, uint](later) &&
+            std.mem.transmute[Panic, uint](initial) == std.mem.transmute[Panic, uint](repeated)
+    }
+    if same && calls == 1 { 1 } else { 0 }
+}
+
+fn main() { _ = initialized()
+    _ = lazy_value()
+    _ = formed() }

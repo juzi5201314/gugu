@@ -164,7 +164,7 @@ impl Builder<'_> {
                     ) | (
                         "std/collections/list.gg" | "std/collections/set.gg",
                         "for_each_ref"
-                    )
+                    ) | ("std/sync.gg", "with_read_ref")
                 ) {
                     return true;
                 }
