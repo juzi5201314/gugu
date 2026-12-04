@@ -1,4 +1,3 @@
-#![cfg(not(arch = "aarch64"))]
 use std.runtime.net_platform as native
 use std.runtime.net_endpoint as endpoint
 use std.runtime.net_wait as waiting
@@ -7,7 +6,7 @@ use std.runtime.resource.{ResourceCell}
 use std.runtime.resource as resources
 use std.runtime.fs_platform.{raw_allocate, raw_free}
 use std.runtime.heap.{heap_word, heap_word32, heap_store_word, heap_store_word32}
-use std.net.address.{UnixAddr}
+use std.net.address.{UnixAddr, UNIX_PATH_CAPACITY}
 use std.path.{Path, OsString}
 use std.io.{Error, Bytes}
 use std.text.{alloc_bytes}
@@ -27,12 +26,12 @@ pub fn encode(address: UnixAddr, out: uint) Result[uint, Error] { unsafe {
     Ok(uint(data.len()) + 3)
 } }
 pub fn decode(data: uint, length: uint) Result[Option[UnixAddr], Error] { unsafe {
-    if length < 2 || length > 110 { return Err(Error::InvalidData) }
+    if length < 2 || length > UNIX_PATH_CAPACITY + 2 { return Err(Error::InvalidData) }
     if native.get_family(data) != 1 { return Err(Error::InvalidData) }
     if length == 2 || std.ptr.read_unaligned[byte](std.mem.transmute[uint, *byte](data + 2)) == byte(0) { return Ok(None) }
     let count: uint = 0
     while count < length - 2 && std.ptr.read_unaligned[byte](std.mem.transmute[uint, *byte](data + 2 + count)) != byte(0) { count = count + 1 }
-    if count > 107 { return Err(Error::InvalidData) }
+    if count >= UNIX_PATH_CAPACITY { return Err(Error::InvalidData) }
     let bytes = alloc_bytes(int(count))
     endpoint.copy_out(data + 2, bytes, int(count))
     let path = path_from_bytes(Bytes::from_owned(bytes))?
@@ -81,7 +80,7 @@ pub fn address(cell: &ResourceCell, peer: bool) Result[Option[UnixAddr], Error] 
     defer { resources.end(cell) }
     let raw = raw_allocate(128)
     defer { raw_free(raw, 128) }
-    heap_store_word32(raw + 112, 110)
+    heap_store_word32(raw + 112, UNIX_PATH_CAPACITY + 2)
     _ = native.checked(native.call(if peer { 6 } else { 5 }, handle, raw, raw + 112, 0, 0, 0))?
     decode(raw, heap_word32(raw + 112))
 }

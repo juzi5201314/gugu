@@ -386,6 +386,8 @@ poller每批返回事件时按合法 preferred processor和shard分组，每组�
 
 `net_resolver` 将 ASCII host、service、hints、结果指针和 C 调用包复制到计费 raw 页；系统 getaddrinfo/freeaddrinfo 复用普通八槽 BlockingBridge，pthread 保证 Linux TLS 合法。每次请求由独立 managed helper 持有 raw 页和精确追踪的 Response，原调用者取消后从等待链摘除且只唤醒一次，helper 继续等待宿主工作退出并释放迟到地址链。未取消结果按系统链表顺序复制为独立 Vec，不缓存、不排序、不去重。自建 raw 页使用统一 native_memory 账本；libc 内部分配由 getaddrinfo/freeaddrinfo 成对管理，不虚报为 provider 自建映射。
 
+`std.net.unix` 与 `net_unix` 在 x86_64 和 AArch64 上共享同一路径；地址构造、编解码和地址查询共同使用目标 `UNIX_PATH_CAPACITY`，Linux/Windows 为 108、Darwin 为 104，均为尾部 NUL 保留一字节。Darwin 的 sockaddr 头通过既有 `put_family/get_family` 写入长度字节与族字节。协议回归从公开 bind/connect/resolve 入口解释实际 LIR，用固定 native 响应检查 Unix 地址、系统解析顺序和地址链释放，不创建 socket 或执行 DNS。
+
 ## 可复制协程栈
 
 ### arena、size class 与 cache

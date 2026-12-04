@@ -66,7 +66,7 @@ pub(super) fn protocol_source(target: TargetName, source: &str) -> Protocol {
         &frontend.mono,
         target,
         crate::CompressionPolicyV1::disabled(),
-        &crate::backend::x64::oracle::X64Oracle::new(target.descriptor().cpu_baseline),
+        crate::target_oracle(target).as_ref(),
         &queries,
         &sources,
         (&frontend.installed, resources.prebuilt()),

@@ -263,16 +263,18 @@ pub fn split_target(data: &[byte]) Result[(int, int, int), ParseError] {
     Ok((0, colon + 1, colon))
 }
 
-#[cfg(arch = "x86_64")]
+#[cfg(os = "macos")]
+pub const UNIX_PATH_CAPACITY: uint = 104
+#[cfg(not(os = "macos"))]
+pub const UNIX_PATH_CAPACITY: uint = 108
 pub struct UnixAddr { value: Path }
-#[cfg(arch = "x86_64")]
 impl UnixAddr {
     pub fn from_path(path: Path) Result[Self, AddressError] {
         let bytes = path.as_os().to_bytes()
         if bytes.len() == 0 { return Err(AddressError::Empty) }
         let data = unsafe { bytes.as_slice() }
         for index in 0..data.len() { if data[index] == 0 { return Err(AddressError::Nul) }; }
-        if bytes.len() > 107 { return Err(AddressError::TooLong) }
+        if uint(bytes.len()) >= UNIX_PATH_CAPACITY { return Err(AddressError::TooLong) }
         Ok(Self { value: path })
     }
     pub fn path(self: &Self) Path = self.value

@@ -1,0 +1,17 @@
+use std.net.{Resolver, IpAddr}
+
+#[used]
+fn resolve_numeric() int = resolve("127.0.0.1")
+#[used]
+fn resolve_localhost() int = resolve("localhost")
+fn resolve(host: string) int {
+    let addresses = match Resolver::system().resolve(host, 80) { Ok(value) => value, Err(_) => return -1 }
+    let families = 0
+    for address in addresses {
+        if address.port() != 80 { return -2 }
+        let family = match address.ip() { IpAddr::V4(_) => 4, IpAddr::V6(_) => 6 }
+        families = families * 10 + family
+    }
+    families
+}
+fn main() {}

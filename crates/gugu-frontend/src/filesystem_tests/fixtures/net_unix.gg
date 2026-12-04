@@ -1,0 +1,20 @@
+use std.net.{UnixAddr, UnixListener, UnixStream}
+use std.path.{Path}
+
+#[used]
+fn unix_path(text: string) bool {
+    match UnixAddr::from_path(Path::from_string(text)) { Ok(_) => true, Err(_) => false }
+}
+#[used]
+fn unix_bind() bool {
+    let address = match UnixAddr::from_path(Path::from_string("/tmp/gugu.sock")) { Ok(value) => value, Err(_) => return false }
+    match UnixListener::bind(address) { Ok(value) => { _ = value.close()
+        true }, Err(_) => false }
+}
+#[used]
+fn unix_connect() bool {
+    let address = match UnixAddr::from_path(Path::from_string("/tmp/gugu.sock")) { Ok(value) => value, Err(_) => return false }
+    match UnixStream::connect(address) { Ok(value) => { _ = value.close()
+        true }, Err(_) => false }
+}
+fn main() {}

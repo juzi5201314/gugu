@@ -768,7 +768,7 @@ ReadDir 实现 `Iter[Item = Result[DirEntry, io.Error]]` 与 `IntoIter`；`next(
 
 数字地址使用不可变值：`Ipv4Addr.new(a:byte, b:byte, c:byte, d:byte)`、`Ipv6Addr.new(segments:[u16;8])`、`IpAddr.V4/V6` 和 `SocketAddr.new(ip:IpAddr, port:u16)`。IPv4 提供 `octets()`，IPv6 提供 `segments()`；SocketAddr 提供 `ip()`、`port()`。四种类型均提供 `parse(string)` 与 `to_string()`，解析失败为 `ParseError.InvalidAddress` 或 `InvalidPort`。IPv4 必须恰好四段十进制，除单独的零外不接受前导零；IPv6 接受一次 `::` 压缩和末尾 IPv4，输出使用小写十六进制，压缩第一个最长且长度至少为二的零段。SocketAddr 的 IPv6 始终带方括号；数字解析不调用 resolver，不接受空白、符号、NUL、非 ASCII、zone name 或端口溢出。地址携带数值 `scope_id` 的 IPv6 可由 `SocketAddr.scoped(ip:Ipv6Addr, port:u16, scope_id:u32)` 构造，`scope_id()` 可查询；文本使用 `%` 后的十进制接口编号。
 
-`ResolveError` 区分 `InvalidHost`、`InvalidPort`、`NotFound`、`TemporaryFailure`、`Cancelled`、`System(io.Error)` 与保留原始系统 resolver 码的 `Other(int)`。无地址的成功系统响应映射为 `NotFound`。Unix `AddressError` 区分 `Empty`、`Nul`、`TooLong`；Linux 路径保留原始字节，Windows AF_UNIX 路径使用 UTF-8；两目标的 `sun_path` 容量为 108 字节，末尾 NUL 占一字节，因而路径最多 107 字节。地址构造不访问文件系统。
+`ResolveError` 区分 `InvalidHost`、`InvalidPort`、`NotFound`、`TemporaryFailure`、`Cancelled`、`System(io.Error)` 与保留原始系统 resolver 码的 `Other(int)`。无地址的成功系统响应映射为 `NotFound`。Unix `AddressError` 区分 `Empty`、`Nul`、`TooLong`；Linux 与 macOS 路径保留原始字节，Windows AF_UNIX 路径使用 UTF-8。Linux/Windows 的 `sun_path` 容量为 108 字节，macOS 为 104 字节；末尾 NUL 占一字节，因而路径分别最多 107 与 103 字节。地址构造不访问文件系统。
 
 系统库按实际可达的内建功能加入链接输入：Linux 的系统 Resolver 自动登记目标工具链的 libc、pthread 符号与动态解释器，数字地址解析及 bind 不引入这些依赖；Windows 的网络操作按需登记 Winsock 系统 DLL。不探测编译宿主的库或配置，导入身份、顺序与目标解释器均参与编译缓存身份。
 
@@ -956,11 +956,11 @@ fn UnixListener.bind(address: UnixAddr) Result[UnixListener, io.Error]
 fn UnixStream.connect(address: UnixAddr) Result[UnixStream, io.Error]
 ```
 
-这些类型只在目标提供文件系统 Unix domain socket 时存在；Linux 另提供 UnixDatagram，Windows 目标不承诺 datagram。
+这些类型在所有已登记的 Linux、macOS 和 Windows 目标上提供，不因指令集架构而隐藏。Linux 与 macOS 另提供 UnixDatagram，Windows 目标不承诺 datagram。
 
-UnixStream 的 `connect_with(UnixAddr, ConnectOptions)` 使用单地址连接时限与取消，不产生 DNS 请求。UnixListener 的 `accept/accept_cancel` 返回 `(UnixStream, Option[UnixAddr])`；Unix stream/listener 的 `local_addr` 与 stream 的 `peer_addr` 返回 `Option[UnixAddr]` 地址快照，未命名 endpoint 为 None，不伪造空 Path。`split()` 返回共享同一 ResourceCell 的 UnixReadHalf/UnixWriteHalf，分别实现 Read/Write，具有与 TCP half 相同的 close、shutdown 和相应方向 timeout 方法。两个目标的 listener 提供 `set_accept_timeout` 与 `accept_timeout`，timeout getter 返回 `Result[Option[Duration], io.Error]`，已关闭资源返回 Closed。
+UnixStream 的 `connect_with(UnixAddr, ConnectOptions)` 使用单地址连接时限与取消，不产生 DNS 请求。UnixListener 的 `accept/accept_cancel` 返回 `(UnixStream, Option[UnixAddr])`；Unix stream/listener 的 `local_addr` 与 stream 的 `peer_addr` 返回 `Option[UnixAddr]` 地址快照，未命名 endpoint 为 None，不伪造空 Path。`split()` 返回共享同一 ResourceCell 的 UnixReadHalf/UnixWriteHalf，分别实现 Read/Write，具有与 TCP half 相同的 close、shutdown 和相应方向 timeout 方法。各目标的 listener 提供 `set_accept_timeout` 与 `accept_timeout`，timeout getter 返回 `Result[Option[Duration], io.Error]`，已关闭资源返回 Closed。
 
-Linux UnixDatagram 提供 bind、connect/disconnect、send/send_to、recv/recv_from、recv_packet、对应逐操作取消版本以及读写 timeout、local/peer addr 和 close。connected recv 返回 DatagramRecv；无连接 recv_from 返回 `UnixDatagramRead { len:int, source:Option[UnixAddr], truncated:bool }`，recv_packet 返回 `UnixDatagramPacket { data:Bytes, source:Option[UnixAddr] }`。来源未命名时为 None；报文消费、截断、连接模式与错误规则和 UDP 相同。UDP 与 UnixDatagram 的发送取消方法为 `send_cancel(source, cancel)` 与 `send_to_cancel(source, target, cancel)`。TCP/Unix half 的 read_buffer 也实现 Read trait 的缓冲追加与负上限 panic 规则。
+Linux 与 macOS 的 UnixDatagram 提供 bind、connect/disconnect、send/send_to、recv/recv_from、recv_packet、对应逐操作取消版本以及读写 timeout、local/peer addr 和 close。connected recv 返回 DatagramRecv；无连接 recv_from 返回 `UnixDatagramRead { len:int, source:Option[UnixAddr], truncated:bool }`，recv_packet 返回 `UnixDatagramPacket { data:Bytes, source:Option[UnixAddr] }`。来源未命名时为 None；报文消费、截断、连接模式与错误规则和 UDP 相同。UDP 与 UnixDatagram 的发送取消方法为 `send_cancel(source, cancel)` 与 `send_to_cancel(source, target, cancel)`。TCP/Unix half 的 read_buffer 也实现 Read trait 的缓冲追加与负上限 panic 规则。
 
 地址含 NUL 或超过宿主 sockaddr 上限时返回 AddressError。bind 不自动删除已有路径，close 也不 unlink socket 文件；清理必须显式调用 std.fs。Linux abstract namespace、ancillary data、文件描述符传递与 peer credentials 不在首批稳定 std，需走 FFI 或生态 package。Unix stream/listener 的阻塞、取消、timeout、方向关闭和 Adaptive Resource Leasing 与 TCP 对应接口相同。
 
