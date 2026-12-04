@@ -228,6 +228,25 @@ pub(super) fn constants(
         }
     }
     for constant in &mut body.constants {
+        if let ConstValue::Associated {
+            definition,
+            self_ty,
+            interface,
+        } = &constant.value
+        {
+            let self_ty = context.type_at(*self_ty, &instance.substitutions)?;
+            let interface = context
+                .semantic_trait(interface)?
+                .substitute(&instance.substitutions);
+            let (_, value) = context.model.associated_constant_value(
+                &self_ty,
+                &interface,
+                &context.module.definitions[definition.index()].name,
+            )?;
+            let ty = context.type_at(constant.ty, &instance.substitutions)?;
+            constant.value = early_value(context, value, &ty)?;
+            continue;
+        }
         if let ConstValue::Parameter(ty) = constant.value {
             let Ty::Const(value) = context.type_at(ty, &instance.substitutions)? else {
                 return Err(invalid("comptime 参数没有常量绑定"));

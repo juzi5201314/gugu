@@ -8,6 +8,16 @@ fn aggregate_traits_preserve_element_implementations() {
 }
 
 #[test]
+fn associated_constants_select_each_generic_receiver_and_trait_argument() {
+    let actual = printing::output(include_str!("fixtures/associated_constants.gg"), &[]);
+    let text: Vec<_> = actual.into_iter().flat_map(|(_, bytes)| bytes).collect();
+    assert_eq!(
+        text,
+        b"4\n4\n7\n47\ntrue\nfalse\nfour\nseven\n11\n13\n4\n7\n23\n23\n29\n31\n29\n31\n29\n31\n"
+    );
+}
+
+#[test]
 fn aggregate_traits_report_missing_element_implementations() {
     for expression in [
         "Some(Missing {}).clone()",

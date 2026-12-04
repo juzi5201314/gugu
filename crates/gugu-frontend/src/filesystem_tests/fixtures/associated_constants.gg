@@ -1,0 +1,81 @@
+use std.io.{println}
+
+trait Dim {
+    const N: int
+    const ENABLED: bool
+    const LABEL: string
+    fn dimension(self: &Self) int = Self::N
+}
+
+struct Box4 { v: [int; 4] }
+struct Box7 {}
+
+impl Dim for Box4 {
+    const N = 4
+    const ENABLED = true
+    const LABEL = "four"
+}
+
+impl Dim for Box7 {
+    const N = 7
+    const ENABLED = false
+    const LABEL = "seven"
+}
+
+fn show[T: Dim](value: &T) int = T::N
+fn combined[T: Dim, U: Dim](left: &T, right: &U) int = T::N * 10 + U::N
+fn enabled[T: Dim](value: &T) bool = T::ENABLED
+fn label[T: Dim](value: &T) string = T::LABEL
+
+trait Scale[T] { const N: int }
+struct Scaled {}
+impl Scale[int] for Scaled { const N = 11 }
+impl Scale[bool] for Scaled { const N = 13 }
+fn integer_scale[T: Scale[int]](value: &T) int = T::N
+fn boolean_scale[T: Scale[bool]](value: &T) int = T::N
+
+struct Inherent[T] { value: T }
+impl[T] Inherent[T] {
+    const N: int = 23
+    fn count(self: &Self) int = Self::N
+}
+fn inherent_constant[T](value: &Inherent[T]) int = Inherent[T]::N
+
+trait DefaultDim {
+    const N: int = 29
+    fn dimension(self: &Self) int = Self::N
+}
+struct DefaultBox {}
+struct OverrideBox {}
+impl DefaultDim for DefaultBox {}
+impl DefaultDim for OverrideBox { const N = 31 }
+fn default_dimension[T: DefaultDim](value: &T) int = T::N
+
+fn main() {
+    let four = Box4 { v: [1, 2, 3, 4] }
+    let seven = Box7 {}
+    println(Box4::N)
+    println(show(&four))
+    println(show::[Box7](&seven))
+    println(combined(&four, &seven))
+    println(enabled(&four))
+    println(enabled(&seven))
+    println(label(&four))
+    println(label(&seven))
+    let scaled = Scaled {}
+    println(integer_scale(&scaled))
+    println(boolean_scale(&scaled))
+    println(four.dimension())
+    println(seven.dimension())
+    let inherent = Inherent { value: true }
+    println(inherent_constant(&inherent))
+    println(inherent.count())
+    println(DefaultBox::N)
+    println(OverrideBox::N)
+    let default_box = DefaultBox {}
+    let override_box = OverrideBox {}
+    println(default_dimension(&default_box))
+    println(default_dimension(&override_box))
+    println(default_box.dimension())
+    println(override_box.dimension())
+}

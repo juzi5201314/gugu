@@ -351,7 +351,9 @@ impl Builder<'_> {
                 }
                 return Ok(Computed::Address { ty, address });
             }
-            ConstValue::Definition(_) | ConstValue::Parameter(_) => {
+            ConstValue::Definition(_)
+            | ConstValue::Associated { .. }
+            | ConstValue::Parameter(_) => {
                 return Err(invalid("LIR 不能重新求值常量定义或泛型参数"));
             }
         };

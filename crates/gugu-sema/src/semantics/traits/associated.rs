@@ -1,13 +1,44 @@
 use super::super::super::ast::{
     AstRange, BoundKind, GenericParam, GenericParamKind, ItemKind, PathId,
 };
-use super::super::model::{DefRef, Model, Ty, substitute};
+use super::super::model::{ConstantValue, DefRef, Model, Ty, substitute};
 use super::select::{match_list, matches};
 use super::{Member, MemberKind, Obligation, Owner, TraitRef};
 use crate::Diagnostic;
 use std::collections::BTreeMap;
 
 impl Model<'_> {
+    /// 泛型关联常量沿已检查的 trait 实例选择实现，复用 impl 收集阶段的常量结果。
+    pub fn associated_constant_value(
+        &self,
+        ty: &Ty,
+        interface: &TraitRef,
+        name: &str,
+    ) -> Result<(DefRef, &ConstantValue), Diagnostic> {
+        let (implementation, _) = self.select_impl(ty, interface, &[])?.ok_or_else(|| {
+            self.trait_error(
+                self.traits.interfaces[interface.id]
+                    .definition
+                    .expect("关联常量属于具名 trait"),
+                "关联常量没有具体 trait 实现",
+            )
+        })?;
+        let implementation = &self.traits.implementations[implementation];
+        let Some(Member {
+            kind: MemberKind::Const {
+                value: Some(value), ..
+            },
+            ..
+        }) = implementation
+            .members
+            .get(name)
+            .or_else(|| self.traits.interfaces[interface.id].members.get(name))
+        else {
+            return Err(self.trait_error(implementation.definition, "关联常量没有已求值结果"));
+        };
+        Ok((implementation.definition, value))
+    }
+
     pub(in super::super) fn type_prefix(
         &self,
         module: usize,
@@ -401,8 +432,12 @@ impl Model<'_> {
                 }
                 implementation
             };
-            if let Some(member) = selected.members.get(name)
-                && let MemberKind::Const { ty, value } = &member.kind
+            if let Some(member) = selected.members.get(name).or_else(|| {
+                selected
+                    .interface
+                    .as_ref()
+                    .and_then(|interface| self.traits.interfaces[interface.id].members.get(name))
+            }) && let MemberKind::Const { ty, value } = &member.kind
             {
                 candidates.push(Member {
                     definition: member.definition,
@@ -418,9 +453,16 @@ impl Model<'_> {
                 && candidates.is_empty()
                 && qualified.as_ref().is_none_or(|wanted| *wanted == interface)
                 && let Some(member) = self.traits.interfaces[interface.id].members.get(name)
-                && matches!(member.kind, MemberKind::Const { .. })
+                && let MemberKind::Const { ty, .. } = &member.kind
             {
-                candidates.push(member.clone());
+                // 约束只确定声明；默认值必须等待具体 impl 的覆盖选择。
+                candidates.push(Member {
+                    definition: member.definition,
+                    kind: MemberKind::Const {
+                        ty: ty.clone(),
+                        value: None,
+                    },
+                });
             }
         }
         match candidates.len() {

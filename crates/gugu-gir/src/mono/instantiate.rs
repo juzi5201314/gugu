@@ -9,7 +9,7 @@ use crate::{ast, hir};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const INSTANCE_SCHEMA: u32 = 14;
+pub const INSTANCE_SCHEMA: u32 = 15;
 
 /// 调用位点使用 owner 内的确定性编号，不把定义级 callee 当作实例身份。
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
@@ -665,8 +665,25 @@ fn collect_expression(
                 edges,
             )?;
         }
+        hir::ExprKind::Resolved(hir::Res::Associated {
+            definition,
+            self_ty,
+            interface: Some(interface),
+        }) => {
+            let self_ty = context.type_at(*self_ty, &entry.bindings)?;
+            let interface = context
+                .semantic_trait(interface)?
+                .substitute(&entry.bindings);
+            let (implementation, _) = context.model.associated_constant_value(
+                &self_ty,
+                &interface,
+                &context.module.definitions[definition.index()].name,
+            )?;
+            edges
+                .selected_impls
+                .insert(context.item_key(implementation));
+        }
         hir::ExprKind::Resolved(hir::Res::Def(definition))
-        | hir::ExprKind::Resolved(hir::Res::Associated { definition, .. })
             if matches!(
                 context.module.definitions[definition.index()].kind,
                 hir::DefinitionKind::Constant | hir::DefinitionKind::Static

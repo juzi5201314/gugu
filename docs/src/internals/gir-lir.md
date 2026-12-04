@@ -66,6 +66,10 @@ GIR 可以保存已经验证的 `LateConstRef`，但它必须指向当前闭世�
 
 concrete GIR 物化常量定义时，直接用 EarlyConst/LateConst 的已求值结果替换初始化 owner，
 清除原初始化器的控制流、临时槽和调用绑定；运行时不得重新构造编译期已完成的常量表。
+generic GIR 的关联常量保留声明、接收类型与 trait 实参；单态化记录具体 impl 依赖，
+不为没有执行体的 trait 常量声明建立初始化调用边。concrete GIR 按该投影选择 impl，
+把已求值且保留类型的常量物化到各实例，不能只按声明编号合并不同接收类型的值。
+trait 约束上的默认常量仍保留为投影；选择 impl 后优先使用实现常量，仅在该实现省略同名项时使用 trait 默认值。
 generic GIR 不为 const owner 的编译期复制登记 `large_copy` 位点，build schema 为 29。
 LIR 将纯 bit 聚合常量按目标字段偏移、浮点位宽和对齐序列化进只读 data，填充字节固定为零。
 仅赋值一次、未取地址且没有写投影的编译器 Temporary 可直接绑定该只读地址，索引只读取所需元素。

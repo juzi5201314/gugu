@@ -84,6 +84,16 @@ impl BodyBuilder<'_, '_, '_, '_> {
                     .model
                     .association_head(self.module, path, &parameters, &assumptions)?
                     .ok_or_else(|| self.error("关联值没有已解析类型头"))?;
+                let interface = interface.or_else(|| {
+                    assumptions.iter().find_map(|bound| {
+                        (bound.ty == self_ty
+                            && self.compiler.model.traits.interfaces[bound.interface.id]
+                                .members
+                                .values()
+                                .any(|candidate| candidate.definition == member.definition))
+                        .then(|| bound.interface.clone())
+                    })
+                });
                 let definition = self.compiler.identities.item(
                     member
                         .definition

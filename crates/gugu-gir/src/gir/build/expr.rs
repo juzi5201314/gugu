@@ -237,7 +237,29 @@ impl Builder<'_> {
                 self.set_value(id, local);
             }
             hir::Res::Builtin(builtin) => self.emit_builtin_value(id, builtin)?,
-            hir::Res::Associated { definition, .. } => self.emit_definition(id, definition)?,
+            hir::Res::Associated {
+                definition,
+                self_ty,
+                interface,
+            } => {
+                let interface = interface.ok_or_else(|| {
+                    self.error("关联常量缺少 trait 约束", &self.source_of(id).location)
+                })?;
+                let local = self.temp(self.expr_ty(id));
+                let constant = self.intern_const(
+                    self.expr_ty(id),
+                    ConstValue::Associated {
+                        definition,
+                        self_ty,
+                        interface,
+                    },
+                );
+                self.assign(
+                    Place::local(local),
+                    Rvalue::Use(Operand::Constant(constant)),
+                );
+                self.set_value(id, local);
+            }
         }
         Ok(())
     }

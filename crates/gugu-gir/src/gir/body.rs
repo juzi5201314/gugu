@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
 /// GIR schema revision（见 gir-lir.md「共同表示规则」）。
-pub const GIR_REVISION: u32 = 12;
+pub const GIR_REVISION: u32 = 13;
 
 macro_rules! ids {
     ($($name:ident),* $(,)?) => { $(
@@ -240,8 +240,14 @@ pub enum ConstValue {
     CString(Vec<u8>),
     Aggregate(Vec<ConstValue>),
     Type([u8; 32]),
-    /// 模块级常量或关联常量项；单态化物化其规范值。
+    /// 已确定定义的常量项；单态化物化其规范值。
     Definition(DefId),
+    /// 保留接收类型与 trait 实参，避免不同泛型投影被合并为同一声明常量。
+    Associated {
+        definition: DefId,
+        self_ty: TypeId,
+        interface: hir::TraitRef,
+    },
     Parameter(TypeId),
     /// 非法但类型正确的占位不存在：`Never` 只用于 `!` 类型槽的初始化标记。
     Never,
