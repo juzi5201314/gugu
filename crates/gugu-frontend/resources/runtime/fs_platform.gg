@@ -1,5 +1,5 @@
 use std.runtime.scheduler.{park_current, ready_hot, callback_complete}
-use std.runtime.resource_state.{complete_close, reclaim}
+use std.runtime.resource_state.{complete_close}
 use std.runtime.native_memory.{allocate, release, page_bytes, pressure_poll, pressure_dirty, RUNTIME_PRESSURE_STATE_OFFSET}
 
 /* 私有文件系统平台边界。worker仅消费raw请求，绝不接收托管地址。
@@ -314,19 +314,6 @@ pub fn shutdown(processor: uint) {
     let s = word(processor + 4024)
     if s == 0 { return }
     while pending(processor) { service(processor) }
-    let control = word(processor + 4016)
-    while control != 0 {
-        let next = word(control + 184)
-        if u32_at(control + 8) & uint(8) == 0 {
-            if word(control + 80) != 0 { fail() }
-            // 保留用户租约直到 close 完成；只在所有协程结束后的 teardown 执行。
-            put(control + 8, word(control + 8) | uint(6))
-            enqueue_close(control, word(control + 64), word(control + 72))
-        }
-        control = next
-    }
-    while pending(processor) { service(processor) }
-    while word(processor + 4016) != 0 { reclaim(word(processor + 4016)) }
     let stacks: uint = 0
     while stacks < MAX_BLOCKING_WORKERS {
         trim_idle_stacks(s, MAX_BLOCKING_WORKERS)

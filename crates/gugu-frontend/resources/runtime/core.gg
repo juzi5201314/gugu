@@ -7,6 +7,7 @@ use std.runtime.gc.{gc_config_check}
 use std.runtime.collect.{gc_boot}
 use std.runtime.native_memory as mapping
 use std.runtime.fs_platform as filesystem
+use std.runtime.resource as resource
 use std.runtime.network_service as network
 use std.runtime.process_context as process_context
 use std.runtime.timer as timer
@@ -487,6 +488,7 @@ pub fn rt0_start(params: *Rt0Params, bias: uint) uint {
             _ = reason
         }
         control.mark_terminating()
+        resource.shutdown(processor_addr)
         filesystem.shutdown(processor_addr)
         network.shutdown(processor_addr)
         process_context.shutdown()

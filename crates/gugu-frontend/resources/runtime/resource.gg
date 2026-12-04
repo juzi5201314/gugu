@@ -4,6 +4,8 @@
  */
 use std.runtime.heap.{heap_word, heap_store_word, heap_word32, heap_store_word32, heap_fail}
 use std.runtime.fs_platform.{enqueue_close, await_close}
+use std.runtime.fs_platform as filesystem
+use std.runtime.network_service as network
 use std.runtime.resource_state.{reclaim, register, pending_return, complete_close}
 use std.runtime.scheduler.{park_current, ready_hot}
 use std.runtime.native_memory.{allocate}
@@ -53,6 +55,24 @@ pub fn close(cell: &ResourceCell) uint {
 pub fn close_raw(control: uint) {
     heap_store_word32(control + 8, heap_word32(control + 8) | CLOSED)
     request_close(control)
+}
+
+/// 全部协程结束后按资源种类完成关闭，再回收仍有用户租约的控制页。
+pub fn shutdown(processor: uint) {
+    let control = heap_word(processor + 4016)
+    while control != 0 {
+        let next = heap_word(control + 184)
+        if heap_word32(control + 8) & DONE == 0 {
+            if heap_word(control + 80) != 0 { heap_fail() }
+            close_raw(control)
+        }
+        control = next
+    }
+    while filesystem.pending(processor) || network.pending(processor) {
+        network.poll(processor)
+        filesystem.service(processor)
+    }
+    while heap_word(processor + 4016) != 0 { reclaim(heap_word(processor + 4016)) }
 }
 pub fn control_address(cell: &ResourceCell) uint = cell.control
 pub fn close_intent(cell: &ResourceCell) { close_raw(cell.control) }

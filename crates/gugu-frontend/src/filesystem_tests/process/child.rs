@@ -1,5 +1,109 @@
 use super::*;
 
+#[test]
+fn child_wait_and_live_leases_allow_natural_runtime_shutdown() {
+    let output = protocol(TargetName::X86_64Linux);
+    for (waited, pipes) in [(true, false), (true, true), (false, false)] {
+        child_shutdown(&output, waited, pipes);
+    }
+}
+
+fn child_shutdown(output: &Protocol, waited: bool, pipes: bool) {
+    let mut h = output.harness();
+    let (hir, bodies) = super::super::harness::runtime_bodies();
+    let runtime = Harness::from_bodies(hir, bodies);
+    h.bodies.extend(runtime.bodies);
+    h.names.extend(runtime.names);
+    let mut memory = vec![0; 524288];
+    let processor = 262144;
+    put(&mut memory, h.current + 16, processor);
+    h.call_hook = Some(install_shutdown_service);
+    h.machine_hook = Some(|_, op, _, _| {
+        assert_eq!(op, crate::runtime::RuntimeMachineOp::CallbackControl);
+        vec![2048]
+    });
+    h.invoke(
+        "std/runtime/fs_platform.gg",
+        "state",
+        &[processor],
+        &mut memory,
+    );
+    let stdio = if pipes { [72, 73, 74] } else { [u64::MAX; 3] };
+    store(&mut memory, 512, &[71, 71, stdio[0], stdio[1], stdio[2]]);
+    let child = h.invoke(STATE, "adopt", &[512], &mut memory);
+    store(&mut memory, 512, &child);
+    if waited {
+        if pipes {
+            h.script.push_back((2, 0, 0));
+        }
+        h.script.push_back((0, 1, 0));
+        h.park_hook = Some(|h, memory| {
+            h.invoke("std/runtime/process_service.gg", "service", &[0], memory);
+        });
+        assert_eq!(
+            &h.invoke(STATE, "wait", &[512], &mut memory)[..3],
+            &[0, 1, 0]
+        );
+    } else {
+        h.script.push_back((0, 0, 0));
+    }
+    if pipes {
+        h.script.extend([(2, 0, 0), (2, 0, 0)]);
+    }
+    h.invoke(
+        "std/runtime/resource.gg",
+        "shutdown",
+        &[processor],
+        &mut memory,
+    );
+    h.invoke(
+        "std/runtime/fs_platform.gg",
+        "shutdown",
+        &[processor],
+        &mut memory,
+    );
+    h.invoke(
+        "std/runtime/network_service.gg",
+        "shutdown",
+        &[processor],
+        &mut memory,
+    );
+    assert!(h.script.is_empty());
+    assert!(
+        h.close_requests.is_empty(),
+        "Child 与 pipe 不得进入普通 fd 关闭队列"
+    );
+    assert!(
+        !h.calls.iter().any(|(op, _)| *op == 1),
+        "自然退出不终止子进程"
+    );
+    assert_eq!(
+        h.calls.iter().filter(|(op, _)| *op == 2).count(),
+        if pipes { 3 } else { 0 }
+    );
+    assert_eq!(word(&memory, processor + 4016), 0);
+    assert_eq!(word(&memory, processor + 4024), 0);
+    assert!(
+        h.allocations.is_empty(),
+        "控制页、observer 与请求池均须回收"
+    );
+}
+
+fn install_shutdown_service(
+    h: &mut Harness<'_>,
+    target: &crate::lir::body::CallTarget,
+    args: &[u64],
+    memory: &mut Vec<u8>,
+) -> Option<Vec<u64>> {
+    if let crate::lir::body::CallTarget::Instance(key) = target
+        && h.names.get(key) == Some(&("std/runtime/network_service.gg", "install_process"))
+    {
+        // 本回归执行真实服务登记，使 teardown 经过实际 process 回调。
+        return Some(h.run(h.bodies[key], args, memory));
+    }
+    None
+}
+
 pub(super) fn child_exit_is_shared_and_cancellation_removes_only_its_waiter(output: &Protocol) {
     let mut h = output.harness();
     let mut m = vec![0; 1048576];

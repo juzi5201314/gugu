@@ -374,6 +374,8 @@ poller每批返回事件时按合法 preferred processor和shard分组，每组�
 
 `network_service` 保存按需安装的 listener、resolver 服务及平台退出回调。rt0 每轮在文件完成服务之前推进网络事件；是否仍有工作同时检查两个服务的 pending。网络退出先排空共享 native 请求池与资源关闭，再释放 poller/解析服务，最后执行 Winsock 清理及统一 native 映射归零检查。首次绑定失败也必须保留初始化成功后的平台清理登记。当前单 managed processor 实现以零等待 epoll/IOCP 轮询推进，调用协程只进入 Waiting，不占住 processor。
 
+退出时 rt0 先调用 `resource.shutdown` 遍历剩余 ResourceCell，统一通过 `resource.close_raw` 发布关闭意图，随后共同推进文件与 network/process 服务，完成后才回收控制页；`fs_platform.shutdown` 只负责请求池与 worker 栈回收。Child 的 kind 4 回调进入 detach，pipe 的 kind 5 回调关闭父端；不能把它们的 pid/handle 当普通 fd 送入文件关闭队列。process observer 必须先解除对控制页的引用，最后由 process shutdown 释放仍在监督运行中子进程的观察记录；此顺序保留未被 GC 释放的用户租约且不留下悬垂 observer。
+
 `net_wait` 维护每个 listener 的 FIFO 和全局活动 listener 链。等待者复用 cold+272 的等待区，取消扫描及事件消费每轮最多128项。Linux 只在有等待者时登记 EPOLLIN；收到事件后按队首调用非阻塞 accept4，EAGAIN 不消费等待者，无等待者时不接受内核 backlog。Windows 每个 listener 至多一个 AcceptEx，接收长度为零，通过 provider 的 WSAIoctl 查询扩展入口；同步成功同样等待 IOCP 完成包。取消使用 CancelIoEx，取消返回不代表 OVERLAPPED 可以回收，必须等待对应完成包。成功完成先设置 SO_UPDATE_ACCEPT_CONTEXT，再取得 peer 地址并建立非阻塞流。
 
 每个用户等待者持有一个 ResourceCell 操作租约，Windows 内核请求另外持有独立操作租约。用户 close 建立共享关闭位后唤醒全部等待者；已提交的 AcceptEx 保留控制页与缓冲，迟到成功的 socket 被关闭，完成后才归还最后原生操作租约。资源 kind=3 的关闭复用文件/C worker 池，Linux 关闭 fd，Windows 通过控制页中的 C ABI 包调用 closesocket，绝不对 SOCKET 使用 CloseHandle。`begin_control/end_control` 只操作在途计数，不临时构造会触发值租约释放的 ResourceCell。
