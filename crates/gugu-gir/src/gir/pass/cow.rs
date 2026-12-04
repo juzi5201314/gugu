@@ -163,12 +163,13 @@ fn liveness(
                     out.union_with(successor_live);
                 }
             }
-            out.union_with(&generated_by_block[block.index()]);
-            out.subtract(&kill[block.index()]);
-            // 终结符读取的值也必须活跃。
+            // 终结符位于语句之后，其读取与后继活跃值一起经过块内定义消去。
             terminator_reads.clear();
             terminator_locals(editor, block, &mut terminator_reads);
             out.union_with(&terminator_reads);
+            out.subtract(&kill[block.index()]);
+            // 先读后写的槽仍依赖入口值，不能让后续定义消去向上暴露的读取。
+            out.union_with(&generated_by_block[block.index()]);
             if live_in[block.index()] != out {
                 live_in[block.index()] = out.clone();
                 changed = true;

@@ -127,9 +127,18 @@ fn deferred_variadic_calls_save_arguments_and_keep_output_abi() {
     }
 }
 
-#[test]
-fn loop_defer_keeps_formatting_scope_and_exit_order() {
-    let calls = output(include_str!("fixtures/loop_defer.gg"), &[]);
+fn check_loop_defer(target: TargetName) {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/loop_defer.gg"),
+        target,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{target}: {:?}",
+        compiled.diagnostics().items()
+    );
+    let calls = invoke_compiled(&compiled, "main", &[], 262144);
     let mut actual = Vec::new();
     for (fd, bytes) in calls {
         assert_eq!(fd, 1);
@@ -137,8 +146,24 @@ fn loop_defer_keeps_formatting_scope_and_exit_order() {
     }
     assert_eq!(
         actual,
-        b"iter-0\ndefer-0\niter-1\ndefer-1\niter-2\ndefer-2\nwhile-0\nleave-0\nwhile-1\nleave-1\nnested-value-2\nouter\ndone\n"
+        b"iter-0\ndefer-0\niter-1\ndefer-1\niter-2\ndefer-2\nwhile-0\nleave-0\nwhile-1\nleave-1\nnested-value-2\nouter\ndone\n",
+        "{target}"
     );
+}
+
+#[test]
+fn loop_defer_keeps_formatting_scope_and_exit_order_on_linux() {
+    check_loop_defer(TargetName::X86_64Linux);
+}
+
+#[test]
+fn loop_defer_keeps_formatting_scope_and_exit_order_on_windows() {
+    check_loop_defer(TargetName::X86_64Windows);
+}
+
+#[test]
+fn loop_defer_keeps_formatting_scope_and_exit_order_on_a64() {
+    check_loop_defer(TargetName::Aarch64Macos);
 }
 
 #[test]

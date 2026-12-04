@@ -1,0 +1,67 @@
+use std.io.{println}
+
+fn for_constant() string {
+    let values = Vec[string]::new()
+    values.push("a")
+    values.push("b")
+    let out = ""
+    for part in values {
+        if true { out = out + "-" }
+        out = out + part
+    }
+    out
+}
+
+fn for_dynamic() string {
+    let out = ""
+    let first = true
+    for part in ["a", "b"] {
+        if !first { out = out + "-" }
+        out = out + part
+        first = false
+    }
+    out
+}
+
+fn while_dynamic() string {
+    let out = ""
+    let i = 0
+    while i < 2 {
+        if i > 0 { out = out + "-" }
+        out = out + "x"
+        i += 1
+    }
+    out
+}
+
+fn match_branch() string {
+    let out = ""
+    let i = 0
+    for part in [Some("a"), None, Some("b")] {
+        match part {
+            Some(part) => {
+                if i > 0 { out = out + "," }
+                out = out + part
+                i += 1
+            },
+            None => {},
+        }
+    }
+    out
+}
+
+fn both_branches() string {
+    let out = ""
+    for i in 0..2 {
+        if i == 0 { out = out + "a" } else { out = out + "b" }
+    }
+    out
+}
+
+fn main() {
+    println(for_constant())
+    println(for_dynamic())
+    println(while_dynamic())
+    println(match_branch())
+    println(both_branches())
+}

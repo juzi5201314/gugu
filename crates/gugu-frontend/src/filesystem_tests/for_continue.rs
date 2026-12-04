@@ -83,3 +83,39 @@ fn range_values_preserve_bounds_and_evaluate_once_on_x64() {
 fn range_values_preserve_bounds_and_evaluate_once_on_a64() {
     check_range_values(TargetName::Aarch64Macos);
 }
+
+fn check_loop_string_assignments(target: TargetName) {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/loop_string_assignment.gg"),
+        target,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{target}: {:?}",
+        compiled.diagnostics().items()
+    );
+    let actual: Vec<_> = super::printing::invoke_compiled(&compiled, "main", &[], 262144)
+        .into_iter()
+        .flat_map(|(fd, bytes)| {
+            assert_eq!(fd, 1);
+            bytes
+        })
+        .collect();
+    assert_eq!(actual, b"-a-b\na-b\nx-x\na,b\nab\n", "{target}");
+}
+
+#[test]
+fn loop_branches_preserve_string_assignments_on_linux() {
+    check_loop_string_assignments(TargetName::X86_64Linux);
+}
+
+#[test]
+fn loop_branches_preserve_string_assignments_on_windows() {
+    check_loop_string_assignments(TargetName::X86_64Windows);
+}
+
+#[test]
+fn loop_branches_preserve_string_assignments_on_a64() {
+    check_loop_string_assignments(TargetName::Aarch64Macos);
+}

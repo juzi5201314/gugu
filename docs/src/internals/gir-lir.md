@@ -342,7 +342,7 @@ monomorphic GIR 必须按以下顺序处理；pass 可以在没有匹配机会�
 8. `CopyPropagationAndGvn`：传播无副作用 copy，并对纯 rvalue 做全局值编号；
 9. `BoundsCheckElimination`：用支配关系、范围与循环归纳变量消除已证明检查；
 10. `EscapeAndPlacement`：决定 stack、`TurnRegion`、LocalHeap、SharedHeap、pinned storage、arena 和闭包环境位置，生成 export、representation、owner 和 lease 摘要；
-11. `CowAndResourceElision`：只删除被数据流证明不可观察的封存、租约和复制；调用终结符的读取集合同时包含函数值和实参，保留泛型回调字段及其捕获环境的物化；
+11. `CowAndResourceElision`：只删除被数据流证明不可观察的封存、租约和复制；调用终结符的读取集合同时包含函数值和实参，保留泛型回调字段及其捕获环境的物化；块入口活跃集合按 `(后继活跃 ∪ 终结符读取) - 块内定义 ∪ 向上暴露读取` 计算，块内先读后写的 COW 槽仍依赖前驱写入，不能删除循环条件分支中的赋值；该修正进入 GIR 管线 revision 6；
 12. `InsertWriteBarriers`：为所有可能的 heap 引用写入生成屏障并删除已证明的新对象初始化屏障；
 13. `MarkMandatoryStatepointsAndStackChecks`：标记真正发布 context 的 statepoint和抽象函数栈检查，不放置预算化 loop poll；
 14. `LowerLayoutAndAbi`：把聚合、枚举、调用和返回映射为具体字节布局；
