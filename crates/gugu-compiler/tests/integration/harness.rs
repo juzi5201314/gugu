@@ -118,7 +118,7 @@ fn bench_domain_collects_benches() {
 }
 
 #[test]
-fn project_library_and_test_targets_use_the_requested_harness_domain() {
+fn project_targets_use_the_requested_harness_domain() {
     use gugu_compiler::{Package, Target, TargetKind};
 
     let directory =
@@ -141,6 +141,7 @@ fn project_library_and_test_targets_use_the_requested_harness_domain() {
         (TargetKind::Lib, true),
         (TargetKind::Lib, false),
         (TargetKind::Test, false),
+        (TargetKind::Bench, false),
     ] {
         let target = Target::new(
             kind,

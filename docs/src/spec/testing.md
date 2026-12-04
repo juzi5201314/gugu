@@ -117,7 +117,7 @@ fn inc(i: int) int = i + 1
 
 ## Benchmark Harness
 
-benchmark 构建在 `cfg(bench)` 为真时收集所选 target 的 `#[bench]` 函数；普通构建与 test 域中这些项不存在。生成入口只运行 benchmark runner，不输出 test runner 的零用例摘要。函数签名必须恰好为：
+benchmark 构建在 `cfg(bench)` 为真时收集所选 target 的 `#[bench]` 函数；普通构建与 test 域中这些项不存在。显式选择 `--bench <name>` 与默认发现 `benches/` 使用相同的 benchmark 域；生成入口只运行 benchmark runner，不输出 test runner 的零用例摘要。函数签名必须恰好为：
 
 ```text
 #[bench]
