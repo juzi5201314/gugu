@@ -551,7 +551,7 @@ impl Builder<'_> {
                 };
                 arguments.push(match value {
                     Some(value) => value,
-                    None => self.capture_environment(owner.definition, None)?,
+                    None => self.capture_environment(owner.definition, None, false)?,
                 });
             }
             return Ok(CallTarget::Instance(key));

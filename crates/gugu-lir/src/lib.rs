@@ -39,7 +39,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 /// LIR query 与 world 的 schema，与 body revision 同步。
-pub const SCHEMA: u32 = 34;
+pub const SCHEMA: u32 = 37;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 struct World {

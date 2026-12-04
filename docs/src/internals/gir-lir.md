@@ -156,6 +156,8 @@ view lease阻止同一容器的结构性写入、rehash、树旋转或 backing r
 
 语言级普通赋值在具体类型已知后必须展开成所需 `ValueAction`/`ResourceAction` 和最终 `Assign`；优化器只能在证明不改变观察结果时删除动作。向 GC 可达对象的引用字段写入必须成为 `GcWrite`，不能退化为裸 `Assign`。
 
+资源捕获沿用 `Resource` placement 的受管 cell：闭包环境保存该 cell 的精确根，创建者与闭包共享同一槽。`pinned_storage` 阻止词法退出释放捕获槽，收集器在 cell 不可达时通过 descriptor 结束其租约。`Spawn(Body)` 的环境使用 direct cell，发布前对资源捕获执行 `ResourceTransfer` 标记控制页为 shared；此动作不增加租约，任务执行完也不提前释放仍可达的捕获槽。单态化需求收集在 `Spawn` 处登记 `resource_transfer` 源入口，使该隐含调用与显式 GIR 调用进入同一可达闭包。
+
 `Nop` 只在 pass 保留 source location 时临时存在；离开 GIR 优化管线前必须删除。
 
 GIR `StackCheck` 携带本函数 `required_frame`，语义是“在建立 frame前，以一次 current-coroutine `stack_check` load同时验证容量与 pending poll poison”。任何 pass都禁止把它拆成 processor poll load加容量 load或交换成两个独立分支。taken edge固定进入 `MorestackEntry`：先把 entry roots发布到 coroutine scratch并切 system stack，按 GC stop、允许的 preempt、重新读取 stack bounds与必要 growth的顺序处理，再重试同一个 `StackCheck`。
@@ -223,7 +225,7 @@ Range 原生循环按迭代对象的类型识别，不依赖 HIR 是否仍是区
 
 ### 值传递与 placement 展开
 
-构造期按 [传递](../spec/passing.md) 把赋值、参数、返回、模式绑定、聚合字段、`dyn Any` 擦除与 channel send 展开为 `ValueAction` / `CowSnapshot` / `ResourceAction` / `Assign`，不另造平行 IR。位值发 `ValueAction::Copy` + `ValueCopy`；身份句柄发 `ValueAction::Copy` + `Use(Copy)`；`string` / `ByteBuffer` / `Bytes` 发 `CowSnapshot`；`ResourceCell` 先 `AcquireLease` 保护源，再对已初始化的非返回目的槽 `ReleaseLease`，最后 Assign。初始化状态按 local 下的实际投影前缀记录，不以投影池范围编号作身份；兄弟字段互不覆盖，全部字段复制完成后才将父聚合标为完整。聚合赋值与退出释放逐一处理已初始化的 resource projection。调用实参先拷到临时槽再 `MoveInternal`；LIR 把资源值复制到调用参数暂存区后用 `ValueForget` 清空来源的资源叶，不增加第二份租约。`StorageDead` 前对已初始化的 resource / 未知类别的用户与参数槽 `ReleaseLease`。资源栈槽在入口清零并保持到函数出口；正常返回与 panic 展开统一释放剩余临时租约，已经释放或移动的资源叶为零，因此不会重复释放。返回槽搬入 sret 后执行 Forget，不在 callee 中释放交给调用者的租约。含 resource 的 local 不得进入 managed closure environment。分析不确定的泛型参数走 Copy + CowSnapshot + AcquireLease。超过 64 字节的按值位结构体记入 `GirBody.large_copies`，query 外按属性求 `large_copy`（`E0056`，默认 warn；`deny`/`forbid` 使 Frontend 失败且无镜像）。
+构造期按 [传递](../spec/passing.md) 把赋值、参数、返回、模式绑定、聚合字段、`dyn Any` 擦除与 channel send 展开为 `ValueAction` / `CowSnapshot` / `ResourceAction` / `Assign`，不另造平行 IR。位值发 `ValueAction::Copy` + `ValueCopy`；身份句柄发 `ValueAction::Copy` + `Use(Copy)`；`string` / `ByteBuffer` / `Bytes` 发 `CowSnapshot`；`ResourceCell` 先 `AcquireLease` 保护源，再对已初始化的非返回目的槽 `ReleaseLease`，最后 Assign。初始化状态按 local 下的实际投影前缀记录，不以投影池范围编号作身份；兄弟字段互不覆盖，全部字段复制完成后才将父聚合标为完整。聚合赋值与退出释放逐一处理已初始化的 resource projection。调用实参先拷到临时槽再 `MoveInternal`；LIR 把资源值复制到调用参数暂存区后用 `ValueForget` 清空来源的资源叶，不增加第二份租约。`StorageDead` 前对已初始化的 resource / 未知类别的用户与参数槽 `ReleaseLease`。资源栈槽在入口清零并保持到函数出口；正常返回与 panic 展开统一释放剩余临时租约，已经释放或移动的资源叶为零，因此不会重复释放。返回槽搬入 sret 后执行 Forget，不在 callee 中释放交给调用者的租约。被捕获的 resource local 通过环境中的 cell 根延命，不在创建者退出时释放。分析不确定的泛型参数走 Copy + CowSnapshot + AcquireLease。超过 64 字节的按值位结构体记入 `GirBody.large_copies`，query 外按属性求 `large_copy`（`E0056`，默认 warn；`deny`/`forbid` 使 Frontend 失败且无镜像）。
 
 内部 `MoveInternal` 消耗具体来源槽，复制传播不得把它替换成原始值槽，否则 Forget 会清空错误的资源实例并泄漏租约。`ArrayToSlice` 对数组引用取引用值本身作为 data，不能再次取保存引用的临时槽地址；长度由数组类型确定。
 

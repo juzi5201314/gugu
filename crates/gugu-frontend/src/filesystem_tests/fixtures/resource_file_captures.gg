@@ -1,0 +1,25 @@
+//! File 捕获的镜像编译与资源租约回归入口。
+
+use std.fs.{File, open, OpenOptions}
+use std.path.{Path}
+
+fn file_closure(file: File) fn() bool {
+    fn() bool {
+        match file.close() { Ok(_) => true, Err(_) => false }
+    }
+}
+
+#[used]
+fn call_twice(callback: fn() bool) bool = callback() && callback()
+
+#[used]
+fn close_async(file: File) Join[()] {
+    async { _ = file.close() }
+}
+
+fn main() {
+    match open(Path::from_string("capture.txt"), OpenOptions::new()) {
+        Ok(file) => { let callback = file_closure(file); _ = callback() }
+        Err(error) => { _ = error }
+    }
+}

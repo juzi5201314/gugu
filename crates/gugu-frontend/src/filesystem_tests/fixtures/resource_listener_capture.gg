@@ -1,0 +1,21 @@
+//! async 块捕获 TcpListener 的完整镜像编译入口。
+
+use std.net.{TcpListener, Ipv4Addr, SocketAddr, IpAddr, BindOptions}
+
+fn accept_once(listener: TcpListener) {
+    let job = async {
+        match listener.accept() {
+            Ok((stream, peer)) => { _ = stream.close(); _ = peer }
+            Err(error) => { _ = error }
+        }
+    }
+    _ = job.wait()
+}
+
+fn main() {
+    let address = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), 0)
+    match TcpListener::bind(address, BindOptions::new()) {
+        Ok(listener) => accept_once(listener)
+        Err(error) => { _ = error }
+    }
+}

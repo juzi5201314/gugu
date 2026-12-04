@@ -170,6 +170,8 @@ pub fn referenced(
                     }
                     IntrinsicOp::Spawn(_) => {
                         demand.insert("spawn");
+                        // LIR 发布被 async 捕获的 Resource cell 时标记共享控制页。
+                        demand.insert("resource_transfer");
                     }
                     IntrinsicOp::DeferChainPush { .. } => {
                         demand.insert("defer_push");

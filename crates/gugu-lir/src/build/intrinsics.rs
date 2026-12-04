@@ -5,7 +5,6 @@ use crate::body::{
     ValueType, id,
 };
 use crate::gir::placement::PlacementKind;
-use crate::invalid_resource;
 use crate::runtime::{
     COROUTINE_PACK_ALIGN, COROUTINE_PACK_BYTES, COROUTINE_PACK_FLOAT_LANES,
     COROUTINE_PACK_INTEGER_LANES, COROUTINE_PACK_TRACE_NONE, coroutine_pack_float_offset,
@@ -710,7 +709,7 @@ impl Builder<'_> {
         spawn: bool,
         captures: Option<&[g::Operand]>,
     ) -> Result<Computed, Diagnostic> {
-        let environment = self.capture_environment(definition, captures)?;
+        let environment = self.capture_environment(definition, captures, spawn)?;
         if !spawn {
             return Ok(Computed::Values {
                 ty,
@@ -1061,6 +1060,7 @@ impl Builder<'_> {
         &mut self,
         definition: hir::DefId,
         sources: Option<&[g::Operand]>,
+        publish: bool,
     ) -> Result<ValueId, Diagnostic> {
         let owner = self
             .module
@@ -1120,10 +1120,11 @@ impl Builder<'_> {
                 g::LocalId(id(local))
             };
             let ty = self.local_ty(local_id);
-            if self.layout(ty).passing.has_resource() {
-                return Err(invalid_resource(
-                    "Resource 值不能捕获到 managed closure environment",
-                ));
+            if publish && self.layout(ty).passing.has_resource() {
+                // 捕获共享同一 Resource cell，发布只标记控制页，不复制或增加租约。
+                let pointer = self.address(g::Place::local(local_id))?.0;
+                let descriptor = self.descriptor(ty);
+                self.runtime(RuntimeCall::ResourceTransfer, &[pointer, descriptor], &[])?;
             }
             keys.push(self.layout(ty).key);
             slots.push(self.capture_slot(local_id, ty, shared, placement)?);
