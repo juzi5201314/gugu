@@ -1,0 +1,23 @@
+use std.io.{println}
+
+fn make() impl Print = 42
+
+type Printable = impl Print
+fn named() Printable = 7
+
+type Stream = impl Iter
+fn stream() Stream = "abc".chars()
+
+fn main() {
+    println(make())
+    println(named())
+    let values = stream()
+    let count = 0
+    loop {
+        match values.next() {
+            Some(_) => { count += 1 }
+            None => break
+        }
+    }
+    println(count)
+}

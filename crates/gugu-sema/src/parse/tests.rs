@@ -261,3 +261,26 @@ fn malformed_struct_fields_stop_at_unconsumed_tokens() {
     assert_eq!(stmts.len, 0);
     assert!(tail.is_none());
 }
+
+#[test]
+fn malformed_select_arms_stop_at_enclosing_delimiters() {
+    for source in [
+        include_str!("fixtures/malformed_select_call.gg"),
+        include_str!("fixtures/malformed_select_index.gg"),
+    ] {
+        let snapshot = SourceSnapshot::from_str("select.gg", source).expect("合法源码快照");
+        let sources = SourceMap::new(vec![snapshot.clone()]).expect("唯一源码路径");
+        let file = sources.file_id("select.gg").expect("已登记源码");
+        let mut lexed = crate::lex(&snapshot, &sources, file);
+        let parsed = parse(source, &sources, file, &mut lexed.buffer);
+        assert!(!parsed.diagnostics.is_empty());
+        assert_eq!(
+            parsed.arena.select_arms.len(),
+            1,
+            "错误闭合符不得产生重复分支"
+        );
+        let (stmts, tail) = function_block(&parsed, &lexed.buffer, "main");
+        assert_eq!(stmts.len, 0);
+        assert!(tail.is_none());
+    }
+}

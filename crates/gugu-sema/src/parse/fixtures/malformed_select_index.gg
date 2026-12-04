@@ -1,0 +1,5 @@
+fn broken() {
+    let values = [select { _ => 1]
+}
+
+fn main() {}

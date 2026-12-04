@@ -1,0 +1,16 @@
+use std.io.{println}
+
+fn work() int {
+    std.time.sleep(std.time.Duration::from_millis(10))
+    42
+}
+
+fn main() {
+    let h = async work()
+    let c = chan[int](0)
+    select {
+        let v = h.wait() => println(v is Ok)
+        let r = c.recv() => println("chan")
+        _ => println("default")
+    }
+}

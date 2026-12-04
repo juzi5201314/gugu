@@ -32,6 +32,7 @@ mod math_trig;
 mod memory;
 mod network;
 mod normalization;
+mod opaque_returns;
 mod panic;
 mod platform;
 mod printing;

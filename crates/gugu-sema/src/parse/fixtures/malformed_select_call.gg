@@ -1,0 +1,5 @@
+fn broken() {
+    consume(select { _ => 1)
+}
+
+fn main() {}

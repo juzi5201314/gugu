@@ -1235,7 +1235,13 @@ impl Parser<'_> {
         self.bump();
         self.expect(TokenKind::LBrace, "select 需要 `{`");
         let mut arms = Vec::new();
-        while !self.at_any(&[TokenKind::RBrace, TokenKind::Eof]) {
+        // 表达式错误恢复会把闭合符留给外层；select 也必须在它们之前结束，避免反复解析同一记号。
+        while !self.at_any(&[
+            TokenKind::RBrace,
+            TokenKind::RParen,
+            TokenKind::RBracket,
+            TokenKind::Eof,
+        ]) {
             let mark = self.start();
             let attrs = self.parse_outer_attributes();
             arms.push(self.parse_select_arm(mark, attrs));
