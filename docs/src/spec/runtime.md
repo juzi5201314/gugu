@@ -110,6 +110,8 @@ runtime 可以使用多于 `parallelism` 的 OS 线程处理阻塞系统调用�
 
 `Child.detach()` 或最后一个 Child lease 释放后，子进程不受 Gugu 自然退出规则强制终止；runtime supervisor 只保留必要的 OS 观察能力并回收终止记录。显式 `Child.close()` 仍按[标准库](standard-library.md)的强制终止语义执行。
 
+自然退出必须完成仍存活的网络资源关闭，已显式关闭的 socket 不得再次关闭。Windows 的网络平台清理在 socket 关闭、未完成网络请求排空和轮询服务回收之后执行；TCP、UDP 或地址解析的成功使用不能使正常退出变为访问违例或失败。
+
 逻辑终止类别与宿主退出状态如下：
 
 | 逻辑类别 | 典型原因 | Gugu 约定退出码 |

@@ -1,0 +1,33 @@
+use std.net.{TcpListener, UdpSocket, SocketAddr, IpAddr, Ipv4Addr, BindOptions, DatagramBindOptions}
+use std.io.{Error}
+
+fn address() SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), 0)
+
+pub fn tcp(explicit: bool) int {
+    let listener = match TcpListener::bind(address(), BindOptions::new()) {
+        Ok(value) => value,
+        Err(_) => return 0,
+    }
+    if explicit {
+        if let Err(_) = listener.close() { return 0 }
+        if let Err(_) = listener.close() { return 0 }
+        match listener.local_addr() { Err(Error::Closed) => (), _ => return 0 };
+    }
+    1
+}
+
+pub fn udp(explicit: bool) int {
+    let socket = match UdpSocket::bind(address(), DatagramBindOptions::new()) {
+        Ok(value) => value,
+        Err(_) => return 0,
+    }
+    if explicit {
+        if let Err(_) = socket.close() { return 0 }
+        if let Err(_) = socket.close() { return 0 }
+        match socket.local_addr() { Err(Error::Closed) => (), _ => return 0 };
+    }
+    1
+}
+
+fn main() { _ = tcp(true)
+    _ = udp(false) }

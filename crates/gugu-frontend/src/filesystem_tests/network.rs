@@ -4,6 +4,7 @@ use super::{Compilation, CompileRequest, Compiler, TargetName, named};
 
 mod platform;
 mod protocol;
+mod shutdown;
 mod transport;
 
 fn compilation(target: TargetName) -> Compilation {

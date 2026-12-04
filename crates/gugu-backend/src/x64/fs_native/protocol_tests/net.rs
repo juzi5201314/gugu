@@ -46,6 +46,15 @@ fn winsock_errors_use_wsa_status_and_preserve_wide_socket_handles() {
             10048,
         ),
         (12, vec![("WSAStartup", 10093)], 10093, 10093),
+        (7, vec![("closesocket", 0)], 0, 0),
+        (20, vec![("CloseHandle", 1)], 1, 0),
+        (13, vec![("WSACleanup", 0)], 0, 0),
+        (
+            13,
+            vec![("WSACleanup", u64::MAX), ("WSAGetLastError", 10093)],
+            u32::MAX as u64,
+            10093,
+        ),
         (
             21,
             vec![("connect", u64::MAX), ("WSAGetLastError", 10035)],
