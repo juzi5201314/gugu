@@ -11,6 +11,7 @@ mod concurrency;
 mod const_generics;
 mod copy;
 mod coroutine_locals;
+mod custom_harness;
 mod debug_builders;
 #[path = "dependency_tests.rs"]
 mod dependency_tests;

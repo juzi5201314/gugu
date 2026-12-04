@@ -49,6 +49,8 @@ target 自动发现覆盖 `src/lib.gg`、`src/main.gg`、`src/bin/`、`tests/`�
 
 target 自动发现由 `discover_directory_targets` 将宿主物理路径转换为 `/` 分隔的 package 相对路径，再与显式清单路径共用 `resolve_entry` 校验。`resolve_entry` 在所有宿主上拒绝反斜杠、绝对路径和 `..` 分量；自动发现不得依靠放宽清单校验来接受 Windows 原生路径。校验后的入口与源码根保存规范化的宿主物理路径，回归同时检查其实际指向和显式非法路径的拒绝结果。
 
+test/bench 解析域与 harness 开关分别传入 `CfgContext`，二者共同进入 action 输入。`harness = false` 保留解析域，但要求合法 main，并跳过生成测试入口和文档测试。CLI 再次设置 test/bench 域时仍保留该 target 的 harness 开关。
+
 ## 依赖解析
 
 CLI 的 build/check、run/test/bench、doc 与 build task 把 `resolve_project_lock` 返回的 `DependencyInput` 交给 `CompileRequest::with_dependencies`。frontend 以所选 target 的解析域遍历锁图，从已验证 `PackageFiles` 读取依赖的 lib 入口、源码根与 feature 声明，并为源码快照分配 package 身份派生的独立逻辑目录。依赖不重新落盘，也不直接读取缓存或 vendor 物理目录。

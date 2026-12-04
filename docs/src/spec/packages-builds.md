@@ -81,7 +81,7 @@ owner 和短名分别只能含小写 ASCII 字母、数字和 `-`，长度为 1�
 
 `authors`、`description`、`license`、`repository`、`homepage`、`documentation`、`readme`、`keywords`、`categories` 和 `[metadata.<tool>]` 是发布元数据，不影响编译缓存，除非 build.gg 显式读取并登记相应清单输入。`publish = false` 禁止发布。
 
-未写字段时采用以下默认：`publish = true`；所有 `auto-* = true`；lib 的 `artifacts = ["gugu"]`；target 的 `required-features = []`；bench 的 `harness = true`；依赖的 `default-features = true`、`optional = false`。只有一个 bin 时它是隐式 default-run；存在多个 bin 且未写 `default-run` 时，无 target 参数的 run 命令报歧义。没有 owner 的 package 只能作为 path package，不能发布。
+未写字段时采用以下默认：`publish = true`；所有 `auto-* = true`；lib 的 `artifacts = ["gugu"]`；target 的 `required-features = []`；test 与 bench 的 `harness = true`；依赖的 `default-features = true`、`optional = false`。只有一个 bin 时它是隐式 default-run；存在多个 bin 且未写 `default-run` 时，无 target 参数的 run 命令报歧义。没有 owner 的 package 只能作为 path package，不能发布。
 
 ## Workspace
 
@@ -133,9 +133,9 @@ workspace 共享根目录的 `gugu.lock` 和 `target/`。在根执行命令时�
 
 `[lib]` 最多一个，默认名是 package 短名把 `-` 换成 `_`。`artifacts = ["gugu"]` 表示它作为其它 Gugu package 的普通依赖入口；还可以包含 `staticlib`、`cdylib`，把该 lib 中的 `pub extern "C"` 导出写成平台静态库或共享库。`staticlib` / `cdylib` 只稳定 C ABI，不形成可在运行时加载新 Gugu 类型的动态库。
 
-`[[bin]]`、`[[test]]`、`[[bench]]`、`[[example]]` 至少接受 `name`、`path`、`required-features`。Test target 始终使用语言内建测试 harness。Bench target 默认 `harness = true` 并收集 `#[bench]`；可以显式写 `harness = false`，此时它是必须提供 main 的普通 benchmark 可执行程序。Example 是普通可执行入口，只有显式选择或相应工具命令才运行。`required-features` 列出的 feature 没有全部启用时，该 target 不进入默认选择（lib+bin 或 all-targets）；显式按名选择时也失败，必须先用 `--features`/`--all-features` 启用。请求未在当前 package 声明的 feature 属于命令行错误（退出码 2）。
+`[[bin]]`、`[[test]]`、`[[bench]]`、`[[example]]` 至少接受 `name`、`path`、`required-features`。Test 与 bench target 默认 `harness = true`，分别收集 `#[test]` 与 `#[bench]`；可以显式写 `harness = false`，此时它是必须提供 main 的普通测试或 benchmark 可执行程序，仍保留对应的 cfg 与依赖解析域。Example 是普通可执行入口，只有显式选择或相应工具命令才运行。`required-features` 列出的 feature 没有全部启用时，该 target 不进入默认选择（lib+bin 或 all-targets）；显式按名选择时也失败，必须先用 `--features`/`--all-features` 启用。请求未在当前 package 声明的 feature 属于命令行错误（退出码 2）。
 
-普通 bin/example 和 `harness = false` 的 bench 必须提供合法 main；test 与默认 bench 不调用用户 main。bin/test/bench/example 可以使用同 package lib 的公开 API，但不能借此访问 lib 的模块私有项。内联 `#[test]` / `#[bench]` 仍可以访问其所在模块的私有项。具体 harness 见[测试](testing.md)。
+普通 bin/example 和 `harness = false` 的 test/bench 必须提供合法 main；默认 test/bench 不调用用户 main。bin/test/bench/example 可以使用同 package lib 的公开 API，但不能借此访问 lib 的模块私有项。内联 `#[test]` / `#[bench]` 仍可以访问其所在模块的私有项。具体 harness 见[测试](testing.md)。
 
 ## 依赖声明与别名
 

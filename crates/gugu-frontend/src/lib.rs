@@ -152,7 +152,7 @@ impl CompileRequest {
         }
         self
     }
-    /// 把 project 输入切到 test 解析域：`cfg(test)` 生效并生成测试 harness 入口。
+    /// 把 project 输入切到 test 解析域，并保留 target 的 harness 开关。
     ///
     /// 用于 `gugu test --lib`：lib target 自身不是 `[[test]]`，但可以在 test 域下
     /// 编译其内部 `#[test]` 项并生成可执行测试镜像。对非 project 输入无作用。
@@ -160,6 +160,7 @@ impl CompileRequest {
         if let CompileInput::Project {
             test,
             bench,
+            harness,
             require_main,
             dependency_domain,
             ..
@@ -168,18 +169,18 @@ impl CompileRequest {
             *test = true;
             *dependency_domain = DependencyDomain::Test;
             *bench = false;
-            *require_main = false;
+            *require_main = !*harness;
         }
         self
     }
-    /// 把 project 输入切到 bench 解析域：`cfg(bench)` 生效并启用 bench harness。
+    /// 把 project 输入切到 bench 解析域，并保留 target 的 harness 开关。
     ///
     /// 用于 `gugu bench --lib`；对非 project 输入无作用。
     pub fn with_bench_domain(mut self) -> Self {
         if let CompileInput::Project {
             test,
             bench,
-            bench_harness,
+            harness,
             require_main,
             dependency_domain,
             ..
@@ -188,7 +189,7 @@ impl CompileRequest {
             *test = false;
             *dependency_domain = DependencyDomain::Test;
             *bench = true;
-            *require_main = !*bench_harness;
+            *require_main = !*harness;
         }
         self
     }
@@ -318,7 +319,8 @@ impl CompileRequest {
             output_target
         };
         let require_main = matches!(package_target.kind(), TargetKind::Bin | TargetKind::Example)
-            || (package_target.kind() == TargetKind::Bench && !package_target.harness());
+            || (matches!(package_target.kind(), TargetKind::Test | TargetKind::Bench)
+                && !package_target.harness());
         Self {
             target,
             input: CompileInput::Project {
@@ -340,7 +342,7 @@ impl CompileRequest {
                 },
                 test: package_target.kind() == TargetKind::Test,
                 bench: package_target.kind() == TargetKind::Bench,
-                bench_harness: package_target.harness(),
+                harness: package_target.harness(),
                 custom_cfg: BTreeMap::new(),
                 generated_modules: Vec::new(),
                 build_task: package_target.kind() == TargetKind::Build,
@@ -422,8 +424,8 @@ enum CompileInput {
         dependency_domain: DependencyDomain,
         test: bool,
         bench: bool,
-        /// `harness = false` 的 bench target 标记。
-        bench_harness: bool,
+        /// test/bench target 是否生成内建 harness。
+        harness: bool,
         custom_cfg: BTreeMap<String, Option<String>>,
         /// build task 经 `emit_module` 生成的模块：`generated.<name>` 的内容。
         generated_modules: Vec<(String, String)>,
@@ -1767,7 +1769,7 @@ fn load_input(input: CompileInput, target: TargetName) -> Result<LoadedInput, Lo
             dependency_domain,
             test,
             bench,
-            bench_harness,
+            harness,
             custom_cfg,
             generated_modules,
             build_task,
@@ -1791,7 +1793,7 @@ fn load_input(input: CompileInput, target: TargetName) -> Result<LoadedInput, Lo
                     bench,
                     custom_cfg,
                 )
-                .with_bench_harness(bench_harness)
+                .with_harness(harness)
             },
             external_packages,
             generated_modules,
@@ -1824,8 +1826,7 @@ fn loaded_single(
             source_root: String::new(),
             package_identity: "single-file".to_owned(),
             require_main,
-            cfg: CfgContext::new(target, [], [], test, bench, BTreeMap::new())
-                .with_bench_harness(true),
+            cfg: CfgContext::new(target, [], [], test, bench, BTreeMap::new()),
             external_packages: BTreeSet::new(),
         }),
         embed,

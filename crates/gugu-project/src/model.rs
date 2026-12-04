@@ -108,7 +108,7 @@ impl Target {
         &self.required_features
     }
 
-    /// 返回 bench 是否使用内建 harness。
+    /// 返回 test/bench 是否使用内建 harness。
     pub fn harness(&self) -> bool {
         self.harness
     }

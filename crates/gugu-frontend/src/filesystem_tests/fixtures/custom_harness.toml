@@ -1,0 +1,8 @@
+[package]
+name = "manual"
+version = "0.0.0"
+
+[[test]]
+name = "manual"
+path = "manual.gg"
+harness = false

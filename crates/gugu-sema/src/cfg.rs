@@ -45,8 +45,8 @@ pub struct CfgContext {
     enabled_features: BTreeSet<String>,
     test: bool,
     bench: bool,
-    /// `harness = false` 的 bench target：`cfg(bench)` 仍为真，但 `#[bench]` 项是编译错误。
-    bench_harness: bool,
+    /// 是否生成内建 harness；关闭时仍保留 test/bench 的 cfg 与依赖解析域。
+    harness: bool,
     custom: BTreeMap<String, Option<String>>,
 }
 
@@ -65,14 +65,14 @@ impl CfgContext {
             enabled_features: enabled_features.into_iter().collect(),
             test,
             bench,
-            bench_harness: true,
+            harness: true,
             custom,
         }
     }
 
-    /// `harness = false` 的 bench target：收集 `#[bench]` 改为编译错误。
-    pub fn with_bench_harness(mut self, harness: bool) -> Self {
-        self.bench_harness = harness;
+    /// 控制 test/bench target 是否生成内建入口。
+    pub fn with_harness(mut self, harness: bool) -> Self {
+        self.harness = harness;
         self
     }
 
@@ -80,15 +80,14 @@ impl CfgContext {
         Self::new(target, [], [], false, false, BTreeMap::new())
     }
 
-    /// 是否处于测试编译域：`#[test]` 项存在、doctest 参与收集。
+    /// 是否处于测试编译域：`#[test]` 项存在，开启 harness 时收集 doctest。
     pub fn test(&self) -> bool {
         self.test
     }
 
-    /// 是否处于 harness 收集域：测试域或 `harness = true` 的 bench 域。
-    /// `harness = false` 的 bench target 按普通 main 构建，不收集用例。
+    /// 是否处于 harness 收集域；关闭 harness 的 test/bench 按普通 main 构建。
     pub fn harness(&self) -> bool {
-        self.test || (self.bench && self.bench_harness)
+        (self.test || self.bench) && self.harness
     }
     pub fn target(&self) -> TargetName {
         self.target
@@ -106,9 +105,11 @@ impl CfgContext {
         }
         if self.bench {
             map.insert("bench".to_owned(), "1".to_owned());
+        }
+        if self.test || self.bench {
             map.insert(
-                "bench-harness".to_owned(),
-                if self.bench_harness { "1" } else { "0" }.to_owned(),
+                "harness".to_owned(),
+                if self.harness { "1" } else { "0" }.to_owned(),
             );
         }
         for (key, value) in &self.custom {
@@ -980,7 +981,7 @@ impl Configurator<'_> {
                 "bench" => {
                     if !self.context.bench {
                         active = false;
-                    } else if !self.context.bench_harness {
+                    } else if !self.context.harness {
                         self.diagnostics.push(Diagnostic::error(
                             DiagnosticCode::LexInvalidAttributeArg,
                             "harness = false 的 bench target 中不允许 #[bench]",

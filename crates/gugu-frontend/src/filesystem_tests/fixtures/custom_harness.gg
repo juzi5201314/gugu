@@ -1,0 +1,14 @@
+use std.io.{println}
+
+#[cfg(test)]
+fn main() {
+    println("manual-harness")
+}
+
+/// ```gugu
+/// panic("文档测试不应被收集")
+/// ```
+#[test]
+fn automatic_test() {
+    panic("内建测试不应被执行")
+}

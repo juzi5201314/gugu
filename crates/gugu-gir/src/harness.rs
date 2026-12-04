@@ -46,7 +46,7 @@ struct Doctest {
 
 /// 收集标记项与 doctest，生成 manifest 与 doctest 模块；返回入口应指向的文件 ID。
 ///
-/// 只在 `cfg.harness()` 域调用。域外 `#[test]`/`#[bench]` 项已被 cfg 裁除，不会到达这里。
+/// 仅在 `cfg.harness()` 域生成入口；自定义 main 的 test/bench 不收集用例。
 pub fn apply(
     modules: &mut Vec<ParsedModule>,
     source_map: &mut SourceMap,

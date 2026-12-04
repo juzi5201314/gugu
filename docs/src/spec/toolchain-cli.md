@@ -114,7 +114,7 @@ runtime 契约签名的记录目录不计入 executable mono/GIR/LIR body 数量
 
 ### `gugu test`
 
-编译并运行测试。默认在 test 域下收集 lib 与全部 test target；`--test <name>` 只运行该 test target；`--lib` 只编译并运行库内测试。`cfg(test)` 生效，编译器生成测试 harness 入口，库源码不要求 `main`。`--all-targets` 编译所有 target，但只执行 lib 与 test 的测试产物。`-- <args>` 传给测试 harness。可执行镜像只能在宿主目标上运行，`--target` 非宿主时按用法错误拒绝。
+编译并运行测试。默认在 test 域下收集 lib 与全部 test target；`--test <name>` 只运行该 test target；`--lib` 只编译并运行库内测试。`cfg(test)` 生效，默认生成测试 harness 入口，库源码不要求 `main`；`harness = false` 的 test target 使用其普通 `main`。`--all-targets` 编译所有 target，但只执行 lib 与 test 的测试产物。`-- <args>` 传给测试 harness 或自定义测试入口。可执行镜像只能在宿主目标上运行，`--target` 非宿主时按用法错误拒绝。
 
 ### `gugu bench`
 
