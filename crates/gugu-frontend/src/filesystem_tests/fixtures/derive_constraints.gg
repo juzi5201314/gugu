@@ -1,0 +1,38 @@
+#[derive(Eq, Ord, Hash, StableHash, StableOrd)]
+struct Key { value: int }
+
+#[derive(Eq, Ord, Hash, StableHash, StableOrd)]
+struct Generic[T] { value: T }
+
+#[derive(Eq, Ord, Hash, StableHash, StableOrd)]
+struct Nested[T] {
+    tuple: (T, int),
+    optional: Option[T],
+    result: Result[T, int],
+}
+
+#[derive(Eq, Ord, StableOrd)]
+struct Array[T] { values: [T; 2] }
+
+#[derive(Eq, Ord, Hash, StableHash, StableOrd)]
+struct Phantom[T] {}
+
+struct Missing {}
+
+fn stable_hash[T: Eq + Hash + StableHash](value: &T) {}
+fn stable_ord[T: Ord + StableOrd](value: &T) {}
+
+fn main() {
+    let key = Key { value: 3 }
+    let generic = Generic { value: key }
+    let nested = Nested { tuple: (key, 4), optional: Some(key), result: Ok(key) }
+    let array = Array { values: [key, key] }
+    let phantom: Phantom[Missing] = Phantom[Missing] {}
+    stable_hash(&generic)
+    stable_ord(&generic)
+    stable_hash(&nested)
+    stable_ord(&nested)
+    stable_ord(&array)
+    stable_hash(&phantom)
+    stable_ord(&phantom)
+}

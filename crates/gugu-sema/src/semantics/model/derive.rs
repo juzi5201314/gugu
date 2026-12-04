@@ -54,6 +54,7 @@ impl Model<'_> {
                 let interface = implementation.interface.as_ref().expect("派生 trait");
                 let name = &self.traits.interfaces[interface.id].name;
                 let item = &module.arena.items[declaration.0 as usize];
+                self.validate_derive_dependencies(module_index, item, name)?;
                 let params = self.generic_parameters(module_index, derive::generics(item));
                 for shape in derive::shapes(module, item) {
                     for (index, field) in shape.fields.iter().enumerate() {
@@ -78,6 +79,30 @@ impl Model<'_> {
             }
         }
         Ok(())
+    }
+
+    fn validate_derive_dependencies(
+        &self,
+        module_index: usize,
+        item: &crate::ast::Item,
+        interface: &str,
+    ) -> Result<(), Diagnostic> {
+        let required: &[&str] = match interface {
+            "StableHash" => &["Eq", "Hash"],
+            "StableOrd" => &["Ord"],
+            _ => return Ok(()),
+        };
+        let interfaces = derive::traits(&self.modules[module_index], item);
+        if required.iter().all(|name| interfaces.contains(name)) {
+            return Ok(());
+        }
+        Err(self.error_at(
+            &item.span,
+            format!(
+                "派生 {interface} 要求同一类型同时派生 {}",
+                required.join(" 与 ")
+            ),
+        ))
     }
 }
 

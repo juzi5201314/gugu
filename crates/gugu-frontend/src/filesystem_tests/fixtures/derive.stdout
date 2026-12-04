@@ -6,3 +6,8 @@ true/4/Nested { value: custom }
 Empty { }/Configured { value: 9 }/Generated { value: 2 }
 true/Phantom { }
 Wrapper { value: Some(debug) }/Outcome { value: Err(debug) }
+true/true
+true/true/true/true
+true
+true/true/true/true
+true/true/true/0

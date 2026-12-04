@@ -44,6 +44,32 @@ impl[T: Eq, comptime N: int] Eq for [T; N] {
     }
 }
 
+impl[T: Ord] Ord for Option[T] {
+    fn cmp(self: &Self, other: &Self) int {
+        match *self {
+            None => match *other { None => 0, Some(_) => 1 },
+            Some(left) => match *other { None => -1, Some(right) => Ord::cmp(&left, &right) },
+        }
+    }
+}
+impl[T: Ord, E: Ord] Ord for Result[T, E] {
+    fn cmp(self: &Self, other: &Self) int {
+        match *self {
+            Ok(left) => match *other { Ok(right) => Ord::cmp(&left, &right), Err(_) => -1 },
+            Err(left) => match *other { Ok(_) => 1, Err(right) => Ord::cmp(&left, &right) },
+        }
+    }
+}
+impl[T: Ord, comptime N: int] Ord for [T; N] {
+    fn cmp(self: &Self, other: &Self) int {
+        for i in 0..N {
+            let ordering = Ord::cmp(&self[i], &other[i])
+            if ordering != 0 { return ordering };
+        }
+        0
+    }
+}
+
 // 元组布局按声明顺序自然对齐；异构循环逐个实例化字段类型。
 // clone 调用可能触发 GC，原始地址必须在调用结束后从受管引用重新取得；
 // 字段转换回 &T 后走普通赋值，保留 COW、资源租约与 GC 写屏障。
@@ -80,6 +106,26 @@ fn eq_tuple_field[Ts, T: Eq](other: &Ts, offset: &int, value: &T) bool {
     }
     *offset += size_of[T]()
     *value == *right
+}
+
+fn cmp_tuple[Ts: Ord...](values: &Ts, other: &Ts) int {
+    let offset = 0
+    let fields = *values
+    for field in fields {
+        let ordering = cmp_tuple_field(other, &offset, &field)
+        if ordering != 0 { return ordering };
+    }
+    0
+}
+fn cmp_tuple_field[Ts, T: Ord](other: &Ts, offset: &int, value: &T) int {
+    let alignment = align_of[T]()
+    *offset = (*offset + alignment - 1) / alignment * alignment
+    let right = unsafe {
+        let address = std.mem.transmute[*Ts, uint](std.ptr.addr_of(*other)) + uint(*offset)
+        (&T)((*T)(address))
+    }
+    *offset += size_of[T]()
+    Ord::cmp(value, right)
 }
 
 /// 把输入根内的文件内容按 `[byte; N]` 编译期常量嵌入；路径相对调用

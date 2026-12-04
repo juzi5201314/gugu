@@ -290,6 +290,8 @@ BTreeMap 使用持久 AVL 树：节点保存 K/V、左右子树与高度，插�
 
 泛型 Eq / Ord 操作符保留 trait dispatch 到 mono，用户键的比较不能退回聚合存储位比较；`!=` 对 eq 结果取反，Ord 运算符对 cmp 的 int 结果与零比较。具体内建 Eq / Ord protocol 与直接 Compare 共用 LIR 的类型定向比较：标量走数值比较，string 走 StringCompare，聚合按 concrete 字段偏移递归读取并在首个不等字段短路；数组用索引循环，不按长度展开代码。枚举先比较 tag，同变体才读取活动载荷，避免读取未初始化的其它变体。零大小值比较相等；不能把聚合的 ABI 车道或间接 ABI 地址当作比较值。纯比较 protocol 不保留 unwind 后继。模式的多字段测试按字段顺序连接成功边，任一字段失败都进入同一个失败分支。
 
+包含用户元素的聚合 Ord 通过 `std.mem` 的普通实现完成：Option、Result 与数组声明泛型 impl，元组的内建派发在 mono 绑定 `cmp_tuple`，异构循环逐字段调用 Ord。元素的自定义比较因此保留普通调用、展开与副作用语义，不进入按存储布局递归的纯比较 protocol。
+
 聚合 `Print` / `Debug` 复用 `std.fmt` 的结构化 builder。Option 与 Result 通过普通标准库 impl 选择；元组与定长数组在 mono 中分别绑定 `std/fmt.gg` 的 `format_tuple` 参数包函数和 `format_array` const 泛型函数，从已检查签名绑定类型及长度，沿现有 concrete call 进入 LIR。数组按索引循环，不按长度展开格式化代码。数组与元组约束递归检查字段的 Debug 实现，异构参数包的 trait 约束在调用处逐元素检查，避免把缺少格式实现的用户类型推迟到 mono 或 concrete lowering 才报错。
 
 Map 的 with_ref / for_each_ref 在共享 State 增加 view 计数并用 defer 在退出时减少；insert / remove / update 和 Entry 操作先检查该计数，所以别名写入和无效果的写调用也会 panic。Entry 只保存共享 Map 句柄和键，每次访问重新查询当前根，不保存易失效的节点地址。执行测试使用生产 LIR 的进程内解释器，view 标记由生产 verifier 检查，解释器在 Runtime(Panic) 边界报告 payload；该测试钩子不模拟完整 panic 展开。

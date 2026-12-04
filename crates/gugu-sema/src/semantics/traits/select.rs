@@ -144,14 +144,23 @@ impl Model<'_> {
         let selected = self.select_impl_inner(ty, interface, assumptions, stack, false);
         let name = self.traits.interfaces[interface.id].name.as_str();
         let elements = match (name, ty) {
-            ("Clone" | "Eq" | "Hash" | "Print" | "Debug", Ty::Tuple(elements)) => {
-                Some(elements.as_slice())
-            }
-            ("Print" | "Debug", Ty::Array(element, _)) => {
+            (
+                "Clone" | "Eq" | "Ord" | "Hash" | "StableHash" | "StableOrd" | "Print" | "Debug",
+                Ty::Tuple(elements),
+            ) => Some(elements.as_slice()),
+            ("StableHash" | "StableOrd" | "Print" | "Debug", Ty::Array(element, _))
+            | ("StableHash" | "StableOrd", Ty::Option(element)) => {
                 Some(std::slice::from_ref(element.as_ref()))
             }
             _ => None,
         };
+        if matches!(selected, Ok(None))
+            && matches!(name, "StableHash" | "StableOrd")
+            && let Ty::Result(value, error) = ty
+        {
+            self.require_trait_inner(value, interface, assumptions, stack)?;
+            return self.require_trait_inner(error, interface, assumptions, stack);
+        }
         if matches!(selected, Ok(None))
             && let Some(elements) = elements
         {
@@ -815,7 +824,7 @@ impl Model<'_> {
                     let error = if definition.definition.is_none()
                         && matches!(
                             (definition.name.as_str(), ty),
-                            ("Clone" | "Eq" | "Hash", Ty::Tuple(_))
+                            ("Clone" | "Eq" | "Ord" | "Hash", Ty::Tuple(_))
                                 | ("Print" | "Debug", Ty::Tuple(_) | Ty::Array(..))
                         ) {
                         self.require_trait(ty, &interface, assumptions).err()
@@ -859,7 +868,7 @@ impl Model<'_> {
         self.builtin_trait(ty, interface)
             || (matches!(
                 (self.traits.interfaces[interface.id].name.as_str(), ty),
-                ("Clone" | "Eq" | "Hash", Ty::Tuple(_))
+                ("Clone" | "Eq" | "Ord" | "Hash", Ty::Tuple(_))
                     | ("Print" | "Debug", Ty::Tuple(_) | Ty::Array(..))
             ) && (ty.contains_inference()
                 || self.require_trait(ty, interface, assumptions).is_ok()))

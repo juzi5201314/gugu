@@ -16,6 +16,7 @@ mod debug_builders;
 #[path = "dependency_tests.rs"]
 mod dependency_tests;
 mod derive;
+mod derive_constraints;
 mod docs_examples;
 mod dyn_erasure;
 mod enum_discriminants;

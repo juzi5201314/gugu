@@ -30,7 +30,12 @@ pub(crate) fn traits<'a>(module: &'a ParsedModule, item: &Item) -> Vec<&'a str> 
                 .filter(|token| token.kind == TokenKind::Ident)
                 .filter_map(|token| token.symbol)
                 .map(|symbol| module.tokens.intern.get_str(symbol))
-                .filter(|name| matches!(*name, "Eq" | "Clone" | "Print"))
+                .filter(|name| {
+                    matches!(
+                        *name,
+                        "Clone" | "Eq" | "Ord" | "Hash" | "StableHash" | "StableOrd" | "Print"
+                    )
+                })
                 .collect()
         })
         .collect()
@@ -171,9 +176,14 @@ fn implementation(
     } else {
         format!("{name}[{}]", arguments.join(", "))
     };
+    if matches!(interface, "StableHash" | "StableOrd") {
+        return format!("unsafe impl{generic} {interface} for {ty} {{}}\n");
+    }
     let signature = match interface {
         "Eq" => "fn eq(self: &Self, other: &Self) bool",
         "Clone" => "fn clone(self: &Self) Self",
+        "Ord" => "fn cmp(self: &Self, other: &Self) int",
+        "Hash" => "fn hash(self: &Self, hasher: &Hasher)",
         "Print" => "fn print(self: &Self, out: &Formatter)",
         _ => unreachable!("闭集派生接口"),
     };
@@ -193,9 +203,13 @@ fn enum_body(
     shapes: &[Shape<'_>],
     interface: &str,
 ) -> String {
+    if interface == "Ord" {
+        return enum_order_body(module, name, shapes);
+    }
     let arms: Vec<_> = shapes
         .iter()
-        .map(|shape| {
+        .enumerate()
+        .map(|(index, shape)| {
             let path = format!("{name}::{}", shape.name);
             let left = construct(module, shape, &path, "left", false);
             let constructor = format!("{ty}::{}", shape.name);
@@ -203,6 +217,8 @@ fn enum_body(
             let body = if interface == "Eq" {
                 let right = construct(module, shape, &path, "right", false);
                 format!("match *other {{ {right} => {{ {body} }}, _ => false }}")
+            } else if interface == "Hash" {
+                format!("hasher.write_uint({index}); {body}")
             } else {
                 body
             };
@@ -210,6 +226,52 @@ fn enum_body(
         })
         .collect();
     format!("match *self {{ {} }}", arms.join(", "))
+}
+
+fn enum_order_body(module: &ParsedModule, name: &str, shapes: &[Shape<'_>]) -> String {
+    let ordinals = shapes
+        .iter()
+        .enumerate()
+        .map(|(index, shape)| {
+            let path = format!("{name}::{}", shape.name);
+            let pattern = construct(module, shape, &path, "_", false);
+            format!("{pattern} => {index}")
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let arms = shapes
+        .iter()
+        .map(|shape| {
+            let path = format!("{name}::{}", shape.name);
+            let left = construct(module, shape, &path, "left", false);
+            let right = construct(module, shape, &path, "right", false);
+            let fields = ordered_fields(module, shape, "left", "right");
+            format!("{left} => {{ match *other {{ {right} => {{ {fields} }}, _ => ordering }} }}")
+        })
+        .collect::<Vec<_>>();
+    format!(
+        "let left_variant: int = match *self {{ {ordinals} }}; \
+         let right_variant: int = match *other {{ {ordinals} }}; \
+         let ordering = Ord::cmp(&left_variant, &right_variant); \
+         if ordering != 0 {{ return ordering }}; match *self {{ {} }}",
+        arms.join(", ")
+    )
+}
+
+fn ordered_fields(module: &ParsedModule, shape: &Shape<'_>, left: &str, right: &str) -> String {
+    let comparisons = shape
+        .fields
+        .iter()
+        .enumerate()
+        .map(|(index, field)| {
+            format!(
+                "let ordering = Ord::cmp(&{}, &{}); if ordering != 0 {{ return ordering }};",
+                access(module, field, index, left),
+                access(module, field, index, right)
+            )
+        })
+        .collect::<String>();
+    format!("{comparisons} 0")
 }
 
 fn shape_body(
@@ -240,6 +302,18 @@ fn shape_body(
                 comparisons.join(" && ")
             }
         }
+        "Ord" => ordered_fields(module, shape, left, right),
+        "Hash" => shape
+            .fields
+            .iter()
+            .enumerate()
+            .map(|(index, field)| {
+                format!(
+                    "Hash::hash(&{}, hasher);",
+                    access(module, field, index, left)
+                )
+            })
+            .collect(),
         "Clone" => construct(module, shape, path, left, true),
         "Print" => {
             let mut body = format!(

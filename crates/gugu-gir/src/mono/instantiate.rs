@@ -551,6 +551,7 @@ fn resolve_dispatch(
                 ("Clone", Ty::Tuple(_)) => Some(("std/mem.gg", "clone_tuple")),
                 ("Clone", _) => Some(("std/mem.gg", "clone_value")),
                 ("Eq", Ty::Tuple(_)) => Some(("std/mem.gg", "eq_tuple")),
+                ("Ord", Ty::Tuple(_)) => Some(("std/mem.gg", "cmp_tuple")),
                 ("Hash", Ty::Tuple(_)) => Some(("std/hash.gg", "hash_tuple")),
                 ("Print" | "Debug", Ty::Tuple(_)) => Some(("std/fmt.gg", "format_tuple")),
                 ("Print" | "Debug", Ty::Array(..)) => Some(("std/fmt.gg", "format_array")),

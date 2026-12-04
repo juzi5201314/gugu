@@ -1,13 +1,29 @@
 use std.io.{println}
 
-#[derive(Eq, Clone, Print)]
+#[derive(Eq, Clone, Ord, Hash, StableHash, StableOrd, Print)]
 struct Pair { pub a: int, pub b: string }
 
 #[derive(Eq, Clone, Print)]
 struct Wrapped(int)
 
-#[derive(Eq, Clone, Print)]
+#[derive(Eq, Clone, Ord, Hash, StableHash, StableOrd, Print)]
 enum Choice[T] { Empty, Value(T), Named { value: T } }
+
+#[derive(Eq, Clone, Ord, Hash, StableHash, StableOrd)]
+struct Key { major: int, minor: int }
+
+#[derive(Eq, Clone, Ord, Hash, StableHash, StableOrd)]
+enum Kind { First(int), Second { value: int }, Last }
+
+struct Reverse { value: int }
+impl Ord for Reverse {
+    fn cmp(self: &Self, other: &Self) int = Ord::cmp(&other.value, &self.value)
+}
+
+#[derive(Ord)]
+struct NestedOrder[T] {
+    tuple: (byte, T), optional: Option[T], result: Result[T, T], array: [T; 2],
+}
 
 struct Custom { value: int }
 impl Clone for Custom { fn clone(self: &Self) Self = Custom { value: self.value + 1 } }
@@ -27,6 +43,15 @@ struct Phantom[T] {}
 
 struct OnlyDebug {}
 impl Debug for OnlyDebug { fn debug(self: &Self, out: &Formatter) { out.write_str("debug") } }
+
+fn digest[T: Hash](value: T) uint {
+    let hasher = Hasher::with_seed(0)
+    value.hash(&hasher)
+    hasher.finish()
+}
+
+fn stable_digest[T: Eq + Hash + StableHash](value: T) uint = digest(value)
+fn stable_less[T: Ord + StableOrd](left: T, right: T) bool = left < right
 
 #[derive(Print)]
 struct Wrapper[T] { value: Option[T] }
@@ -63,4 +88,32 @@ fn main() {
     let wrapper: Wrapper[OnlyDebug] = Wrapper { value: Some(OnlyDebug {}) }
     let outcome: Outcome[OnlyDebug, OnlyDebug] = Outcome { value: Err(OnlyDebug {}) }
     println(wrapper, "/", outcome)
+    let low = Key { major: 1, minor: 2 }
+    let high = Key { major: 1, minor: 3 }
+    let key_hasher = Hasher::with_seed(0)
+    low.major.hash(&key_hasher)
+    low.minor.hash(&key_hasher)
+    println(stable_less(low, high), "/", stable_digest(low.clone()) == key_hasher.finish())
+    let first: Kind = Kind::First(9)
+    let second: Kind = Kind::Second { value: 0 }
+    let last: Kind = Kind::Last
+    println(Kind::First(8) < first, "/", first < second, "/", second < last, "/", last > first)
+    let kind_hasher = Hasher::with_seed(0)
+    kind_hasher.write_uint(0)
+    9.hash(&kind_hasher)
+    println(stable_digest(first.clone()) == kind_hasher.finish())
+    let one = Reverse { value: 1 }
+    let two = Reverse { value: 2 }
+    let base = NestedOrder { tuple: (byte(1), one), optional: Some(one), result: Ok(one), array: [one, one] }
+    let tuple_order = NestedOrder { tuple: (byte(1), two), optional: Some(one), result: Ok(one), array: [one, one] }
+    let option_order = NestedOrder { tuple: (byte(1), one), optional: Some(two), result: Ok(one), array: [one, one] }
+    let result_order = NestedOrder { tuple: (byte(1), one), optional: Some(one), result: Ok(two), array: [one, one] }
+    let array_order = NestedOrder { tuple: (byte(1), one), optional: Some(one), result: Ok(one), array: [one, two] }
+    println(tuple_order < base, "/", option_order < base, "/", result_order < base, "/", array_order < base)
+    let none: Option[Reverse] = None
+    let error: Result[Reverse, Reverse] = Err(two)
+    let ok: Result[Reverse, Reverse] = Ok(one)
+    let errors: Result[Reverse, Reverse] = Err(one)
+    let empty_order: [Reverse; 0] = []
+    println(Some(one) < none, "/", ok < error, "/", error < errors, "/", Ord::cmp(&empty_order, &empty_order))
 }
