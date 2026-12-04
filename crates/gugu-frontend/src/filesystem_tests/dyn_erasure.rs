@@ -43,10 +43,19 @@ fn check_error_sources_lowering(target: TargetName) {
 
 #[test]
 fn any_values_and_references_restore_only_the_exact_payload_type() {
+    check_any_values(TargetName::X86_64Linux);
+}
+
+#[test]
+fn windows_any_values_and_references_restore_only_the_exact_payload_type() {
+    check_any_values(TargetName::X86_64Windows);
+}
+
+fn check_any_values(target: TargetName) {
     let compiled = Compiler::shared().compile_full_for_test(CompileRequest::single_file(
         "main.gg",
         include_str!("fixtures/dyn_any.gg"),
-        TargetName::X86_64Linux,
+        target,
     ));
     assert!(
         compiled.is_success(),
@@ -92,10 +101,19 @@ fn dyn_numeric_literals_default_before_erasure() {
 
 #[test]
 fn zero_sized_dyn_payload_has_nonzero_allocation() {
-    let compilation = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+    check_dyn_payloads(TargetName::X86_64Linux);
+}
+
+#[test]
+fn windows_zero_sized_dyn_payload_has_nonzero_allocation() {
+    check_dyn_payloads(TargetName::X86_64Windows);
+}
+
+fn check_dyn_payloads(target: TargetName) {
+    let compilation = Compiler::shared().compile_full_for_test(CompileRequest::single_file(
         "main.gg",
         include_str!("fixtures/dyn_zst.gg"),
-        TargetName::X86_64Linux,
+        target,
     ));
     assert!(
         compilation.is_success(),
@@ -117,4 +135,9 @@ fn zero_sized_dyn_payload_has_nonzero_allocation() {
         panic!("载荷大小必须是整数常量");
     };
     assert!(bytes > 0, "零字节分配返回空地址，不能作为 dyn 的受管载荷");
+    let mut harness = super::harness::Harness::new(&compilation);
+    assert_eq!(
+        harness.invoke("main.gg", "check", &[], &mut vec![0; 32768]),
+        [1]
+    );
 }

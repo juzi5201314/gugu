@@ -1,0 +1,33 @@
+use std.io.{println}
+
+fn stored(x: f32) f32 {
+    let y = x + 1.0
+    y
+}
+
+fn annotated(x: f32) f32 {
+    let y: f32 = x + 1.0
+    y
+}
+
+fn reversed(x: f32) f32 = 1.0 + x
+fn subtract(x: f32) f32 = x - 0.1
+fn multiply(x: f32) f32 = x * 2.0
+fn divide(x: f32) f32 = x / 2.0
+fn alias(x: float) f64 = x + 1.0
+
+fn main() {
+    let x: f32 = 1.1
+    let inferred = x + 1.0
+    let explicit: f32 = x + 1.0
+    println(inferred)
+    println(f"{explicit}")
+    println(stored(x))
+    println(annotated(x))
+    println(reversed(x))
+    println(subtract(x))
+    println(multiply(x))
+    println(divide(x))
+    println(alias(1.1))
+    println(type_id[float]() == type_id[f64]())
+}

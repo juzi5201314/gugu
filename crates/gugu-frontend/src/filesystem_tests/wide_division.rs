@@ -1,10 +1,10 @@
 use super::{CompileRequest, Compiler, TargetName, harness::Harness};
 
-fn compile() -> crate::Compilation {
+fn compile(target: TargetName) -> crate::Compilation {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",
         include_str!("fixtures/wide_division.gg"),
-        TargetName::X86_64Linux,
+        target,
     ));
     assert!(
         compiled.is_success(),
@@ -26,11 +26,21 @@ fn invoke(harness: &mut Harness<'_>, name: &str, a: u128, b: u128) -> u128 {
 
 #[test]
 fn wide_division_and_remainder_cover_both_words_and_signs() {
-    let compiled = compile();
+    check_wide_division(TargetName::X86_64Linux);
+}
+
+#[test]
+fn windows_wide_division_and_remainder_cover_both_words_and_signs() {
+    check_wide_division(TargetName::X86_64Windows);
+}
+
+fn check_wide_division(target: TargetName) {
+    let compiled = compile(target);
     let mut harness = Harness::new(&compiled);
     for (a, b) in [
         (16, 4),
         (17, 4),
+        (1000, 7),
         (0, u128::MAX),
         (u128::MAX, 1),
         (u128::MAX, 3),
@@ -65,7 +75,16 @@ fn wide_division_and_remainder_cover_both_words_and_signs() {
 
 #[test]
 fn wide_division_by_zero_keeps_the_language_panic_check() {
-    let compiled = compile();
+    check_division_by_zero(TargetName::X86_64Linux);
+}
+
+#[test]
+fn windows_wide_division_by_zero_keeps_the_language_panic_check() {
+    check_division_by_zero(TargetName::X86_64Windows);
+}
+
+fn check_division_by_zero(target: TargetName) {
+    let compiled = compile(target);
     for name in ["unsigned_div", "unsigned_rem", "signed_div", "signed_rem"] {
         let mut harness = Harness::new(&compiled);
         let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

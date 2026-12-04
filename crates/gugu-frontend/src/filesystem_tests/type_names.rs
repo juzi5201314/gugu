@@ -13,10 +13,19 @@ use std::mem::offset_of;
 
 #[test]
 fn runtime_type_names_resolve_to_the_image_type_section() {
+    check_type_names(TargetName::X86_64Linux);
+}
+
+#[test]
+fn windows_runtime_type_names_resolve_to_the_image_type_section() {
+    check_type_names(TargetName::X86_64Windows);
+}
+
+fn check_type_names(target: TargetName) {
     let compiled = Compiler::shared().compile_full_for_test(CompileRequest::single_file(
         "main.gg",
         include_str!("fixtures/type_names.gg"),
-        TargetName::X86_64Linux,
+        target,
     ));
     assert!(
         compiled.is_success(),
@@ -25,11 +34,29 @@ fn runtime_type_names_resolve_to_the_image_type_section() {
     );
     let section = compiled.image_plan().unwrap().gc_type_section();
     let symbols = compiled.x64_world().unwrap().type_symbols(section).unwrap();
-    assert_elf_type_relocations(
-        compiled.x64_world().unwrap(),
-        compiled.image_plan().unwrap().linux_image(),
-        section,
-    );
+    let plan = compiled.image_plan().unwrap();
+    let world = compiled.x64_world().unwrap();
+    if target == TargetName::X86_64Windows {
+        let image = plan.windows_image();
+        let offset =
+            |rva| crate::backend::x64::pe_tests::file_offset(image, u32::try_from(rva).unwrap());
+        // PE 入口先保存系统栈并安装控制台 handler，随后 LEA RAX 取得 rt0 参数块。
+        let instruction = u64::from(plan.windows_entry_rva()) + 36;
+        let at = offset(instruction);
+        assert_eq!(&image[at..at + 3], &[0x48, 0x8d, 0x05]);
+        let params = (instruction + 7).wrapping_add_signed(displacement(image, at + 3));
+        // PE 参数块与 Rt0Payload 内的地址均是 RVA；入口在运行时另行提供加载基址。
+        assert_type_relocations(world, image, section, params, offset);
+    } else {
+        let image = plan.linux_image();
+        let entry = word(image, 24);
+        let at = elf_file_offset(image, entry);
+        assert_eq!(&image[at..at + 3], &[0x48, 0x8d, 0x1d]);
+        let params = (entry + 7).wrapping_add_signed(displacement(image, at + 3));
+        assert_type_relocations(world, image, section, params, |address| {
+            elf_file_offset(image, address)
+        });
+    }
     let mut harness = Harness::new(&compiled);
     let mut memory = vec![0; 262144];
     let base = 131072;
@@ -62,19 +89,21 @@ fn displacement(image: &[u8], at: usize) -> i64 {
     i64::from(i32::from_le_bytes(image[at..at + 4].try_into().unwrap()))
 }
 
-fn assert_elf_type_relocations(world: &X64World, image: &[u8], types: &[u8]) {
-    let entry = word(image, 24);
-    let entry_at = elf_file_offset(image, entry);
-    assert_eq!(&image[entry_at..entry_at + 3], &[0x48, 0x8d, 0x1d]);
-    let params = (entry + 7).wrapping_add_signed(displacement(image, entry_at + 3));
-    let payload_slot = elf_file_offset(image, params + rt0_params::PAYLOAD_VA as u64 * 8);
-    let payload = elf_file_offset(image, word(image, payload_slot as u64)) as u64;
+fn assert_type_relocations(
+    world: &X64World,
+    image: &[u8],
+    types: &[u8],
+    params: u64,
+    file_offset: impl Fn(u64) -> usize,
+) {
+    let payload_slot = file_offset(params + rt0_params::PAYLOAD_VA as u64 * 8);
+    let payload = file_offset(word(image, payload_slot as u64)) as u64;
     let fragments_base = word(
         image,
         payload + offset_of!(Rt0Payload, fragment_base) as u64,
     );
     let types_base = word(image, payload + offset_of!(Rt0Payload, gc_types) as u64);
-    let types_at = elf_file_offset(image, types_base);
+    let types_at = file_offset(types_base);
     assert_eq!(&image[types_at..types_at + types.len()], types);
 
     // unwind 记录按代码地址排序，顺序与按符号名排序的 LIR 片段一致；机器 glue 只占地址间隙。
@@ -93,9 +122,8 @@ fn assert_elf_type_relocations(world: &X64World, image: &[u8], types: &[u8]) {
             };
             assert_eq!(relocation.kind, RelocKind::PcRel32);
             let slot = function + u64::from(relocation.offset);
-            let target = (slot + 4).wrapping_add_signed(
-                displacement(image, elf_file_offset(image, slot)) - relocation.addend,
-            );
+            let target = (slot + 4)
+                .wrapping_add_signed(displacement(image, file_offset(slot)) - relocation.addend);
             assert_eq!(
                 target,
                 types_base + word(types, header),

@@ -20,6 +20,7 @@ mod derive_constraints;
 mod docs_examples;
 mod dyn_erasure;
 mod enum_discriminants;
+mod float_arithmetic;
 mod float_formatting;
 mod for_continue;
 mod formatting;

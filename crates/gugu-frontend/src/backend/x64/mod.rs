@@ -11,6 +11,6 @@ mod harness_cases;
 #[cfg(test)]
 mod metadata_tests;
 #[cfg(test)]
-mod pe_tests;
+pub(crate) mod pe_tests;
 #[cfg(test)]
 mod tests;

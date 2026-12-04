@@ -218,7 +218,7 @@ fn entropy_native_reference_adds_bcrypt_import() {
     );
 }
 
-fn file_offset(bytes: &[u8], rva: u32) -> usize {
+pub(crate) fn file_offset(bytes: &[u8], rva: u32) -> usize {
     let count = u16::from_le_bytes(bytes[70..72].try_into().unwrap()) as usize;
     for index in 0..count {
         let at = 328 + index * 40;

@@ -3,12 +3,29 @@ use crate::lir::body::{CallTarget, RuntimeCall};
 
 #[test]
 fn imported_embed_file_folds_constants_statics_and_tracks_content() {
-    embed_file_updates(include_str!("fixtures/embed_imports.gg"), [402, 494]);
+    embed_file_updates(
+        include_str!("fixtures/embed_imports.gg"),
+        [402, 494],
+        TargetName::X86_64Linux,
+    );
+}
+
+#[test]
+fn imported_embed_file_folds_windows_constants_statics_and_tracks_content() {
+    embed_file_updates(
+        include_str!("fixtures/embed_imports.gg"),
+        [402, 494],
+        TargetName::X86_64Windows,
+    );
 }
 
 #[test]
 fn imported_embed_file_updates_source_macros_in_shared_sessions() {
-    embed_file_updates(include_str!("fixtures/embed_source_macro.gg"), [97, 120]);
+    embed_file_updates(
+        include_str!("fixtures/embed_source_macro.gg"),
+        [97, 120],
+        TargetName::X86_64Linux,
+    );
 }
 
 #[test]
@@ -46,7 +63,7 @@ fn embed_file_failure_updates(program: &str) {
     check("embed_file 目标 `data.bin` 不是文件");
 }
 
-fn embed_file_updates(program: &str, expected: [u64; 2]) {
+fn embed_file_updates(program: &str, expected: [u64; 2], target: TargetName) {
     let root = tempfile::Builder::new().prefix("embed_").tempdir().unwrap();
     let source = root.path().join("main.gg");
     let module = crate::logical_input_path(&source);
@@ -60,10 +77,8 @@ fn embed_file_updates(program: &str, expected: [u64; 2]) {
     .zip(expected)
     {
         std::fs::write(root.path().join("data.bin"), bytes).unwrap();
-        let output = Compiler::shared().compile_full_for_test(CompileRequest::single_file_path(
-            &source,
-            TargetName::X86_64Linux,
-        ));
+        let output = Compiler::shared()
+            .compile_full_for_test(CompileRequest::single_file_path(&source, target));
         assert!(output.is_success(), "{:?}", output.diagnostics().items());
         let mut harness = Harness::new(&output);
         assert_eq!(

@@ -3,15 +3,23 @@ trait Named {
 }
 
 struct Dog {}
+struct Point { x: int }
 
 impl Named for Dog {
     fn name(self: &Self) string = "dog"
 }
 
+impl Named for Point {
+    fn name(self: &Self) string = if self.x == 1 { "point" } else { "other" }
+}
+
 #[used]
 fn erase() dyn Named = Dog {}
 
-fn main() {
+fn check() bool {
     let named = erase()
-    _ = named.name()
+    let point: dyn Named = Point { x: 1 }
+    named.name() == "dog" && point.name() == "point"
 }
+
+fn main() { std.test.assert(check()) }
