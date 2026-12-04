@@ -5,6 +5,37 @@ use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
+use crate::ast::ExprKind;
+
+use super::super::model::Model;
+
+impl Model<'_> {
+    /// 用户源码调用文件输入时，须先执行当前脚本以发现动态路径，再查询内容缓存。
+    pub(crate) fn reads_embedded_files(&self) -> bool {
+        self.embed.is_some()
+            && self.modules.iter().enumerate().any(|(module, parsed)| {
+                !parsed.builtin
+                    && parsed.arena.exprs.iter().any(|expression| {
+                        let ExprKind::Call { mut callee, .. } = expression.kind else {
+                            return false;
+                        };
+                        while let ExprKind::Paren(inner) =
+                            parsed.arena.exprs[callee.0 as usize].kind
+                        {
+                            callee = inner;
+                        }
+                        let ExprKind::Path(path) = parsed.arena.exprs[callee.0 as usize].kind
+                        else {
+                            return false;
+                        };
+                        self.canonical_item_path(module, &self.path(module, path))
+                            .as_deref()
+                            == Some("std.mem.embed_file")
+                    })
+            })
+    }
+}
+
 /// 一次编译可见的包输入根。
 ///
 /// 快照加载只保留逻辑路径；本结构由 `CompileInput` 装载期按输入形态重建：
@@ -20,6 +51,8 @@ pub struct EmbedHost {
     /// 记录缺失会让增量缓存把旧字节当成当前输入。`Rc` 共享：语义检查会克隆宿主，
     /// 复制出的登记表必须写回同一集合，否则 action key 读到空表。
     recorded: Rc<RefCell<BTreeMap<PathBuf, Vec<u8>>>>,
+    /// 失败输入按调用目录、相对路径排序，当前错误参与 query 键以避免复用旧诊断。
+    failures: Rc<RefCell<BTreeMap<(PathBuf, String), String>>>,
     packages: BTreeMap<String, Rc<BTreeMap<String, Vec<u8>>>>,
 }
 
@@ -31,6 +64,7 @@ impl EmbedHost {
             root,
             dirs,
             recorded: Rc::new(RefCell::new(BTreeMap::new())),
+            failures: Rc::new(RefCell::new(BTreeMap::new())),
             packages: BTreeMap::new(),
         }
     }
@@ -45,8 +79,49 @@ impl EmbedHost {
         self.recorded.borrow().clone()
     }
 
+    /// 按路径顺序把本次脚本实际读取的字节与失败原因纳入 query 输入。
+    pub(crate) fn hash_recorded_inputs(&self, hash: &mut blake3::Hasher) {
+        let recorded = self.recorded.borrow();
+        if !recorded.is_empty() {
+            hash.update(b"gugu-embedded-inputs-v1");
+            hash.update(&(recorded.len() as u64).to_le_bytes());
+            for (path, bytes) in recorded.iter() {
+                let path = path.as_os_str().as_encoded_bytes();
+                hash.update(&(path.len() as u64).to_le_bytes());
+                hash.update(path);
+                hash.update(&(bytes.len() as u64).to_le_bytes());
+                hash.update(bytes);
+            }
+        }
+        let failures = self.failures.borrow();
+        if !failures.is_empty() {
+            hash.update(b"gugu-embedded-failures-v1");
+            hash.update(&(failures.len() as u64).to_le_bytes());
+            for ((directory, relative), error) in failures.iter() {
+                for bytes in [
+                    directory.as_os_str().as_encoded_bytes(),
+                    relative.as_bytes(),
+                    error.as_bytes(),
+                ] {
+                    hash.update(&(bytes.len() as u64).to_le_bytes());
+                    hash.update(bytes);
+                }
+            }
+        }
+    }
+
     /// 把调用源文件目录下的相对路径解析为文件字节；越界与读失败都是编译错误。
     pub fn resolve(&self, caller_dir: &Path, relative: &str) -> Result<Vec<u8>, String> {
+        self.resolve_inner(caller_dir, relative)
+            .inspect_err(|error| {
+                self.failures.borrow_mut().insert(
+                    (caller_dir.to_path_buf(), relative.to_owned()),
+                    error.clone(),
+                );
+            })
+    }
+
+    fn resolve_inner(&self, caller_dir: &Path, relative: &str) -> Result<Vec<u8>, String> {
         let relative_path = Path::new(relative);
         if relative_path.is_absolute()
             || relative_path

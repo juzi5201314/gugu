@@ -1,0 +1,12 @@
+use std.mem.{embed_file as embed}
+
+fn data_path() string = "data.bin"
+
+const VALUE: int = comptime source {
+    let data = embed(data_path())
+    let first = int(data[0])
+    std.syntax.parse_source(f"{first}")
+}
+
+fn answer() int = VALUE
+fn main() { _ = answer() }

@@ -31,6 +31,9 @@ pub(super) fn check(
     }
     hash.update(&model.name_fingerprint());
     hash.update(&super::comptime::registry::summary());
+    if let Some(embed) = &model.embed {
+        embed.hash_recorded_inputs(&mut hash);
+    }
     // 类型检查的输出在两条加载路径上完全相同（内建 body 取自前缀、用户 body 现算），
     // 因此查询键只由世界身份决定；把前缀折进键会让依赖指纹带着模式差异流进下游内容。
     let input_fingerprint = *hash.finalize().as_bytes();

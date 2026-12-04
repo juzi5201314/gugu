@@ -23,7 +23,7 @@ use gugu_base::SharedTable;
 use super::comptime::eval::ConstantValue;
 
 /// EarlyConst 结果 schema 版本。
-pub const EARLY_SCHEMA_VERSION: u32 = 3;
+pub const EARLY_SCHEMA_VERSION: u32 = 4;
 
 /// 表内条目的规范身份；`expr` 为 `u32::MAX` 表示项级初始化器。
 #[derive(
@@ -158,6 +158,9 @@ pub(super) fn evaluate(
     queries: &QueryEngine,
     installed: Option<&crate::sema_prefix::SemaPrefix>,
 ) -> Result<(EarlyConstTable, DependencyFingerprint), Vec<Diagnostic>> {
+    let collected = model
+        .reads_embedded_files()
+        .then(|| collect(model, installed));
     let mut hash = blake3::Hasher::new_derive_key("gugu-early-comptime-input-v1");
     let configuration = format!("{cfg:?}");
     hash.update(configuration.as_bytes());
@@ -168,6 +171,9 @@ pub(super) fn evaluate(
     }
     hash.update(&model.name_fingerprint());
     hash.update(&registry::summary());
+    if let Some(embed) = &model.embed {
+        embed.hash_recorded_inputs(&mut hash);
+    }
     // 物化前缀决定哪些定义在本次会话被跳过：身份不同的前缀不能共用同一条缓存记录。
     hash.update(&installed.map_or([0u8; 32], |prefix| prefix.identity()));
     let input_fingerprint = *hash.finalize().as_bytes();
@@ -191,7 +197,7 @@ pub(super) fn evaluate(
             QueryKey::new(QueryKind::ResolveImports, 1, b"names"),
             model.name_fingerprint(),
         );
-        match collect(model, installed) {
+        match collected.unwrap_or_else(|| collect(model, installed)) {
             Ok(table) => Ok((
                 serde_json::to_vec(&table).expect("早期常量表 schema 序列化"),
                 Vec::new(),

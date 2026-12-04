@@ -2,6 +2,105 @@ use super::{CompileRequest, Compiler, TargetName, harness::Harness};
 use crate::lir::body::{CallTarget, RuntimeCall};
 
 #[test]
+fn imported_embed_file_folds_constants_statics_and_tracks_content() {
+    embed_file_updates(include_str!("fixtures/embed_imports.gg"), [402, 494]);
+}
+
+#[test]
+fn imported_embed_file_updates_source_macros_in_shared_sessions() {
+    embed_file_updates(include_str!("fixtures/embed_source_macro.gg"), [97, 120]);
+}
+
+#[test]
+fn imported_embed_file_updates_constant_read_failures_in_shared_sessions() {
+    embed_file_failure_updates(include_str!("fixtures/embed_imports.gg"));
+}
+
+#[test]
+fn imported_embed_file_updates_source_macro_read_failures_in_shared_sessions() {
+    embed_file_failure_updates(include_str!("fixtures/embed_source_macro.gg"));
+}
+
+fn embed_file_failure_updates(program: &str) {
+    let root = tempfile::Builder::new().prefix("embed_").tempdir().unwrap();
+    let source = root.path().join("main.gg");
+    std::fs::write(&source, program).unwrap();
+    let check = |expected: &str| {
+        let output = Compiler::shared().compile_sema_for_test(CompileRequest::single_file_path(
+            &source,
+            TargetName::X86_64Linux,
+        ));
+        assert!(!output.is_success());
+        assert!(
+            output
+                .diagnostics()
+                .items()
+                .iter()
+                .any(|error| error.message().contains(expected)),
+            "{:?}",
+            output.diagnostics().items()
+        );
+    };
+    check("embed_file 无法解析");
+    std::fs::create_dir(root.path().join("data.bin")).unwrap();
+    check("embed_file 目标 `data.bin` 不是文件");
+}
+
+fn embed_file_updates(program: &str, expected: [u64; 2]) {
+    let root = tempfile::Builder::new().prefix("embed_").tempdir().unwrap();
+    let source = root.path().join("main.gg");
+    let module = crate::logical_input_path(&source);
+    std::fs::write(&source, program).unwrap();
+    let mut previous = None;
+    for (bytes, expected) in [
+        include_bytes!("fixtures/embed_data.txt").as_slice(),
+        include_bytes!("fixtures/embed_changed_data.txt").as_slice(),
+    ]
+    .into_iter()
+    .zip(expected)
+    {
+        std::fs::write(root.path().join("data.bin"), bytes).unwrap();
+        let output = Compiler::shared().compile_full_for_test(CompileRequest::single_file_path(
+            &source,
+            TargetName::X86_64Linux,
+        ));
+        assert!(output.is_success(), "{:?}", output.diagnostics().items());
+        let mut harness = Harness::new(&output);
+        assert_eq!(
+            harness.invoke(
+                &module.to_string_lossy(),
+                "answer",
+                &[],
+                &mut vec![0; 65536]
+            ),
+            [expected]
+        );
+        let key = output.action_key().expect("编译输入摘要");
+        if let Some(previous) = previous.replace(key) {
+            assert_ne!(previous, key, "嵌入字节变化必须使编译输入摘要失效");
+        }
+    }
+}
+
+#[test]
+fn imported_embed_file_rejects_runtime_calls() {
+    let output = Compiler::shared().compile_sema_for_test(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/embed_runtime.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        output.diagnostics().items().iter().any(|error| {
+            error
+                .message()
+                .contains("embed_file 只能在 const/static 初始值等早期常量位置使用")
+        }),
+        "{:?}",
+        output.diagnostics().items()
+    );
+}
+
+#[test]
 fn arena_constructor_aliases_preserve_argument_counts() {
     let output = Compiler::shared().compile_sema_for_test(CompileRequest::single_file(
         "main.gg",

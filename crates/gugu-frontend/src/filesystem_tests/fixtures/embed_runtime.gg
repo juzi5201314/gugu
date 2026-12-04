@@ -1,0 +1,3 @@
+use std.mem.{embed_file as embed}
+
+fn main() { _ = embed("data.bin") }

@@ -26,7 +26,7 @@ use super::{ParsedModule, cfg, names, semantics};
 pub(crate) mod derive;
 
 /// `ExpandSourceMacro` query 的 schema 版本。
-const EXPAND_SCHEMA_VERSION: u32 = 3;
+const EXPAND_SCHEMA_VERSION: u32 = 4;
 
 /// 展开树深度默认上限与全局硬上限。
 const DEFAULT_DEPTH_LIMIT: u32 = 16;
@@ -671,6 +671,9 @@ fn evaluate_macro(
     queries: &QueryEngine,
     budget: &mut ExpansionBudget,
 ) -> Result<Fragment, Vec<Diagnostic>> {
+    let evaluated = model
+        .reads_embedded_files()
+        .then(|| model.eval_source_macro(call.module, call.script, call.slot, host));
     let text = script_text(sources, call);
     let configuration = format!("{cfg:?}");
     let mut hash = blake3::Hasher::new_derive_key("gugu-expand-macro-input-v1");
@@ -696,6 +699,9 @@ fn evaluate_macro(
     hash.update(&model.name_fingerprint());
     hash.update(configuration.as_bytes());
     hash.update(&semantics::comptime::registry::summary());
+    if let Some(embed) = &model.embed {
+        embed.hash_recorded_inputs(&mut hash);
+    }
     let input_fingerprint = *hash.finalize().as_bytes();
     let key = QueryKey::new(
         QueryKind::ExpandSourceMacro,
@@ -712,7 +718,9 @@ fn evaluate_macro(
             QueryKey::new(QueryKind::ResolveImports, 1, b"names"),
             model.name_fingerprint(),
         );
-        let evaluated = match model.eval_source_macro(call.module, call.script, call.slot, host) {
+        let evaluated = match evaluated
+            .unwrap_or_else(|| model.eval_source_macro(call.module, call.script, call.slot, host))
+        {
             Ok(evaluated) => evaluated,
             Err(error) => return Err(semantics::query::store_errors(&[error])),
         };

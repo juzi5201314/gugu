@@ -1,0 +1,21 @@
+use std.mem.{embed_file}
+use std.mem.{embed_file as embed}
+use std.mem as memory
+
+const DIRECT = embed_file("data.bin")
+const ALIASED: [byte; 4] = embed("data.bin")
+const MODULE = memory.embed_file("data.bin")
+const FULL = std.mem.embed_file("data.bin")
+static STORED: [byte; 4] = embed_file("data.bin")
+
+const CHECK: () = comptime {
+    if DIRECT.len() != 4 || ALIASED.len() != 4 || MODULE.len() != 4 {
+        panic("嵌入文件长度错误")
+    }
+}
+
+fn answer() int {
+    int(DIRECT[0]) + int(ALIASED[1]) + int(MODULE[2]) + int(FULL[3]) + int(STORED[1])
+}
+
+fn main() { _ = answer() }

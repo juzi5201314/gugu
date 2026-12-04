@@ -591,6 +591,28 @@ impl Model<'_> {
                     }
                     ExprKind::Path(path) => {
                         let segments = self.path(module, path);
+                        if self.canonical_item_path(module, &segments).as_deref()
+                            == Some("std.mem.embed_file")
+                        {
+                            let byte = Ty::Int {
+                                signed: false,
+                                bits: 8,
+                            };
+                            let ConstantValue::Array(bytes) = self.eval_early_const_with_context(
+                                module,
+                                expr,
+                                &Ty::Slice(Box::new(byte.clone())),
+                                &BTreeMap::new(),
+                                stack,
+                            )?
+                            else {
+                                return Err(self.error_at(span, "embed_file 求值结果不是 [byte]"));
+                            };
+                            return Ok(Ty::Array(
+                                Box::new(byte),
+                                ArrayLength::Known(bytes.len() as u64),
+                            ));
+                        }
                         if segments.len() >= 2
                             && segments[segments.len() - 1] == "len"
                             && self
@@ -1477,7 +1499,7 @@ impl Model<'_> {
             .or_else(|| self.external_path(module, segments))
             .or_else(|| {
                 self.canonical_item_path(module, segments)
-                    .filter(|path| path.starts_with("std.src."))
+                    .filter(|path| path.starts_with("std.src.") || path == "std.mem.embed_file")
             });
         let Some(canonical) = canonical else {
             return Ok(());
@@ -1746,7 +1768,7 @@ impl Model<'_> {
         span: &crate::Span,
         state: &mut EvalState,
     ) -> EvalResult<Option<ConstantValue>> {
-        let Some(canonical) = self.external_path(module, segments) else {
+        let Some(canonical) = self.canonical_item_path(module, segments) else {
             return Ok(None);
         };
         if canonical != "std.mem.embed_file" {

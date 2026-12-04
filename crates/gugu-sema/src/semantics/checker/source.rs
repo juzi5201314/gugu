@@ -93,7 +93,7 @@ impl Checker<'_, '_> {
         }
         let canonical = self
             .model
-            .external_path(self.module, &self.model.path(self.module, path))?;
+            .canonical_item_path(self.module, &self.model.path(self.module, path))?;
         if canonical != "std.mem.embed_file" {
             return None;
         }
