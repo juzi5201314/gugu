@@ -1,0 +1,8 @@
+use std.mem.{LocalArena as Arena, SyncArena}
+
+fn main() {
+    _ = Arena::new(1)
+    _ = Arena::with_capacity()
+    _ = SyncArena::new(1)
+    _ = std.mem.SyncArena::with_capacity()
+}

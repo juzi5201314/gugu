@@ -1,0 +1,17 @@
+use std.mem.{LocalArena, SyncArena}
+use std.mem.{LocalArena as Arena}
+use std.mem as memory
+
+fn answer() int {
+    let local = LocalArena::new()
+    let local_reserved = Arena::with_capacity(32)
+    let shared = std.mem.SyncArena::new()
+    let shared_reserved = memory.SyncArena::with_capacity(64)
+    let a = local.alloc(5)
+    let b = local_reserved.alloc(7)
+    let c = shared.alloc(11)
+    let d = shared_reserved.alloc(19)
+    *a + *b + *c + *d
+}
+
+fn main() { _ = answer() }

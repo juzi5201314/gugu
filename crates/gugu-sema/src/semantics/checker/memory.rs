@@ -21,9 +21,21 @@ impl Checker<'_, '_> {
         {
             return None;
         }
-        let path = self
-            .model
-            .external_path(self.module, &self.model.path(self.module, path))?;
+        let parts = self.model.path(self.module, path);
+        let path = self.model.external_path(self.module, &parts).or_else(|| {
+            let (method, receiver) = parts.split_last()?;
+            let definition = self.model.resolve(self.module, receiver).ok()?;
+            let owner = &self.model.modules[definition.module];
+            if !owner.builtin {
+                return None;
+            }
+            let nominal = self
+                .model
+                .nominal
+                .iter()
+                .find(|nominal| nominal.definition == definition)?;
+            Some(format!("{}.{}.{method}", owner.path, nominal.name))
+        })?;
         let kind = MemoryIntrinsic::from_path(&path)?;
         let type_args = if type_args.len != 0 {
             type_args
@@ -88,6 +100,15 @@ impl Checker<'_, '_> {
             return Some(result);
         }
         if let MemoryIntrinsic::ArenaNew { sync } = kind {
+            let count = usize::from(path.ends_with(".with_capacity"));
+            if args.len() != count {
+                self.error(
+                    DiagnosticCode::InvalidExpression,
+                    format!("{path} 需要 {count} 个容量实参"),
+                    span.clone(),
+                );
+                return Some(Ty::Error);
+            }
             return Some(self.arena_new_call(callee, sync, args, expected, span));
         }
         let (parameters, result) = match kind {
@@ -337,14 +358,6 @@ impl Checker<'_, '_> {
             );
             return Ty::Error;
         };
-        if args.len() > 1 {
-            self.error(
-                DiagnosticCode::InvalidExpression,
-                "with_capacity 只接受一个容量实参",
-                span.clone(),
-            );
-            return Ty::Error;
-        }
         if let Some(&argument) = args.first() {
             let exprs = &self.arena().exprs;
             let ExprKind::Unary {

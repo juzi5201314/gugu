@@ -76,6 +76,8 @@ ResourceCell 的受限 cleanup 完成后可以进入 raw owner return；租约�
 
 `LocalArena` 在创建它的协程中确定唯一所有者。句柄值可以在该协程内复制；其它协程即使与所有者不并发，也不能调用它的 `alloc`、`reset` 或 `destroy`。区域内元素的只读引用可以传递给其它协程，但所有者在这些引用可能被使用期间不得 reset/destroy，且任何并发写入都必须使用同步原语。违反这些约束是未定义行为。
 
+两类区域的 `new()` 与 `with_capacity(n)` 都产生可立即分配的句柄；完整模块路径、模块与类型项导入及其别名调用具有相同语义。`alloc(value)` 可以从值实参推断元素类型，返回的引用可直接解引用读取该值。该行为在 x86_64 与 aarch64 目标一致。
+
 ```text
 struct LocalArena
 

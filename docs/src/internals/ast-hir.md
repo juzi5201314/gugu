@@ -284,7 +284,7 @@ parser 必须满足：
 - APIT 的独立匿名类型参数，以及 RPIT/TAIT 的声明身份、完整泛型环境和唯一隐藏类型表。函数实例参数按声明上下文的规范键顺序保存；`Self::关联项` 是由 Self 推导的查找缓存，不作为独立实例参数，避免关联 TAIT 产生伪递归。
 - `TypeAdjustment` 记录转换前后的类型及 `Erase`、`Opaque`、`ArrayToSlice` 种类；`impl Trait` 的表示转换不等同于擦除。具体值进入 `dyn Value` 后再进入 `dyn Any` 时，第二层 payload 的类型仍是 `dyn Value`；复制已经形成的 `dyn Any` 不生成新容器。
 - 动态 `Dispatch` 保存对象安全接口和成员序号，不携带静态 callable/impl。`Reflection` 保存 `is`、`downcast`、`downcast_copy` 的精确目标类型与符号化 TypeId 操作，恢复类型不得穿透既有接口对象。
-- `MemoryOperation` 保存标准内存原语、源/目标类型与按源码求值的实参 ID；`MaybeUninit` 有独立语义类型，不伪装成已初始化的 T。按位操作的管理属性及大小条件在同一布局模型检查。
+- `MemoryOperation` 保存标准内存原语、源/目标类型与按源码求值的实参 ID；`MaybeUninit` 有独立语义类型，不伪装成已初始化的 T。内建类型的项导入与别名先按定义身份恢复规范路径，确保 `LocalArena::new` 等关联入口始终登记原语，用户同名类型不受影响。按位操作的管理属性及大小条件在同一布局模型检查。
 - `RuntimeOperation` 保存规范路径登记的 `OwnershipPublish` / `RootPublish`、AST callee ID、收敛后的句柄类型与目标位置/值的实参 ID；位置检查与闭包捕获传播在 body checker 完成。HIR 将其记录为带 `WRITE` effect 的 `Builtin::Runtime`，不把 intrinsic 路径当作普通 callable。旧 TypeCheck schema 缺少此表，必须重算。
 - `PlatformOperation` 保存 `std.platform.*` 的固定操作、返回类型与按源码求值的实参 ID。checker 在此层拒绝类型实参、实参个数或类型不符，以及不在 `unsafe` 块内的调用（`E0041`）。HIR 将其记录为 `Builtin::Platform`，effect 由操作自身推导：全部操作带 `UNSAFE`/`FOREIGN`，`wait` 额外带 `SUSPEND`，改变 range 或字状态的操作带 `WRITE`，只读查询带 `READ`。GIR 与 LIR 各有一层 verifier 检查 arity、操作数类型与 provenance，并禁止平台调用进入 `NoSafepointRegion`。旧 TypeCheck schema 缺少此表，必须重算。
 - `BorrowCheck` 保存被借用槽的基类型、完整字段/数组投影及目标类型；类型收敛后由统一聚合布局检查最终自然对齐，显式取引用与方法自动借用共用此检查。动态下标只保留步长条件，不重复执行下标表达式。

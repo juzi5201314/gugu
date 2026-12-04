@@ -23,6 +23,7 @@ mod formatting;
 mod harness;
 mod hashing;
 mod managed_statics;
+mod memory;
 mod network;
 mod normalization;
 mod panic;
