@@ -35,6 +35,7 @@ mod panic;
 mod platform;
 mod printing;
 mod process;
+mod random;
 mod resource;
 mod root_trace;
 mod runtime_entry;

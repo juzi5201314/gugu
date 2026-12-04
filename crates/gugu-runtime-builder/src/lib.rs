@@ -99,6 +99,11 @@ const SOURCES: &[RuntimeSourceInput<'static>] = &[
         RuntimeSourceRole::StandardLibrary,
     ),
     source(
+        "std/random.gg",
+        include_str!("../../gugu-frontend/resources/std/random.gg"),
+        RuntimeSourceRole::StandardLibrary,
+    ),
+    source(
         "std/math.gg",
         include_str!("../../gugu-frontend/resources/std/math.gg"),
         RuntimeSourceRole::StandardLibrary,

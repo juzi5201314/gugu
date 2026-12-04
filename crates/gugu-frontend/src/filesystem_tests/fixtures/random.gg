@@ -1,0 +1,68 @@
+use std.random.{FastRandom, SystemRandom, Xoshiro256PlusPlus}
+
+fn sequence(seed: u64, count: int) u64 {
+    let random = Xoshiro256PlusPlus::from_seed(seed)
+    let value: u64 = 0
+    for _ in 0..count { value = random.next_u64() }
+    value
+}
+
+fn samples() bool {
+    let random = Xoshiro256PlusPlus::from_seed(7)
+    let values = [1, 2, 3, 4, 5]
+    random.shuffle(&values)
+    let bits: uint = 0
+    for value in values { bits = bits | (uint(1) << uint(value)) }
+    if bits != 62 { return false }
+    for _ in 0..8 {
+        let integer = random.int(-5..7)
+        let fraction = random.float()
+        if integer < -5 || integer >= 7 || fraction < 0.0 || fraction >= 1.0 { return false }
+    }
+    let fast = FastRandom::from_seed(7)
+    let reference = FastRandom::from_seed(7)
+    if fast.next_u64() != reference.next_u64() { return false }
+    let bytes: [byte; 9] = [0; 9]
+    fast.fill(&bytes)
+    fast.shuffle(&values)
+    fast.uint_below(1) == 0 && fast.int(-1..0) == -1 && fast.float() < 1.0
+}
+
+fn rejected_samples() uint {
+    let random = Xoshiro256PlusPlus::from_seed(0)
+    random.uint_below(9223372036854775809)
+}
+
+fn system_bytes(count: int) uint {
+    match SystemRandom::bytes(count) {
+        Ok(bytes) => {
+            let first = match bytes.get(0) { Some(value) => value, None => panic("缺少随机字节") }
+            uint(bytes.len()) * 256 + uint(first)
+        },
+        Err(error) => uint(error.code),
+    }
+}
+
+fn system_seed() u64 {
+    match FastRandom::from_system() {
+        Ok(random) => random.next_u64(),
+        Err(error) => u64(error.code),
+    }
+}
+
+fn failed_fill_preserves_destination() bool {
+    let bytes: [byte; 8] = [11; 8]
+    match SystemRandom::fill(&bytes) {
+        Ok(_) => false,
+        Err(error) => error.code == 5 && bytes == [11; 8],
+    }
+}
+
+fn main() {
+    _ = sequence(1, 4)
+    _ = samples()
+    _ = rejected_samples()
+    _ = system_bytes(9)
+    _ = system_seed()
+    _ = failed_fill_preserves_destination()
+}

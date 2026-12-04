@@ -8,7 +8,7 @@ pub fn key() (uint, uint) {
         std.ptr.ptr_write[uint](std.mem.transmute[uint, *uint](buffer + 8), 0)
         raw_free(buffer, 16)
     } }
-    fill(buffer)
+    if let Err(_) = fill(buffer, 16) { panic("系统随机源不可用") }
     unsafe {
         (std.ptr.read_unaligned[uint](std.mem.transmute[uint, *uint](buffer)),
          std.ptr.read_unaligned[uint](std.mem.transmute[uint, *uint](buffer + 8)))
@@ -16,30 +16,41 @@ pub fn key() (uint, uint) {
 }
 
 #[cfg(os = "linux")]
-fn fill(buffer: uint) {
+pub fn fill(buffer: uint, bytes: uint) Result[(), int] {
     let offset: uint = 0
-    while offset < 16 {
-        let result = native_call(318, buffer + offset, 16 - offset, 0, 0, 0, 0, 0, 0, 0)
+    while offset < bytes {
+        let result = native_call(318, buffer + offset, bytes - offset, 0, 0, 0, 0, 0, 0, 0)
         if result.error == 4 { continue }
-        if result.error != 0 || result.value == 0 || result.value > 16 - offset {
-            panic("系统随机源不可用")
-        }
+        if result.error != 0 { return Err(int(result.error)) }
+        if result.value == 0 { return Err(5) }
         offset = offset + result.value
     }
+    Ok(())
 }
 
 #[cfg(os = "macos")]
-fn fill(buffer: uint) {
-    loop {
-        let result = native_call(22, buffer, 16, 0, 0, 0, 0, 0, 0, 0)
+pub fn fill(buffer: uint, bytes: uint) Result[(), int] {
+    let offset: uint = 0
+    while offset < bytes {
+        // Darwin getentropy 每次至多接受 256 字节。
+        let count = if bytes - offset > 256 { uint(256) } else { bytes - offset }
+        let result = native_call(22, buffer + offset, count, 0, 0, 0, 0, 0, 0, 0)
         if result.error == 4 { continue }
-        if result.error != 0 { panic("系统随机源不可用") }
-        return
+        if result.error != 0 { return Err(int(result.error)) }
+        offset += count
     }
+    Ok(())
 }
 
 #[cfg(os = "windows")]
-fn fill(buffer: uint) {
-    let result = native_call(23, 0, buffer, 16, 2, 0, 0, 0, 0, 0)
-    if result.error != 0 { panic("系统随机源不可用") }
+pub fn fill(buffer: uint, bytes: uint) Result[(), int] {
+    let offset: uint = 0
+    while offset < bytes {
+        // BCryptGenRandom 的长度为 ULONG；分块避免大切片截断。
+        let count = if bytes - offset > 0xffffffff { uint(0xffffffff) } else { bytes - offset }
+        let result = native_call(23, 0, buffer + offset, count, 2, 0, 0, 0, 0, 0)
+        if result.error != 0 { return Err(int(result.error)) }
+        offset += count
+    }
+    Ok(())
 }

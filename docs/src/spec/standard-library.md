@@ -1285,6 +1285,8 @@ fn Xoshiro256PlusPlus.next_u64(self: &Self) u64
 
 SystemRandom 直接使用目标 OS 的 CSPRNG，失败返回具体 error。FastRandom 的算法是工具链实现细节；相同 seed 只在同一工具链构建身份内可复现，升级后可以变化。Xoshiro256PlusPlus 的 seed expansion 与输出序列属于稳定 API：相同 u64 seed 在所有目标和工具链产生相同 u64 序列，不能用于密码学。
 
+`Xoshiro256PlusPlus::from_seed` 用 SplitMix64 从 seed 连续产生四个状态字，按 xoshiro256++ 1.0 更新和输出；`fill` 按每个输出字的小端字节顺序写入。`random.Error.code` 保留平台错误码；该错误实现 `Error`、`Print` 和 `Debug`，`Print` 与包含错误码的中文 `message()` 一致，`source()` 为 `None`，程序不能通过解析消息替代读取 `code`。`SystemRandom.fill` 在成功取得全部字节后才写入目标切片，失败不改变目标；空切片不访问系统随机源，`bytes` 的负数长度 panic。
+
 FastRandom 与 Xoshiro256PlusPlus 共享标准采样方法：无偏 `int(a..b)`、`uint_below(bound)`、`float()`、`fill(&[byte])` 和 `shuffle(&[T])`。整数范围半开且必须 a < b，bound 必须大于 0，否则 panic；实现必须用 rejection sampling 或等价无偏算法，禁止直接 modulo。`float()` 在所有实现中均匀生成 `[0, 1)`，永不返回 1。shuffle 使用无偏 Fisher–Yates。SystemRandom 的相应采样返回 Result；已经成功构造的 PRNG 采样不失败。
 
 ## FFI 辅助类型

@@ -1,0 +1,154 @@
+use std.text.{Bytes, alloc_bytes}
+use std.runtime.entropy
+use std.runtime.fs_platform.{raw_allocate, raw_free}
+
+pub struct Error { pub code: int }
+
+impl Error for Error {
+    fn message(self: &Self) string = f"系统随机源失败，错误码：{self.code}"
+    fn source(self: &Self) Option[&dyn Error] = None
+}
+impl Print for Error {
+    fn print(self: &Self, out: &Formatter) { out.write_str(self.message()) }
+}
+impl Debug for Error {
+    fn debug(self: &Self, out: &Formatter) {
+        out.debug_struct("random.Error").field("code", &self.code).finish()
+    }
+}
+
+pub struct SystemRandom {}
+pub struct FastRandom { state: Xoshiro256PlusPlus }
+pub struct Xoshiro256PlusPlus { s0: u64, s1: u64, s2: u64, s3: u64 }
+
+fn rotate(value: u64, count: uint) u64 = (value << count) | (value >> (64 - count))
+
+fn splitmix(state: &u64) u64 {
+    *state += 0x9e3779b97f4a7c15
+    let value = *state
+    value = (value ^ (value >> 30)) * 0xbf58476d1ce4e5b9
+    value = (value ^ (value >> 27)) * 0x94d049bb133111eb
+    value ^ (value >> 31)
+}
+
+impl Xoshiro256PlusPlus {
+    pub fn from_seed(seed: u64) Self {
+        let state = seed
+        let s0 = splitmix(&state)
+        let s1 = splitmix(&state)
+        let s2 = splitmix(&state)
+        let s3 = splitmix(&state)
+        Self { s0, s1, s2, s3 }
+    }
+    pub fn next_u64(self: &Self) u64 {
+        let result = rotate(self.s0 + self.s3, 23) + self.s0
+        let shifted = self.s1 << 17
+        self.s2 = self.s2 ^ self.s0
+        self.s3 = self.s3 ^ self.s1
+        self.s1 = self.s1 ^ self.s2
+        self.s0 = self.s0 ^ self.s3
+        self.s2 = self.s2 ^ shifted
+        self.s3 = rotate(self.s3, 45)
+        result
+    }
+    pub fn uint_below(self: &Self, bound: uint) uint {
+        if bound == 0 { panic("随机采样上界必须大于零") }
+        let threshold = (uint(0) - bound) % bound
+        loop {
+            let value = uint(self.next_u64())
+            if value >= threshold { return value % bound }
+        }
+    }
+    pub fn int(self: &Self, range: Range) int {
+        if range.start >= range.end { panic("随机采样范围必须非空") }
+        int(uint(range.start) + self.uint_below(uint(range.end) - uint(range.start)))
+    }
+    pub fn float(self: &Self) f64 = f64(self.next_u64() >> 11) * (1.0 / 9007199254740992.0)
+    pub fn fill(self: &Self, destination: &[byte]) {
+        let offset = 0
+        while offset < destination.len() {
+            let value = self.next_u64()
+            let count = if destination.len() - offset < 8 { destination.len() - offset } else { 8 }
+            for index in 0..count { destination[offset + index] = byte(value >> uint(index * 8)) }
+            offset += count
+        }
+    }
+    pub fn shuffle[T](self: &Self, values: &[T]) {
+        let count = values.len()
+        while count > 1 {
+            let index = int(self.uint_below(uint(count)))
+            count -= 1
+            let value = values[count]
+            values[count] = values[index]
+            values[index] = value
+        }
+    }
+}
+
+impl FastRandom {
+    pub fn from_seed(seed: u64) Self = Self { state: Xoshiro256PlusPlus::from_seed(seed) }
+    pub fn from_system() Result[Self, Error] = Ok(Self::from_seed(SystemRandom::next_u64()?))
+    pub fn next_u64(self: &Self) u64 = self.state.next_u64()
+    pub fn uint_below(self: &Self, bound: uint) uint = self.state.uint_below(bound)
+    pub fn int(self: &Self, range: Range) int = self.state.int(range)
+    pub fn float(self: &Self) f64 = self.state.float()
+    pub fn fill(self: &Self, destination: &[byte]) { self.state.fill(destination) }
+    pub fn shuffle[T](self: &Self, values: &[T]) { self.state.shuffle(values) }
+}
+
+impl SystemRandom {
+    pub fn fill(destination: &[byte]) Result[(), Error] {
+        if destination.len() == 0 { return Ok(()) }
+        let count = uint(destination.len())
+        // 系统调用只接触 non-moving 缓冲区；回到协程后再写入受管切片。
+        let buffer = raw_allocate(count)
+        defer { unsafe {
+            for offset in 0..int(count) {
+                std.ptr.ptr_write[byte](std.mem.transmute[uint, *byte](buffer + uint(offset)), 0)
+            }
+            raw_free(buffer, count)
+        } }
+        if let Err(code) = entropy.fill(buffer, count) { return Err(Error { code }) }
+        for offset in 0..destination.len() {
+            destination[offset] = unsafe { std.ptr.ptr_read[byte](std.mem.transmute[uint, *byte](buffer + uint(offset))) }
+        }
+        Ok(())
+    }
+    pub fn bytes(count: int) Result[Bytes, Error] {
+        if count < 0 { panic("随机字节长度不能为负") }
+        let destination = unsafe { alloc_bytes(count) }
+        Self::fill(destination)?
+        Ok(unsafe { Bytes::from_owned(destination) })
+    }
+    pub fn next_u64() Result[u64, Error] {
+        let bytes: [byte; 8] = [0; 8]
+        Self::fill(&bytes)?
+        let value: u64 = 0
+        for index in 0..8 { value = value | (u64(bytes[index]) << uint(index * 8)) }
+        Ok(value)
+    }
+    pub fn uint_below(bound: uint) Result[uint, Error] {
+        if bound == 0 { panic("随机采样上界必须大于零") }
+        let threshold = (uint(0) - bound) % bound
+        loop {
+            let value = uint(Self::next_u64()?)
+            if value >= threshold { return Ok(value % bound) }
+        }
+    }
+    pub fn int(range: Range) Result[int, Error] {
+        if range.start >= range.end { panic("随机采样范围必须非空") }
+        Ok(int(uint(range.start) + Self::uint_below(uint(range.end) - uint(range.start))?))
+    }
+    pub fn float() Result[f64, Error] = Ok(f64(Self::next_u64()? >> 11) * (1.0 / 9007199254740992.0))
+    pub fn shuffle[T](values: &[T]) Result[(), Error] {
+        let count = values.len()
+        while count > 1 {
+            let index = int(Self::uint_below(uint(count))?)
+            count -= 1
+            let value = values[count]
+            values[count] = values[index]
+            values[index] = value
+        }
+        Ok(())
+    }
+}
