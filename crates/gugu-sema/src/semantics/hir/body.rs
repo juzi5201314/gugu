@@ -60,6 +60,7 @@ struct BodyBuilder<'b, 'f, 'm, 'a> {
     statement_map: Vec<Option<hir::StmtId>>,
     dispatch_map: Vec<Option<u32>>,
     slots: Vec<Option<hir::LocalId>>,
+    // 与 output.locals 等长；源码 local 保存 checker 槽，合成 local 为 None。
     local_sources: Vec<Option<usize>>,
     names: BTreeMap<&'m str, hir::LocalId>,
     scope: hir::ScopeId,
@@ -234,6 +235,7 @@ impl<'b, 'f, 'm, 'a> BodyBuilder<'b, 'f, 'm, 'a> {
     }
 
     fn finish(mut self) -> Result<hir::Owner, Diagnostic> {
+        debug_assert_eq!(self.local_sources.len(), self.output.locals.len());
         self.lower_plans()?;
         self.output.return_plan = self.request_plan(hir::ExitKind::Return, hir::ScopeId(0))?;
         self.materialize_plans()?;
@@ -427,6 +429,7 @@ impl<'b, 'f, 'm, 'a> BodyBuilder<'b, 'f, 'm, 'a> {
                 location: location.clone(),
                 storage: 0,
             });
+            self.local_sources.push(None);
             let pattern = hir::PatternId(checked_id(self.patterns.len())?);
             self.patterns.push(Some(hir::Pattern {
                 location,

@@ -48,6 +48,7 @@ mod select_cleanup;
 mod sequence_collections;
 mod signal;
 mod slice_patterns;
+mod source_locations;
 mod static_fields;
 mod strings;
 mod trace;

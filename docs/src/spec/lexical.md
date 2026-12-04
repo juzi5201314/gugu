@@ -167,6 +167,8 @@ fn caller() Location
 
 `file` 是与 `std.src.file()` 同一约定的逻辑路径，`line`/`column` 同为 1 基。在普通（非 `track_caller`）函数体内，`caller()` 折叠为该调用表达式自身的 `Location`——最近的 `track_caller` 边界就是 `caller()` 自身。对 `track_caller` 函数取址或经 fn 指针调用是错误：`track_caller` 只在直接调用上有定义。
 
+`Location` 可以绑定到局部变量后读取字段；`track_caller` 不改变函数显式参数、局部变量及其字段的普通访问语义。多层 `track_caller` 直接调用继续传递最外层调用者的位置，而体内的 `file()` / `line()` / `column()` 仍报告各自表达式的物理位置。
+
 ## 标识符
 
 从 ASCII 字母或 `_` 开始，后接 ASCII 字母、数字、`_`。区分大小写。

@@ -474,6 +474,8 @@ Registration = Static | Flag | Chain
 
 ## `track_caller` 隐藏位置实参
 
+隐藏位置参数没有 checker 源码槽，但仍占用 HIR `LocalId`：`local_sources` 必须与 `Owner::locals` 等长，并为每个隐藏参数登记 `None`。源码局部值按其 HIR local 查回 checker 槽，不能因隐藏参数插入而错位。
+
 `Definition::track_caller` 由 identity 阶段从 `#[track_caller]` 项属性登记。HIR body 构建在 `parameters()` 末尾为 track_caller owner 追加三个隐藏形参（`__caller_location_file: string`、`__caller_location_line/column: int`），作为普通参数 local 进入签名——GIR `signature()`/`allocate_locals` 与 LIR 调用参数传递因此无需专用通道。对 track_caller callee 的直接调用（`CallTarget::Value` 且 callee 是 `Resolved(Def)`）或派发调用（`dispatch.function`）在实参表末尾追加三元组：调用方自身是 track_caller 时转发自身隐藏形参（`Resolved(Local)`），否则折叠为 callee 表达式 span 的字面量常量。`std.src.caller()` 经 `SourceField::Caller` 在普通体内折叠为常量 `Location`，在 track_caller 体内构造隐藏形参的 `Location` 聚合。`#[track_caller]` 函数物化为函数值被拒（`instantiate_callable` 检查 `direct_callable` 深度，只有直接调用的 callee 求值位置放行），因为指针/取址无法转述隐藏实参。
 
 ## 诊断与确定性

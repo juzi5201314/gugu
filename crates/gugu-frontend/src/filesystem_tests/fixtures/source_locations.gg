@@ -1,0 +1,27 @@
+use std.io.{println}
+use std.src as src
+use std.src.{column as source_column}
+
+#[track_caller]
+fn inner(offset: int) {
+    let loc = src.caller()
+    let shifted = loc.line + offset
+    println(loc.file, ":", shifted, ":", loc.column)
+    println(src.file(), ":", src.line(), ":", src.column())
+}
+
+#[track_caller]
+fn outer(offset: int) {
+    let forwarded = offset + 1
+    inner(forwarded)
+}
+
+fn main() {
+    let offset = 2
+    outer(offset)
+    println(src.file())
+    println(src::line())
+    println(source_column())
+    let loc = src.caller()
+    println(loc.file, ":", loc.line, ":", loc.column)
+}
