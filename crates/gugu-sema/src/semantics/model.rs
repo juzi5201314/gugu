@@ -577,6 +577,27 @@ impl<'a> Model<'a> {
             .collect()
     }
 
+    pub(super) fn callable_generic_scopes(&self, id: CallableId) -> Vec<AstRange<GenericParam>> {
+        let arena = &self.modules[id.module].arena;
+        let span = &arena.fns[id.function as usize].span;
+        let mut scopes = Vec::new();
+        for item in &arena.items {
+            if item.span.contains(span)
+                && let ItemKind::Impl { generics, .. } | ItemKind::Trait { generics, .. } =
+                    item.kind
+            {
+                scopes.push(generics);
+            }
+        }
+        // 与 parameters_at 一致，先登记外围作用域，再让内层同名参数遮蔽。
+        for function in arena.fns.iter().rev() {
+            if function.span.contains(span) {
+                scopes.push(function.generics);
+            }
+        }
+        scopes
+    }
+
     pub(super) fn form_argument(
         &self,
         module: usize,

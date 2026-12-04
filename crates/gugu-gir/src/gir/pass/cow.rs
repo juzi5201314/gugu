@@ -192,7 +192,7 @@ fn live_out(editor: &Editor, block: BlockId, live_in: &[LocalSet]) -> LocalSet {
 }
 
 fn terminator_locals(editor: &Editor, block: BlockId, out: &mut LocalSet) {
-    use super::super::body::{SuspendReason, Terminator};
+    use super::super::body::{Callee, SuspendReason, Terminator};
     let operand = |operand: &super::super::body::Operand, out: &mut LocalSet| {
         if let super::super::body::Operand::Copy(place)
         | super::super::body::Operand::MoveInternal(place) = operand
@@ -202,7 +202,10 @@ fn terminator_locals(editor: &Editor, block: BlockId, out: &mut LocalSet) {
     };
     match editor.terminator(block) {
         Terminator::SwitchInt { value, .. } => operand(value, out),
-        Terminator::Call { args, .. } => {
+        Terminator::Call { callee, args, .. } => {
+            if let Callee::Value(value) = callee {
+                operand(value, out);
+            }
             for argument in args {
                 operand(argument, out);
             }

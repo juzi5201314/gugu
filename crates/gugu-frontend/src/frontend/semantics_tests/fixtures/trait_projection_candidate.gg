@@ -1,0 +1,8 @@
+trait Source { type Item }
+trait Consumer[T] {}
+struct Direct {}
+impl[T: Source] Consumer[T::Item] for T {}
+impl !Source for Direct {}
+impl Consumer[int] for Direct {}
+fn need[T: Consumer[int]](value: T) {}
+fn main() { need(Direct {}) }

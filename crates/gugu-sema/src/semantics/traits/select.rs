@@ -7,6 +7,12 @@ use std::collections::BTreeMap;
 /// 选中实现的下标与关联绑定。
 type SelectedImpl = Option<(usize, BTreeMap<String, Ty>)>;
 
+#[derive(Default)]
+struct ProofStack {
+    obligations: Vec<(Ty, TraitRef)>,
+    projections: Vec<Ty>,
+}
+
 pub fn matches(pattern: &Ty, concrete: &Ty, bindings: &mut BTreeMap<String, Ty>) -> bool {
     if let Ty::Param(name) = pattern {
         if let Some(previous) = bindings.get(name) {
@@ -88,14 +94,14 @@ impl Model<'_> {
         interface: &TraitRef,
         assumptions: &[Obligation],
     ) -> Result<(), Diagnostic> {
-        self.require_trait_inner(ty, interface, assumptions, &mut Vec::new())
+        self.require_trait_inner(ty, interface, assumptions, &mut ProofStack::default())
     }
     fn require_trait_inner(
         &self,
         ty: &Ty,
         interface: &TraitRef,
         assumptions: &[Obligation],
-        stack: &mut Vec<(Ty, TraitRef)>,
+        stack: &mut ProofStack,
     ) -> Result<(), Diagnostic> {
         if assumptions
             .iter()
@@ -103,13 +109,38 @@ impl Model<'_> {
         {
             return Ok(());
         }
+        if stack
+            .obligations
+            .iter()
+            .any(|(t, i)| t == ty && i == interface)
+        {
+            return Err(self.error(0, "trait 约束形成循环证明"));
+        }
+        // 投影归一化也会选择 impl；先登记当前义务，并在两条路径之间共享证明栈。
+        stack.obligations.push((ty.clone(), interface.clone()));
+        let result = self.prove_trait(ty, interface, assumptions, stack);
+        stack.obligations.pop();
+        result
+    }
+
+    fn prove_trait(
+        &self,
+        ty: &Ty,
+        interface: &TraitRef,
+        assumptions: &[Obligation],
+        stack: &mut ProofStack,
+    ) -> Result<(), Diagnostic> {
+        let normalized = self.normalize_trait(interface, assumptions, stack)?;
+        let interface = &normalized;
+        if assumptions
+            .iter()
+            .any(|bound| bound.ty == *ty && bound.interface == *interface)
+        {
+            return Ok(());
+        }
         if self.declared_trait_bounds(ty)?.contains(interface) {
             return Ok(());
         }
-        if stack.iter().any(|(t, i)| t == ty && i == interface) {
-            return Err(self.error(0, "trait 约束形成循环证明"));
-        }
-        stack.push((ty.clone(), interface.clone()));
         let selected = self.select_impl_inner(ty, interface, assumptions, stack, false);
         let name = self.traits.interfaces[interface.id].name.as_str();
         let elements = match (name, ty) {
@@ -125,23 +156,19 @@ impl Model<'_> {
             && let Some(elements) = elements
         {
             let element_interface = self.aggregate_element_trait(interface);
-            let result = elements.iter().try_for_each(|element| {
+            return elements.iter().try_for_each(|element| {
                 self.require_trait_inner(element, &element_interface, assumptions, stack)
             });
-            stack.pop();
-            return result;
         }
         if selected
             .as_ref()
             .is_ok_and(|selected| selected.is_some() || self.builtin_trait(ty, interface))
         {
-            stack.pop();
             return Ok(());
         }
         let rejected = selected
             .err()
             .or_else(|| self.unsatisfied_impl_bound(ty, interface, assumptions, stack));
-        stack.pop();
         if let Some(error) = rejected {
             return Err(error);
         }
@@ -160,8 +187,12 @@ impl Model<'_> {
         ty: &Ty,
         interface: &TraitRef,
         assumptions: &[Obligation],
-        stack: &mut Vec<(Ty, TraitRef)>,
+        stack: &mut ProofStack,
     ) -> Option<Diagnostic> {
+        let interface = match self.normalize_trait(interface, assumptions, stack) {
+            Ok(interface) => interface,
+            Err(error) => return Some(error),
+        };
         for implementation in &self.traits.implementations {
             let Some(candidate) = &implementation.interface else {
                 continue;
@@ -170,10 +201,19 @@ impl Model<'_> {
                 continue;
             }
             let mut bindings = BTreeMap::new();
-            if !matches(&implementation.self_ty, ty, &mut bindings)
-                || !match_list(&candidate.arguments, &interface.arguments, &mut bindings)
-            {
+            if !matches(&implementation.self_ty, ty, &mut bindings) {
                 continue;
+            }
+            match self.match_trait_arguments(
+                &candidate.arguments,
+                &interface.arguments,
+                &mut bindings,
+                assumptions,
+                stack,
+            ) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(error) => return Some(error),
             }
             for bound in &implementation.obligations {
                 if let Err(error) = self.require_trait_inner(
@@ -194,16 +234,24 @@ impl Model<'_> {
         interface: &TraitRef,
         assumptions: &[Obligation],
     ) -> Result<SelectedImpl, Diagnostic> {
-        self.select_impl_inner(ty, interface, assumptions, &mut Vec::new(), false)
+        self.select_impl_inner(
+            ty,
+            interface,
+            assumptions,
+            &mut ProofStack::default(),
+            false,
+        )
     }
     fn select_impl_inner(
         &self,
         ty: &Ty,
         interface: &TraitRef,
         assumptions: &[Obligation],
-        stack: &mut Vec<(Ty, TraitRef)>,
+        stack: &mut ProofStack,
         defer_inference: bool,
     ) -> Result<SelectedImpl, Diagnostic> {
+        let normalized = self.normalize_trait(interface, assumptions, stack)?;
+        let interface = &normalized;
         let mut selected: SelectedImpl = None;
         for (id, implementation) in self.traits.implementations.iter().enumerate() {
             let Some(candidate) = &implementation.interface else {
@@ -214,7 +262,16 @@ impl Model<'_> {
             }
             let mut bindings = BTreeMap::new();
             if !matches(&implementation.self_ty, ty, &mut bindings)
-                || !match_list(&candidate.arguments, &interface.arguments, &mut bindings)
+                // 投影依赖的义务失败只排除此候选，与下面的 bound 筛选保持一致。
+                || !self
+                    .match_trait_arguments(
+                        &candidate.arguments,
+                        &interface.arguments,
+                        &mut bindings,
+                        assumptions,
+                        stack,
+                    )
+                    .unwrap_or(false)
             {
                 continue;
             }
@@ -263,6 +320,21 @@ impl Model<'_> {
             return Err(self.error(0, "浮点不能实现 Rem 或 RemAssign"));
         }
         Ok(selected)
+    }
+
+    fn match_trait_arguments(
+        &self,
+        pattern: &[Ty],
+        concrete: &[Ty],
+        bindings: &mut BTreeMap<String, Ty>,
+        assumptions: &[Obligation],
+        stack: &mut ProofStack,
+    ) -> Result<bool, Diagnostic> {
+        let arguments = pattern
+            .iter()
+            .map(|ty| self.normalize_inner(&substitute(ty, bindings), assumptions, stack))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(match_list(&arguments, concrete, bindings))
     }
     pub(super) fn forbids_float_remainder(&self, ty: &Ty, interface: &TraitRef) -> bool {
         let definition = &self.traits.interfaces[interface.id];
@@ -414,51 +486,40 @@ impl Model<'_> {
         }
     }
     pub fn normalize(&self, ty: &Ty, assumptions: &[Obligation]) -> Result<Ty, Diagnostic> {
-        self.normalize_inner(ty, assumptions, &mut Vec::new())
+        self.normalize_inner(ty, assumptions, &mut ProofStack::default())
+    }
+
+    fn normalize_trait(
+        &self,
+        interface: &TraitRef,
+        assumptions: &[Obligation],
+        stack: &mut ProofStack,
+    ) -> Result<TraitRef, Diagnostic> {
+        Ok(TraitRef {
+            id: interface.id,
+            arguments: interface
+                .arguments
+                .iter()
+                .map(|argument| self.normalize_inner(argument, assumptions, stack))
+                .collect::<Result<_, _>>()?,
+        })
     }
     fn normalize_inner(
         &self,
         ty: &Ty,
         assumptions: &[Obligation],
-        stack: &mut Vec<Ty>,
+        stack: &mut ProofStack,
     ) -> Result<Ty, Diagnostic> {
-        let recur = |ty: &Ty, stack: &mut Vec<Ty>| self.normalize_inner(ty, assumptions, stack);
+        let recur = |ty: &Ty, stack: &mut ProofStack| self.normalize_inner(ty, assumptions, stack);
         Ok(match ty {
-            Ty::Projection(base, interface, name) => {
-                for (pattern, value) in &self.traits.projection_equalities {
-                    let mut bindings = BTreeMap::new();
-                    if matches(pattern, ty, &mut bindings) {
-                        return recur(&substitute(value, &bindings), stack);
-                    }
-                }
-                if stack.contains(ty) {
+            Ty::Projection(..) => {
+                if stack.projections.contains(ty) {
                     return Err(self.error(0, "关联类型形成循环"));
                 }
-                stack.push(ty.clone());
-                let result = if let Some((id, bindings)) =
-                    self.select_impl(base, interface, assumptions)?
-                {
-                    let Some(Member {
-                        kind: MemberKind::Type(Some(value)),
-                        ..
-                    }) = self.traits.implementations[id].members.get(name)
-                    else {
-                        return Err(self.error(0, "impl 缺少关联类型"));
-                    };
-                    recur(&substitute(value, &bindings), stack)?
-                } else if self.builtin_trait(base, interface) {
-                    match (&**base, name.as_str()) {
-                        (_, "Output") => (**base).clone(),
-                        (Ty::Option(value) | Ty::Result(value, _), "Value") => (**value).clone(),
-                        (Ty::Option(_), "Error") => Ty::Unit,
-                        (Ty::Result(_, error), "Error") => (**error).clone(),
-                        _ => return Err(self.error(0, "语言 trait 没有此关联类型")),
-                    }
-                } else {
-                    ty.clone()
-                };
-                stack.pop();
-                result
+                stack.projections.push(ty.clone());
+                let result = self.normalize_projection(ty, assumptions, stack);
+                stack.projections.pop();
+                return result;
             }
             Ty::Ref(t) => Ty::Ref(Box::new(recur(t, stack)?)),
             Ty::Ptr(t) => Ty::Ptr(Box::new(recur(t, stack)?)),
@@ -518,6 +579,45 @@ impl Model<'_> {
             ),
             _ => ty.clone(),
         })
+    }
+
+    fn normalize_projection(
+        &self,
+        ty: &Ty,
+        assumptions: &[Obligation],
+        stack: &mut ProofStack,
+    ) -> Result<Ty, Diagnostic> {
+        let Ty::Projection(base, interface, name) = ty else {
+            unreachable!()
+        };
+        for (pattern, value) in &self.traits.projection_equalities {
+            let mut bindings = BTreeMap::new();
+            if matches(pattern, ty, &mut bindings) {
+                return self.normalize_inner(&substitute(value, &bindings), assumptions, stack);
+            }
+        }
+        if let Some((id, bindings)) =
+            self.select_impl_inner(base, interface, assumptions, stack, false)?
+        {
+            let Some(Member {
+                kind: MemberKind::Type(Some(value)),
+                ..
+            }) = self.traits.implementations[id].members.get(name)
+            else {
+                return Err(self.error(0, "impl 缺少关联类型"));
+            };
+            return self.normalize_inner(&substitute(value, &bindings), assumptions, stack);
+        }
+        if self.builtin_trait(base, interface) {
+            return Ok(match (&**base, name.as_str()) {
+                (_, "Output") => (**base).clone(),
+                (Ty::Option(value) | Ty::Result(value, _), "Value") => (**value).clone(),
+                (Ty::Option(_), "Error") => Ty::Unit,
+                (Ty::Result(_, error), "Error") => (**error).clone(),
+                _ => return Err(self.error(0, "语言 trait 没有此关联类型")),
+            });
+        }
+        Ok(ty.clone())
     }
     pub fn method(
         &self,
@@ -637,7 +737,13 @@ impl Model<'_> {
                 .zip(interface.arguments.iter().cloned())
                 .collect();
             bindings.insert("Self".into(), ty.clone());
-            match self.select_impl_inner(ty, &interface, assumptions, &mut Vec::new(), true) {
+            match self.select_impl_inner(
+                ty,
+                &interface,
+                assumptions,
+                &mut ProofStack::default(),
+                true,
+            ) {
                 Ok(Some((id, matched))) => {
                     let implementation = &self.traits.implementations[id];
                     let obligations: Vec<_> = implementation
@@ -694,7 +800,12 @@ impl Model<'_> {
                         ) {
                         self.require_trait(ty, &interface, assumptions).err()
                     } else {
-                        self.unsatisfied_impl_bound(ty, &interface, assumptions, &mut Vec::new())
+                        self.unsatisfied_impl_bound(
+                            ty,
+                            &interface,
+                            assumptions,
+                            &mut ProofStack::default(),
+                        )
                     };
                     if let Some(error) = error {
                         rejected = Some(error);

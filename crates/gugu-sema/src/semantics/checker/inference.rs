@@ -143,9 +143,13 @@ impl Checker<'_, '_> {
         }
         self.resolve(ty)
     }
-    pub(super) fn finish_inference(&mut self) {
+    pub(super) fn resolve_callable_constraints(&mut self, finish: bool) {
         for (actual, expected, span) in std::mem::take(&mut self.callable_constraints) {
             let actual = self.resolve(&actual);
+            if !finish && matches!(actual, Ty::Var(_)) {
+                self.callable_constraints.push((actual, expected, span));
+                continue;
+            }
             if self.model.callable_is_unsafe(&actual) {
                 self.error(
                     DiagnosticCode::InvalidType,
@@ -177,6 +181,10 @@ impl Checker<'_, '_> {
                 );
             }
         }
+    }
+
+    pub(super) fn finish_inference(&mut self) {
+        self.resolve_callable_constraints(true);
         for index in 0..self.vars.len() {
             if self.vars[index].is_none() {
                 self.vars[index] = match self.number_kinds[index] {

@@ -39,3 +39,44 @@ fn inferred_comptime_blocks_reject_cycles_and_inconsistent_branches() {
         assert!(!accepts(source), "非法常量不应通过：{source}");
     }
 }
+
+#[test]
+fn impl_callable_bounds_and_dependent_projections_share_the_generic_scope() {
+    assert!(accepts(include_str!("fixtures/impl_callable_bounds.gg")));
+    assert!(!accepts(
+        "struct Callback[F] { f: F }\nimpl[F: Fn(int) int] Callback[F] { fn run(self, n: int) int = (self.f)(n) }\nfn main() { let callback = Callback { f: 1 }\n _ = callback.run(2) }"
+    ));
+    assert!(!accepts(
+        "struct Callback[F] { f: F }\nimpl[F: Fn(int) int + Fn(int) bool] Callback[F] { fn run(self) {} }\nfn main() {}"
+    ));
+}
+
+#[test]
+fn rejected_projection_candidate_does_not_hide_a_valid_concrete_impl() {
+    frontend(
+        &[(
+            "main.gg",
+            include_str!("fixtures/trait_projection_candidate.gg"),
+        )],
+        &QueryEngine::new(),
+    )
+    .expect("否定 bound 应排除 blanket 候选，但不阻止独立的具体 impl");
+}
+
+#[test]
+fn trait_projection_cycles_reject_recursive_impl_proofs() {
+    let errors = frontend(
+        &[(
+            "main.gg",
+            include_str!("fixtures/trait_projection_cycle.gg"),
+        )],
+        &QueryEngine::new(),
+    )
+    .unwrap_err();
+    assert!(
+        errors.iter().any(|error| {
+            error.code() == crate::DiagnosticCode::InvalidType && error.message().contains("trait")
+        }),
+        "循环约束必须在类型证明阶段被拒绝：{errors:?}"
+    );
+}

@@ -4,6 +4,36 @@ use super::{
 };
 
 #[test]
+fn iterator_adapters_are_lazy_generic_and_preserve_snapshots() {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/iter_adapters.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    let mut harness = Harness::new(&compiled);
+    let mut memory = vec![0; 65536];
+    for (entry, expected) in [
+        ("mapped", 104),
+        ("filtered_fold", 61),
+        ("collected", 41),
+        ("empty", 7),
+        ("custom", 123),
+    ] {
+        harness.reset_for_next_call(&mut memory);
+        assert_eq!(
+            harness.invoke("main.gg", entry, &[], &mut memory),
+            [expected],
+            "{entry}"
+        );
+    }
+}
+
+#[test]
 fn vec_iter_for_preserves_order_cursor_and_snapshot_on_x64() {
     check_vec_iter_for_preserves_order_cursor_and_snapshot(TargetName::X86_64Linux);
 }

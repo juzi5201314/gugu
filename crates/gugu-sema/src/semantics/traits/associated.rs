@@ -1,7 +1,9 @@
-use super::super::super::ast::{GenericParamKind, ItemKind, PathId};
+use super::super::super::ast::{
+    AstRange, BoundKind, GenericParam, GenericParamKind, ItemKind, PathId,
+};
 use super::super::model::{DefRef, Model, Ty, substitute};
 use super::select::{match_list, matches};
-use super::{Member, MemberKind, Obligation, TraitRef};
+use super::{Member, MemberKind, Obligation, Owner, TraitRef};
 use crate::Diagnostic;
 use std::collections::BTreeMap;
 
@@ -167,6 +169,24 @@ impl Model<'_> {
         }
         let name = self.name(module, segments.last().expect("非空路径").name);
         let mut assumptions = Vec::new();
+        for (index, item) in arena.items.iter().enumerate() {
+            if let ItemKind::Impl { generics, .. } = item.kind
+                && item.span.contains(&node.span)
+            {
+                if let Some(Owner::Implementation(id)) = self.traits.owners[module][index] {
+                    assumptions.extend(self.traits.implementations[id].obligations.iter().map(
+                        |bound| Obligation {
+                            ty: substitute(&bound.ty, params),
+                            interface: bound.interface.substitute(params),
+                            span: bound.span.clone(),
+                        },
+                    ));
+                } else {
+                    assumptions
+                        .extend(self.projection_obligations(module, generics, path, params)?);
+                }
+            }
+        }
         for function in &arena.fns {
             if function.span.contains(&node.span) {
                 assumptions.extend(self.generic_obligations(module, function.generics, params)?);
@@ -257,6 +277,56 @@ impl Model<'_> {
             _ => Err(self.error_at(&node.span, "关联类型候选不唯一，需要 trait 约束消歧")),
         }
     }
+
+    fn projection_obligations(
+        &self,
+        module: usize,
+        generics: AstRange<GenericParam>,
+        path: PathId,
+        params: &BTreeMap<String, Ty>,
+    ) -> Result<Vec<Obligation>, Diagnostic> {
+        let arena = &self.modules[module].arena;
+        let node = &arena.paths[path.0 as usize];
+        let segments = node.segments.as_slice(&arena.segments);
+        let member = self.name(module, segments.last().expect("非空路径").name);
+        let base = if segments.len() == 2 {
+            params.get(self.name(module, segments[0].name))
+        } else {
+            None
+        };
+        let mut obligations = Vec::new();
+        for generic in generics.as_slice(&arena.generic_params) {
+            let GenericParamKind::Type { name, bounds, .. } = generic.kind else {
+                continue;
+            };
+            let ty = &params[self.name(module, name)];
+            if base.is_some_and(|base| base != ty) {
+                continue;
+            }
+            for bound in bounds.as_slice(&arena.bounds) {
+                let BoundKind::Path(bound_path) = bound.kind else {
+                    continue;
+                };
+                let interface = &self.traits.interfaces[self.trait_id(module, bound_path)?];
+                // 只形成能提供该投影的约束，避免无关 bound 的实参再次形成当前投影。
+                if interface
+                    .members
+                    .get(member)
+                    .is_some_and(|item| matches!(item.kind, MemberKind::Type(_)))
+                    && !bound.span.contains(&node.span)
+                {
+                    obligations.push(Obligation {
+                        ty: ty.clone(),
+                        interface: self.trait_ref(module, bound_path, params)?,
+                        span: bound.span.clone(),
+                    });
+                }
+            }
+        }
+        self.expand_requirements(&mut obligations);
+        Ok(obligations)
+    }
+
     fn resolve_type_member(
         &self,
         member: &Member,

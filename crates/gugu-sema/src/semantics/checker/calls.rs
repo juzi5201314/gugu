@@ -12,6 +12,8 @@ impl Checker<'_, '_> {
     ) -> Ty {
         let previous = self.call_site.replace(expression);
         let ty = self.call_inner(callee, type_args, args, expected);
+        // 实参已约束 Fn 的输入输出，返回值的后续成员选择必须立即看到这些类型。
+        self.resolve_callable_constraints(false);
         if self.model.has_attribute(
             self.module,
             self.arena().exprs[expression.0 as usize].attributes,

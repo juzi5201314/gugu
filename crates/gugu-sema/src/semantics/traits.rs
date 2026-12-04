@@ -158,19 +158,9 @@ impl Model<'_> {
         path: PathId,
         params: &BTreeMap<String, Ty>,
     ) -> Result<TraitRef, Diagnostic> {
-        let parts = self.path(module, path);
-        let span = &self.modules[module].arena.paths[path.0 as usize].span;
-        let resolved = self.resolve(module, &parts).ok();
-        let id = self
-            .traits
-            .interfaces
-            .iter()
-            .position(|t| match t.definition {
-                Some(def) => Some(def) == resolved,
-                None => parts.len() == 1 && t.name == parts[0],
-            })
-            .ok_or_else(|| self.error_at(span, format!("`{}` 不是 trait", parts.join("."))))?;
+        let id = self.trait_id(module, path)?;
         let arena = &self.modules[module].arena;
+        let span = &arena.paths[path.0 as usize].span;
         let segment = arena.paths[path.0 as usize]
             .segments
             .as_slice(&arena.segments)
@@ -186,6 +176,19 @@ impl Model<'_> {
             return Err(self.error_at(span, "trait 实参数量不符"));
         }
         Ok(TraitRef { id, arguments })
+    }
+    fn trait_id(&self, module: usize, path: PathId) -> Result<usize, Diagnostic> {
+        let parts = self.path(module, path);
+        let span = &self.modules[module].arena.paths[path.0 as usize].span;
+        let resolved = self.resolve(module, &parts).ok();
+        self.traits
+            .interfaces
+            .iter()
+            .position(|t| match t.definition {
+                Some(def) => Some(def) == resolved,
+                None => parts.len() == 1 && t.name == parts[0],
+            })
+            .ok_or_else(|| self.error_at(span, format!("`{}` 不是 trait", parts.join("."))))
     }
     pub(super) fn generic_parameters(
         &self,

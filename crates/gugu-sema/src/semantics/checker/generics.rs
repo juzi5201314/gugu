@@ -188,7 +188,18 @@ impl Checker<'_, '_> {
             .map(|(name, ty)| (name.clone(), substitute(ty, &bindings)))
             .collect();
         bindings.extend(associated);
-        for generic in generics {
+        let scopes = self.model.callable_generic_scopes(id);
+        let parameters = &self.model.modules[id.module].arena.generic_params;
+        let mut bounded = BTreeMap::new();
+        for generic in scopes.iter().flat_map(|scope| scope.as_slice(parameters)) {
+            let name = match generic.kind {
+                GenericParamKind::Type { name, .. } | GenericParamKind::Comptime { name, .. } => {
+                    name
+                }
+            };
+            bounded.insert(name, generic);
+        }
+        for generic in bounded.into_values() {
             if let GenericParamKind::Type {
                 name,
                 bounds,
@@ -283,12 +294,22 @@ impl Checker<'_, '_> {
     }
 
     pub(super) fn register_callable_bounds(&mut self, function: FnId) {
-        let function = &self.arena().fns[function.0 as usize];
-        if let Err(error) = self.model.assumptions_at(self.module, &function.span) {
+        let span = &self.arena().fns[function.0 as usize].span;
+        if let Err(error) = self.model.assumptions_at(self.module, span) {
             self.errors.push(error);
         }
+        let scopes = self.model.callable_generic_scopes(CallableId {
+            module: self.module,
+            function: function.0,
+        });
+        for scope in scopes {
+            self.register_generic_callable_bounds(scope);
+        }
+    }
+
+    fn register_generic_callable_bounds(&mut self, scope: AstRange<GenericParam>) {
         let mut names = std::collections::BTreeSet::new();
-        let generics = function.generics.as_slice(&self.arena().generic_params);
+        let generics = scope.as_slice(&self.arena().generic_params);
         for (index, generic) in generics.iter().enumerate() {
             if let GenericParamKind::Type { name, pack, .. } = generic.kind
                 && (!names.insert(name) || pack && index + 1 != generics.len())
@@ -300,7 +321,7 @@ impl Checker<'_, '_> {
                 );
             }
         }
-        for generic in function.generics.as_slice(&self.arena().generic_params) {
+        for generic in generics {
             if let GenericParamKind::Type { name, bounds, .. } = generic.kind {
                 self.callable_bounds
                     .remove(self.model.name(self.module, name));

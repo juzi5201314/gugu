@@ -38,7 +38,7 @@ pub const GIR_PASS_ORDER: &[GirPass] = &[
 ];
 
 /// 管线 revision，进入 action key。
-pub const GIR_PIPELINE_REVISION: u32 = 4;
+pub const GIR_PIPELINE_REVISION: u32 = 5;
 
 impl GirPass {
     pub fn name(self) -> &'static str {

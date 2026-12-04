@@ -1,0 +1,41 @@
+trait Consumer[T] {
+    fn consume(self, value: T) T
+}
+
+trait Convert[T] {
+    fn run(self, value: T) T
+}
+
+struct Adapter[I, J, F] {
+    source: I,
+    consumer: J,
+    transform: F,
+}
+
+impl[I: Iter, J: Consumer[I::Item], F: Fn(I::Item) I::Item] Convert[I::Item] for Adapter[I, J, F] {
+    fn run(self, value: I::Item) I::Item = (self.transform)(self.consumer.consume(value))
+}
+
+struct Counter {}
+
+impl Iter for Counter {
+    type Item = int
+    fn next(self: &Self) Option[int] = None
+}
+
+struct Identity {}
+
+impl Consumer[int] for Identity {
+    fn consume(self, value: int) int = value
+}
+
+fn increment(value: int) int = value + 1
+fn invoke[U, F: Fn() U](function: F) U = function()
+
+fn main() {
+    let adapter = Adapter { source: Counter {}, consumer: Identity {}, transform: increment }
+    let value: int = adapter.run(41)
+    _ = value
+    let text = invoke(fn() string = "gugu")
+    _ = text.len() + invoke(fn() string = "gu").len()
+}

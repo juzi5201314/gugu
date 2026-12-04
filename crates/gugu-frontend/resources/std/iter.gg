@@ -1,3 +1,5 @@
+use std.vec.{Vec}
+
 struct Counter {}
 
 impl Iter for Counter {
@@ -18,4 +20,63 @@ fn walk() int {
         found = found + value
     }
     found
+}
+
+pub struct Map[I, F, U] { source: I, transform: F }
+pub struct Filter[I, F] { source: I, predicate: F }
+
+pub trait IterExt[T] {
+    fn map[U, F: Fn(T) U](self: Self, transform: F) Map[Self, F, U]
+    fn filter[F: Fn(T) bool](self: Self, predicate: F) Filter[Self, F]
+    fn fold[A, F: Fn(A, T) A](self: Self, initial: A, combine: F) A
+    fn collect(self: Self) Vec[T]
+}
+
+impl[I: Iter] IterExt[I::Item] for I {
+    fn map[U, F: Fn(I::Item) U](self: Self, transform: F) Map[I, F, U] {
+        Map[I, F, U] { source: self, transform }
+    }
+    fn filter[F: Fn(I::Item) bool](self: Self, predicate: F) Filter[I, F] {
+        Filter[I, F] { source: self, predicate }
+    }
+    fn fold[A, F: Fn(A, I::Item) A](self: Self, initial: A, combine: F) A {
+        let result = initial
+        while let Some(value) = self.next() { result = combine(result, value) }
+        result
+    }
+    fn collect(self: Self) Vec[I::Item] {
+        let result = Vec[I::Item]::new()
+        while let Some(value) = self.next() { result.push(value) }
+        result
+    }
+}
+
+impl[I: Iter, U, F: Fn(I::Item) U] Iter for Map[I, F, U] {
+    type Item = U
+    fn next(self: &Self) Option[U] {
+        match self.source.next() {
+            Some(value) => Some((self.transform)(value)),
+            None => None,
+        }
+    }
+}
+impl[I: Iter, U, F: Fn(I::Item) U] IntoIter for Map[I, F, U] {
+    type Item = U
+    type Iter = Map[I, F, U]
+    fn into_iter(self: Self) Self = self
+}
+
+impl[I: Iter, F: Fn(I::Item) bool] Iter for Filter[I, F] {
+    type Item = I::Item
+    fn next(self: &Self) Option[I::Item] {
+        while let Some(value) = self.source.next() {
+            if (self.predicate)(value) { return Some(value) }
+        }
+        None
+    }
+}
+impl[I: Iter, F: Fn(I::Item) bool] IntoIter for Filter[I, F] {
+    type Item = I::Item
+    type Iter = Filter[I, F]
+    fn into_iter(self: Self) Self = self
 }

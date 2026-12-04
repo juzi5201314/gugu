@@ -1,0 +1,54 @@
+fn values() Vec[int] {
+    let source = Vec[int]::new()
+    for value in 1..5 { source.push(value) }
+    source
+}
+
+fn mapped() int {
+    let calls = 0
+    let source = values()
+    let mapped = source.iter().map(fn(value: int) int { calls += 1; value * 10 })
+    if calls != 0 { panic("map 必须惰性执行") }
+    source.push(5)
+    let total = 0
+    for value in mapped { total += value }
+    total + calls
+}
+
+fn filtered_fold() int {
+    let filtered = values().iter().filter(fn(value: int) bool = value % 2 == 0)
+    filtered.map(fn(value: int) int = value * 10).fold(1, fn(total: int, value: int) int = total + value)
+}
+
+fn collected() int {
+    let result = values().iter().map(fn(value: int) string = "v").collect()
+    result.len() * 10 + result[0].len()
+}
+
+fn empty() int {
+    let source = Vec[int]::new()
+    let filtered = source.iter().filter(fn(value: int) bool = true)
+    filtered.fold(7, fn(total: int, value: int) int = total + value) + filtered.collect().len()
+}
+
+struct Counter { next_value: int }
+impl Iter for Counter {
+    type Item = int
+    fn next(self: &Self) Option[int] {
+        if self.next_value >= 3 { return None }
+        let value = self.next_value
+        self.next_value += 1
+        Some(value)
+    }
+}
+fn custom() int {
+    Counter { next_value: 0 }.map(fn(value: int) int = value + 1).fold(0, fn(total: int, value: int) int = total * 10 + value)
+}
+
+fn main() {
+    _ = mapped()
+    _ = filtered_fold()
+    _ = collected()
+    _ = empty()
+    _ = custom()
+}

@@ -1,0 +1,10 @@
+trait Source { type Item }
+trait Consumer[T] {}
+trait Marker {}
+struct Value {}
+
+impl[T: Consumer[T::Item] + Source] Marker for T {}
+impl[T: Marker] Source for T { type Item = int }
+
+fn need[T: Marker](value: T) {}
+fn main() { need(Value {}) }
