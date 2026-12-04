@@ -344,6 +344,11 @@ const SOURCES: &[RuntimeSourceInput<'static>] = &[
         RuntimeSourceRole::Runtime,
     ),
     source(
+        "std/runtime/atomic.gg",
+        include_str!("../../gugu-frontend/resources/runtime/atomic.gg"),
+        RuntimeSourceRole::Runtime,
+    ),
+    source(
         "std/runtime/barrier.gg",
         include_str!("../../gugu-frontend/resources/runtime/barrier.gg"),
         RuntimeSourceRole::Runtime,

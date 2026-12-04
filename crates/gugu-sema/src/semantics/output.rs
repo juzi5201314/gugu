@@ -8,7 +8,7 @@ use super::{
 use crate::{Diagnostic, DiagnosticCode};
 use gugu_base::SharedTable;
 
-pub const SCHEMA_VERSION: u32 = 38;
+pub const SCHEMA_VERSION: u32 = 39;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CheckedSemantics {
@@ -423,7 +423,7 @@ impl CheckedSemantics {
                 if usize::try_from(operation.expression.0).expect("表达式下标")
                     >= module.arena.exprs.len()
                     || !formed(&operation.ty, model)
-                    || operation.arguments.len() != operation.kind.value_arguments()
+                    || operation.arguments.len() != operation.kind.lowered_arguments()
                     || operation.arguments.iter().any(|id| {
                         usize::try_from(id.0).expect("表达式下标") >= module.arena.exprs.len()
                     })

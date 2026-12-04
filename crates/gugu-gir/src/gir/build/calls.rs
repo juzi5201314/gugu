@@ -819,6 +819,11 @@ fn runtime_machine_op(
         Source::SchedulerIdle => Target::SchedulerIdle,
         Source::AllocBytes | Source::StringBytes | Source::StringFromUtf8Unchecked => return None,
         Source::AtomicLoadAcquire
+        | Source::AtomicLoad(_)
+        | Source::AtomicStore(_)
+        | Source::AtomicExchange(_)
+        | Source::AtomicCompareExchange(..)
+        | Source::AtomicFence(_)
         | Source::AtomicStoreRelease
         | Source::AtomicFetchOrAcqRel
         | Source::AtomicFetchAndAcqRel

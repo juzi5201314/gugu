@@ -436,6 +436,18 @@ impl Builder<'_> {
         arguments: Range<u32>,
     ) -> Result<Option<LocalId>, Diagnostic> {
         use crate::semantics::model::RuntimeMachineIntrinsic as Source;
+        let order = |value| {
+            // checker 只形成这五种内存序；序号与 std.sync.Ordering 一致。
+            debug_assert!(value < 5);
+            match value {
+                0 => MemoryOrdering::Relaxed,
+                1 => MemoryOrdering::Acquire,
+                2 => MemoryOrdering::Release,
+                3 => MemoryOrdering::AcqRel,
+                4 => MemoryOrdering::SeqCst,
+                _ => unreachable!("已检查的原子内存序"),
+            }
+        };
         let (op, ordering) = match kind {
             Source::AtomicLoadAcquire => (AtomicOp::Load, MemoryOrdering::Acquire),
             Source::AtomicStoreRelease => (AtomicOp::Store, MemoryOrdering::Release),
@@ -444,6 +456,11 @@ impl Builder<'_> {
             Source::AtomicCompareExchangeAcqRel => {
                 (AtomicOp::CompareExchange, MemoryOrdering::AcqRel)
             }
+            Source::AtomicLoad(value) => (AtomicOp::Load, order(value)),
+            Source::AtomicStore(value) => (AtomicOp::Store, order(value)),
+            Source::AtomicExchange(value) => (AtomicOp::Rmw, order(value)),
+            Source::AtomicCompareExchange(value, _) => (AtomicOp::CompareExchange, order(value)),
+            Source::AtomicFence(value) => (AtomicOp::Fence, order(value)),
             _ => {
                 return Err(self.error(
                     "非原子原语进入 Atomic lowering",
@@ -459,17 +476,27 @@ impl Builder<'_> {
             values.push(copy_of(local));
         }
         self.emit_check_ops(id)?;
-        let pointer = values.remove(0);
+        let pointer = if op == AtomicOp::Fence {
+            None
+        } else {
+            Some(values.remove(0))
+        };
         let result = self.temp(self.expr_ty(id));
-        let store = kind == Source::AtomicStoreRelease;
+        let no_result = matches!(op, AtomicOp::Store | AtomicOp::Fence);
+        let failure = match kind {
+            Source::AtomicCompareExchange(_, value) => Some(order(value)),
+            Source::AtomicCompareExchangeAcqRel => Some(MemoryOrdering::Relaxed),
+            _ => None,
+        };
         self.push_stmt(StatementKind::Atomic {
             op,
             ordering,
-            pointer: Some(pointer),
+            failure,
+            pointer,
             operands: values,
-            destination: (!store).then_some(Place::local(result)),
+            destination: (!no_result).then_some(Place::local(result)),
         });
-        if store {
+        if no_result {
             self.assign_unit(result);
         }
         self.set_value(id, result);

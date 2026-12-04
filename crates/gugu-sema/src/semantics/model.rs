@@ -44,6 +44,17 @@ pub struct Model<'a> {
     function_items: Vec<Vec<Option<ItemId>>>,
 }
 impl<'a> Model<'a> {
+    pub fn atomic_value<'t>(&self, ty: &'t Ty) -> Option<&'t Ty> {
+        let Ty::Named(id, arguments) = ty.strip_refs() else {
+            return None;
+        };
+        let nominal = &self.nominal[*id];
+        let module = &self.modules[nominal.definition.module];
+        (nominal.name == "Atomic" && module.builtin && module.path == "std.sync")
+            .then(|| arguments.first())
+            .flatten()
+    }
+
     pub(super) fn vec_module(&self, ty: &Ty) -> Option<usize> {
         let Ty::Named(id, _) = ty.strip_refs() else {
             return None;

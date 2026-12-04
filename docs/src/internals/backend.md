@@ -168,7 +168,9 @@ RIP-relative code/data addressing是镜像内默认。超过 rel32 距离时 ima
 - SeqCst store 使用 `xchg`；
 - RMW 和 compare-exchange 使用 `lock` 指令；
 - Acquire/Release/AcqRel fence 只作为 compiler barrier，SeqCst fence 使用 `mfence`；
-- 不支持的 16 字节 atomic 在类型/目标检查阶段拒绝，不调用隐藏锁 fallback。
+- 机器 `Atomic` 仍只接受 1/2/4/8 字节；`std.sync.Atomic[i128/u128]` 在标准库层显式使用 Mutex 和 SeqCst fence，绝不把双机器字普通访问冒充为机器原子操作。
+
+CAS 失败内存序与新 runtime 原语身份进入 checked schema 39、GIR revision 12 与 build schema 30，使旧缓存不能丢失失败序后继续参与代码生成。CAS 的两个机器结果先按 `(T, bool)` 的字段布局写入，再物化其目标 ABI；窄 T 的元组可能合并成单车道，不能把机器结果数量当作元组 ABI。此调整进入 LIR schema 38、body revision 36。
 
 volatile 每次生成一次精确宽度访问，不能合并、删除或移动跨另一个 volatile/atomic/foreign/safepoint effect。
 
@@ -199,7 +201,7 @@ runtime 符号只能在 lowering 的真实发声点发射，并必须先通过 c
 
 由 lowering 内联的 `format` 等目录名字不会凭名字触发检查。128 位除余已在 LIR 数值 lowering 中形成普通 CFG，不产生 runtime glue 名。真正发射的名字若不在 `GLUE_DEFS`，也不在带注释的迁移缺口清单 `PENDING_GLUE_IMPL`，立即产生 `LoweringError::UnregisteredGlue`，禁止生成 relocation；后端不能把缺失符号交给 ELF/PE writer 的退出桩兜底。`PENDING_GLUE_IMPL` 只是迁移期间的显式缺口记录，不是 runtime 实现证明；对应消费者接管后必须从清单移除并登记真实 `Item` 或 `Fragment`。
 
-`SafepointPoll` 的 cold edge 只调用登记的 `safepoint_slow` fragment：它在 `r15 + poll_flags_offset` 上保留 `GC_STOP` 位、清除已消费的 `PREEMPT` 位并 `ret`，不分配、不切换栈、不伪装成普通 Gugu 函数。`RuntimeMachineIntrinsic` 的四个定宽原子入口则直接落到既有 `Atomic` lowering；其 fetch-and/or CAS 循环在高寄存器压力点预留地址与候选值，必要的索引常量和栈地址先折叠成内存位移，不能因 scratch 不足退化为错误宽度或 runtime 调用。
+`SafepointPoll` 的 cold edge 只调用登记的 `safepoint_slow` fragment：它在 `r15 + poll_flags_offset` 上保留 `GC_STOP` 位、清除已消费的 `PREEMPT` 位并 `ret`，不分配、不切换栈、不伪装成普通 Gugu 函数。`RuntimeMachineIntrinsic` 的定宽原子入口直接落到既有 `Atomic` lowering；通用 load/store/exchange/CAS/fence 的内存序在 checker 中固定，GIR/LIR 同时保留 CAS 成功序与失败序。标准库动态 Ordering 先按合法分支选择这些原语；受管槽在机器操作前才形成裸地址，不能把裸地址带过普通调用。fetch-and/or CAS 循环在高寄存器压力点预留地址与候选值，必要的索引常量和栈地址先折叠成内存位移，不能因 scratch 不足退化为错误宽度或 runtime 调用。
 `GcWriteBarrierReserved` 使用独立的 `gc_write_barrier_reserved` glue 入口；它与普通入口共享同一 `(pointer, old, new)` ABI 和 card 写入顺序，但不允许在屏障函数内重新申请额度。该入口只有 `BarrierReserve` 建立的 permit 才可达；当前镜像实现已完成有界 card 记账，shade 与 edge-summary 消费者仍由后续 mark/trace 单元接管，不能把 card 置位本身当作完整回收证明。
 
 ### prologue 与 stack check

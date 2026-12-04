@@ -36,8 +36,11 @@ fn runtime_machine_effects(kind: RuntimeMachineIntrinsic) -> u32 {
     }
     if kind.is_atomic() {
         let access = match kind {
-            RuntimeMachineIntrinsic::AtomicLoadAcquire => hir::Effects::READ,
-            RuntimeMachineIntrinsic::AtomicStoreRelease => hir::Effects::WRITE,
+            RuntimeMachineIntrinsic::AtomicLoadAcquire | RuntimeMachineIntrinsic::AtomicLoad(_) => {
+                hir::Effects::READ
+            }
+            RuntimeMachineIntrinsic::AtomicStoreRelease
+            | RuntimeMachineIntrinsic::AtomicStore(_) => hir::Effects::WRITE,
             _ => hir::Effects::READ | hir::Effects::WRITE,
         };
         return hir::Effects::new(hir::Effects::UNSAFE | access).0;

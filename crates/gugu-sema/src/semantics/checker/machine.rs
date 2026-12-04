@@ -145,6 +145,19 @@ impl Checker<'_, '_> {
             );
             return Ty::Error;
         }
+        let Some((kind, args)) = self.atomic_order_arguments(kind, args, &span) else {
+            return Ty::Error;
+        };
+        if matches!(kind, RuntimeMachineIntrinsic::AtomicFence(_)) {
+            self.runtime_machine_operations
+                .push(RuntimeMachineOperation {
+                    expression: callee,
+                    kind,
+                    ty: Ty::Unit,
+                    arguments: Vec::new(),
+                });
+            return Ty::Unit;
+        }
         let pointer = self.expression(args[0], None);
         let Ty::Ptr(value) = self.normalized(&pointer) else {
             self.error(DiagnosticCode::InvalidType, "原子地址必须是原始指针", span);
@@ -166,12 +179,12 @@ impl Checker<'_, '_> {
             value,
             Ty::Int {
                 signed: false,
-                bits: 8 | 32 | 64
-            }
+                bits: 8 | 16 | 32 | 64
+            } | Ty::Param(_)
         ) {
             self.error(
                 DiagnosticCode::InvalidType,
-                "runtime 原子原语的 T 只能是 byte、u32 或 uint",
+                "runtime 原子原语的 T 只能是 byte、u16、u32 或 uint",
                 span,
             );
             return Ty::Error;
@@ -180,9 +193,16 @@ impl Checker<'_, '_> {
             let operand = self.expression(argument, Some(&value));
             self.unify(&operand, &value, &span);
         }
-        let ty = if kind == RuntimeMachineIntrinsic::AtomicStoreRelease {
+        let ty = if matches!(
+            kind,
+            RuntimeMachineIntrinsic::AtomicStoreRelease | RuntimeMachineIntrinsic::AtomicStore(_)
+        ) {
             Ty::Unit
-        } else if kind == RuntimeMachineIntrinsic::AtomicCompareExchangeAcqRel {
+        } else if matches!(
+            kind,
+            RuntimeMachineIntrinsic::AtomicCompareExchangeAcqRel
+                | RuntimeMachineIntrinsic::AtomicCompareExchange(..)
+        ) {
             Ty::Tuple(vec![value, Ty::Bool])
         } else {
             value
@@ -202,6 +222,65 @@ impl Checker<'_, '_> {
                 arguments: args.to_vec(),
             });
         ty
+    }
+
+    fn atomic_order_arguments<'e>(
+        &mut self,
+        kind: RuntimeMachineIntrinsic,
+        args: &'e [ExprId],
+        span: &crate::Span,
+    ) -> Option<(RuntimeMachineIntrinsic, &'e [ExprId])> {
+        use RuntimeMachineIntrinsic as Atomic;
+        let count = match kind {
+            Atomic::AtomicLoad(_)
+            | Atomic::AtomicStore(_)
+            | Atomic::AtomicExchange(_)
+            | Atomic::AtomicFence(_) => 1,
+            Atomic::AtomicCompareExchange(..) => 2,
+            _ => return Some((kind, args)),
+        };
+        let split = args.len() - count;
+        // 内存序编码只有五个固定值，两个槽分别承载成功序和失败序。
+        let mut orders = [0_u8; 2];
+        debug_assert!(count <= orders.len());
+        for (slot, &argument) in orders.iter_mut().zip(&args[split..]) {
+            let value = self
+                .model
+                .eval_early_const(self.module, argument, &Ty::int());
+            let Ok(super::super::model::ConstantValue::Int(value @ 0..=4)) = value else {
+                self.error(
+                    DiagnosticCode::InvalidExpression,
+                    "runtime 原子内存序必须是 0..4 的编译期常量",
+                    span.clone(),
+                );
+                return None;
+            };
+            *slot = value as u8;
+        }
+        let kind = match kind {
+            Atomic::AtomicLoad(_) if matches!(orders[0], 0 | 1 | 4) => {
+                Atomic::AtomicLoad(orders[0])
+            }
+            Atomic::AtomicStore(_) if matches!(orders[0], 0 | 2 | 4) => {
+                Atomic::AtomicStore(orders[0])
+            }
+            Atomic::AtomicExchange(_) => Atomic::AtomicExchange(orders[0]),
+            Atomic::AtomicCompareExchange(..)
+                if super::atomic::valid_failure(orders[0], orders[1]) =>
+            {
+                Atomic::AtomicCompareExchange(orders[0], orders[1])
+            }
+            Atomic::AtomicFence(_) if orders[0] != 0 => Atomic::AtomicFence(orders[0]),
+            _ => {
+                self.error(
+                    DiagnosticCode::InvalidExpression,
+                    "原子操作的内存序组合无效",
+                    span.clone(),
+                );
+                return None;
+            }
+        };
+        Some((kind, &args[..split]))
     }
 
     /// 原语结果由同一目录决定；字节视图仍是正常的受管切片类型。

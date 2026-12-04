@@ -1,0 +1,147 @@
+use std.runtime.sync.{mutex_lock, mutex_unlock}
+
+// 参数保持受管引用，直到每条原子指令之前才取裸地址；调用与 GC 不会留下过期地址。
+fn load[U](value: &U, order: int) U { unsafe {
+    match order {
+        0 => std.runtime.atomic_load[U](std.ptr.addr_of(*value), 0),
+        1 => std.runtime.atomic_load[U](std.ptr.addr_of(*value), 1),
+        _ => std.runtime.atomic_load[U](std.ptr.addr_of(*value), 4),
+    }
+} }
+
+fn store[U](slot: &U, value: U, order: int) { unsafe {
+    match order {
+        0 => std.runtime.atomic_store[U](std.ptr.addr_of(*slot), value, 0),
+        2 => std.runtime.atomic_store[U](std.ptr.addr_of(*slot), value, 2),
+        _ => std.runtime.atomic_store[U](std.ptr.addr_of(*slot), value, 4),
+    }
+} }
+
+fn swap[U](slot: &U, value: U, order: int) U { unsafe {
+    match order {
+        0 => std.runtime.atomic_exchange[U](std.ptr.addr_of(*slot), value, 0),
+        1 => std.runtime.atomic_exchange[U](std.ptr.addr_of(*slot), value, 1),
+        2 => std.runtime.atomic_exchange[U](std.ptr.addr_of(*slot), value, 2),
+        3 => std.runtime.atomic_exchange[U](std.ptr.addr_of(*slot), value, 3),
+        _ => std.runtime.atomic_exchange[U](std.ptr.addr_of(*slot), value, 4),
+    }
+} }
+
+fn compare[U](slot: &U, expected: U, desired: U, success: int, failure: int) (U, bool) { unsafe {
+    match success {
+        0 => std.runtime.atomic_compare_exchange[U](std.ptr.addr_of(*slot), expected, desired, 0, 0),
+        1 => if failure == 0 {
+            std.runtime.atomic_compare_exchange[U](std.ptr.addr_of(*slot), expected, desired, 1, 0)
+        } else { std.runtime.atomic_compare_exchange[U](std.ptr.addr_of(*slot), expected, desired, 1, 1) },
+        2 => std.runtime.atomic_compare_exchange[U](std.ptr.addr_of(*slot), expected, desired, 2, 0),
+        3 => if failure == 0 {
+            std.runtime.atomic_compare_exchange[U](std.ptr.addr_of(*slot), expected, desired, 3, 0)
+        } else { std.runtime.atomic_compare_exchange[U](std.ptr.addr_of(*slot), expected, desired, 3, 1) },
+        _ => match failure {
+            0 => std.runtime.atomic_compare_exchange[U](std.ptr.addr_of(*slot), expected, desired, 4, 0),
+            1 => std.runtime.atomic_compare_exchange[U](std.ptr.addr_of(*slot), expected, desired, 4, 1),
+            _ => std.runtime.atomic_compare_exchange[U](std.ptr.addr_of(*slot), expected, desired, 4, 4),
+        },
+    }
+} }
+
+pub fn fence(order: int) { unsafe {
+    match order {
+        1 => std.runtime.atomic_fence(1),
+        2 => std.runtime.atomic_fence(2),
+        3 => std.runtime.atomic_fence(3),
+        _ => std.runtime.atomic_fence(4),
+    }
+} }
+
+// 所有已登记目标都是小端；这里的 T 大小不超过 8 字节，宽整数分支在调用前已返回。
+// 窄整数只读写本地机器字的低位，不访问共享槽的相邻字节。
+fn bits[T](value: T) uint { unsafe {
+    let word: uint = 0
+    std.ptr.ptr_write[T]((*T)(std.ptr.addr_of(word)), value)
+    word
+} }
+fn value[T](word: uint) T { unsafe { std.ptr.ptr_read[T]((*T)(std.ptr.addr_of(word))) } }
+fn view[T, U](slot: &T) &U { unsafe { std.mem.transmute[&T, &U](slot) } }
+
+pub unsafe fn load_value[T](slot: &T, control: uint, order: int) T {
+    if size_of[T]() > 8 {
+        mutex_lock(control)
+        fence(4)
+        let result = *slot
+        fence(4)
+        mutex_unlock(control)
+        return result
+    }
+    let word = match size_of[T]() {
+        1 => uint(load::[byte](view::[T, byte](slot), order)),
+        2 => uint(load::[u16](view::[T, u16](slot), order)),
+        4 => uint(load::[u32](view::[T, u32](slot), order)),
+        _ => load::[uint](view::[T, uint](slot), order),
+    }
+    value::[T](word)
+}
+
+pub unsafe fn store_value[T](slot: &T, control: uint, v: T, order: int) {
+    if size_of[T]() > 8 {
+        mutex_lock(control)
+        fence(4)
+        *slot = v
+        fence(4)
+        mutex_unlock(control)
+        return
+    }
+    let word = bits(v)
+    match size_of[T]() {
+        1 => store::[byte](view::[T, byte](slot), byte(word), order),
+        2 => store::[u16](view::[T, u16](slot), u16(word), order),
+        4 => store::[u32](view::[T, u32](slot), u32(word), order),
+        _ => store::[uint](view::[T, uint](slot), word, order),
+    }
+}
+
+pub unsafe fn swap_value[T](slot: &T, control: uint, v: T, order: int) T {
+    if size_of[T]() > 8 {
+        mutex_lock(control)
+        fence(4)
+        let result = *slot
+        *slot = v
+        fence(4)
+        mutex_unlock(control)
+        return result
+    }
+    let word = bits(v)
+    let old = match size_of[T]() {
+        1 => uint(swap::[byte](view::[T, byte](slot), byte(word), order)),
+        2 => uint(swap::[u16](view::[T, u16](slot), u16(word), order)),
+        4 => uint(swap::[u32](view::[T, u32](slot), u32(word), order)),
+        _ => swap::[uint](view::[T, uint](slot), word, order),
+    }
+    value::[T](old)
+}
+
+pub unsafe fn compare_value[T: Eq](slot: &T, control: uint, expected: T, desired: T, success: int, failure: int) Result[(), T] {
+    if size_of[T]() > 8 {
+        mutex_lock(control)
+        fence(4)
+        let actual = *slot
+        let equal = actual == expected
+        if equal { *slot = desired }
+        fence(4)
+        mutex_unlock(control)
+        return if equal { Ok(()) } else { Err(actual) }
+    }
+    let e = bits(expected)
+    let d = bits(desired)
+    let result = match size_of[T]() {
+        1 => { let (old, ok) = compare::[byte](view::[T, byte](slot), byte(e), byte(d), success, failure)
+            (uint(old), ok) },
+        2 => { let (old, ok) = compare::[u16](view::[T, u16](slot), u16(e), u16(d), success, failure)
+            (uint(old), ok) },
+        4 => { let (old, ok) = compare::[u32](view::[T, u32](slot), u32(e), u32(d), success, failure)
+            (uint(old), ok) },
+        _ => compare::[uint](view::[T, uint](slot), e, d, success, failure),
+    }
+    let (old, ok) = result
+    if ok { Ok(()) } else { Err(value::[T](old)) }
+}

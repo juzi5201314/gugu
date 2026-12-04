@@ -142,7 +142,7 @@ impl Lazy[T] {
 
 ## 内存序与同步 API
 
-`std.sync.Ordering` 至少包含 `Relaxed`、`Acquire`、`Release`、`AcqRel`、`SeqCst`。原子操作只允许无 GC 引用的 `bool`、整数或指针宽度的精确整数类型；不能对 `string`、句柄、含引用结构体或浮点做原子读改写。
+`std.sync.Ordering` 至少包含 `Relaxed`、`Acquire`、`Release`、`AcqRel`、`SeqCst`。原子操作只允许无 GC 引用的 `bool` 与全部整数类型（包括 `i128` / `u128`）；不能对 `string`、句柄、含引用结构体或浮点做原子读改写。`Atomic[T]` 按值传递共享同一原子槽，不复制正在变化的值；它不暴露该槽的普通可写引用。原子性不承诺 lock-free：超过目标原生原子宽度的整数可通过互斥同步完成，竞争时只挂起当前协程。
 
 ```text
 enum Ordering { Relaxed, Acquire, Release, AcqRel, SeqCst }
@@ -157,7 +157,7 @@ fn compare_exchange[T](self: &Atomic[T], expected: T, desired: T,
 fn fence(order: Ordering)
 ```
 
-`load` 只接受 `Relaxed`、`Acquire`、`SeqCst`；`store` 只接受 `Relaxed`、`Release`、`SeqCst`；读改写操作接受 `Relaxed`、`Acquire`、`Release`、`AcqRel`、`SeqCst`。CAS 失败序不能是 `Release`/`AcqRel`，且不能强于成功序；违规是编译错误。成功返回 `Ok(())`，失败返回当时的实际值 `Err(actual)`，不会自动重试。`Acquire` 读与对应 `Release` 写建立同步；`SeqCst` 原子操作还参加全局单一顺序；`Relaxed` 只有原子性，不建立非原子数据的可见性关系。
+`load` 只接受 `Relaxed`、`Acquire`、`SeqCst`；`store` 只接受 `Relaxed`、`Release`、`SeqCst`；读改写操作接受 `Relaxed`、`Acquire`、`Release`、`AcqRel`、`SeqCst`。CAS 失败序不能是 `Release`/`AcqRel`，且不能强于成功序；直接写出的非法内存序组合是编译错误，动态传入的非法组合在访问原子槽之前 panic。`fence` 接受除 `Relaxed` 之外的全部内存序，采用相同的两阶段检查。成功返回 `Ok(())`，失败返回当时的实际值 `Err(actual)`，不会自动重试。`Acquire` 读与对应 `Release` 写建立同步；`SeqCst` 原子操作还参加全局单一顺序；`Relaxed` 只有原子性，不建立非原子数据的可见性关系。
 
 CAS 的失败序按语义能力而非枚举序号判定，合法组合固定如下；非法组合不得修改原子值或可见性状态：
 

@@ -493,6 +493,13 @@ impl<'a> Harness<'a> {
                     Boundary::Call(CallTarget::Runtime(RuntimeCall::Utf8Boundary)) => {
                         self.invoke("std/text.gg", "utf8_boundary", args, memory)
                     }
+                    Boundary::Call(CallTarget::Runtime(RuntimeCall::StaticRootRegister)) => self
+                        .invoke(
+                            "std/runtime/scheduler.gg",
+                            "static_root_register",
+                            args,
+                            memory,
+                        ),
                     Boundary::Call(CallTarget::Runtime(call))
                         if self.metadata.is_some()
                             && matches!(

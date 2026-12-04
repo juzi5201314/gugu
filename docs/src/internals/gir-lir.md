@@ -428,6 +428,8 @@ LIR 指令按封闭类别组织：
 - 已解析汇编：`InlineAsm` 只保存前端验证过的封闭汇编计划、输入输出约束与 effect；不接受待解析模板文本。
 - 诊断插桩：`CoverageCounter`。
 
+`CompareExchange` 的机器结果固定为原值与 `I8` 成功标志；语言元组的 ABI 可能把窄原值与 `bool` 合并进一个分量，因此先按字段布局物化，再按元组 ABI 读取。进程内 LIR 解释器以相同位宽验证 load、store、exchange、按位读改写与 CAS 的值语义；CAS 失败保留原槽并返回实际值。解释器顺序执行 fence，不用于证明跨线程内存序。
+
 向量与带进位操作的语义固定如下，`x86_64-v1` 基线实现必须给出同一结果：
 
 - `VCompare` 是有序比较：任一操作数是 NaN 时 `Eq`/`Lt`/`Le`/`Gt`/`Ge` 的 lane 全为 0、`Ne` 的 lane 全为 1。SSE 的 `cmpps`/`cmppd` 谓词必须取「无序为假」的形式，`Ge`/`Gt` 用交换操作数的 `LE`/`LT` 谓词实现，不能使用 `NLT`/`NLE` 的「无序为真」谓词；

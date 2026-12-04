@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
 /// GIR schema revision（见 gir-lir.md「共同表示规则」）。
-pub const GIR_REVISION: u32 = 11;
+pub const GIR_REVISION: u32 = 12;
 
 macro_rules! ids {
     ($($name:ident),* $(,)?) => { $(
@@ -571,6 +571,7 @@ pub enum StatementKind {
     Atomic {
         op: AtomicOp,
         ordering: MemoryOrdering,
+        failure: Option<MemoryOrdering>,
         pointer: Option<Operand>,
         operands: Vec<Operand>,
         destination: Option<Place>,

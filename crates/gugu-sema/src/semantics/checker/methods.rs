@@ -562,7 +562,9 @@ impl Checker<'_, '_> {
             implicit_receiver: receiver && !trait_ufcs,
             dynamic: method.dynamic,
         });
-        self.invoke(callee, callable, args.to_vec(), actual, expected)
+        let result = self.invoke(callee, callable, args.to_vec(), actual, expected);
+        self.check_atomic_method(callee, target, name, args);
+        result
     }
     pub(super) fn associated_constant(&mut self, path: PathId) -> Option<Ty> {
         match self.model.constant_member(self.module, path) {

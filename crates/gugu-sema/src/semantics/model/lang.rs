@@ -96,6 +96,11 @@ pub enum RuntimeMachineIntrinsic {
     AtomicFetchOrAcqRel,
     AtomicFetchAndAcqRel,
     AtomicCompareExchangeAcqRel,
+    AtomicLoad(u8),
+    AtomicStore(u8),
+    AtomicExchange(u8),
+    AtomicCompareExchange(u8, u8),
+    AtomicFence(u8),
     /// 标准库字节存储只通过受管分配与保留 provenance 的视图转换形成。
     AllocBytes,
     StringBytes,
@@ -126,7 +131,7 @@ pub enum RuntimeMachineIntrinsic {
 
 impl RuntimeMachineIntrinsic {
     /// 全部操作的稠密登记顺序；`from_path` 按 `name()` 匹配（与 `PlatformIntrinsic` 同法）。
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 40] = [
         Self::ContextSwitch,
         Self::ContextRestore,
         Self::CurrentSlot,
@@ -139,6 +144,11 @@ impl RuntimeMachineIntrinsic {
         Self::AtomicFetchOrAcqRel,
         Self::AtomicFetchAndAcqRel,
         Self::AtomicCompareExchangeAcqRel,
+        Self::AtomicLoad(0),
+        Self::AtomicStore(0),
+        Self::AtomicExchange(0),
+        Self::AtomicCompareExchange(0, 0),
+        Self::AtomicFence(0),
         Self::AllocBytes,
         Self::StringBytes,
         Self::StringFromUtf8Unchecked,
@@ -185,6 +195,11 @@ impl RuntimeMachineIntrinsic {
             Self::AtomicFetchOrAcqRel => "atomic_fetch_or_acq_rel",
             Self::AtomicFetchAndAcqRel => "atomic_fetch_and_acq_rel",
             Self::AtomicCompareExchangeAcqRel => "atomic_compare_exchange_acq_rel",
+            Self::AtomicLoad(_) => "atomic_load",
+            Self::AtomicStore(_) => "atomic_store",
+            Self::AtomicExchange(_) => "atomic_exchange",
+            Self::AtomicCompareExchange(..) => "atomic_compare_exchange",
+            Self::AtomicFence(_) => "atomic_fence",
             Self::AllocBytes => "alloc_bytes",
             Self::StringBytes => "string_bytes",
             Self::StringFromUtf8Unchecked => "string_from_utf8_unchecked",
@@ -247,6 +262,22 @@ impl RuntimeMachineIntrinsic {
             | Self::ProcessCall
             | Self::NetCall => 2,
             Self::AtomicCompareExchangeAcqRel => 3,
+            Self::AtomicLoad(_) => 2,
+            Self::AtomicStore(_) | Self::AtomicExchange(_) => 3,
+            Self::AtomicCompareExchange(..) => 5,
+            Self::AtomicFence(_) => 1,
+        }
+    }
+
+    /// checker 把内存序编码到原语身份之后，HIR 只保留实际执行的值实参。
+    pub const fn lowered_arguments(self) -> usize {
+        match self {
+            Self::AtomicLoad(_)
+            | Self::AtomicStore(_)
+            | Self::AtomicExchange(_)
+            | Self::AtomicFence(_) => self.value_arguments() - 1,
+            Self::AtomicCompareExchange(..) => self.value_arguments() - 2,
+            _ => self.value_arguments(),
         }
     }
 
@@ -317,7 +348,7 @@ impl RuntimeMachineIntrinsic {
         )
     }
 
-    /// 这四个原语直接降到 Atomic，不生成 runtime 调用或 safepoint。
+    /// 原子原语直接降到 Atomic，不生成 runtime 调用或 safepoint。
     pub const fn is_atomic(self) -> bool {
         matches!(
             self,
@@ -326,6 +357,11 @@ impl RuntimeMachineIntrinsic {
                 | Self::AtomicFetchOrAcqRel
                 | Self::AtomicFetchAndAcqRel
                 | Self::AtomicCompareExchangeAcqRel
+                | Self::AtomicLoad(_)
+                | Self::AtomicStore(_)
+                | Self::AtomicExchange(_)
+                | Self::AtomicCompareExchange(..)
+                | Self::AtomicFence(_)
         )
     }
 }

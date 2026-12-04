@@ -535,12 +535,32 @@ impl Model<'_> {
                     .map(|t| recur(t, stack))
                     .collect::<Result<_, _>>()?,
             ),
-            Ty::Named(id, ts) => Ty::Named(
-                *id,
-                ts.iter()
-                    .map(|t| recur(t, stack))
-                    .collect::<Result<_, _>>()?,
-            ),
+            Ty::Named(id, ts) => {
+                let normalized = Ty::Named(
+                    *id,
+                    ts.iter()
+                        .map(|t| recur(t, stack))
+                        .collect::<Result<_, _>>()?,
+                );
+                if let Some(value) = self.atomic_value(&normalized)
+                    && !matches!(
+                        value,
+                        Ty::Bool
+                            | Ty::Int { .. }
+                            | Ty::Var(_)
+                            | Ty::Param(_)
+                            | Ty::Projection(..)
+                            | Ty::Opaque(..)
+                            | Ty::Error
+                    )
+                {
+                    return Err(self.error(
+                        self.nominal[*id].definition.module,
+                        "原子值只能是 bool 或整数，不能含 GC 引用",
+                    ));
+                }
+                normalized
+            }
             Ty::Function(ts, ret) => Ty::Function(
                 ts.iter()
                     .map(|t| recur(t, stack))

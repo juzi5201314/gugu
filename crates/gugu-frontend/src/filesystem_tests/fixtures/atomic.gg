@@ -1,0 +1,60 @@
+use std.sync.{Atomic, Ordering, fence}
+
+static SHARED: Atomic[int] = Atomic::new(7)
+
+fn initialized() int {
+    SHARED.store(13, Ordering::SeqCst)
+    SHARED.load(Ordering::SeqCst)
+}
+
+fn signed() int {
+    let cell = Atomic::new(-7)
+    let copy = cell
+    cell.store(9, Ordering::Release)
+    let old = copy.swap(-3, Ordering::AcqRel)
+    let failed = match cell.compare_exchange(1, 5, Ordering::Acquire, Ordering::Acquire) {
+        Ok(_) => 0, Err(actual) => actual,
+    }
+    let success = match cell.compare_exchange(-3, 42, Ordering::SeqCst, Ordering::SeqCst) {
+        Ok(_) => 1, Err(_) => 0,
+    }
+    fence(Ordering::SeqCst)
+    old + failed + success + copy.load(Ordering::Relaxed)
+}
+
+fn narrow() int {
+    let a = Atomic::new(i8(-9))
+    let b = Atomic::new(u16(65535))
+    let c = Atomic::new(u32(4294967295))
+    let d = Atomic::new(true)
+    let old = a.swap(i8(-3), Ordering::Relaxed)
+    b.store(u16(7), Ordering::SeqCst)
+    c.store(u32(11), Ordering::Relaxed)
+    match d.compare_exchange(true, false, Ordering::Release, Ordering::Relaxed) {
+        Ok(_) => (), Err(_) => panic("bool CAS 失败"),
+    }
+    if d.load(Ordering::Acquire) { return 0 }
+    int(old) + int(a.load(Ordering::SeqCst)) + int(b.load(Ordering::Relaxed)) + int(c.load(Ordering::Acquire))
+}
+
+fn wide() int {
+    let cell = Atomic::new(i128(1) << 90)
+    let old = cell.swap(-i128(17), Ordering::SeqCst)
+    if old != i128(1) << 90 { return 0 }
+    match cell.compare_exchange(-i128(17), i128(23), Ordering::AcqRel, Ordering::Acquire) {
+        Ok(_) => (), Err(_) => return 0,
+    }
+    int(cell.load(Ordering::Acquire))
+}
+
+fn dynamic(order: Ordering) int {
+    let cell = Atomic::new(5)
+    cell.load(order)
+}
+
+fn main() { _ = signed()
+    _ = initialized()
+    _ = narrow()
+    _ = wide()
+    _ = dynamic(Ordering::Acquire)
+}

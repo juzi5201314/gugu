@@ -204,6 +204,7 @@ impl Builder<'_> {
             StatementKind::Atomic {
                 op,
                 ordering,
+                failure,
                 pointer,
                 operands,
                 destination,
@@ -256,15 +257,28 @@ impl Builder<'_> {
                     Op::Atomic {
                         op: operation,
                         ordering: *ordering,
-                        failure: matches!(op, GirAtomic::CompareExchange)
-                            .then_some(crate::gir::body::MemoryOrdering::Relaxed),
+                        failure: *failure,
                         align: u32::try_from(align).expect("原子宽度"),
                     },
                     &args,
                     &results,
                 );
                 if let (Some(destination), Some(ty)) = (destination, ty) {
-                    self.write_place(*destination, Computed::Values { ty, values })?;
+                    let value = if *op == GirAtomic::CompareExchange {
+                        // CAS 固定返回两个机器分量，窄整数与 bool 的元组 ABI 却可能只有一个分量。
+                        // 先按字段布局写入，再按该元组正常的 ABI 读取，不能直接套用机器结果形状。
+                        let address = self.temporary(ty)?;
+                        for ((offset, field), value) in
+                            self.fields(ty, 0, 2)?.into_iter().zip(values)
+                        {
+                            let pointer = self.offset(address, offset);
+                            self.store_abi(pointer, field, &[value])?;
+                        }
+                        Computed::Address { ty, address }
+                    } else {
+                        Computed::Values { ty, values }
+                    };
+                    self.write_place(*destination, value)?;
                 }
             }
             StatementKind::Volatile {

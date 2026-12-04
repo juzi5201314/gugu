@@ -178,6 +178,7 @@ impl Checker<'_, '_> {
         receiver: Option<Ty>,
         expected: Option<&Ty>,
     ) -> Ty {
+        self.check_atomic_fence(callee, &ty, &args);
         let expr = &self.arena().exprs[callee.0 as usize];
         if self.model.callable_is_unsafe(&ty) && self.unsafe_depth == 0 {
             self.error(

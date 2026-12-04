@@ -8,6 +8,7 @@ use crate::{Diagnostic, DiagnosticCode, Span, TargetName};
 use std::collections::BTreeMap;
 mod array_init;
 mod assembly;
+mod atomic;
 mod borrow;
 mod calls;
 mod captures;

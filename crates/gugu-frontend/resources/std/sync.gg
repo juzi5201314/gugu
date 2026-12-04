@@ -125,3 +125,54 @@ impl CancelSource {
         unsafe { cancel_fire(self.control) }
     }
 }
+
+pub enum Ordering { Relaxed, Acquire, Release, AcqRel, SeqCst }
+
+fn order_code(order: Ordering) int = match order {
+    Ordering::Relaxed => 0,
+    Ordering::Acquire => 1,
+    Ordering::Release => 2,
+    Ordering::AcqRel => 3,
+    Ordering::SeqCst => 4,
+}
+
+pub struct Atomic[T] { value: &T, control: uint }
+
+impl[T: Eq] Atomic[T] {
+    pub fn new(value: T) Atomic[T] {
+        let control = if size_of[T]() > 8 { mutex_new() } else { uint(0) }
+        Atomic[T] { value: &value, control: control }
+    }
+
+    pub fn load(self: &Self, order: Ordering) T {
+        let order = order_code(order)
+        if order == 2 || order == 3 { panic("原子 load 的内存序无效") }
+        unsafe { std.runtime.atomic.load_value(self.value, self.control, order) }
+    }
+
+    pub fn store(self: &Self, value: T, order: Ordering) {
+        let order = order_code(order)
+        if order == 1 || order == 3 { panic("原子 store 的内存序无效") }
+        unsafe { std.runtime.atomic.store_value(self.value, self.control, value, order) }
+    }
+
+    pub fn swap(self: &Self, value: T, order: Ordering) T {
+        unsafe { std.runtime.atomic.swap_value(self.value, self.control, value, order_code(order)) }
+    }
+
+    pub fn compare_exchange(self: &Self, expected: T, desired: T, success: Ordering, failure: Ordering) Result[(), T] {
+        let success = order_code(success)
+        let failure = order_code(failure)
+        let valid = failure == 0 ||
+            failure == 1 && (success == 1 || success == 3 || success == 4) ||
+            failure == 4 && success == 4
+        if !valid { panic("原子 compare_exchange 的内存序组合无效") }
+        unsafe { std.runtime.atomic.compare_value(self.value, self.control, expected, desired, success, failure) }
+    }
+}
+
+pub fn fence(order: Ordering) {
+    let order = order_code(order)
+    if order == 0 { panic("原子 fence 不能使用 Relaxed 内存序") }
+    std.runtime.atomic.fence(order)
+}

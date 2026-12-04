@@ -4,6 +4,7 @@ mod a64_image;
 mod aggregate_traits;
 mod allocation_boundaries;
 mod array_init;
+mod atomic;
 mod bench;
 mod collections;
 mod concurrency;
@@ -54,7 +55,9 @@ mod unicode;
 mod wide_division;
 mod wide_negation;
 
-use crate::lir::body::{Body, Condition, Conversion, FloatOp, IntOp, Op, Terminator, Type, range};
+use crate::lir::body::{
+    AtomicOp, Body, Condition, Conversion, FloatOp, IntOp, Op, Terminator, Type, range,
+};
 use crate::{Compilation, CompileRequest, Compiler, TargetName};
 use std::cmp::Ordering;
 
@@ -533,7 +536,7 @@ fn interpret_traced(
                 }
                 Op::Store(_)
                 | Op::Atomic {
-                    op: crate::lir::body::AtomicOp::Store,
+                    op: AtomicOp::Store,
                     ..
                 } => {
                     let bytes = body.values[operands[1].index()].kind.ty.bytes().unwrap() as usize;
@@ -543,8 +546,7 @@ fn interpret_traced(
                 }
                 Op::Load(_)
                 | Op::Atomic {
-                    op: crate::lir::body::AtomicOp::Load,
-                    ..
+                    op: AtomicOp::Load, ..
                 } => {
                     let bytes = body.values[instruction.results.start as usize]
                         .kind
@@ -557,7 +559,11 @@ fn interpret_traced(
                     u64::from_le_bytes(word)
                 }
                 Op::Atomic {
-                    op: crate::lir::body::AtomicOp::Or,
+                    op:
+                        op @ (AtomicOp::Or
+                        | AtomicOp::And
+                        | AtomicOp::Exchange
+                        | AtomicOp::CompareExchange),
                     ..
                 } => {
                     let bytes = body.values[instruction.results.start as usize]
@@ -569,9 +575,25 @@ fn interpret_traced(
                     let mut word = [0; 8];
                     word[..bytes].copy_from_slice(&memory[at..at + bytes]);
                     let old = u64::from_le_bytes(word);
-                    memory[at..at + bytes].copy_from_slice(&(old | args[1]).to_le_bytes()[..bytes]);
+                    let new = match op {
+                        AtomicOp::Or => old | args[1],
+                        AtomicOp::And => old & args[1],
+                        AtomicOp::Exchange => args[1],
+                        AtomicOp::CompareExchange => {
+                            let equal = old == args[1];
+                            values[instruction.results.start as usize + 1] = u64::from(equal);
+                            if equal { args[2] } else { old }
+                        }
+                        _ => unreachable!(),
+                    };
+                    memory[at..at + bytes].copy_from_slice(&new.to_le_bytes()[..bytes]);
                     old
                 }
+                // 解释器按单线程顺序推进；fence 没有额外值结果或内存写入。
+                Op::Atomic {
+                    op: AtomicOp::Fence,
+                    ..
+                } => continue,
                 Op::Memmove { bytes } | Op::Memcpy { bytes } => {
                     memory.copy_within(
                         args[1] as usize..args[1] as usize + bytes as usize,
