@@ -79,6 +79,7 @@ pub(super) struct Harness<'a> {
     pub(super) allocations: HashMap<u64, u64>,
     pub(super) freed: Vec<(u64, u64)>,
     pub(super) machine_hook: Option<MachineHook>,
+    pub(super) block_budget: usize,
     functions: Vec<[u8; 32]>,
     pub(super) metadata: Option<crate::frontend::gc::GcMetadataBundle>,
     type_section: u64,
@@ -217,6 +218,7 @@ impl<'a> Harness<'a> {
             allocations: HashMap::new(),
             freed: Vec::new(),
             machine_hook: None,
+            block_budget: 8192,
             metadata: None,
             type_section: 0,
             type_pools: [0; 2],
@@ -290,6 +292,7 @@ impl<'a> Harness<'a> {
             body.signature
         );
         let frames = self.root_frames.clone();
+        let block_budget = self.block_budget;
         interpret_traced(
             body,
             args,
@@ -626,7 +629,7 @@ impl<'a> Harness<'a> {
                     other => panic!("地址函数不应跨越未登记边界 {other:?}"),
                 }
             },
-            8192,
+            block_budget,
             frames,
         )
     }

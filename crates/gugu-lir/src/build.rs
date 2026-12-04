@@ -2,6 +2,7 @@
 mod array_init;
 mod calls;
 mod comparison;
+mod constants;
 mod discriminants;
 pub(crate) mod foreign;
 mod intrinsics;
@@ -130,6 +131,10 @@ struct Variable {
 #[derive(Clone)]
 enum Storage {
     Values(Range<u32>),
+    ReadOnly {
+        constant: gir::body::ConstId,
+        address: ValueId,
+    },
     Stack {
         slot: body::SlotId,
         address: ValueId,

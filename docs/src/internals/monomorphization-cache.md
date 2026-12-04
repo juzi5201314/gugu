@@ -8,6 +8,8 @@
 
 ## 总体模型
 
+内建 artifact 的 `source.expansions` 表按展开顺序保存源码宏调用位置、片段类别与生成文本，参与物化表摘要和安装身份。安装先解析物化内建源，再沿同一 `expand::splice_one` 路径重放已校验片段，重建生成快照与展开记录；重放不构造宏求值模型，也不提交 `ExpandSourceMacro` query。完成整个内建源码前缀后才追加探针和用户源码、重绑物化 Span，并核对展开后的 AST 身份桶尺寸。用户宏只遍历追加模块，避免重复执行内建宏或派生 impl。
+
 `[]` 中的 comptime 泛型实参使用已有的规范常量值编码进入 `MonoKey.const_arguments`，
 与类型实参区分。实例绑定同时替换数组的符号长度、局部注解与参数值读取；进入具体
 GIR 布局前所有数组长度必须成为 `Known`。名义类型身份包含其 comptime 实参，
@@ -34,7 +36,7 @@ BLAKE3-256(domain || 0x00 || canonical_bytes)
 
 ## GUGURT01 runtime artifact
 
-runtime/std 源在 compiler build-time 由 `gugu-runtime-builder` 固化为 target 专属 `GUGURT01` 容器。容器包含 28 字节头、GBC1 manifest、GBC1 payload 与 `BLAKE3-256("gugu-runtime-artifact-v1" || 0x00 || payload)`；头部保存 schema 4 与 manifest/payload 的 `u64` 长度，schema 1 的 JSON 容器直接拒绝。manifest 的 target descriptor、source content digest、compiler identity、revision、analysis policy 和 target feature digest 均参与身份。payload 在 source blob 之后带可选的 `prebuilt` 段（schema 6）：内建块的名称解析、身份、早期常量、类型检查、冻结 HIR、泛型 GIR 与 record 类型目录各是一段前端 canonical 编码字节，随表带 `(标识域摘要, 内容摘要)`；段尾另带内建函数表（见下文[内建函数表](#builtin-function-table)）。内部 query key 同时纳入 GBC1 revision，旧 JSON payload 不作为新版本的命中。
+runtime/std 源在 compiler build-time 由 `gugu-runtime-builder` 固化为 target 专属 `GUGURT01` 容器。容器包含 28 字节头、GBC1 manifest、GBC1 payload 与 `BLAKE3-256("gugu-runtime-artifact-v1" || 0x00 || payload)`；头部保存 schema 4 与 manifest/payload 的 `u64` 长度，schema 1 的 JSON 容器直接拒绝。manifest 的 target descriptor、source content digest、compiler identity、revision、analysis policy 和 target feature digest 均参与身份。payload 在 source blob 之后带可选的 `prebuilt` 段（schema 7）：内建块的源码宏展开、名称解析、身份、早期常量、类型检查、冻结 HIR、泛型 GIR 与 record 类型目录各是一段前端 canonical 编码字节，随表带 `(标识域摘要, 内容摘要)`；段尾另带内建函数表（见下文[内建函数表](#builtin-function-table)）。内部 query key 同时纳入 GBC1 revision，旧 JSON payload 不作为新版本的命中。
 
 `gugu-runtime-builder` 只提供 source manifest 与接口摘要，不执行语义类型求解；`prebuilt` 段由 façade 的 build script 调用 `gugu_frontend::materialize` 派生并写入，contract/template 表仍为空。物化只覆盖与用户无关的层：编号前缀按 source manifest 顺序固定，跨块引用只走稳定键，因此内建块下标的含义在用户编译里仍然有效。物化在构建期拒绝非 target 的 cfg 谓词：内建块必须对用户 cfg 保持不变。compiler façade 核对请求目标，并显式拒绝源码 artifact 中未物化的 executable function，不能选出后丢弃，也不能把它冒充用户 HIR owner。用户编译从固定 source blob 形成独立的 `RecordTypes` 目录，复用正常类型布局求解器；它保存冻结参数类型和 size/align/field-offset 证据，不创建 executable instance、GIR/LIR body 或机器片段。七个 runtime layout verifier 在 query 构造与恢复时完整逐字段验证该目录，目录完整二进制身份进入 `RuntimeRawModel` key。fresh query 保留刚构造的类型表、late 值、GIR/LIR 与机器片段对象，不立即解码自身 payload；缓存命中仍解码并验证身份与结构。
 
@@ -419,6 +421,8 @@ query scheduler 可以并行执行无依赖 owner 和 `MonoKey`。任务队列�
 反序列化缓存对象时先验证 header、`payload_len <= u32::MAX`、文件精确长度，并以固定缓冲流式验证 payload hash，再按已验证长度分配 arena。sequence长度乘元素大小必须 checked；arena ID、range、enum tag、UTF-8、IR verifier和 target/schema必须全部验证。cache文件即使位于用户自己的 cache目录也视为不可信输入，禁止用 unchecked索引或把字节直接转成含 Rust引用/枚举的内存布局。
 
 缓存命中后仍必须在阶段边界运行对应的结构 verifier。`CodegenFragment` 还要验证 relocation 位于片段内、符号 key 存在、stack map safepoint 对应指令边界及 unwind 范围不重叠。
+
+`TypeCheck` 的现算结果由 `checker::check` 在构造完成后完整验证，query 层直接复用该对象；之后补写的 `input_fingerprint` 不参与结构验证，不重复扫描语义表。缓存恢复仍须解码 `CheckedSemantics` 并运行同一个完整 verifier，不能因现算路径已验证而跳过缓存校验。此复用不改变 payload 形状、派生规则或验证条件，因此不提升 schema。
 
 ## 参考实现资料
 

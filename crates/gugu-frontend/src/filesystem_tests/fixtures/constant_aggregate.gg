@@ -1,0 +1,40 @@
+fn table[comptime n: int]() [[uint; 2]; n] {
+    let values: [[uint; 2]; n]
+    for i in 0..n { values[i] = [uint(i), uint(i * 3 + 1)] }
+    values
+}
+
+const SMALL: [[uint; 2]; 2] = table::[2]()
+const LARGE: [[uint; 2]; 32] = table::[32]()
+
+fn small(index: int) uint = SMALL[index][1]
+fn lookup(index: int) uint = LARGE[index][1]
+fn mutate(values: &[[uint; 2]; 32], index: int) { values[index][1] = 999 }
+
+fn copies(index: int) uint {
+    let local = LARGE
+    local[index][1] = 1000
+    let other = LARGE
+    mutate(&other, index)
+    lookup(index) + local[index][1] + other[index][1]
+}
+
+struct Padded { tag: byte, wide: u128, scalar: f32, signed: i16 }
+const RECORDS: [Padded; 2] = [Padded {
+    tag: 5, wide: 0x20000000000000003, scalar: f32(-1.25), signed: -3,
+}; 2]
+
+fn padded(index: int) uint {
+    let tag = uint(RECORDS[index].tag)
+    let wide = uint(RECORDS[index].wide >> 64)
+    let scalar = uint(RECORDS[index].scalar * f32(-4.0))
+    let signed = uint(int(RECORDS[index].signed) + 7)
+    tag + wide + scalar + signed
+}
+
+fn main() {
+    _ = small(1)
+    _ = lookup(17)
+    _ = copies(17)
+    _ = padded(1)
+}

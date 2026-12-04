@@ -76,6 +76,7 @@ pub fn materialize_tables(
     let derivation = derive_builtin(&mut source_map, &QueryEngine::new(), resources, &cfg)
         .map_err(MaterializeError::Derive)?;
     let names = derivation.names;
+    let expansions = derivation.expansions;
     let identities = derivation.identities;
     let checked = derivation.checked;
     let early_constants = derivation.early_constants;
@@ -85,6 +86,7 @@ pub fn materialize_tables(
     let mut bodies_slices: Vec<&[u8]> = gir_bodies.iter().map(Vec::as_slice).collect();
     bodies_slices.insert(0, &[]);
     let fingerprints = vec![
+        table_fingerprint("source.expansions", &[&expansions]),
         table_fingerprint("names", &[&names]),
         table_fingerprint("identities", &[&identities]),
         table_fingerprint("checked.semantics", &[&checked]),
@@ -106,6 +108,7 @@ pub fn materialize_tables(
             .collect(),
         blocks: module_blocks(&hir_module, &derivation.module_order),
         module_order: derivation.module_order,
+        expansions: expansions.into(),
         names: names.into(),
         identities: identities.into(),
         checked: checked.into(),
@@ -406,6 +409,7 @@ mod closure_tests {
                 "std.runtime.scheduler".to_owned(),
                 "std.vec".to_owned(),
             ],
+            expansions: bytes::Bytes::new(),
             names: bytes::Bytes::new(),
             identities: bytes::Bytes::new(),
             checked: bytes::Bytes::new(),

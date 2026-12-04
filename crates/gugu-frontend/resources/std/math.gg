@@ -1,0 +1,348 @@
+pub enum ParseIntError { InvalidRadix, InvalidDigit, Overflow }
+pub struct ParseFloatError {}
+
+impl Error for ParseIntError {
+    fn message(self: &Self) string {
+        match *self {
+            ParseIntError::InvalidRadix => "整数进制必须在 2 到 36 之间",
+            ParseIntError::InvalidDigit => "整数包含无效数字",
+            ParseIntError::Overflow => "整数超出目标类型范围",
+        }
+    }
+    fn source(self: &Self) Option[&dyn Error] = None
+}
+impl Print for ParseIntError {
+    fn print(self: &Self, out: &Formatter) { out.write_str(self.message()) }
+}
+impl Debug for ParseIntError {
+    fn debug(self: &Self, out: &Formatter) {
+        out.write_str(match *self {
+            ParseIntError::InvalidRadix => "ParseIntError::InvalidRadix",
+            ParseIntError::InvalidDigit => "ParseIntError::InvalidDigit",
+            ParseIntError::Overflow => "ParseIntError::Overflow",
+        })
+    }
+}
+impl Error for ParseFloatError {
+    fn message(self: &Self) string = "浮点数语法无效"
+    fn source(self: &Self) Option[&dyn Error] = None
+}
+impl Print for ParseFloatError {
+    fn print(self: &Self, out: &Formatter) { out.write_str(self.message()) }
+}
+impl Debug for ParseFloatError {
+    fn debug(self: &Self, out: &Formatter) { out.write_str("ParseFloatError") }
+}
+
+pub trait Absolute { fn abs_value(self) Self }
+pub fn abs[T: Absolute](value: T) T = value.abs_value()
+
+fn mask(bits: uint) u128 = if bits == 128 { ~u128(0) } else { (u128(1) << bits) - 1 }
+fn magnitude(value: u128, bits: uint, signed: bool) u128 {
+    let value = value & mask(bits)
+    if signed && value >> (bits - 1) != 0 { (u128(0) - value) & mask(bits) } else { value }
+}
+
+// 运算码依次为 add/sub/mul/div/rem；中间表示固定为无符号位型，避免 MIN / -1 陷阱。
+fn integer_op(left: u128, right: u128, bits: uint, signed: bool, operation: uint) (u128, bool) {
+    let limit = mask(bits)
+    let left = left & limit
+    let right = right & limit
+    let sign = u128(1) << (bits - 1)
+    if operation == 0 {
+        let value = (left + right) & limit
+        let overflow = if signed { ((left ^ value) & (right ^ value) & sign) != 0 } else { value < left }
+        return (value, overflow)
+    }
+    if operation == 1 {
+        let value = (left - right) & limit
+        let overflow = if signed { ((left ^ right) & (left ^ value) & sign) != 0 } else { left < right }
+        return (value, overflow)
+    }
+    let a = magnitude(left, bits, signed)
+    let b = magnitude(right, bits, signed)
+    let negative = signed && ((left ^ right) & sign) != 0
+    if operation == 2 {
+        let bound = if signed { if negative { sign } else { sign - 1 } } else { limit }
+        return ((left * right) & limit, b != 0 && a > bound / b)
+    }
+    if b == 0 { return (0, true) }
+    let overflow = signed && left == sign && right == limit
+    if operation == 3 {
+        let value = a / b
+        return (if negative { (u128(0) - value) & limit } else { value }, overflow)
+    }
+    let value = a % b
+    (if signed && left & sign != 0 { (u128(0) - value) & limit } else { value }, overflow)
+}
+
+fn zero_count(value: u128, bits: uint, leading: bool) uint {
+    let count: uint = 0
+    let value = value & mask(bits)
+    while count < bits {
+        let shift = if leading { bits - count - 1 } else { count }
+        if value & (u128(1) << shift) != 0 { break }
+        count += 1
+    }
+    count
+}
+fn ones(value: u128) uint {
+    let value = value
+    let count: uint = 0
+    while value != 0 { value = value & (value - 1); count += 1 }
+    count
+}
+fn reverse(value: u128, bits: uint, bytes: bool) u128 {
+    let step: uint = if bytes { 8 } else { 1 }
+    let unit = mask(step)
+    let value = value
+    let result: u128 = 0
+    let count: uint = 0
+    while count < bits {
+        result = (result << step) | (value & unit)
+        value = value >> step
+        count += step
+    }
+    result
+}
+fn rotate(value: u128, bits: uint, count: uint, left: bool) u128 {
+    let count = count % bits
+    let value = value & mask(bits)
+    if count == 0 { return value }
+    let shift = if left { count } else { bits - count }
+    ((value << shift) | (value >> (bits - shift))) & mask(bits)
+}
+
+fn parse_integer(text: string, radix: uint, bits: uint, signed: bool) Result[u128, ParseIntError] {
+    if radix < 2 || radix > 36 { return Err(ParseIntError::InvalidRadix) }
+    if text.is_empty() { return Err(ParseIntError::InvalidDigit) }
+    let data = unsafe { std.text.Bytes::from_string(text).as_slice() }
+    let offset = 0
+    let first = data[0]
+    let negative = first == 45
+    if negative && !signed { return Err(ParseIntError::InvalidDigit) }
+    if first == 43 || negative { offset = 1 }
+    if offset == text.len() { return Err(ParseIntError::InvalidDigit) }
+    let limit = if signed { (u128(1) << (bits - 1)) - (if negative { u128(0) } else { u128(1) }) } else { mask(bits) }
+    let cutoff = limit / u128(radix)
+    let last_digit = uint(limit - cutoff * u128(radix))
+    let value: u128 = 0
+    while offset < text.len() {
+        let ch = uint(data[offset])
+        let digit = if ch >= 48 && ch <= 57 { ch - 48 } else if ch >= 65 && ch <= 90 { ch - 55 } else if ch >= 97 && ch <= 122 { ch - 87 } else { 36 }
+        if digit >= radix { return Err(ParseIntError::InvalidDigit) }
+        if value > cutoff || (value == cutoff && digit > last_digit) { return Err(ParseIntError::Overflow) }
+        value = value * u128(radix) + u128(digit)
+        offset += 1
+    }
+    Ok(if negative { (u128(0) - value) & mask(bits) } else { value })
+}
+
+// 128 字节的定长数字缓冲只在本次格式化中初始化，后续通过切片读取。
+#[allow(large_copy)]
+fn format_integer(value: u128, radix: uint, bits: uint, signed: bool) Result[string, ParseIntError] {
+    if radix < 2 || radix > 36 { return Err(ParseIntError::InvalidRadix) }
+    let negative = signed && (value & (u128(1) << (bits - 1))) != 0
+    let value = magnitude(value, bits, signed)
+    // 任意 128 位整数的绝对值最多 128 个二进制数字，符号单独作为文本前缀。
+    let data: [byte; 128] = [0; 128]
+    let cursor = 128
+    loop {
+        let quotient = value / u128(radix)
+        let digit = uint(value - quotient * u128(radix))
+        cursor -= 1
+        data[cursor] = byte(if digit < 10 { digit + 48 } else { digit + 87 })
+        value = quotient
+        if value == 0 { break }
+    }
+    // 复用文本层的 UTF-8 拼接入口；此处写入的数字和负号全是 ASCII。
+    let view: &[byte] = &data
+    let minus: [byte; 1] = [45]
+    let prefix: &[byte] = &minus
+    Ok(std.text.concat(prefix[..(if negative { 1 } else { 0 })], view[cursor..]))
+}
+
+// 同一份整数算法物化为各机器类型的固有方法；别名 int/i64、uint/u64 只登记一次。
+comptime source {
+    let types = ["i8", "u8", "i16", "u16", "i32", "u32", "int", "uint", "i128", "u128"]
+    let widths = ["8", "8", "16", "16", "32", "32", "64", "64", "128", "128"]
+    let operations = ["add", "sub", "mul", "div", "rem"]
+    let numbers = ["0", "1", "2", "3", "4"]
+    let output = ""
+    for index in 0..10 {
+        let source = ""
+        let ty = types[index]
+        let width = widths[index]
+        let signed = if index % 2 == 0 { "true" } else { "false" }
+        let max = ty + "(mask(" + width + ")" + (if index % 2 == 0 { " >> 1)" } else { ")" })
+        let min = if index % 2 == 0 { ty + "(u128(1) << (" + width + " - 1))" } else { ty + "(0)" }
+        source += "impl " + ty + " {\n"
+        for operation in 0..5 {
+            let name = operations[operation]
+            let invoke = "integer_op(u128(self), u128(rhs), " + width + ", " + signed + ", " + numbers[operation] + ")"
+            source += "pub fn checked_" + name + "(self, rhs: Self) Option[Self] { let (value, overflow) = " + invoke + "\n if overflow { None } else { Some(" + ty + "(value)) } }\n"
+            let zero = if operation >= 3 { "if rhs == 0 { panic(\"整数除数不能为零\") }\n" } else { "" }
+            source += "pub fn overflowing_" + name + "(self, rhs: Self) (Self, bool) { " + zero + "let (value, overflow) = " + invoke + "\n (" + ty + "(value), overflow) }\n"
+            let bound = max
+            if operation == 4 { bound = ty + "(0)" }
+            else if index % 2 == 0 && operation < 3 {
+                let negative = if operation == 2 { "(self < 0) != (rhs < 0)" } else { "self < 0" }
+                bound = "if " + negative + " { " + min + " } else { " + max + " }"
+            } else if index % 2 != 0 && operation == 1 { bound = min }
+            source += "pub fn saturating_" + name + "(self, rhs: Self) Self { " + zero + "let (value, overflow) = " + invoke + "\n if overflow { " + bound + " } else { " + ty + "(value) } }\n"
+        }
+        if index % 2 == 0 {
+            source += "pub fn checked_neg(self) Option[Self] { if self == " + min + " { None } else { Some(-self) } }\n"
+            source += "pub fn overflowing_neg(self) (Self, bool) = (-self, self == " + min + ")\n"
+            source += "pub fn saturating_neg(self) Self = if self == " + min + " { " + max + " } else { -self }\n"
+            source += "pub fn abs(self) Self = if self < 0 { -self } else { self }\n"
+        }
+        source += "pub fn min(self, other: Self) Self = if self < other { self } else { other }\n"
+        source += "pub fn max(self, other: Self) Self = if self > other { self } else { other }\n"
+        source += "pub fn clamp(self, low: Self, high: Self) Self { if low > high { panic(\"clamp 边界倒置\") }; self.max(low).min(high) }\n"
+        source += "pub fn rotate_left(self, count: uint) Self = " + ty + "(rotate(u128(self), " + width + ", count, true))\n"
+        source += "pub fn rotate_right(self, count: uint) Self = " + ty + "(rotate(u128(self), " + width + ", count, false))\n"
+        source += "pub fn leading_zeros(self) uint = zero_count(u128(self), " + width + ", true)\n"
+        source += "pub fn trailing_zeros(self) uint = zero_count(u128(self), " + width + ", false)\n"
+        source += "pub fn count_ones(self) uint = ones(u128(self) & mask(" + width + "))\n"
+        source += "pub fn swap_bytes(self) Self = " + ty + "(reverse(u128(self), " + width + ", true))\n"
+        source += "pub fn reverse_bits(self) Self = " + ty + "(reverse(u128(self), " + width + ", false))\n"
+        source += "pub fn parse(text: string, radix: uint) Result[Self, ParseIntError] = Ok(" + ty + "(parse_integer(text, radix, " + width + ", " + signed + ")?))\n"
+        source += "pub fn format_radix(self, radix: uint) Result[string, ParseIntError] = format_integer(u128(self), radix, " + width + ", " + signed + ")\n}\n"
+        let absolute = if index % 2 == 0 { "if self < 0 { -self } else { self }" } else { "self" }
+        source += "impl Absolute for " + ty + " { fn abs_value(self) Self = " + absolute + " }\n"
+        output += source
+    }
+    std.syntax.parse_items(output)
+}
+
+pub const e: f64 = 2.718281828459045235360287471352662498
+pub const pi: f64 = 3.141592653589793238462643383279502884
+pub const tau: f64 = 6.283185307179586476925286766559005768
+pub const sqrt2: f64 = 1.414213562373095048801688724209698079
+
+fn float_bits(value: f64) uint = unsafe { std.mem.transmute[f64, uint](value) }
+fn from_float_bits(value: uint) f64 = unsafe { std.mem.transmute[uint, f64](value) }
+fn float_abs(value: f64) f64 = from_float_bits(float_bits(value) & 0x7fffffffffffffff)
+pub fn copysign(value: f64, sign: f64) f64 = from_float_bits((float_bits(value) & 0x7fffffffffffffff) | (float_bits(sign) & 0x8000000000000000))
+pub fn trunc(value: f64) f64 {
+    let bits = float_bits(value)
+    let exponent = int((bits >> 52) & 0x7ff) - 1023
+    if exponent == 1024 && bits & 0x000fffffffffffff != 0 { return value + value }
+    if exponent >= 52 { return value }
+    if exponent < 0 { return from_float_bits(bits & 0x8000000000000000) }
+    from_float_bits(bits & ~((uint(1) << uint(52 - exponent)) - 1))
+}
+pub fn floor(value: f64) f64 {
+    let integer = trunc(value)
+    if value < integer { integer - 1.0 } else { integer }
+}
+pub fn ceil(value: f64) f64 {
+    let integer = trunc(value)
+    if value > integer { integer + 1.0 } else { integer }
+}
+pub fn round(value: f64) f64 {
+    let integer = trunc(value)
+    let fraction = value - integer
+    if fraction >= 0.5 { integer + 1.0 } else if fraction <= -0.5 { integer - 1.0 } else { integer }
+}
+pub fn round_ties_even(value: f64) f64 {
+    let integer = trunc(value)
+    let fraction = abs(value - integer)
+    if fraction > 0.5 || (fraction == 0.5 && (uint(abs(integer)) & 1) != 0) {
+        integer + copysign(1.0, value)
+    } else { integer }
+}
+pub fn fract(value: f64) f64 = value - trunc(value)
+
+// 对 IEEE 尾数作逐位整数开方，再由精确余数舍入；两种位宽共用算法且不经过浮点近似。
+fn square_root_bits(value: uint, fraction_bits: uint, exponent_bits: uint) uint {
+    let sign = uint(1) << (fraction_bits + exponent_bits)
+    let fraction_mask = (uint(1) << fraction_bits) - 1
+    let exponent_mask = (uint(1) << exponent_bits) - 1
+    let bias = int(exponent_mask >> 1)
+    let exponent = int((value >> fraction_bits) & exponent_mask)
+    let fraction = value & fraction_mask
+    if value & ~sign == 0 { return value }
+    if uint(exponent) == exponent_mask && fraction != 0 { return value | (uint(1) << (fraction_bits - 1)) }
+    if value & sign != 0 { return (exponent_mask << fraction_bits) | (uint(1) << (fraction_bits - 1)) }
+    if uint(exponent) == exponent_mask { return value }
+    let significand = fraction
+    if exponent == 0 {
+        exponent = 1 - bias
+        while significand < (uint(1) << fraction_bits) { significand = significand << 1; exponent -= 1 }
+    } else { significand = significand | (uint(1) << fraction_bits); exponent -= bias }
+    if exponent % 2 != 0 { significand = significand << 1; exponent -= 1 }
+    let remainder = u128(significand) << fraction_bits
+    let root: u128 = 0
+    let bit = u128(1) << (fraction_bits * 2)
+    while bit != 0 {
+        if remainder >= root + bit { remainder -= root + bit; root = (root >> 1) + bit }
+        else { root = root >> 1 }
+        bit = bit >> 2
+    }
+    if remainder > root { root += 1 }
+    let output_exponent = exponent / 2 + bias
+    if root == u128(1) << (fraction_bits + 1) { root = root >> 1; output_exponent += 1 }
+    (uint(output_exponent) << fraction_bits) | (uint(root) & fraction_mask)
+}
+pub fn sqrt(value: f64) f64 = from_float_bits(square_root_bits(float_bits(value), 52, 11))
+
+pub fn fma(x: f64, y: f64, z: f64) f64 = std.runtime.math_fma.fma(x, y, z)
+pub fn exp(value: f64) f64 = std.runtime.math_kernel.exp(value)
+pub fn exp2(value: f64) f64 = std.runtime.math_kernel.exp2(value)
+pub fn expm1(value: f64) f64 = std.runtime.math_kernel.expm1(value)
+pub fn ln(value: f64) f64 = std.runtime.math_kernel.log(value)
+pub fn log2(value: f64) f64 = std.runtime.math_kernel.log2(value)
+pub fn log10(value: f64) f64 = std.runtime.math_kernel.log10(value)
+pub fn log1p(value: f64) f64 = std.runtime.math_kernel.log1p(value)
+pub fn pow(base: f64, exponent: f64) f64 = std.runtime.math_kernel.pow(base, exponent)
+pub fn sinh(value: f64) f64 = std.runtime.math_hyperbolic.sinh(value)
+pub fn cosh(value: f64) f64 = std.runtime.math_hyperbolic.cosh(value)
+pub fn tanh(value: f64) f64 = std.runtime.math_hyperbolic.tanh(value)
+pub fn asinh(value: f64) f64 = std.runtime.math_hyperbolic.asinh(value)
+pub fn acosh(value: f64) f64 = std.runtime.math_hyperbolic.acosh(value)
+pub fn atanh(value: f64) f64 = std.runtime.math_hyperbolic.atanh(value)
+pub fn cbrt(value: f64) f64 = std.runtime.math_roots.cbrt(value)
+pub fn hypot(x: f64, y: f64) f64 = std.runtime.math_roots.hypot(x, y)
+pub fn erf(value: f64) f64 = std.runtime.math_special.erf(value)
+pub fn erfc(value: f64) f64 = std.runtime.math_special.erfc(value)
+pub fn gamma(value: f64) f64 = std.runtime.math_special.gamma(value)
+pub fn lgamma(value: f64) f64 = std.runtime.math_special.lgamma(value)
+pub fn sin(value: f64) f64 = std.runtime.math_trig.sin(value)
+pub fn cos(value: f64) f64 = std.runtime.math_trig.cos(value)
+pub fn tan(value: f64) f64 = std.runtime.math_trig.tan(value)
+pub fn asin(value: f64) f64 = std.runtime.math_trig.asin(value)
+pub fn acos(value: f64) f64 = std.runtime.math_trig.acos(value)
+pub fn atan(value: f64) f64 = std.runtime.math_trig.atan(value)
+pub fn atan2(y: f64, x: f64) f64 = std.runtime.math_trig.atan2(y, x)
+
+comptime source {
+    let functions = ["abs", "floor", "ceil", "trunc", "round", "round_ties_even", "fract", "exp", "exp2", "expm1", "ln", "log2", "log10", "log1p", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "cbrt", "erf", "erfc", "gamma", "lgamma", "sin", "cos", "tan", "asin", "acos", "atan"]
+    let types = ["f32", "f64"]
+    let source = ""
+    for index in 0..2 {
+        let ty = types[index]
+        source += "impl " + ty + " {\n"
+        for function in 0..31 {
+            let name = functions[function]
+            source += "pub fn " + name + "(self) Self = " + ty + "(" + name + "(f64(self)))\n"
+        }
+        source += "pub fn copysign(self, sign: Self) Self = " + ty + "(copysign(f64(self), f64(sign)))\n"
+        source += "pub fn pow(self, exponent: Self) Self = " + ty + "(pow(f64(self), f64(exponent)))\n"
+        source += "pub fn hypot(self, other: Self) Self = " + ty + "(hypot(f64(self), f64(other)))\n"
+        source += "pub fn atan2(self, other: Self) Self = " + ty + "(atan2(f64(self), f64(other)))\n"
+        if ty == "f32" {
+            source += "pub fn fma(self, multiplier: Self, addend: Self) Self = std.runtime.math_fma.fma32(self, multiplier, addend)\n"
+            source += "pub fn sqrt(self) Self = unsafe { std.mem.transmute[u32, f32](u32(square_root_bits(uint(std.mem.transmute[f32, u32](self)), 23, 8))) }\n"
+            source += "pub fn parse(text: string) Result[Self, ParseFloatError] { match std.fmt_float.parse(text, 23, 8) { Some(bits) => Ok(unsafe { std.mem.transmute[u32, f32](u32(bits)) }), None => Err(ParseFloatError {}) } }\n"
+        } else {
+            source += "pub fn fma(self, multiplier: Self, addend: Self) Self = fma(self, multiplier, addend)\n"
+            source += "pub fn sqrt(self) Self = sqrt(self)\n"
+            source += "pub fn parse(text: string) Result[Self, ParseFloatError] { match std.fmt_float.parse(text, 52, 11) { Some(bits) => Ok(from_float_bits(bits)), None => Err(ParseFloatError {}) } }\n"
+        }
+        source += "}\n"
+        source += "impl Absolute for " + ty + " { fn abs_value(self) Self = " + ty + "(float_abs(f64(self))) }\n"
+    }
+    std.syntax.parse_items(source)
+}

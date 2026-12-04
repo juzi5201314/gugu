@@ -56,7 +56,11 @@ impl Builder<'_> {
 
     fn copy_bits(&mut self, dest: Place, src: Place, ty: TypeId) {
         if let Some(size) = self.passing().size(ty) {
-            if size > passing::LARGE_COPY_BYTES {
+            // const owner 在 concrete 物化时只保留已求值结果，没有运行时初始化复制。
+            if size > passing::LARGE_COPY_BYTES
+                && self.module.definitions[self.owner.definition.index()].kind
+                    != hir::DefinitionKind::Constant
+            {
                 let location = self.blocks[self.current.index()].source.location.clone();
                 self.large_copies.push(passing::site(location, size, ty));
             }

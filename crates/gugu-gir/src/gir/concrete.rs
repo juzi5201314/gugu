@@ -12,7 +12,7 @@ use crate::{Diagnostic, DiagnosticCode};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-pub const SCHEMA: u32 = 8;
+pub const SCHEMA: u32 = 9;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Field {
@@ -347,8 +347,8 @@ fn finish_body(
     mut body: GirBody,
 ) -> Result<ConcreteBody, Diagnostic> {
     let mut layouts = layout::Builder::new(context, &instance.substitutions);
-    let calls = calls::bind(&body, mono, digests, instance, &mut layouts)?;
     materialize::constants(context, mono, instance, &mut body)?;
+    let calls = calls::bind(&body, mono, digests, instance, &mut layouts)?;
     materialize::types(context, &mut body, &calls, &mut layouts)?;
     materialize::late(mono, instance, &mut body)?;
     body.generic_params = 0;

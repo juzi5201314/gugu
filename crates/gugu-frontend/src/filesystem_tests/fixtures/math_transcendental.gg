@@ -1,0 +1,46 @@
+fn unary(operation: uint, value: f64) f64 {
+    match operation {
+        0 => std.math.exp(value),
+        1 => std.math.exp2(value),
+        2 => std.math.expm1(value),
+        3 => std.math.ln(value),
+        4 => std.math.log2(value),
+        5 => std.math.log10(value),
+        6 => std.math.log1p(value),
+        7 => std.math.sinh(value),
+        8 => std.math.cosh(value),
+        9 => std.math.tanh(value),
+        10 => std.math.asinh(value),
+        11 => std.math.acosh(value),
+        12 => std.math.atanh(value),
+        13 => std.math.cbrt(value),
+        _ => panic("无效数学函数编号"),
+    }
+}
+fn power(base: f64, exponent: f64) f64 = std.math.pow(base, exponent)
+fn norm(left: f64, right: f64) f64 = std.math.hypot(left, right)
+fn unary32(operation: uint, value: f32) f32 {
+    match operation {
+        0 => value.exp(),
+        1 => value.exp2(),
+        2 => value.expm1(),
+        3 => value.ln(),
+        4 => value.log2(),
+        5 => value.log10(),
+        6 => value.log1p(),
+        7 => value.sinh(),
+        8 => value.cosh(),
+        9 => value.tanh(),
+        10 => value.asinh(),
+        11 => value.acosh(),
+        12 => value.atanh(),
+        13 => value.cbrt(),
+        _ => panic("无效数学函数编号"),
+    }
+}
+fn power32(base: f32, exponent: f32) f32 = base.pow(exponent)
+fn norm32(left: f32, right: f32) f32 = left.hypot(right)
+fn main() {
+    _ = unary(0, 1.0); _ = power(2.0, 3.0); _ = norm(3.0, 4.0)
+    _ = unary32(0, 1.0); _ = power32(2.0, 3.0); _ = norm32(3.0, 4.0)
+}

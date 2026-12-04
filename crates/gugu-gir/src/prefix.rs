@@ -34,6 +34,7 @@ struct PrefixCacheKey {
 
 struct DecodedBuiltinPrefix {
     sema: Arc<crate::sema_prefix::DecodedSemaPrefix>,
+    expansions: Arc<[crate::expand::RecordedFragment]>,
     record_types: Vec<crate::gir::concrete::RecordTypes>,
     gir_bodies: gugu_base::SharedTable<crate::gir::GirBody>,
     gir_body_fingerprints: Arc<[[u8; 32]]>,
@@ -62,6 +63,7 @@ fn same_allocation(left: &RuntimePrebuiltV1, right: &RuntimePrebuiltV1) -> bool 
         && left.module_order == right.module_order
         && left.fingerprints == right.fingerprints
         && left.blocks == right.blocks
+        && same_bytes(&left.expansions, &right.expansions)
         && same_bytes(&left.names, &right.names)
         && same_bytes(&left.identities, &right.identities)
         && same_bytes(&left.hir, &right.hir)
@@ -151,6 +153,17 @@ pub struct BuiltinPrefix<'a> {
 }
 
 impl<'a> BuiltinPrefix<'a> {
+    /// 在重绑 Span 前读取已验证的展开片段；复用同一物化表解码缓存。
+    pub(crate) fn expansions(
+        prebuilt: Option<&RuntimePrebuiltV1>,
+        target: &str,
+    ) -> Result<Arc<[crate::expand::RecordedFragment]>, Vec<Diagnostic>> {
+        let prebuilt = prebuilt.ok_or_else(|| invalid("runtime artifact 缺少内建块物化表"))?;
+        Ok(Arc::clone(
+            &load_base(prefix_cache(), prebuilt, target)?.expansions,
+        ))
+    }
+
     /// 解码并校验内建块前缀。
     ///
     /// `sources` 是本次会话安装的内建源单元数（文件 ID 前缀长度），语义层据此校验表内位置。
@@ -214,6 +227,8 @@ fn decode_base(
     content_identity: [u8; 32],
 ) -> Result<DecodedBuiltinPrefix, Vec<Diagnostic>> {
     let sema = crate::sema_prefix::DecodedSemaPrefix::decode(prebuilt, content_identity)?;
+    let expansions: Vec<crate::expand::RecordedFragment> =
+        decode_table(prebuilt, "source.expansions", &prebuilt.expansions)?;
     let record_types = decode_table(prebuilt, RECORD_TYPES_TABLE, &prebuilt.record_types)?;
     // GIR body 逐条编码，表摘要按「空表头 + 全部 body」一组计算，与构建期一致。
     let mut slices: Vec<&[u8]> = prebuilt.gir_bodies.iter().map(AsRef::as_ref).collect();
@@ -252,6 +267,7 @@ fn decode_base(
     gir_bodies.share();
     Ok(DecodedBuiltinPrefix {
         sema,
+        expansions: Arc::from(expansions),
         record_types,
         gir_bodies,
         gir_body_fingerprints: Arc::from(fingerprints),
@@ -371,6 +387,7 @@ mod cache_tests {
         let mut builtins = resources
             .source_blobs()
             .iter()
+            .filter(|source| !crate::is_probe_builtin_source(&source.logical_path))
             .map(|source| {
                 SourceSnapshot::from_str(&source.logical_path, &source.source)
                     .expect("artifact 源码快照有效")
@@ -381,21 +398,53 @@ mod cache_tests {
             SourceSnapshot::from_str("main.gg", main).expect("用户源码快照有效"),
         ])
         .expect("用户源码表有效");
+        let user_sources = source_map.take_unexpanded_snapshots();
         source_map
             .prepend_builtin_prefix(builtins)
             .expect("artifact 与用户源码路径不冲突");
+        let cfg = crate::cfg::CfgContext::target_only(TargetName::X86_64Linux);
+        let paths = source_map
+            .snapshots()
+            .iter()
+            .map(|source| source.logical_path().to_owned())
+            .collect();
+        let mut modules = crate::parse_modules(&source_map, "", &cfg, &paths).unwrap();
+        modules.sort_by(|left, right| left.path.cmp(&right.path));
+        let prebuilt = resources.prebuilt().unwrap();
+        let replay: Vec<crate::expand::RecordedFragment> =
+            crate::sema_prefix::decode_table(prebuilt, "source.expansions", &prebuilt.expansions)
+                .unwrap();
+        let queries = crate::QueryEngine::new();
+        crate::expand_modules(
+            &mut modules,
+            &mut source_map,
+            &cfg,
+            &queries,
+            crate::BUILTIN_PACKAGE_IDENTITY,
+            &Default::default(),
+            None,
+            None,
+            0,
+            Some(&replay),
+        )
+        .unwrap();
+        assert!(
+            !queries
+                .completed_by_kind()
+                .contains_key(&crate::query::QueryKind::ExpandSourceMacro),
+            "内建宏重放不能重新执行脚本"
+        );
+        for source in user_sources {
+            source_map.push_snapshot(source).unwrap();
+        }
         source_map
     }
 
     #[test]
     fn decoded_base_is_shared_and_spans_are_rebound_per_session() {
         let resources = crate::testing::resources_for(TargetName::X86_64Linux);
-        let materialized_sources = resources
-            .source_blobs()
-            .iter()
-            .filter(|source| !crate::is_probe_builtin_source(&source.logical_path))
-            .count();
         let first_map = source_map(resources, "fn main() {}\n");
+        let materialized_sources = first_map.file_id("main.gg").unwrap().index();
         let first = BuiltinPrefix::decode(
             resources.prebuilt(),
             resources.target_name(),
@@ -504,6 +553,10 @@ mod cache_tests {
         let mut changed_bytes = original.clone();
         changed_bytes.names = bytes::Bytes::from_static(b"damaged names table");
         assert!(load_base(&registry, &changed_bytes, target).is_err());
+
+        let mut changed_expansions = original.clone();
+        changed_expansions.expansions = bytes::Bytes::from_static(b"damaged expansion table");
+        assert!(load_base(&registry, &changed_expansions, target).is_err());
     }
 
     #[test]

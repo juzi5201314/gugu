@@ -1,55 +1,9 @@
 use crate::{Diagnostic, DiagnosticCode, QueryEngine, SourceMap, SourceSnapshot, TargetName};
-use gugu_sema::{cfg, hir, modules, names, semantics};
-use std::collections::BTreeSet;
-use std::sync::LazyLock;
-
-struct BuiltinContext {
-    snapshots: Vec<SourceSnapshot>,
-    paths: BTreeSet<String>,
-    runtime_paths: BTreeSet<String>,
-}
-
-fn builtin_context() -> &'static BuiltinContext {
-    static CONTEXT: LazyLock<BuiltinContext> = LazyLock::new(|| {
-        let resources = crate::testing::resources();
-        let builtins: Vec<_> = resources
-            .source_blobs()
-            .iter()
-            .filter(|blob| !gugu_sema::is_probe_builtin_source(&blob.logical_path))
-            .collect();
-        let snapshots = builtins
-            .iter()
-            .map(|blob| SourceSnapshot::from_str(&blob.logical_path, &blob.source).unwrap())
-            .collect();
-        let paths = builtins
-            .iter()
-            .map(|blob| blob.logical_path.clone())
-            .collect();
-        let runtime_paths = resources.runtime_paths().map(str::to_owned).collect();
-        BuiltinContext {
-            snapshots,
-            paths,
-            runtime_paths,
-        }
-    });
-    &CONTEXT
-}
+use gugu_sema::{cfg, hir};
 
 fn check(source: &str, queries: &QueryEngine) -> Result<hir::Validated, Vec<Diagnostic>> {
     let mut sources =
         SourceMap::new(vec![SourceSnapshot::from_str("main.gg", source).unwrap()]).unwrap();
-    let resources = crate::testing::resources();
-    let builtins = builtin_context();
-    sources
-        .prepend_builtin_prefix(builtins.snapshots.iter().cloned())
-        .unwrap();
-    let prefix = gugu_gir::BuiltinPrefix::decode(
-        resources.prebuilt(),
-        resources.target_name(),
-        builtins.snapshots.len(),
-        &sources,
-    )?;
-    let sema_prefix = prefix.sema();
     let cfg = cfg::CfgContext::new(
         TargetName::X86_64Linux,
         [],
@@ -58,30 +12,21 @@ fn check(source: &str, queries: &QueryEngine) -> Result<hir::Validated, Vec<Diag
         false,
         Default::default(),
     );
-    let mut modules = modules::parse_modules(&sources, "", &cfg, &builtins.paths)?;
-    modules.sort_by_key(|module| {
-        (
-            !sema_prefix.covers_module(&module.path),
-            module.path.clone(),
-        )
-    });
-    sema_prefix.verify_installed(&modules)?;
-    let names = names::analyze_with_prefix(
-        "test/array-init",
-        &Default::default(),
-        &modules,
-        Some(sema_prefix),
-    )?;
-    semantics::check(
-        &modules,
-        &names,
-        &sources,
-        &cfg,
-        None,
+    gugu_gir::bootstrap_sema_with(
+        gugu_gir::SourceInput::Sources {
+            packages: &[],
+            source_map: &mut sources,
+            entry: "main.gg",
+            source_root: "",
+            package_identity: "test/array-init",
+            require_main: false,
+            cfg: &cfg,
+            external_packages: &Default::default(),
+            embed: None,
+        },
         queries,
-        &builtins.runtime_paths,
-        Some(sema_prefix),
-        None,
+        crate::testing::resources(),
+        gugu_gir::PrefixMode::Install,
     )
     .map(|world| world.hir)
 }

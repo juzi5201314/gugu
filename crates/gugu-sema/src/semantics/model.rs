@@ -1024,6 +1024,10 @@ impl<'a> Model<'a> {
                 .modules
                 .iter()
                 .position(|module| module.builtin && module.path == "std.text"),
+            Ty::Int { .. } | Ty::Float(_) => self
+                .modules
+                .iter()
+                .position(|module| module.builtin && module.path == "std.math"),
             _ => None,
         }
     }

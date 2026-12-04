@@ -26,6 +26,7 @@ use std::{num::NonZeroU32, ops::Range};
 /// 32：通道尝试操作按当前 Result 变体构造载荷。
 /// 33：128 位除余使用普通 LIR CFG，不再序列化未实现的 WideDiv runtime 调用。
 /// 34：Any 恢复读取 vtable 类型头，不再序列化未实现的反射 runtime 调用。
+/// 35：纯 bit 聚合常量按布局写入只读数据，未取地址的单赋值临时槽直接投影读取。
 pub const REVISION: u32 = 35;
 
 macro_rules! ids {

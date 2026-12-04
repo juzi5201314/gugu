@@ -23,6 +23,11 @@ mod formatting;
 mod harness;
 mod hashing;
 mod managed_statics;
+mod math;
+mod math_fma;
+mod math_special;
+mod math_transcendental;
+mod math_trig;
 mod memory;
 mod network;
 mod normalization;
@@ -48,7 +53,7 @@ mod unicode;
 mod wide_division;
 mod wide_negation;
 
-use crate::lir::body::{Body, Condition, IntOp, Op, Terminator, Type, range};
+use crate::lir::body::{Body, Condition, Conversion, FloatOp, IntOp, Op, Terminator, Type, range};
 use crate::{Compilation, CompileRequest, Compiler, TargetName};
 use std::cmp::Ordering;
 
@@ -269,6 +274,46 @@ fn word_at(memory: &[u8], at: u64) -> u64 {
     u64::from_le_bytes(memory[at as usize..at as usize + 8].try_into().unwrap())
 }
 
+fn integer_to_float(value: u64, from: Type, to: Type, signed: bool) -> u64 {
+    let signed_value = signed_scalar(value, from);
+    match (to, signed) {
+        (Type::F32, true) => u64::from((signed_value as f32).to_bits()),
+        (Type::F32, false) => u64::from((value as f32).to_bits()),
+        (Type::F64, true) => (signed_value as f64).to_bits(),
+        (Type::F64, false) => (value as f64).to_bits(),
+        _ => panic!("非浮点转换目标：{to:?}"),
+    }
+}
+
+fn signed_scalar(value: u64, ty: Type) -> i64 {
+    let bits = ty.bytes().unwrap() * 8;
+    ((value << (64 - bits)) as i64) >> (64 - bits)
+}
+
+fn float_operation(operation: FloatOp, ty: Type, args: &[u64]) -> u64 {
+    macro_rules! calculate {
+        ($float:ty, $bits:ty) => {{
+            let left = <$float>::from_bits(args[0] as $bits);
+            let right = args
+                .get(1)
+                .map_or(0.0, |bits| <$float>::from_bits(*bits as $bits));
+            match operation {
+                FloatOp::Add => left + right,
+                FloatOp::Sub => left - right,
+                FloatOp::Mul => left * right,
+                FloatOp::Div => left / right,
+                FloatOp::Neg => -left,
+            }
+            .to_bits() as u64
+        }};
+    }
+    match ty {
+        Type::F32 => calculate!(f32, u32),
+        Type::F64 => calculate!(f64, u64),
+        _ => panic!("非浮点运算类型：{ty:?}"),
+    }
+}
+
 fn interpret_traced(
     body: &Body,
     arguments: &[u64],
@@ -396,6 +441,31 @@ fn interpret_traced(
                     let bits = body.values[operands[0].index()].kind.ty.bytes().unwrap() * 8;
                     ((args[0] << (64 - bits)) as i64 >> (64 - bits)) as u64
                 }
+                Op::Convert(Conversion::IntToFloat { signed }) => {
+                    let from = body.values[operands[0].index()].kind.ty;
+                    let to = body.values[instruction.results.start as usize].kind.ty;
+                    integer_to_float(args[0], from, to, signed)
+                }
+                Op::Convert(Conversion::FloatToInt { signed }) => {
+                    let from = body.values[operands[0].index()].kind.ty;
+                    let value = match from {
+                        Type::F32 => f64::from(f32::from_bits(args[0] as u32)),
+                        Type::F64 => f64::from_bits(args[0]),
+                        _ => panic!("非浮点转换来源：{from:?}"),
+                    };
+                    if signed {
+                        (value as i64) as u64
+                    } else {
+                        value as u64
+                    }
+                }
+                Op::Convert(Conversion::FloatResize) => {
+                    match body.values[operands[0].index()].kind.ty {
+                        Type::F32 => f64::from(f32::from_bits(args[0] as u32)).to_bits(),
+                        Type::F64 => u64::from((f64::from_bits(args[0]) as f32).to_bits()),
+                        from => panic!("非浮点转换来源：{from:?}"),
+                    }
+                }
                 Op::Convert(
                     crate::lir::body::Conversion::Truncate
                     | crate::lir::body::Conversion::ZeroExtend
@@ -404,6 +474,11 @@ fn interpret_traced(
                     | crate::lir::body::Conversion::IntToPointer
                     | crate::lir::body::Conversion::RawToReference,
                 ) => args[0],
+                Op::Convert(Conversion::Bitcast) => args[0],
+                Op::Float(operation) => {
+                    let ty = body.values[instruction.results.start as usize].kind.ty;
+                    float_operation(operation, ty, &args)
+                }
                 Op::Integer(op) => match op {
                     IntOp::Add => args[0].wrapping_add(args[1]),
                     IntOp::Sub => args[0].wrapping_sub(args[1]),
@@ -413,8 +488,9 @@ fn interpret_traced(
                     IntOp::RemUnsigned => args[0] % args[1],
                     IntOp::DivUnsigned => args[0] / args[1],
                     IntOp::RemSigned | IntOp::DivSigned => {
-                        let left = i64::from_ne_bytes(args[0].to_ne_bytes());
-                        let right = i64::from_ne_bytes(args[1].to_ne_bytes());
+                        let ty = body.values[operands[0].index()].kind.ty;
+                        let left = signed_scalar(args[0], ty);
+                        let right = signed_scalar(args[1], ty);
                         let value = if op == IntOp::RemSigned {
                             left.wrapping_rem(right)
                         } else {
@@ -427,7 +503,10 @@ fn interpret_traced(
                     IntOp::Or => args[0] | args[1],
                     IntOp::Shl => args[0].wrapping_shl((args[1] % 64) as u32),
                     IntOp::ShrUnsigned => args[0] >> (args[1] % 64),
-                    IntOp::ShrSigned => ((args[0] as i64) >> (args[1] % 64)) as u64,
+                    IntOp::ShrSigned => {
+                        let ty = body.values[operands[0].index()].kind.ty;
+                        (signed_scalar(args[0], ty) >> (args[1] % (ty.bytes().unwrap() * 8))) as u64
+                    }
                     _ => panic!("未登记整数操作：{op:?}"),
                 },
                 Op::Compare { condition, signed } => {
@@ -435,7 +514,9 @@ fn interpret_traced(
                         Type::F32 => f32::from_bits(args[0] as u32)
                             .partial_cmp(&f32::from_bits(args[1] as u32)),
                         Type::F64 => f64::from_bits(args[0]).partial_cmp(&f64::from_bits(args[1])),
-                        _ if signed => Some((args[0] as i64).cmp(&(args[1] as i64))),
+                        ty if signed => {
+                            Some(signed_scalar(args[0], ty).cmp(&signed_scalar(args[1], ty)))
+                        }
                         _ => Some(args[0].cmp(&args[1])),
                     };
                     u64::from(match condition {

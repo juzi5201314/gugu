@@ -43,3 +43,7 @@ std.fs.open -> Result[File, std.fs.Error]
 上述 `Formatter` 方法及结构化 `debug_*` builder 已提供运行时实现。builder 以 `field` / `entry` 链式追加 Debug 值，`finish` 幂等；`{:#?}` 递归使用四空格缩进与尾逗号。准确签名见标准库规范。当前运行时支持 string、char、bool 和全部整数类型的适用格式，以及 f32 / f64 的 `Print`、`Debug`、`LowerExp`、`UpperExp`，包括 precision、width、fill、alignment 与负零。
 
 错误模型（领域错误 vs panic）、可变 COW `string`、`Bytes`/`ByteBuffer` 与集合的完整契约见[标准库](../spec/standard-library.md)各节。
+
+数值运算使用 `value.checked_add(other)` 等整数固有方法，以及 `std.math.sqrt(value)`、`value.sqrt()` 等浮点入口。`std.math` 的浮点自由函数采用 `f64`，`f32` 固有方法保持 `f32`；`abs` 接受任意机器数值类型。整数进制转换使用 `T::parse(text, radix)` 和 `value.format_radix(radix)`，浮点解析使用 `f32::parse(text)` 或 `f64::parse(text)`。
+
+数学内核随工具链分发。来源为 [SLEEF 3.9.0](https://github.com/shibatch/sleef/tree/3.9.0)（Boost Software License 1.0）及 [CORE-MATH](https://github.com/inkydragon/core-math) `85430b3e`（MIT；与 `core-math-sys` 1.4.0 的发布源码一致）；移植源码保留原作者和许可全文。

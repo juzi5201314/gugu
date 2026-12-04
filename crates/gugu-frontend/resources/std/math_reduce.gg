@@ -1,0 +1,122 @@
+/*
+ * π/2 约简采用 fdlibm 的分段常数与 1584 位 2/π 表。
+ * 来源：libm/src/math/rem_pio2.rs、rem_pio2_large.rs。
+ * 大参数以整数卷积计算 Payne–Hanek 余数，不依赖宿主 libm。
+ *
+ * Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+ * Developed at SunSoft, a Sun Microsystems, Inc. business.
+ * Permission to use, copy, modify, and distribute this
+ * software is freely granted, provided that this notice
+ * is preserved.
+ */
+use std.runtime.math_kernel.{Double, dd, bits, abs, ilogb_normal, ldexp2}
+
+const TWO_OVER_PI: [uint; 66] = [
+    0xa2f983, 0x6e4e44, 0x1529fc, 0x2757d1, 0xf534dd, 0xc0db62,
+    0x95993c, 0x439041, 0xfe5163, 0xabdebb, 0xc561b7, 0x246e3a,
+    0x424dd2, 0xe00649, 0x2eea09, 0xd1921c, 0xfe1deb, 0x1cb129,
+    0xa73ee8, 0x8235f5, 0x2ebb44, 0x84e99c, 0x7026b4, 0x5f7e41,
+    0x3991d6, 0x398353, 0x39f49c, 0x845f8b, 0xbdf928, 0x3b1ff8,
+    0x97ffde, 0x05980f, 0xef2f11, 0x8b5a0a, 0x6d1f6d, 0x367ecf,
+    0x27cb09, 0xb74f46, 0x3f669e, 0x5fea2d, 0x7527ba, 0xc7ebe5,
+    0xf17b3d, 0x0739f7, 0x8a5292, 0xea6bfb, 0x5fb11f, 0x8d5d08,
+    0x560330, 0x46fc7b, 0x6babf0, 0xcfbc20, 0x9af436, 0x1da9e3,
+    0x91615e, 0xe61b08, 0x659985, 0x5f14a0, 0x68408d, 0xffd880,
+    0x4d7327, 0x310606, 0x1556ca, 0x73a8c9, 0x60e27b, 0xc08c6b,
+]
+
+fn medium(value: f64) (int, Double) {
+    // fdlibm 的 85/118/151 位分段约简，在相消超过 16/49 位时补算。
+    // 本区间 |n| <= 667544；其最近 binary64 最坏相消为 73 位，三级仍保留至少 78 位。
+    let quotient = std.math.round_ties_even(value * 6.36619772367581382433e-1)
+    let high = value - quotient * 1.57079632673412561417
+    let low = quotient * 6.07710050650619224932e-11
+    let result = high - low
+    let exponent = ilogb_normal(abs(value))
+    if exponent - ilogb_normal(abs(result)) > 16 {
+        let previous = high
+        low = quotient * 6.07710050630396597660e-11
+        high = previous - low
+        low = quotient * 2.02226624879595063154e-21 - ((previous - high) - low)
+        result = high - low
+        if exponent - ilogb_normal(abs(result)) > 49 {
+            let previous = high
+            low = quotient * 2.02226624871116645580e-21
+            high = previous - low
+            low = quotient * 8.47842766036889956997e-32 - ((previous - high) - low)
+            result = high - low
+        }
+    }
+    (int(quotient), dd(result, (high - result) - low))
+}
+
+// 552 字节的固定卷积缓冲按值构造并交给调用方，不引入堆分配或共享状态。
+#[allow(large_copy)]
+fn multiply_table(value: f64) [uint; 69] {
+    // binary64 尾数固定为 53 位，拆成三个 24 位 limb；卷积每列最多三项，和小于 2^50。
+    let mantissa = (bits(value) & 0x000fffffffffffff) | 0x0010000000000000
+    let parts = [mantissa & 0xffffff, (mantissa >> 24) & 0xffffff, mantissa >> 48]
+    let product: [uint; 69] = [0; 69]
+    let carry: uint = 0
+    let index = 0
+    while index < 69 {
+        let column = carry
+        let part = 0
+        while part < 3 {
+            let table_index = index - part
+            if table_index >= 0 && table_index < 66 {
+                column += parts[part] * TWO_OVER_PI[65 - table_index]
+            }
+            part += 1
+        }
+        std.test.assert(column < 0x4000000000000)
+        product[index] = column & 0xffffff
+        carry = column >> 24
+        index += 1
+    }
+    std.test.assert(carry == 0)
+    product
+}
+
+// 接收固定卷积缓冲后原地提取余数；这一次有界值传递是刻意的。
+#[allow(large_copy)]
+fn large(value: f64) (int, Double) {
+    let product = multiply_table(value)
+    // value >= 2^20，故二进制小数点在 [613, 1616]；固定 69 个 limb 覆盖全部有限 binary64。
+    let point = 1636 - ilogb_normal(value)
+    std.test.assert(point >= 613 && point <= 1616)
+    let top = point / 24
+    let offset = point % 24
+    let quotient = int(((product[top] >> uint(offset)) | (product[top + 1] << uint(24 - offset))) & 3)
+    let negative = if offset == 0 { product[top - 1] >> 23 != 0 } else { (product[top] >> uint(offset - 1)) & 1 != 0 }
+    if negative {
+        quotient = (quotient + 1) & 3
+        let carry: uint = 1
+        let index = 0
+        while index <= top {
+            let column = (0xffffff - product[index]) + carry
+            product[index] = column & 0xffffff
+            carry = column >> 24
+            index += 1
+        }
+    }
+    product[top] &= (uint(1) << uint(offset)) - 1
+    while product[top] == 0 { top -= 1 }
+    // 六个 limb 至少保留 121 个有效位；2/π 表的截断绝对误差在最大输入下仍小于 2^-560。
+    let fraction = dd(0.0, 0.0)
+    let index = top
+    while index >= 0 && index > top - 6 {
+        fraction = fraction.fast_add_scalar(ldexp2(f64(product[index]), 24 * index - point))
+        index -= 1
+    }
+    let remainder = fraction.normalize().mul(dd(1.570796326794896557998982, 6.12323399573676603586882e-17)).normalize()
+    (quotient, if negative { remainder.neg() } else { remainder })
+}
+
+pub fn reduce(value: f64) (int, Double) {
+    let magnitude = abs(value)
+    if magnitude <= 0.785398163397448278999491 { return (0, dd(value, 0.0)) }
+    if magnitude < 1048576.0 { return medium(value) }
+    let (quotient, remainder) = large(magnitude)
+    if value < 0.0 { (-quotient, remainder.neg()) } else { (quotient, remainder) }
+}

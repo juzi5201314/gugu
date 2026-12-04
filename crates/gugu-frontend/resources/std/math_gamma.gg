@@ -1,0 +1,620 @@
+/* 自带 binary64 gamma 内核，误差不超过 1 ulp。
+
+Copyright (c) 2024 Alexei Sibidanov <sibid@uvic.ca>.
+
+This file is part of the CORE-MATH project
+(https://core-math.gitlabpages.inria.fr/).
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+
+// CORE-MATH 85430b3e 的双精度近似路径，保留原乘加顺序及独立二进制指数。
+// 各段相对误差界最大不超过 1.4e-18，远小于半个 binary64 ulp；
+// 无零点的 gamma 因而只需最终近舍入，无需正确舍入专用的硬例数据库。
+use std.runtime.math_kernel.{Double, dd, bits, from_bits, ilogb_normal, round_scaled}
+use std.runtime.math_fma.{fma}
+use std.math.{abs, copysign, floor, round_ties_even}
+
+fn fast_sum(a: f64, b: f64) Double {
+    let hi = a + b
+    dd(hi, b - (hi - a))
+}
+fn fast_add(a: Double, b: Double) Double {
+    let sum = fast_sum(a.hi, b.hi)
+    dd(sum.hi, (a.lo + b.lo) + sum.lo)
+}
+fn add(a: Double, b: Double) Double {
+    let sum = if abs(a.hi) > abs(b.hi) { fast_sum(a.hi, b.hi) } else { fast_sum(b.hi, a.hi) }
+    dd(sum.hi, (a.lo + b.lo) + sum.lo)
+}
+fn multiply(a: Double, b: Double) Double {
+    let hi = b.hi * a.hi
+    dd(hi, (b.hi * a.lo + b.lo * a.hi) + fma(b.hi, a.hi, -hi))
+}
+fn multiply_scalar(a: Double, x: f64) Double {
+    let hi = a.hi * x
+    dd(hi, a.lo * x + fma(a.hi, x, -hi))
+}
+fn coefficient(row: [uint; 2]) Double = dd(from_bits(row[0]), from_bits(row[1]))
+fn polynomial_scalar[F: Fn(int) Double](x: f64, table: F, count: int, tail: f64) Double {
+    std.test.assert(count > 0)
+    let index = count - 1
+    let row = table(index)
+    let value = fast_sum(row.hi, tail)
+    value.lo += row.lo
+    while index > 0 {
+        index -= 1
+        value = multiply_scalar(value, x)
+        value = add(table(index), value)
+    }
+    value
+}
+fn polynomial[F: Fn(int) Double](x: Double, table: F, begin: int, count: int, tail: f64) Double {
+    std.test.assert(begin >= 0 && count > 0)
+    let index = begin + count - 1
+    let row = table(index)
+    let value = fast_sum(row.hi, tail)
+    value.lo += row.lo
+    while index > begin {
+        index -= 1
+        value = multiply(x, value)
+        value = fast_add(table(index), value)
+    }
+    value
+}
+fn small_coefficient(index: int) Double {
+    std.test.assert(index >= 0 && index < 5)
+    coefficient(SMALL_LOW[index])
+}
+
+fn middle_coefficient(index: int) Double {
+    std.test.assert(index >= 0 && index < 18)
+    coefficient(MIDDLE[index])
+}
+
+fn exp_coefficient(index: int) Double {
+    std.test.assert(index >= 0 && index < 5)
+    coefficient(EXP_C[index])
+}
+
+fn large_coefficient(index: int) Double {
+    std.test.assert(index >= 0 && index < 8)
+    coefficient(ASYM_LARGE[index])
+}
+
+fn asym_coefficient(index: int) Double {
+    std.test.assert(index >= 0 && index < 13)
+    coefficient(ASYM_SMALL[index])
+}
+
+fn scaled(value: Double, exponent: int) f64 {
+    let positive = if value.hi < 0.0 { dd(-value.hi, -value.lo) } else { value }
+    let adjustment = ilogb_normal(positive.hi)
+    let factor = from_bits(uint(1023 - adjustment) << 52)
+    copysign(round_scaled(dd(positive.hi * factor, positive.lo * factor), exponent + adjustment), value.hi)
+}
+fn gamma_small(x: f64) f64 {
+    if abs(x) < from_bits(0x38f0000000000000) { return 1.0 / x }
+    let square = x * x
+    let fourth = square * square
+    let eighth = fourth * fourth
+    let c0 = from_bits(SMALL_HIGH[0]) + x * from_bits(SMALL_HIGH[1]) + square * (from_bits(SMALL_HIGH[2]) + x * from_bits(SMALL_HIGH[3]))
+    let c4 = from_bits(SMALL_HIGH[4]) + x * from_bits(SMALL_HIGH[5]) + square * (from_bits(SMALL_HIGH[6]) + x * from_bits(SMALL_HIGH[7]))
+    let c8 = from_bits(SMALL_HIGH[8]) + x * from_bits(SMALL_HIGH[9]) + square * (from_bits(SMALL_HIGH[10]) + x * from_bits(SMALL_HIGH[11]))
+    let c12 = from_bits(SMALL_HIGH[12]) + x * from_bits(SMALL_HIGH[13]) + square * (from_bits(SMALL_HIGH[14]) + x * from_bits(SMALL_HIGH[15]))
+    c0 += fourth * c4
+    c8 += fourth * c12
+    let regular = polynomial_scalar(x, small_coefficient, 5, x * (c0 + eighth * c8))
+    let inverse = 1.0 / x
+    let result = fast_add(dd(inverse, fma(inverse, -x, 1.0) * inverse), regular)
+    result.hi + result.lo
+}
+fn gamma_middle(x: f64) f64 {
+    let shift = round_ties_even(x - 3.5)
+    let d = x - (shift + 3.5)
+    let square = d * d
+    let fourth = square * square
+    let tail = d * ((from_bits(MIDDLE[10][0]) + d * from_bits(MIDDLE[11][0])) +
+        square * (from_bits(MIDDLE[12][0]) + d * from_bits(MIDDLE[13][0])) +
+        fourth * ((from_bits(MIDDLE[14][0]) + d * from_bits(MIDDLE[15][0])) +
+        square * (from_bits(MIDDLE[16][0]) + d * from_bits(MIDDLE[17][0]))))
+    let value = polynomial_scalar(d, middle_coefficient, 10, tail)
+    let count = int(abs(shift))
+    let denominator = dd(1.0, 0.0)
+    let argument = dd(x, 0.0)
+    if count != 0 {
+        denominator = argument
+        let index = count - 1
+        while index > 0 {
+            let next = if abs(argument.hi) > 1.0 { fast_sum(argument.hi, 1.0) } else { fast_sum(1.0, argument.hi) }
+            argument = dd(next.hi, argument.lo + next.lo)
+            denominator = multiply(argument, denominator)
+            index -= 1
+        }
+    }
+    let inverse = 1.0 / denominator.hi
+    let correction = (fma(inverse, -denominator.hi, 1.0) - denominator.lo * inverse) * inverse
+    let result = multiply(dd(inverse, correction), value)
+    result.hi + result.lo
+}
+fn logarithm(x: f64) Double {
+    let raw = bits(x)
+    let exponent = int(raw >> 52) - 1023
+    let fraction = raw & 0x000fffffffffffff
+    let coarse = int(fraction >> 47)
+    let remainder = fraction & 0x00007fffffffffff
+    let index = uint(int(fraction) + (LOG_B[coarse][0] << 33) + LOG_B[coarse][1] * int(remainder >> 16)) >> 42
+    let first = int(index >> 5)
+    let second = int(index & 31)
+    // 两级约简表分别有 33、32 个有效区间。
+    std.test.assert(first <= 32)
+    let mantissa = from_bits(fraction | 0x3ff0000000000000)
+    let reciprocal = from_bits(LOG_R1[first]) * from_bits(LOG_R2[second])
+    let product = reciprocal * mantissa
+    let dx_low = fma(reciprocal, mantissa, -product)
+    let dx_high = product - 1.0
+    let dx = fma(reciprocal, mantissa, -1.0)
+    let square = dx * dx
+    let polynomial = square * ((from_bits(0xbfdfffffffffffd3) + dx * from_bits(0x3fd55555555543d5)) +
+        square * (from_bits(0xbfd000002bb2d74e) + dx * from_bits(0x3fc999a692c56e4e)))
+    let leading = (from_bits(LOG_L1[first][1]) + from_bits(LOG_L2[second][1])) + f64(exponent) * from_bits(0x3fe62e42fef80000)
+    let hi = leading + dx_high
+    let lo = (leading - hi) + dx_high
+    lo += ((from_bits(LOG_L1[first][0]) + from_bits(LOG_L2[second][0])) + from_bits(0x3db1cf79abc9e3b4) * f64(exponent)) + dx_low
+    lo += polynomial
+    dd(hi, lo)
+}
+fn sinpi(x: f64) Double {
+    let position = abs(x - 0.5) * 128.0
+    let nearest = round_ties_even(position)
+    let d = nearest - position
+    let square = d * d
+    let cosine_index = int(nearest)
+    let sine_index = 64 - cosine_index
+    std.test.assert(cosine_index >= 0 && cosine_index <= 64)
+    let sine = dd(from_bits(SIN_C[sine_index][1]), from_bits(SIN_C[sine_index][0]))
+    let cosine = dd(from_bits(SIN_C[cosine_index][1]), from_bits(SIN_C[cosine_index][0]))
+    let p = square * (from_bits(0x3e503c1f081b5ac4) + square * (from_bits(0xbd555d3c7e3bd8bf) + square * from_bits(0x3c4e1f4826790653)))
+    let q = square * (from_bits(0xbec4abbce625be53) + square * (from_bits(0x3dd466bc67748efc) + square * from_bits(0xbcd32d26e446373a)))
+    let term = fast_sum(from_bits(0x3f9921fb54442d18), q)
+    term.lo += from_bits(0x3c31a624b88c9448)
+    cosine = multiply(term, cosine)
+    term = fast_sum(from_bits(0xbf33bd3cc9be45de), p)
+    term.lo += from_bits(0xbbd692b66e3cf6e8)
+    term = multiply_scalar(term, d)
+    let correction = multiply(term, sine)
+    cosine = fast_add(cosine, correction)
+    cosine = multiply_scalar(cosine, d)
+    fast_add(sine, cosine)
+}
+fn exponential(value: Double) (Double, int) {
+    let reduced = multiply(value, dd(from_bits(0x40971547652b82fe), from_bits(0x3d1777d0ffda0d24)))
+    let nearest = round_ties_even(reduced.hi)
+    reduced = fast_sum(reduced.hi - nearest, reduced.lo)
+    let k = int(nearest)
+    let first = (k >> 5) & 31
+    let second = k & 31
+    let factor = multiply(dd(from_bits(EXP_E0[first][1]), from_bits(EXP_E0[first][0])),
+        dd(from_bits(EXP_E1[second][1]), from_bits(EXP_E1[second][0])))
+    let tail = from_bits(EXP_C[4][0])
+    let index = 3
+    while index >= 1 { tail = from_bits(EXP_C[index][0]) + reduced.hi * tail; index -= 1 }
+    let approximation = polynomial(reduced, exp_coefficient, 0, 1, reduced.hi * tail)
+    approximation = multiply(reduced, approximation)
+    let leading = fast_sum(1.0, approximation.hi)
+    approximation = dd(leading.hi, approximation.lo + leading.lo)
+    (multiply(factor, approximation), k >> 10)
+}
+fn asymptotic_large(z: Double) Double {
+    let square = z.hi * z.hi
+    let q0 = from_bits(ASYM_LARGE[2][0]) + z.hi * from_bits(ASYM_LARGE[3][0])
+    let q2 = from_bits(ASYM_LARGE[4][0]) + z.hi * from_bits(ASYM_LARGE[5][0])
+    let q4 = from_bits(ASYM_LARGE[6][0]) + z.hi * from_bits(ASYM_LARGE[7][0])
+    polynomial(z, large_coefficient, 1, 1, z.hi * (q0 + square * (q2 + square * q4)))
+}
+fn asymptotic_small(z: Double) Double {
+    let square = z.hi * z.hi
+    let fourth = square * square
+    let q0 = from_bits(ASYM_SMALL[3][0]) + z.hi * from_bits(ASYM_SMALL[4][0])
+    let q2 = from_bits(ASYM_SMALL[5][0]) + z.hi * from_bits(ASYM_SMALL[6][0])
+    let q4 = from_bits(ASYM_SMALL[7][0]) + z.hi * from_bits(ASYM_SMALL[8][0])
+    let q6 = from_bits(ASYM_SMALL[9][0]) + z.hi * from_bits(ASYM_SMALL[10][0])
+    let q8 = from_bits(ASYM_SMALL[11][0]) + z.hi * from_bits(ASYM_SMALL[12][0])
+    q4 += square * (q6 + square * q8)
+    q0 += square * q2
+    q0 += fourth * q4
+    polynomial(z, asym_coefficient, 1, 2, z.hi * q0)
+}
+fn asymptotic(value: Double) Double {
+    let inverse = 1.0 / value.hi
+    let correction = value.lo * inverse
+    let reciprocal = dd(inverse, (fma(inverse, -value.hi, 1.0) - correction) * inverse)
+    let logarithmic = logarithm(value.hi)
+    logarithmic.lo += correction
+    let result = multiply(dd(value.hi - 0.5, value.lo), dd(logarithmic.hi - 1.0, logarithmic.lo))
+    let square = multiply(reciprocal, reciprocal)
+    let remainder = if value.hi > 11.5 {
+        result = fast_add(result, large_coefficient(0))
+        asymptotic_large(square)
+    } else {
+        result = fast_add(result, asym_coefficient(0))
+        asymptotic_small(square)
+    }
+    fast_add(result, multiply(reciprocal, remainder))
+}
+fn gamma_negative(value: f64) f64 {
+    let logarithmic = asymptotic(fast_sum(-value, 1.0))
+    let (magnitude, exponent) = exponential(logarithmic)
+    let integer = floor(value)
+    let sine = sinpi(value - integer)
+    let denominator = multiply(sine, magnitude)
+    let reciprocal = 1.0 / denominator.hi
+    let hi = reciprocal * from_bits(0x400921fb54442d18)
+    let lo = reciprocal * (from_bits(0x3ca1a62633145c07) - denominator.lo * hi -
+        fma(hi, denominator.hi, from_bits(0xc00921fb54442d18)))
+    let result = if int(integer) & 1 != 0 { dd(-hi, -lo) } else { dd(hi, lo) }
+    scaled(result, -exponent)
+}
+pub fn gamma(value: f64) f64 {
+    let magnitude = bits(value) & 0x7fffffffffffffff
+    if magnitude >= 0x7ff0000000000000 {
+        if value == from_bits(0xfff0000000000000) { return from_bits(0x7ff8000000000000) }
+        return value + value
+    }
+    if abs(value) < 0.25 { return gamma_small(value) }
+    if value >= from_bits(0x406573fae561f648) { return from_bits(0x7ff0000000000000) }
+    let integer = floor(value)
+    if integer == value {
+        if value < 0.0 { return from_bits(0x7ff8000000000000) }
+        let result = dd(1.0, 0.0)
+        let factor = 1.0
+        while factor < value { result = multiply_scalar(result, factor); factor += 1.0 }
+        return result.hi + result.lo
+    }
+    if value <= -184.0 {
+        // 此范围非整数的绝对值小于 2^-1078；大于 2^53 的输入已由整数分支处理。
+        return if int(integer) & 1 != 0 { from_bits(0x8000000000000000) } else { 0.0 }
+    }
+    if value < -3.0 { return gamma_negative(value) }
+    if value > 4.0 {
+        let (result, exponent) = exponential(asymptotic(dd(value, 0.0)))
+        return scaled(result, exponent)
+    }
+    gamma_middle(value)
+}
+
+const SMALL_LOW: [[uint; 2]; 5] = [
+    [0xbfe2788cfc6fb619, 0x3c566d81dd231575],
+    [0x3fefa658c23b1578, 0x3c7dded15c22e35e],
+    [0xbfed0a118f324b60, 0xbc8bb37df476a7cc],
+    [0x3fef6a51055097c6, 0xbc830eee7e7c5482],
+    [0xbfef6c80ec38bc47, 0xbc722885891ee90d],
+]
+
+const SMALL_HIGH: [uint; 16] = [
+    0x3fefc7e0a6e9c2c9, 0xbfefdf3f15764246, 0x3feff07b5af9892c, 0xbfeff803d8f584c4, 0x3feffc07f59b072b, 0xbfeffe00e422ee2e, 0x3fefff102b561602, 0xbfefff9cb7b72f3b, 0x3feffdcb35bbec92, 0xbfeffcc551b96878, 0x3ff013dde0ace169, 0xbff01baffd0f7e86, 0x3fee15c8c643ed7a, 0xbfeda0418fdfaac3, 0x3ff665b8c5abe550, 0xbff721c7bc0d07c0
+]
+
+const MIDDLE: [[uint; 2]; 18] = [
+    [0x400a96390899a074, 0xbc56e95430fab070],
+    [0x400d545472146024, 0x3c7c07f9774e12b3],
+    [0x400491ad1cb98836, 0x3ca51e26c4cfd792],
+    [0x3ff4a0b6a8230929, 0x3c9c1c6993b10594],
+    [0x3fe0e5d232b95859, 0x3c7d4248748dd78b],
+    [0x3fc71d1672129fee, 0x3c43b47c61245ee6],
+    [0x3fabd2afde7e4816, 0xbc325466b734902d],
+    [0x3f8d8376e1031a16, 0x3c22cd76af7fbb20],
+    [0x3f6c9e94992c88c1, 0x3bf5d7be78c93d16],
+    [0x3f490ba7276a0c19, 0xbbd6cad258076bb3],
+    [0x3f249cfed9d63c8b, 0x3b50a8ada0cff18d],
+    [0x3efec018849c245b, 0x3b9cea7c4e5e9d4f],
+    [0x3ed65e5a18d31c17, 0x3b712fc2f27069ec],
+    [0x3eaca1890add8727, 0x3b469c0fe53eb0fa],
+    [0x3e8378b3b91f9033, 0xbb1d62590f524392],
+    [0x3e5432cdb3640fca, 0xbae33987f0b3b6b6],
+    [0x3e2f239fc9cf2155, 0xbac8a95d04bfb2e4],
+    [0x3dee3ea4e1366932, 0xba25c950f5465458],
+]
+
+const LOG_B: [[int; 2]; 32] = [
+    [301, 27565],
+    [7189, 24786],
+    [13383, 22167],
+    [18923, 19696],
+    [23845, 17361],
+    [28184, 15150],
+    [31969, 13054],
+    [35231, 11064],
+    [37996, 9173],
+    [40288, 7372],
+    [42129, 5657],
+    [43542, 4020],
+    [44546, 2457],
+    [45160, 962],
+    [45399, -468],
+    [45281, -1838],
+    [44821, -3151],
+    [44032, -4412],
+    [42929, -5622],
+    [41522, -6786],
+    [39825, -7905],
+    [37848, -8982],
+    [35602, -10020],
+    [33097, -11020],
+    [30341, -11985],
+    [27345, -12916],
+    [24115, -13816],
+    [20661, -14685],
+    [16989, -15526],
+    [13107, -16339],
+    [9022, -17126],
+    [4740, -17889],
+]
+
+const LOG_R1: [uint; 33] = [
+    0x3ff0000000000000, 0x3fef508000000000, 0x3feea4a000000000, 0x3fedfca000000000, 0x3fed582000000000, 0x3fecb72000000000, 0x3fec19a000000000, 0x3feb7f8000000000, 0x3feae8a000000000, 0x3fea550000000000, 0x3fe9c4a000000000, 0x3fe9374000000000, 0x3fe8ace000000000, 0x3fe8258000000000, 0x3fe7a12000000000, 0x3fe71f8000000000, 0x3fe6a0a000000000, 0x3fe6248000000000, 0x3fe5ab0000000000, 0x3fe5342000000000, 0x3fe4bfe000000000, 0x3fe44e0000000000, 0x3fe3dea000000000, 0x3fe371a000000000, 0x3fe3070000000000, 0x3fe29ea000000000, 0x3fe2388000000000, 0x3fe1d48000000000, 0x3fe172c000000000, 0x3fe1130000000000, 0x3fe0b56000000000, 0x3fe059c000000000, 0x3fe0000000000000
+]
+
+const LOG_R2: [uint; 33] = [
+    0x3ff0000000000000, 0x3feffa7000000000, 0x3feff4f000000000, 0x3fefef6000000000, 0x3fefe9e000000000, 0x3fefe45000000000, 0x3fefded000000000, 0x3fefd94000000000, 0x3fefd3c000000000, 0x3fefce4000000000, 0x3fefc8c000000000, 0x3fefc34000000000, 0x3fefbdc000000000, 0x3fefb84000000000, 0x3fefb2c000000000, 0x3fefad4000000000, 0x3fefa7c000000000, 0x3fefa24000000000, 0x3fef9cd000000000, 0x3fef975000000000, 0x3fef91e000000000, 0x3fef8c6000000000, 0x3fef86f000000000, 0x3fef817000000000, 0x3fef7c0000000000, 0x3fef769000000000, 0x3fef711000000000, 0x3fef6ba000000000, 0x3fef663000000000, 0x3fef60c000000000, 0x3fef5b5000000000, 0x3fef55e000000000, 0x3fef507000000000
+]
+
+const LOG_L1: [[uint; 2]; 33] = [
+    [0x0000000000000000, 0x0000000000000000],
+    [0x3da9f5e440f128db, 0x3f962d07ab000000],
+    [0xbda527d64b444fa3, 0x3fa62f483d000000],
+    [0x3d83aff57187d0cf, 0x3fb0a26721400000],
+    [0xbd64634c201e2b9c, 0x3fb62e04bc000000],
+    [0xbdbd46364a8017c7, 0x3fbbb9db70800000],
+    [0xbdb882b6acb3f696, 0x3fc0a29f69c00000],
+    [0x3da5a5833aeff542, 0x3fc368507da00000],
+    [0xbdb3876d32b0cbf5, 0x3fc62e4116c00000],
+    [0x3daf5712171380e6, 0x3fc8f41d56800000],
+    [0x3dbfc0b2e87a92c1, 0x3fcbb98bc4c00000],
+    [0x3db44c7ceb2f93f2, 0x3fce7f71f0800000],
+    [0x3daa147c39e44eba, 0x3fd0a2bfe2c00000],
+    [0x3da36d8fc46707d1, 0x3fd205afe0300000],
+    [0xbda0fd8155ea5850, 0x3fd3685b58900000],
+    [0x3da8954f1c1b010f, 0x3fd4cb42e1900000],
+    [0xbdb5d0bcd7fa4afa, 0x3fd62e3e78c00000],
+    [0xbdbb0a96458bf187, 0x3fd7912364700000],
+    [0x3dbc543eab5348b9, 0x3fd8f42299600000],
+    [0xbda15143e5c177e1, 0x3fda5711c7e00000],
+    [0x3d93be09bf52475c, 0x3fdbb9c3ceb00000],
+    [0xbd79b3b32e71e21d, 0x3fdd1cd255b00000],
+    [0xbd98f02175f93786, 0x3fde7fb067100000],
+    [0xbdbc5fb374b7ddcf, 0x3fdfe2980ec00000],
+    [0xbdb8e174c5571bbd, 0x3fe0a2aef3500000],
+    [0x3dbfa33ff819b3ec, 0x3fe15420d4900000],
+    [0x3d923d2634096ca6, 0x3fe2058ca7900000],
+    [0x3d9c8afc264146b2, 0x3fe2b7156ff00000],
+    [0x3dae21780abaa301, 0x3fe3686c62000000],
+    [0x3db3d67aee28cdc4, 0x3fe419f01cd00000],
+    [0x3dbccd8a77731be8, 0x3fe4cb504d680000],
+    [0x3da0cc7dc4dbbcfd, 0x3fe57cb333b80000],
+    [0x3db1cf79abc9e3b4, 0x3fe62e42fef80000],
+]
+
+const LOG_L2: [[uint; 2]; 32] = [
+    [0x0000000000000000, 0x0000000000000000],
+    [0x3db2ccace5b018a7, 0x3f4641ef40000000],
+    [0xbdb88a5cd275513a, 0x3f5623d3f0000000],
+    [0xbd90006a77b80a2d, 0x3f60a45310000000],
+    [0x3d881a0ebe451dd0, 0x3f6627a998000000],
+    [0x3da4297627f3b4ac, 0x3f6bbc0150000000],
+    [0x3dbafb8521676db1, 0x3f70a0a0c8000000],
+    [0x3db080b4c8bf43ca, 0x3f736bc4a0000000],
+    [0x3dabbcdc4ef244f5, 0x3f762f5a48000000],
+    [0xbdbeb4354215c794, 0x3f78f36a44000000],
+    [0xbdb020c23741371b, 0x3f7bb7f4b8000000],
+    [0xbdbff1289819f095, 0x3f7e7cf9d4000000],
+    [0x3db9b1383de1a3f4, 0x3f80a13cde000000],
+    [0x3d97fa1788e44213, 0x3f82043a52000000],
+    [0x3daf22c04fdaaa38, 0x3f83677558000000],
+    [0xbdbd9828c736de23, 0x3f84caee08000000],
+    [0xbdb41b9d79946440, 0x3f862ea474000000],
+    [0x3dbaced891ec8e07, 0x3f879298b2000000],
+    [0xbdbe4c5365e893ff, 0x3f88f2be4e000000],
+    [0x3dbe8d32fe7dc6f5, 0x3f8a572dbe000000],
+    [0xbdb3bf707f8ee0b7, 0x3f8bb7cd50000000],
+    [0xbdbc60b95a619b91, 0x3f8d1cb84a000000],
+    [0x3da64cbc2b83b45c, 0x3f8e7dd224000000],
+    [0xbda68543f75f32c6, 0x3f8fe338fc000000],
+    [0x3db421a5be17c2ec, 0x3f90a266bb000000],
+    [0xbdaf6b329a1da537, 0x3f91534f84000000],
+    [0xbda9a217f361c264, 0x3f92065ff9000000],
+    [0x3d73856e49eac8dd, 0x3f92b78651000000],
+    [0x3d8c6c3e72a945a1, 0x3f9368cb54000000],
+    [0xbdbdcfdc96d3a1c6, 0x3f941a2f0d000000],
+    [0x3d9a0da4813daf37, 0x3f94cbb185000000],
+    [0x3dbb4d3084ac1ad1, 0x3f957d52c8000000],
+]
+
+const SIN_C: [[uint; 2]; 65] = [
+    [0x0000000000000000, 0x0000000000000000],
+    [0xbbfb1d63091a0130, 0x3f992155f7a3667e],
+    [0xbc2912bd0d569a90, 0x3fa91f65f10dd814],
+    [0xbc49a088a8bf6b2c, 0x3fb2d52092ce19f6],
+    [0xbc3e2718d26ed688, 0x3fb917a6bc29b42c],
+    [0x3c4a2704729ae56d, 0x3fbf564e56a9730e],
+    [0x3c513000a89a11e0, 0x3fc2c8106e8e613a],
+    [0x3c6531ff779ddac6, 0x3fc5e214448b3fc6],
+    [0xbc626d19b9ff8d82, 0x3fc8f8b83c69a60b],
+    [0xbc1af1439e521935, 0x3fcc0b826a7e4f63],
+    [0xbc642deef11da2c4, 0x3fcf19f97b215f1b],
+    [0x3c7824c20ab7aa9a, 0x3fd111d262b1f677],
+    [0xbc75d28da2c4612d, 0x3fd294062ed59f06],
+    [0x3c70c97c4afa2518, 0x3fd4135c94176601],
+    [0xbc1efdc0d58cf620, 0x3fd58f9a75ab1fdd],
+    [0xbc744b19e0864c5d, 0x3fd7088530fa459f],
+    [0xbc672cedd3d5a610, 0x3fd87de2a6aea963],
+    [0x3c66da81290bdbab, 0x3fd9ef7943a8ed8a],
+    [0x3c65b362cb974183, 0x3fdb5d1009e15cc0],
+    [0x3c56850e59c37f8f, 0x3fdcc66e9931c45e],
+    [0x3c5e0d891d3c6841, 0x3fde2b5d3806f63b],
+    [0xbc32ec1fc1b776b8, 0x3fdf8ba4dbf89aba],
+    [0xbc8a5a014347406c, 0x3fe073879922ffee],
+    [0xbc8ef23b69abe4f1, 0x3fe11eb3541b4b23],
+    [0x3c8b25dd267f6600, 0x3fe1c73b39ae68c8],
+    [0xbc85da743ef3770c, 0x3fe26d054cdd12df],
+    [0xbc6efcc626f74a6f, 0x3fe30ff7fce17035],
+    [0x3c7e3e25e3954964, 0x3fe3affa292050b9],
+    [0x3c68076a2cfdc6b3, 0x3fe44cf325091dd6],
+    [0x3c63c293edceb327, 0x3fe4e6cabbe3e5e9],
+    [0xbc875720992bfbb2, 0x3fe57d69348ceca0],
+    [0xbc7251b352ff2a37, 0x3fe610b7551d2cdf],
+    [0xbc8bdd3413b26456, 0x3fe6a09e667f3bcd],
+    [0x3c80d4ef0f1d915c, 0x3fe72d0837efff96],
+    [0xbc70f537acdf0ad7, 0x3fe7b5df226aafaf],
+    [0xbc76f420f8ea3475, 0x3fe83b0e0bff976e],
+    [0xbc82c5e12ed1336d, 0x3fe8bc806b151741],
+    [0x3c83d419a920df0b, 0x3fe93a22499263fb],
+    [0xbc830ee286712474, 0x3fe9b3e047f38741],
+    [0xbc7128bb015df175, 0x3fea29a7a0462782],
+    [0x3c39f630e8b6dac8, 0x3fea9b66290ea1a3],
+    [0xbc8926da300ffcce, 0x3feb090a58150200],
+    [0xbc8bc69f324e6d61, 0x3feb728345196e3e],
+    [0xbc8825a732ac700a, 0x3febd7c0ac6f952a],
+    [0xbc76e0b1757c8d07, 0x3fec38b2f180bdb1],
+    [0xbc52fb761e946603, 0x3fec954b213411f5],
+    [0xbc5e7b6bb5ab58ae, 0x3feced7af43cc773],
+    [0xbc84ef5295d25af2, 0x3fed4134d14dc93a],
+    [0x3c7457e610231ac2, 0x3fed906bcf328d46],
+    [0x3c883c37c6107db3, 0x3feddb13b6ccc23c],
+    [0xbc8014c76c126527, 0x3fee212104f686e5],
+    [0xbc616b56f2847754, 0x3fee6288ec48e112],
+    [0x3c8760b1e2e3f81e, 0x3fee9f4156c62dda],
+    [0x3c7e82c791f59cc2, 0x3feed740e7684963],
+    [0x3c752c7adc6b4989, 0x3fef0a7efb9230d7],
+    [0xbc7d7bafb51f72e6, 0x3fef38f3ac64e589],
+    [0x3c7562172a361fd3, 0x3fef6297cff75cb0],
+    [0x3c7ab256778ffcb6, 0x3fef8764fa714ba9],
+    [0xbc87a0a8ca13571f, 0x3fefa7557f08a517],
+    [0x3c81ec8668ecacee, 0x3fefc26470e19fd3],
+    [0xbc887df6378811c7, 0x3fefd88da3d12526],
+    [0x3c6521ecd0c67e35, 0x3fefe9cdad01883a],
+    [0xbc6c57bc2e24aa15, 0x3feff621e3796d7e],
+    [0xbc81354d4556e4cb, 0x3feffd886084cd0d],
+    [0x0000000000000000, 0x3ff0000000000000],
+]
+
+const EXP_E0: [[uint; 2]; 32] = [
+    [0x0000000000000000, 0x3ff0000000000000],
+    [0x3c8d73e2a475b465, 0x3ff059b0d3158574],
+    [0x3c98a62e4adc610b, 0x3ff0b5586cf9890f],
+    [0xbc96c51039449b3a, 0x3ff11301d0125b51],
+    [0xbc819041b9d78a76, 0x3ff172b83c7d517b],
+    [0x3c9e016e00a2643c, 0x3ff1d4873168b9aa],
+    [0x3c99b07eb6c70573, 0x3ff2387a6e756238],
+    [0x3c8612e8afad1255, 0x3ff29e9df51fdee1],
+    [0x3c86f46ad23182e4, 0x3ff306fe0a31b715],
+    [0xbc963aeabf42eae2, 0x3ff371a7373aa9cb],
+    [0x3c8ada0911f09ebc, 0x3ff3dea64c123422],
+    [0x3c489b7a04ef80d0, 0x3ff44e086061892d],
+    [0x3c7d4397afec42e2, 0x3ff4bfdad5362a27],
+    [0xbc807abe1db13cad, 0x3ff5342b569d4f82],
+    [0x3c96324c054647ad, 0x3ff5ab07dd485429],
+    [0xbc9383c17e40b497, 0x3ff6247eb03a5585],
+    [0xbc9bdd3413b26456, 0x3ff6a09e667f3bcd],
+    [0xbc816e4786887a99, 0x3ff71f75e8ec5f74],
+    [0xbc841577ee04992f, 0x3ff7a11473eb0187],
+    [0xbc9d4c1dd41532d8, 0x3ff82589994cce13],
+    [0x3c96e9f156864b27, 0x3ff8ace5422aa0db],
+    [0xbc675fc781b57ebc, 0x3ff93737b0cdc5e5],
+    [0x3c7c7c46b071f2be, 0x3ff9c49182a3f090],
+    [0xbc9d2f6edb8d41e1, 0x3ffa5503b23e255d],
+    [0x3c97a1cd345dcc81, 0x3ffae89f995ad3ad],
+    [0xbc75584f7e54ac3b, 0x3ffb7f76f2fb5e47],
+    [0x3c811065895048dd, 0x3ffc199bdd85529c],
+    [0x3c7503cbd1e949db, 0x3ffcb720dcef9069],
+    [0x3c82ed02d75b3707, 0x3ffd5818dcfba487],
+    [0xbc91a5cd4f184b5c, 0x3ffdfc97337b9b5f],
+    [0xbc9e9c23179c2893, 0x3ffea4afa2a490da],
+    [0x3c99d3e12dd8a18b, 0x3fff50765b6e4540],
+]
+
+const EXP_E1: [[uint; 2]; 32] = [
+    [0x0000000000000000, 0x3ff0000000000000],
+    [0xbc8d7c96f201bb2f, 0x3ff002c605e2e8cf],
+    [0xbc75e00e62d6b30d, 0x3ff0058c86da1c0a],
+    [0x3c7da93f90835f75, 0x3ff0085382faef83],
+    [0xbc84f6b2a7609f71, 0x3ff00b1afa5abcbf],
+    [0xbc6406ac4e81a645, 0x3ff00de2ed0ee0f5],
+    [0x3c9c1d0660524e08, 0x3ff010ab5b2cbd11],
+    [0xbc72b6aeb6176892, 0x3ff0137444c9b5b5],
+    [0x3c9b61299ab8cdb7, 0x3ff0163da9fb3335],
+    [0xbc7008eff5142bf9, 0x3ff019078ad6a19f],
+    [0x3c75e7626621eb5b, 0x3ff01bd1e77170b4],
+    [0xbc8c11f5239bf535, 0x3ff01e9cbfe113ef],
+    [0xbc82bf310fc54eb6, 0x3ff02168143b0281],
+    [0xbc9314aa16278aa3, 0x3ff02433e494b755],
+    [0xbc7082ef51b61d7e, 0x3ff027003103b10e],
+    [0x3c564cbba902ca27, 0x3ff029ccf99d720a],
+    [0xbc719083535b085d, 0x3ff02c9a3e778061],
+    [0xbc8b8db0e9dbd87e, 0x3ff02f67ffa765e6],
+    [0x3c9fea8d61ed6016, 0x3ff032363d42b027],
+    [0x3c9bc2ee8e5799ac, 0x3ff03504f75ef071],
+    [0x3c656811eeade11a, 0x3ff037d42e11bbcc],
+    [0xbc9f1a93c1b824d3, 0x3ff03aa3e170aafe],
+    [0x3c9b7c00e7b751da, 0x3ff03d7411915a8a],
+    [0x3c99dc3add8f9c02, 0x3ff04044be896ab6],
+    [0xbc90a31c1977c96e, 0x3ff04315e86e7f85],
+    [0x3c735bc86af4ee9a, 0x3ff045e78f5640b9],
+    [0x3c621cd53d5e8b66, 0x3ff048b9b35659d8],
+    [0xbc7e7992580447b0, 0x3ff04b8c54847a28],
+    [0x3c84c3793aa0d08d, 0x3ff04e5f72f654b1],
+    [0x3c979a8be239ca45, 0x3ff051330ec1a03f],
+    [0xbc9abcae24b819df, 0x3ff0540727fc1762],
+    [0x3c806c87433776c9, 0x3ff056dbbebb786b],
+]
+
+const EXP_C: [[uint; 2]; 5] = [
+    [0x3f462e42fefa39ef, 0x3bdabc9e3bf9d4d1],
+    [0x3e8ebfbdff82c58e, 0x3b2ec07243b4e585],
+    [0x3dcc6b08d704a0bf, 0x3a694bac118264d5],
+    [0x3d03b2ab719edc2d, 0x39ab530cee32e3de],
+    [0x3c35d87fe98a5fc4, 0xb8c63e85fdbde1ca],
+]
+
+const ASYM_LARGE: [[uint; 2]; 8] = [
+    [0x3fdacfe390c97d69, 0x3c734acf208a22c4],
+    [0x3fb5555555555555, 0x3c531799ffbcdddb],
+    [0xbf66c16c16c165a9, 0x3c01eefaee02f690],
+    [0x3f4a01a019ada522, 0xbbd4d52971deb155],
+    [0xbf4381377e3a546d, 0x3befd1b354a8db62],
+    [0x3f4b9486dc1c9886, 0xbbe2dac4b8cca031],
+    [0xbf5f3ecd8799f337, 0x3bfda5dd745e3963],
+    [0x3f76d399e5618390, 0x3c115e3000de141a],
+]
+
+const ASYM_SMALL: [[uint; 2]; 13] = [
+    [0x3fdacfe390c97d69, 0x3c7f06a157d44d5b],
+    [0x3fb5555555555541, 0x3c59d5fc10df4161],
+    [0xbf66c16c16bfb733, 0xbbf557d8fba9e97a],
+    [0x3f4a01a01651819c, 0xbbedd3c0f402122a],
+    [0xbf438136b229bfb4, 0xbbc879990edddc5f],
+    [0x3f4b94c0472d00a0, 0x3be215a15f7d9289],
+    [0xbf5f619a122c3918, 0x3bf13405abdba76d],
+    [0x3f79edef47081644, 0x3c1d9d833b12b9b0],
+    [0xbf9bfc20185bf7cc, 0xbc38aa555605e3b1],
+    [0x3fc0e832a9372330, 0x3c5871cbde1ab342],
+    [0xbfe2beb46518ed4a, 0xbc50298c44c99cee],
+    [0x3ffe5717107e0999, 0x3c75bdfe7ac38f81],
+    [0xc0090c04fbd840a6, 0xbc95d2fbfe47e148],
+]

@@ -1,0 +1,17 @@
+pub fn trig64(value: f64) (f64, f64, f64) = (std.math.sin(value), std.math.cos(value), std.math.tan(value))
+pub fn inverse64(value: f64) (f64, f64, f64) = (std.math.asin(value), std.math.acos(value), std.math.atan(value))
+pub fn arc64(value: f64) f64 = std.math.atan(value)
+pub fn angle64(y: f64, x: f64) f64 = std.math.atan2(y, x)
+fn bits32(value: f32) uint = uint(unsafe { std.mem.transmute[f32, u32](value) })
+pub fn trig32(value: f32) (uint, uint, uint) = (bits32(value.sin()), bits32(value.cos()), bits32(value.tan()))
+pub fn inverse32(value: f32) (uint, uint, uint) = (bits32(value.asin()), bits32(value.acos()), bits32(value.atan()))
+pub fn angle32(y: f32, x: f32) f32 = y.atan2(x)
+fn main() {
+    _ = trig64(1.0)
+    _ = inverse64(0.5)
+    _ = arc64(1.0)
+    _ = angle64(1.0, 1.0)
+    _ = trig32(f32(1.0))
+    _ = inverse32(f32(0.5))
+    _ = angle32(f32(1.0), f32(1.0))
+}

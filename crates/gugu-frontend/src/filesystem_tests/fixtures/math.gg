@@ -1,0 +1,85 @@
+use std.math.{ParseIntError}
+
+fn parsed[T](result: Result[T, ParseIntError]) T {
+    match result { Ok(value) => value, Err(_) => panic("数值解析或格式化失败") }
+}
+
+fn integer_edges() bool {
+    let small: i8 = 127
+    let minimum: i128 = -170141183460469231731687303715884105728
+    if small.checked_add(1) != None { panic("i8 checked_add") }
+    if small.saturating_add(1) != 127 { panic("i8 saturating_add") }
+    if small.overflowing_add(1) != (-128, true) { panic("i8 overflowing_add") }
+    if i8(-128).checked_neg() != None { panic("i8 checked_neg") }
+    if i8(-128).saturating_neg() != 127 { panic("i8 saturating_neg") }
+    if i8(-128).overflowing_div(-1) != (-128, true) { panic("i8 overflowing_div") }
+    if i8(-128).overflowing_rem(-1) != (0, true) { panic("i8 overflowing_rem") }
+    if i8(-100).saturating_mul(2) != -128 { panic("i8 saturating_mul") }
+    if u8(255).overflowing_mul(2) != (254, true) { panic("u8 overflowing_mul") }
+    if u8(0).saturating_sub(1) != 0 { panic("u8 saturating_sub") }
+    if int::checked_add(7, 3) != Some(10) { panic("int::checked_add") }
+    if 7.checked_add(3) != Some(10) { panic("literal checked_add") }
+    if int(1).checked_div(0) != None { panic("checked_div zero") }
+    if int(-7).checked_div(3) != Some(-2) { panic("negative checked_div") }
+    if int(-7).checked_rem(3) != Some(-1) { panic("negative checked_rem") }
+    if u128(~u128(0)).checked_add(1) != None { panic("u128 checked_add") }
+    if minimum.checked_mul(-1) != None { panic("i128 checked_mul overflow") }
+    if minimum.checked_mul(1) != Some(minimum) { panic("i128 checked_mul exact") }
+    true
+}
+
+fn bits_and_radix() bool {
+    let minimum: i128 = -170141183460469231731687303715884105728
+    if u8(0x81).rotate_left(1) != 3 || u8(0x81).rotate_right(8) != 0x81 { return false }
+    if i8(-1).count_ones() != 8 || u16(0).leading_zeros() != 16 { return false }
+    if u32(16).trailing_zeros() != 4 || u8(1).reverse_bits() != 128 { return false }
+    if u16(0x1234).swap_bytes() != 0x3412 { return false }
+    if int(7).clamp(1, 4) != 4 || std.math.abs(-3) != 3 { return false }
+    if parsed(i8::parse("-80", 16)) != -128 { return false }
+    if parsed(u128::parse("ffffffffffffffffffffffffffffffff", 16)) != ~u128(0) { return false }
+    if parsed(minimum.format_radix(10)) != "-170141183460469231731687303715884105728" { return false }
+    match i8::parse("128", 10) { Err(ParseIntError::Overflow) => {}, _ => { return false } }
+    match i8::parse(" 1", 10) { Err(ParseIntError::InvalidDigit) => {}, _ => { return false } }
+    match i8::parse("1", 1) { Err(ParseIntError::InvalidRadix) => {}, _ => { return false } }
+    true
+}
+
+fn square_root(value: f64) f64 = std.math.sqrt(value)
+fn square_root32(value: f32) f32 = value.sqrt()
+fn rounding(value: f64) (f64, f64, f64, f64, f64) =
+    (value.trunc(), value.floor(), value.ceil(), value.round(), value.round_ties_even())
+
+fn parse64(text: string) (bool, uint) {
+    match f64::parse(text) {
+        Ok(value) => (true, unsafe { std.mem.transmute[f64, uint](value) }),
+        Err(_) => (false, 0),
+    }
+}
+fn parse32(text: string) (bool, uint) {
+    match f32::parse(text) {
+        Ok(value) => (true, uint(unsafe { std.mem.transmute[f32, u32](value) })),
+        Err(_) => (false, 0),
+    }
+}
+
+fn error_traits[E: Error + Print + Debug](error: E) bool {
+    let printed = f"{error}"
+    let debugged = f"{error:?}"
+    let no_source = match error.source() { None => true, Some(_) => false }
+    printed == error.message() && !printed.is_empty() && !debugged.is_empty() && no_source
+}
+fn numeric_errors() bool =
+    error_traits(ParseIntError::InvalidDigit) &&
+    error_traits(std.math.ParseFloatError {}) &&
+    error_traits(std.random.Error { code: 5 })
+
+fn main() {
+    _ = integer_edges()
+    _ = bits_and_radix()
+    _ = square_root(2.0)
+    _ = square_root32(2.0)
+    _ = rounding(2.5)
+    _ = parse64("0.1")
+    _ = parse32("0.1")
+    _ = numeric_errors()
+}

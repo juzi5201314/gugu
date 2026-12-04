@@ -336,6 +336,12 @@ impl Builder<'_> {
                 vec![self.data(bytes.clone(), Provenance::Raw)]
             }
             ConstValue::Aggregate(values) => {
+                if self.is_bit_constant(value, ty) {
+                    return Ok(Computed::Address {
+                        ty,
+                        address: self.bit_constant(value, ty)?,
+                    });
+                }
                 let address = self.temporary(ty)?;
                 let fields = self.fields(ty, 0, values.len())?;
                 for ((offset, field_ty), value) in fields.into_iter().zip(values) {
@@ -365,14 +371,23 @@ impl Builder<'_> {
     }
 
     pub(super) fn data(&mut self, bytes: Vec<u8>, provenance: Provenance) -> ValueId {
+        self.aligned_data(bytes, 1, provenance)
+    }
+
+    pub(super) fn aligned_data(
+        &mut self,
+        bytes: Vec<u8>,
+        align: u32,
+        provenance: Provenance,
+    ) -> ValueId {
         let index = self
             .body
             .data
             .iter()
-            .position(|data| data.align == 1 && data.bytes == bytes)
+            .position(|data| data.align == align && data.bytes == bytes)
             .unwrap_or_else(|| {
                 let index = self.body.data.len();
-                self.body.data.push(Data { bytes, align: 1 });
+                self.body.data.push(Data { bytes, align });
                 index
             });
         self.emit_one(

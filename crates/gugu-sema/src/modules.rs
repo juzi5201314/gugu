@@ -43,7 +43,7 @@ pub fn parse_modules(
     cfg: &cfg::CfgContext,
     builtin_paths: &BTreeSet<String>,
 ) -> Result<Vec<ParsedModule>, Vec<Diagnostic>> {
-    parse_package_modules(source_map, source_root, cfg, builtin_paths, &[])
+    parse_package_modules(source_map, source_root, cfg, builtin_paths, &[], 0)
 }
 
 pub fn parse_package_modules(
@@ -52,11 +52,12 @@ pub fn parse_package_modules(
     cfg: &cfg::CfgContext,
     builtin_paths: &BTreeSet<String>,
     packages: &[PackageSources],
+    first_source: usize,
 ) -> Result<Vec<ParsedModule>, Vec<Diagnostic>> {
-    let mut modules = Vec::with_capacity(source_map.snapshots().len());
+    let mut modules = Vec::with_capacity(source_map.snapshots().len() - first_source);
     let mut diagnostics = Vec::new();
     let mut occupied = BTreeMap::new();
-    for snapshot in source_map.snapshots() {
+    for snapshot in &source_map.snapshots()[first_source..] {
         let file = source_map
             .file_id(snapshot.logical_path())
             .expect("源码表快照必须有稳定文件 ID");

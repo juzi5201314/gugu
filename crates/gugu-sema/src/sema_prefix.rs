@@ -368,6 +368,7 @@ pub fn installed_tables_digest(prebuilt: &RuntimePrebuiltV1) -> [u8; 32] {
         hash.update(&block.owners.len.to_le_bytes());
     }
     for table in [
+        &prebuilt.expansions[..],
         &prebuilt.names[..],
         &prebuilt.identities[..],
         &prebuilt.hir[..],

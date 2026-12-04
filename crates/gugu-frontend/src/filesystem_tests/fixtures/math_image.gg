@@ -1,0 +1,13 @@
+fn calculate(value: f64) f64 {
+    let fused = std.math.fma(value, value, -1.0)
+    let angle = std.math.sin(fused) + std.math.atan2(value, fused)
+    std.math.erf(angle) + std.math.lgamma(value)
+}
+fn calculate32(value: f32) f32 {
+    let fused = value.fma(value, -1.0)
+    fused.cos() + value.erfc()
+}
+fn main() {
+    std.test.assert(calculate(0.75) > -10.0)
+    std.test.assert(calculate32(f32(0.75)) > -10.0)
+}

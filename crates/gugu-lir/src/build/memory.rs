@@ -158,7 +158,9 @@ impl Builder<'_> {
             )
         } else {
             match self.storage[place.local.index()].clone() {
-                Storage::Stack { address, .. } | Storage::Capture { address } => Some(address),
+                Storage::Stack { address, .. }
+                | Storage::ReadOnly { address, .. }
+                | Storage::Capture { address } => Some(address),
                 Storage::Heap { variable, .. } => Some(self.read(variable)?),
                 Storage::Values(_) => None,
             }
@@ -657,6 +659,9 @@ impl Builder<'_> {
     }
 
     pub(super) fn write_place(&mut self, place: Place, value: Computed) -> Result<(), Diagnostic> {
+        if matches!(self.storage[place.local.index()], Storage::ReadOnly { .. }) {
+            return Err(invalid("只读常量槽不能写入"));
+        }
         if self.gir.projections_of(place).iter().any(|projection| {
             matches!(
                 projection,

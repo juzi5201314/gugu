@@ -94,6 +94,179 @@ impl Big {
             self.length = length + 1
         }
     }
+    fn bit_length(self: &Self) int {
+        if self.length == 0 { return 0 }
+        let top = self.get(self.length - 1)
+        let bits = (self.length - 1) * 32
+        while top != 0 { top = top >> 1; bits += 1 }
+        bits
+    }
+    fn halve(self: &Self) {
+        let carry = uint(0)
+        let index = self.length
+        while index > 0 {
+            index -= 1
+            let word = self.get(index)
+            self.put(index, (word >> 1) | (carry << 31))
+            carry = word & 1
+        }
+        self.trim()
+    }
+    fn decimal_chunk(self: &Self, digits: uint, scale: uint) {
+        self.mul(scale)
+        let carry = digits
+        let index = 0
+        while carry != 0 {
+            let word = self.get(index) + carry
+            self.put(index, word & 4294967295)
+            carry = word >> 32
+            index += 1
+        }
+        if index > self.length { self.length = index }
+    }
+}
+
+struct ParsedDecimal { coefficient: Big, exponent: int, sticky: bool, negative: bool }
+
+fn decimal_exponent(bytes: &[byte], start: int) Option[int] {
+    if start == bytes.len() { return Some(0) }
+    if bytes[start] != 101 && bytes[start] != 69 { return None }
+    let offset = start + 1
+    let minus = offset < bytes.len() && bytes[offset] == 45
+    if offset < bytes.len() && (bytes[offset] == 45 || bytes[offset] == 43) { offset += 1 }
+    let digits = offset
+    let exponent = 0
+    // 输入自身的长度是小数点偏移的上界；超出它 4096 的指数必定为零或无穷。
+    let cap = if bytes.len() > 9223372036854771711 { 9223372036854775807 } else { bytes.len() + 4096 }
+    while offset < bytes.len() {
+        if bytes[offset] < 48 || bytes[offset] > 57 { return None }
+        let digit = int(bytes[offset] - 48)
+        exponent = if exponent > (cap - digit) / 10 { cap } else { exponent * 10 + digit }
+        offset += 1
+    }
+    if offset == digits { return None }
+    Some(if minus { -exponent } else { exponent })
+}
+
+fn parse_decimal(text: string) Option[ParsedDecimal] {
+    let bytes = unsafe { Bytes::from_string(text).as_slice() }
+    if bytes.len() == 0 { return None }
+    let offset = 0
+    let negative = bytes[0] == 45
+    if negative || bytes[0] == 43 { offset += 1 }
+    let coefficient = Big::new(0)
+    let fraction = 0
+    let significant = 0
+    let retained = 0
+    let sticky = false
+    let decimal = false
+    let digits = false
+    let chunk = uint(0)
+    let chunk_digits = 0
+    while offset < bytes.len() {
+        let ch = bytes[offset]
+        if ch == 46 {
+            if decimal { return None }
+            decimal = true
+        } else if ch >= 48 && ch <= 57 {
+            digits = true
+            if decimal { fraction += 1 }
+            if significant != 0 || ch != 48 {
+                significant += 1
+                // binary64 舍入中点的有效十进制位数不超过 768：最坏为
+                // 54 位奇数乘 5^1075。其后的非零尾部只可能打破精确中点，
+                // 不能跨过另一个中点；保留 sticky 即可精确处理任意长输入。
+                if retained < 768 {
+                    chunk = chunk * 10 + uint(ch - 48)
+                    chunk_digits += 1
+                    // 每九位批量乘加；32 位 limb 乘 10^9 的中间值小于 2^62。
+                    if chunk_digits == 9 {
+                        coefficient.decimal_chunk(chunk, 1000000000)
+                        chunk = 0
+                        chunk_digits = 0
+                    }
+                    retained += 1
+                } else if ch != 48 { sticky = true }
+            }
+        } else { break }
+        offset += 1
+    }
+    if !digits { return None }
+    if chunk_digits != 0 {
+        let scale = uint(1)
+        for _ in 0..chunk_digits { scale *= 10 }
+        coefficient.decimal_chunk(chunk, scale)
+    }
+    let exponent = match decimal_exponent(bytes, offset) { Some(value) => value, None => { return None } }
+    std.test.assert(retained <= 768 && coefficient.bit_length() <= 2552)
+    let scale = significant - retained - fraction
+    // 指数饱和只发生在已经远离 IEEE 可表示范围的数量级。
+    if scale > 0 && exponent > 9223372036854775807 - scale { exponent = 9223372036854775807 }
+    else if scale < 0 && exponent < -9223372036854775807 - scale { exponent = -9223372036854775807 }
+    else { exponent += scale }
+    Some(ParsedDecimal { coefficient, exponent, sticky, negative })
+}
+
+fn quotient(numerator: &Big, denominator: &Big, sticky: bool) uint {
+    let result = uint(0)
+    let shift = numerator.bit_length() - denominator.bit_length()
+    // 调用方已按 IEEE 尾数宽度归一化，被除数的商最多为 53 位。
+    std.test.assert(shift <= 53)
+    let part = denominator.copy()
+    if shift >= 0 { part.power(shift, true) }
+    while shift >= 0 {
+        if numerator.cmp(&part) >= 0 {
+            numerator.sub(&part)
+            result = result | (uint(1) << uint(shift))
+        }
+        part.halve()
+        shift -= 1
+    }
+    numerator.mul(2)
+    let halfway = numerator.cmp(denominator)
+    if halfway > 0 || (halfway == 0 && (sticky || (result & 1) != 0)) { result += 1 }
+    result
+}
+
+fn decimal_bits(value: &ParsedDecimal, fraction_bits: int, exponent_bits: int) uint {
+    let infinity = ((uint(1) << uint(exponent_bits)) - 1) << uint(fraction_bits)
+    let sign = if value.negative { uint(1) << uint(fraction_bits + exponent_bits) } else { uint(0) }
+    if value.coefficient.length == 0 { return sign }
+    // 系数最多 768 位；这些严格范围外的指数无需构造巨大十次幂。
+    if value.exponent > 400 { return sign | infinity }
+    if value.exponent < -1200 { return sign }
+    let numerator = value.coefficient.copy()
+    let denominator = Big::new(1)
+    if value.exponent >= 0 { numerator.power(value.exponent, false) }
+    else { denominator.power(-value.exponent, false) }
+    let exponent = numerator.bit_length() - denominator.bit_length()
+    let left = numerator.copy()
+    let right = denominator.copy()
+    if exponent >= 0 { right.power(exponent, true) } else { left.power(-exponent, true) }
+    if left.cmp(&right) < 0 { exponent -= 1 }
+    let bias = (1 << (exponent_bits - 1)) - 1
+    if exponent > bias { return sign | infinity }
+    let minimum = 1 - bias
+    let scale = fraction_bits - (if exponent < minimum { minimum } else { exponent })
+    if scale >= 0 { numerator.power(scale, true) } else { denominator.power(-scale, true) }
+    let significand = quotient(&numerator, &denominator, value.sticky)
+    let hidden = uint(1) << uint(fraction_bits)
+    if exponent < minimum { return sign | significand }
+    if significand == hidden * 2 { significand = significand >> 1; exponent += 1 }
+    if exponent > bias { return sign | infinity }
+    sign | (uint(exponent + bias) << uint(fraction_bits)) | (significand - hidden)
+}
+
+// 直接形成目标 IEEE 位型，f32 不经过 f64，避免二次舍入。
+pub fn parse(text: string, fraction_bits: int, exponent_bits: int) Option[uint] {
+    let infinity = ((uint(1) << uint(exponent_bits)) - 1) << uint(fraction_bits)
+    if text == "inf" || text == "+inf" { return Some(infinity) }
+    if text == "-inf" { return Some(infinity | (uint(1) << uint(fraction_bits + exponent_bits))) }
+    if text == "NaN" { return Some(infinity | (uint(1) << uint(fraction_bits - 1))) }
+    match parse_decimal(text) {
+        Some(value) => Some(decimal_bits(&value, fraction_bits, exponent_bits)),
+        None => None,
+    }
 }
 
 struct Ratio { r: &Big, s: &Big, lower: &Big, upper: &Big, exponent: int, even: bool }

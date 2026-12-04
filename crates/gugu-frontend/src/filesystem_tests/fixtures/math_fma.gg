@@ -1,0 +1,3 @@
+fn fused64(x: f64, y: f64, z: f64) f64 = std.math.fma(x, y, z)
+fn fused32(x: f32, y: f32, z: f32) f32 = x.fma(y, z)
+fn main() { _ = fused64(1.0, 2.0, 3.0); _ = fused32(1.0, 2.0, 3.0) }

@@ -68,16 +68,21 @@ pub(super) fn check(
     match result {
         Ok(result) => {
             let output = match fresh {
+                // checker 已完整验证现算结果；仅缓存解码需要重新验证。
                 Some(output) => output,
-                None => crate::canonical::from_slice(result.payload()).map_err(|_| {
-                    vec![Diagnostic::error(
-                        DiagnosticCode::InvalidType,
-                        "类型 query 缓存 schema 不合法",
-                        None,
-                    )]
-                })?,
+                None => {
+                    let output: CheckedSemantics = crate::canonical::from_slice(result.payload())
+                        .map_err(|_| {
+                        vec![Diagnostic::error(
+                            DiagnosticCode::InvalidType,
+                            "类型 query 缓存 schema 不合法",
+                            None,
+                        )]
+                    })?;
+                    output.verify(model, sources).map_err(|error| vec![error])?;
+                    output
+                }
             };
-            output.verify(model, sources).map_err(|error| vec![error])?;
             Ok((
                 output,
                 crate::query::DependencyFingerprint::new(key, result.fingerprint()),

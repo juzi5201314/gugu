@@ -1,0 +1,97 @@
+// 用精确整数积和 sticky 位实现 IEEE 最近偶数舍入，不依赖宿主 FMA 或数学库。
+// binary64 的精确积最多 106 位；将最高位放在 bit126，保留至少 20 个低位。
+// 可能发生严重相消时两数指数差不超过 1，因此对齐完全精确；其余情况
+// 最多再左移一位，sticky 所在位始终远低于最终 guard/round 位。
+
+fn unpack(value: uint, fraction: int, exponent: int) (u128, int) {
+    let fraction_mask = (uint(1) << uint(fraction)) - 1
+    let field = int((value >> uint(fraction)) & ((uint(1) << uint(exponent)) - 1))
+    let bias = (1 << (exponent - 1)) - 1
+    let significand = u128(value & fraction_mask)
+    if field == 0 { (significand, 1 - bias - fraction) }
+    else { (significand | (u128(1) << uint(fraction)), field - bias - fraction) }
+}
+
+fn aligned(value: u128, exponent: int) (u128, int) {
+    let length = 128 - int(value.leading_zeros())
+    std.test.assert(length > 0 && length <= 106)
+    (value << uint(127 - length), exponent + length - 1)
+}
+
+fn shift_jam(value: u128, shift: int) u128 {
+    if shift == 0 { return value }
+    if shift >= 128 { return if value == 0 { u128(0) } else { u128(1) } }
+    let lost = value & ((u128(1) << uint(shift)) - 1)
+    (value >> uint(shift)) | (if lost == 0 { u128(0) } else { u128(1) })
+}
+
+fn round_integer(value: u128, shift: int) uint {
+    if shift <= 0 { return uint(value << uint(-shift)) }
+    if shift > 128 { return 0 }
+    let halfway = u128(1) << uint(shift - 1)
+    if shift == 128 { return if value > halfway { uint(1) } else { uint(0) } }
+    let rounded = uint(value >> uint(shift))
+    let remainder = value & ((u128(1) << uint(shift)) - 1)
+    if remainder > halfway || (remainder == halfway && (rounded & 1) != 0) { rounded += 1 }
+    rounded
+}
+
+fn pack(value: u128, exponent: int, sign: uint, fraction: int, exponent_bits: int) uint {
+    if value == 0 { return 0 }
+    let bias = (1 << (exponent_bits - 1)) - 1
+    let minimum = 1 - bias
+    let top = exponent - 126 + 127 - int(value.leading_zeros())
+    let scale = (if top < minimum { minimum } else { top }) - fraction
+    let significand = round_integer(value, scale + 126 - exponent)
+    if top < minimum { return sign | significand }
+    let hidden = uint(1) << uint(fraction)
+    if significand >= hidden * 2 { significand = significand >> 1; top += 1 }
+    if top > bias { return sign | (((uint(1) << uint(exponent_bits)) - 1) << uint(fraction)) }
+    sign | (uint(top + bias) << uint(fraction)) | (significand - hidden)
+}
+
+fn fused_bits(x: uint, y: uint, z: uint, fraction: int, exponent_bits: int) uint {
+    let sign_mask = uint(1) << uint(fraction + exponent_bits)
+    let infinity = ((uint(1) << uint(exponent_bits)) - 1) << uint(fraction)
+    let nan = infinity | (uint(1) << uint(fraction - 1))
+    let ax = x & (sign_mask - 1)
+    let ay = y & (sign_mask - 1)
+    let az = z & (sign_mask - 1)
+    let product_sign = (x ^ y) & sign_mask
+    let z_sign = z & sign_mask
+    if ax > infinity || ay > infinity || az > infinity { return nan }
+    if ax == infinity || ay == infinity {
+        if ax == 0 || ay == 0 || (az == infinity && product_sign != z_sign) { return nan }
+        return product_sign | infinity
+    }
+    if az == infinity { return z }
+    if ax == 0 || ay == 0 {
+        return if az == 0 { product_sign & z_sign } else { z }
+    }
+    let (mx, ex) = unpack(x, fraction, exponent_bits)
+    let (my, ey) = unpack(y, fraction, exponent_bits)
+    let (product, product_exponent) = aligned(mx * my, ex + ey)
+    if az == 0 { return pack(product, product_exponent, product_sign, fraction, exponent_bits) }
+    let (mz, ez) = unpack(z, fraction, exponent_bits)
+    let (addend, addend_exponent) = aligned(mz, ez)
+    let exponent = if product_exponent > addend_exponent { product_exponent } else { addend_exponent }
+    let product = shift_jam(product, exponent - product_exponent)
+    let addend = shift_jam(addend, exponent - addend_exponent)
+    if product_sign == z_sign { return pack(product + addend, exponent, product_sign, fraction, exponent_bits) }
+    if product >= addend { pack(product - addend, exponent, product_sign, fraction, exponent_bits) }
+    else { pack(addend - product, exponent, z_sign, fraction, exponent_bits) }
+}
+
+pub fn fma(x: f64, y: f64, z: f64) f64 {
+    let a = unsafe { std.mem.transmute[f64, uint](x) }
+    let b = unsafe { std.mem.transmute[f64, uint](y) }
+    let c = unsafe { std.mem.transmute[f64, uint](z) }
+    unsafe { std.mem.transmute[uint, f64](fused_bits(a, b, c, 52, 11)) }
+}
+
+pub fn fma32(x: f32, y: f32, z: f32) f32 {
+    let a = uint(unsafe { std.mem.transmute[f32, u32](x) })
+    let b = uint(unsafe { std.mem.transmute[f32, u32](y) })
+    let c = uint(unsafe { std.mem.transmute[f32, u32](z) })
+    unsafe { std.mem.transmute[u32, f32](u32(fused_bits(a, b, c, 23, 8))) }
+}

@@ -55,8 +55,9 @@ fn expression_slot_macro_registers_expansion_record() {
         "fn main() { let value = comptime source {\n    std.syntax.parse_source(\"1 + 2\")\n}\n _ = value }",
     );
     assert!(compilation.is_success());
-    assert_eq!(compilation.source_map().expansions().len(), 1);
-    let expansion = &compilation.source_map().expansions()[0];
+    let expansions = crate::testing::expansions_from(&compilation, &["main.gg"]);
+    assert_eq!(expansions.len(), 1);
+    let expansion = expansions[0];
     assert_eq!(
         expansion.fragment_kind(),
         crate::source::SourceSlot::Expression
@@ -114,9 +115,18 @@ fn nested_macro_registers_parent_chain_over_two_rounds() {
     let source = "comptime source {\n    std.syntax.parse_items(\"comptime source {\\n    std.syntax.parse_items(\\\"fn inner() int { 9 }\\\")\\n}\\nfn outer() int { inner() }\")\n}\nfn main() { _ = outer() }";
     let compilation = compile(source);
     assert!(compilation.is_success());
-    let expansions = compilation.source_map().expansions();
+    let expansions = crate::testing::expansions_from(&compilation, &["main.gg"]);
     assert_eq!(expansions.len(), 2, "两轮各注册一个展开");
-    assert_eq!(expansions[1].parent().as_u32(), 1, "内层展开挂在第一轮之下");
+    assert_eq!(
+        expansions[0].parent(),
+        crate::source::ExpansionId::ROOT,
+        "外层展开必须来自原始源码"
+    );
+    assert_eq!(
+        expansions[1].parent(),
+        expansions[0].id(),
+        "内层展开挂在第一轮之下"
+    );
 }
 
 #[test]
@@ -357,10 +367,10 @@ fn action_key_is_sensitive_to_generated_text() {
 #[test]
 #[ignore]
 fn macro_free_sources_keep_baseline_pipeline() {
-    // 无宏源码：展开驱动器直通，快照表不含生成文件，主链行为不变。
+    // 无用户宏源码：只重放内建展开，用户源码不增加生成文件。
     let compilation = compile("fn main() { let x = 1\n _ = x }");
     assert!(compilation.is_success());
-    assert_eq!(compilation.source_map().expansions().len(), 0);
+    assert!(crate::testing::expansions_from(&compilation, &["main.gg"]).is_empty());
     crate::testing::assert_session_sources(&compilation, &["main.gg"], "main.gg");
 }
 

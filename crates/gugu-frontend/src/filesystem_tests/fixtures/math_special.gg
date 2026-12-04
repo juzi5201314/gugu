@@ -1,0 +1,24 @@
+//! 特殊函数的 IEEE 边界与 MPFR 精度回归入口。
+
+fn special(operation: uint, value: f64) f64 {
+    match operation {
+        0 => std.math.erf(value),
+        1 => std.math.erfc(value),
+        2 => std.math.gamma(value),
+        3 => std.math.lgamma(value),
+        _ => panic("无效特殊函数编号"),
+    }
+}
+fn special32(operation: uint, value: f32) f32 {
+    match operation {
+        0 => value.erf(),
+        1 => value.erfc(),
+        2 => value.gamma(),
+        3 => value.lgamma(),
+        _ => panic("无效特殊函数编号"),
+    }
+}
+fn main() {
+    _ = special(0, 1.0)
+    _ = special32(0, f32(1.0))
+}

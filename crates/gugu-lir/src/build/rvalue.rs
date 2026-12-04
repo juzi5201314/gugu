@@ -16,6 +16,14 @@ impl Builder<'_> {
             StatementKind::StorageLive(local) => self.live(*local)?,
             StatementKind::StorageDead(local) => self.dead(*local),
             StatementKind::Assign(place, value) => {
+                if let super::Storage::ReadOnly { constant, .. } = self.storage[place.local.index()]
+                {
+                    debug_assert!(place.is_local());
+                    debug_assert!(
+                        matches!(value, Rvalue::Use(Operand::Constant(id)) if *id == constant)
+                    );
+                    return Ok(());
+                }
                 let ty = if place.is_local() {
                     self.local_ty(place.local)
                 } else {

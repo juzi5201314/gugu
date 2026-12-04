@@ -99,6 +99,66 @@ const SOURCES: &[RuntimeSourceInput<'static>] = &[
         RuntimeSourceRole::StandardLibrary,
     ),
     source(
+        "std/math.gg",
+        include_str!("../../gugu-frontend/resources/std/math.gg"),
+        RuntimeSourceRole::StandardLibrary,
+    ),
+    source(
+        "std/runtime/math_fma.gg",
+        include_str!("../../gugu-frontend/resources/std/math_fma.gg"),
+        RuntimeSourceRole::StandardLibrary,
+    ),
+    source(
+        "std/runtime/math_kernel.gg",
+        include_str!("../../gugu-frontend/resources/std/math_kernel.gg"),
+        RuntimeSourceRole::StandardLibrary,
+    ),
+    source(
+        "std/runtime/math_hyperbolic.gg",
+        include_str!("../../gugu-frontend/resources/std/math_hyperbolic.gg"),
+        RuntimeSourceRole::StandardLibrary,
+    ),
+    source(
+        "std/runtime/math_roots.gg",
+        include_str!("../../gugu-frontend/resources/std/math_roots.gg"),
+        RuntimeSourceRole::StandardLibrary,
+    ),
+    source(
+        "std/runtime/math_reduce.gg",
+        include_str!("../../gugu-frontend/resources/std/math_reduce.gg"),
+        RuntimeSourceRole::StandardLibrary,
+    ),
+    source(
+        "std/runtime/math_trig.gg",
+        include_str!("../../gugu-frontend/resources/std/math_trig.gg"),
+        RuntimeSourceRole::StandardLibrary,
+    ),
+    source(
+        "std/runtime/math_special.gg",
+        include_str!("../../gugu-frontend/resources/std/math_special.gg"),
+        RuntimeSourceRole::StandardLibrary,
+    ),
+    source(
+        "std/runtime/math_gamma.gg",
+        include_str!("../../gugu-frontend/resources/std/math_gamma.gg"),
+        RuntimeSourceRole::StandardLibrary,
+    ),
+    source(
+        "std/runtime/math_lgamma.gg",
+        include_str!("../../gugu-frontend/resources/std/math_lgamma.gg"),
+        RuntimeSourceRole::StandardLibrary,
+    ),
+    source(
+        "std/runtime/math_lgamma_kernel.gg",
+        include_str!("../../gugu-frontend/resources/std/math_lgamma_kernel.gg"),
+        RuntimeSourceRole::StandardLibrary,
+    ),
+    source(
+        "std/runtime/math_lgamma_roots.gg",
+        include_str!("../../gugu-frontend/resources/std/math_lgamma_roots.gg"),
+        RuntimeSourceRole::StandardLibrary,
+    ),
+    source(
         "std/text.gg",
         include_str!("../../gugu-frontend/resources/std/text.gg"),
         RuntimeSourceRole::Runtime,

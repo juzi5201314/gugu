@@ -22,6 +22,12 @@ CPU可接受面只读取[平台 CPU 基线](../spec/platform-abi.md#cpu-baseline
 
 ## 标准库系统依赖
 
+`std.math` 的数学函数由随工具链物化的 Gugu 源码内核实现，不登记系统 libm 导入，也不要求 CPU 基线以外的 FMA 指令。指数、对数、双曲函数与根函数沿用 SLEEF 3.9.0 的非 FMA 运算顺序及双项浮点展开；特殊函数使用 CORE-MATH `85430b3e` 的系数与精度路径。移植文件保留各自的 Boost Software License 1.0 或 MIT 许可。不得重结合这些表达式或把两个独立舍入的乘加静默收缩成 FMA。
+
+软件 `math_fma` 用 `u128` 保存至多 106 位的精确乘积，把对齐损失折为 sticky 位，最后只舍入一次；相消时的有效位与次正规结果共用同一整数舍入。平方根同样使用整数尾数开方和精确余数。指数缩放把尾数低位保留到次正规数的最终舍入，避免先舍入为 binary64 再缩放产生二次舍入。默认正确性测试在 LIR 解释器内执行源码内核，固定参考值由 MPFR 的有向舍入生成，运行测试不依赖 MPFR 或外部进程；超越函数检查结果是否位于精确值的两个相邻浮点数之间。
+
+三角函数的小、中参数使用 fdlibm 的分段 `π/2` 常量进行约简；大参数用 1584 位 `2/π` 表与 binary64 尾数作定长整数卷积，再提取象限和双项余数。表来自 Rust libm 0.2.16 携带的 fdlibm，保留 Sun Microsystems 原许可；固定的 69 个 24 位数位覆盖全部有限 binary64 指数，不把大角度截断为零。
+
 `NativeLink.with_standard_library` 在形成最终 action key 前扫描已验证 LIR 的私有机器操作。NetCall 的 Windows 路径加入 ws2_32 与 IOCP 所需 kernel32 符号；ResolverSymbol 在 Linux 加入 libc.so.6 的 getaddrinfo/freeaddrinfo 和既有 pthread/TLS 符号，在 Windows 加入 Winsock 解析入口。EnvironmentSymbol 在 Linux 引入 environ(Data)、getenv/setenv/unsetenv(Function) 与 pthread/TLS，Windows 引入环境块与 ordinal 比较 API；ProcessWorker 使用既有 ForeignBridge 创建事务，Linux 子分支只发射 syscall，Windows 使用系统 DLL。缺省 Linux 解释器取目标 descriptor，用户显式解释器保持原值。保留显式导入顺序后按固定目录追加内建依赖，完全相同的项不重复添加；库或 Function/Data 种类冲突拒绝。规范编码进入 action key、backend plan、ELF PT_INTERP/DT_NEEDED 或 PE IAT。import policy revision 为 4，不探测宿主库、NSS 配置或 PATH。StartupCall 不引入 libc。
 
 net_call 和 resolver_symbol 机器片段独立按实际机器重定位的可达引用选择。ELF、PE 和 stackmap/unwind 的 RVA 布局共用同一判定；未使用 Resolver 的数字 bind 不包含 resolver 动态依赖。网络请求布局为九个八字节参数，value 位于72、error位于80，Windows provider 扩展函数地址位于88；transport 的 connect/shutdown/getsockopt/recvfrom/sendto/WSARecvFrom/WSASendTo/WSARecv/WSASend 继续复用同一 raw request。流读写与 datagram 交给 epoll/IOCP，Windows 的 WSABUF、地址缓冲和 OVERLAPPED 保存在请求页直到 completion。全部请求为 raw 存储。Winsock SOCKET 保持64位，SOCKET_ERROR 只比较32位返回，错误读取 WSAGetLastError；IOCP/句柄操作读取 GetLastError。Linux 负 syscall 返回转换为正 errno。Windows 关闭 socket 的回调使用 C ABI，回传捕获的 WSA 错误供共享资源完成路径消费。
@@ -875,7 +881,7 @@ canonical HFA 要求成员从偏移零连续排列且总大小等于成员数乘
 packed 标志，限制该聚合的成员对齐为 1；不能从可能又被 repr(align) 提高的对象对齐
 猜测 packing。Linux AAPCS64
 以此自然对齐（上限 16）分配参数寄存器和栈槽；Darwin 仍使用对象对齐。
-原始大小、分组对齐和 copy-back 不变；具体类型 schema=6、BuildLir schema/body revision=26
+原始大小、分组对齐和 copy-back 不变；具体类型 schema=9、BuildLir schema=37、body revision=35
 失效旧描述缓存。
 
 `machine::ForeignCall` 在分配后展开。先把全部 SSA 输入保存到独立 staging 区，

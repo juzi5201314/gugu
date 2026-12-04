@@ -1205,7 +1205,7 @@ impl Builder<'_> {
                 }
             }
             Storage::Capture { address } => Ok(address),
-            Storage::Values(_) => Err(invalid("捕获槽没有可寻址存储")),
+            Storage::ReadOnly { .. } | Storage::Values(_) => Err(invalid("捕获槽没有可寻址存储")),
         }
     }
 

@@ -608,6 +608,13 @@ impl SourceMap {
         &self.snapshots
     }
 
+    /// 暂存尚未解析的原始源码，保留会话身份，供内建展开前缀先行安装。
+    pub fn take_unexpanded_snapshots(&mut self) -> Vec<SourceSnapshot> {
+        assert!(self.expansions.is_empty(), "已有展开记录时不得重排源码编号");
+        self.path_index.clear();
+        std::mem::take(&mut self.snapshots)
+    }
+
     /// 追加一个源码宏生成的源码快照；文件 ID 按追加顺序稳定分配。
     pub fn push_snapshot(
         &mut self,

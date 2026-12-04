@@ -1,6 +1,7 @@
 use super::super::body::{
-    AggregateKind, Callee, CheckOpKind, ConstId, ConstValue, Constant, GirBody, IntrinsicOp,
-    Operand, Projection, Rvalue, SpawnTarget, StatementKind, Terminator,
+    AggregateKind, BlockId, Callee, CheckOpKind, ConstId, ConstValue, Constant, GirBlock, GirBody,
+    IntrinsicOp, LocalId, Operand, Place, Projection, Rvalue, SpawnTarget, Statement,
+    StatementKind, Terminator,
 };
 use super::{
     ConcreteCall, Diagnostic, InstanceSummaryV1, MonoContext, MonoWorldV1, id, index, invalid,
@@ -209,6 +210,11 @@ pub(super) fn constants(
     instance: &InstanceSummaryV1,
     body: &mut GirBody,
 ) -> Result<(), Diagnostic> {
+    if context.module.definitions[body.owner.index()].kind == crate::hir::DefinitionKind::Constant {
+        let value = definition_value(context, world, instance, body.owner, body.signature.result)?;
+        constant_body(body, value);
+        return Ok(());
+    }
     for statement in &mut body.statements {
         if let StatementKind::Assign(_, Rvalue::Repeat { count, .. }) = &mut statement.kind {
             let length = context
@@ -236,59 +242,108 @@ pub(super) fn constants(
         let ConstValue::Definition(definition) = constant.value else {
             continue;
         };
-        let source = context.definition_ref[definition.index()]
-            .ok_or_else(|| invalid("常量缺少已解析定义"))?;
-        if let Some(value) = context
-            .checked
-            .early_constants
-            .constants
-            .iter()
-            .find(|entry| {
-                index(entry.key.module) == source.module
-                    && entry.key.item == source.item.0
-                    && entry.key.expr == u32::MAX
-            })
-            .map(|entry| &entry.value)
-        {
-            let ty = context.type_at(constant.ty, &instance.substitutions)?;
-            constant.value = early_value(context, value, &ty)?;
-        } else {
-            let target = instance
-                .functions
-                .iter()
-                .find(|function| function.definition == definition.0)
-                .map(|function| function.instance)
-                .or_else(|| {
-                    world
-                        .instances
-                        .iter()
-                        .find(|instance| instance.definition == definition.0)
-                        .map(|instance| crate::mono::digest_of(&instance.mono_key))
-                })
-                .ok_or_else(|| invalid("常量定义没有闭合实例"))?;
-            let owner = context
-                .module
-                .owners
-                .iter()
-                .find(|owner| owner.definition == definition)
-                .ok_or_else(|| invalid("late 常量没有冻结 owner"))?;
-            let result = world
-                .late
-                .results
-                .iter()
-                .find(|result| {
-                    result.key.instance == target && result.key.expression == owner.body.0
-                })
-                .ok_or_else(|| {
-                    invalid(&format!(
-                        "常量 `{}` 缺少 EarlyConst/LateConst 已求值结果",
-                        context.module.definitions[definition.index()].name
-                    ))
-                })?;
-            constant.value = late_value(&result.value);
-        }
+        constant.value = definition_value(context, world, instance, definition, constant.ty)?;
     }
     Ok(())
+}
+
+fn constant_body(body: &mut GirBody, value: ConstValue) {
+    let source = body.blocks[body.entry.index()].source.clone();
+    body.locals.truncate(1);
+    body.blocks = vec![GirBlock {
+        statements: 0..2,
+        terminator: Terminator::Return,
+        source: source.clone(),
+        predecessors: 0..0,
+        cleanup: false,
+    }];
+    body.statements = vec![
+        Statement {
+            kind: StatementKind::StorageLive(LocalId(0)),
+            source: source.clone(),
+        },
+        Statement {
+            kind: StatementKind::Assign(
+                Place::local(LocalId(0)),
+                Rvalue::Use(Operand::Constant(ConstId(0))),
+            ),
+            source,
+        },
+    ];
+    body.constants = vec![Constant {
+        ty: body.signature.result,
+        value,
+    }];
+    body.predecessors.clear();
+    body.projections.clear();
+    body.cleanup_regions.clear();
+    body.exit_records.clear();
+    body.safepoints.clear();
+    body.no_safepoint_regions.clear();
+    body.select_cases.clear();
+    body.expression_locals.fill(None);
+    body.match_leaves.clear();
+    body.large_copies.clear();
+    body.signature.effects = 0;
+    body.flags = 0;
+    body.entry = BlockId(0);
+}
+
+fn definition_value(
+    context: &MonoContext<'_>,
+    world: &MonoWorldV1,
+    instance: &InstanceSummaryV1,
+    definition: crate::hir::DefId,
+    ty: crate::hir::TypeId,
+) -> Result<ConstValue, Diagnostic> {
+    let source =
+        context.definition_ref[definition.index()].ok_or_else(|| invalid("常量缺少已解析定义"))?;
+    if let Some(value) = context
+        .checked
+        .early_constants
+        .constants
+        .iter()
+        .find(|entry| {
+            index(entry.key.module) == source.module
+                && entry.key.item == source.item.0
+                && entry.key.expr == u32::MAX
+        })
+        .map(|entry| &entry.value)
+    {
+        let ty = context.type_at(ty, &instance.substitutions)?;
+        return early_value(context, value, &ty);
+    }
+    let target = instance
+        .functions
+        .iter()
+        .find(|function| function.definition == definition.0)
+        .map(|function| function.instance)
+        .or_else(|| {
+            world
+                .instances
+                .iter()
+                .find(|instance| instance.definition == definition.0)
+                .map(|instance| crate::mono::digest_of(&instance.mono_key))
+        })
+        .ok_or_else(|| invalid("常量定义没有闭合实例"))?;
+    let owner = context
+        .module
+        .owners
+        .iter()
+        .find(|owner| owner.definition == definition)
+        .ok_or_else(|| invalid("late 常量没有冻结 owner"))?;
+    let result = world
+        .late
+        .results
+        .iter()
+        .find(|result| result.key.instance == target && result.key.expression == owner.body.0)
+        .ok_or_else(|| {
+            invalid(&format!(
+                "常量 `{}` 缺少 EarlyConst/LateConst 已求值结果",
+                context.module.definitions[definition.index()].name
+            ))
+        })?;
+    Ok(late_value(&result.value))
 }
 
 fn early_value(

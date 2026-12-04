@@ -22,6 +22,56 @@ fn main() { _ = run() }
 "#;
 
 #[test]
+fn constant_aggregate_projects_read_only_data_and_preserves_mutable_copies() {
+    use crate::lir::body::Op;
+
+    let output = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/constant_aggregate.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(output.is_success(), "{:?}", output.diagnostics().items());
+    let bodies = output.lir.as_ref().unwrap().bodies();
+    let body = |name| bodies.iter().find(|body| body.name == name).unwrap();
+    let lookup = body("lookup");
+    assert!(
+        lookup
+            .data
+            .iter()
+            .any(|data| data.bytes.len() == 512 && data.align == 8)
+    );
+    assert!(lookup.stack_slots.iter().all(|slot| slot.bytes < 512));
+    assert!(
+        !lookup
+            .instructions
+            .iter()
+            .any(|instruction| { matches!(instruction.op, Op::Memmove { bytes } if bytes > 16) })
+    );
+    assert_eq!(body("small").instructions.len(), lookup.instructions.len());
+    assert_eq!(
+        body("SMALL").instructions.len(),
+        body("LARGE").instructions.len()
+    );
+    let mut harness = Harness::new(&output);
+    let mut memory = vec![0; 65536];
+    for index in [0, 17, 31] {
+        assert_eq!(
+            harness.invoke("main.gg", "lookup", &[index], &mut memory),
+            [index * 3 + 1]
+        );
+        assert_eq!(
+            harness.invoke("main.gg", "copies", &[index], &mut memory),
+            [index * 3 + 2000]
+        );
+        assert_eq!(
+            harness.invoke("main.gg", "lookup", &[index], &mut memory),
+            [index * 3 + 1]
+        );
+    }
+    assert_eq!(harness.invoke("main.gg", "padded", &[1], &mut memory), [16]);
+}
+
+#[test]
 fn concrete_generic_and_empty_arrays_execute() {
     let output = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",

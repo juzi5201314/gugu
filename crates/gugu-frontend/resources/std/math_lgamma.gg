@@ -1,0 +1,184 @@
+/* 自带 binary64 lgamma 内核，使用 CORE-MATH 85430b3e 的高精度路径。
+
+Copyright (c) 2025 Alexei Sibidanov <sibid@uvic.ca>
+
+This file is part of the CORE-MATH project
+(https://core-math.gitlabpages.inria.fr/).
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+
+use std.runtime.math_kernel.{Double, dd, bits, from_bits}
+use std.runtime.math_lgamma_kernel.{Triple, triple, coefficient, fast_sum, multiply_scalar, polynomial_scalar, append, negate, normalize, logarithm, sinpipi, asymptotic}
+use std.runtime.math_lgamma_roots.{near_root}
+use std.math.{abs, floor}
+
+// 两组多项式均在闭区间 [-0.25, 0.25] 上有效；边界同样走展开，
+// 避免把仅供上游准确舍入回退使用的严格分支误当全域分段。
+fn small_coefficient(index: int) Double {
+    std.test.assert(index >= 0 && index < 34)
+    coefficient(SMALL[index])
+}
+
+fn half_coefficient(index: int) Double {
+    std.test.assert(index >= 0 && index < 30)
+    coefficient(HALF[index])
+}
+
+fn local_gamma(x: f64, center: f64) Triple {
+    let displacement = x - center
+    if center == floor(center) {
+        triple(multiply_scalar(polynomial_scalar(displacement, small_coefficient, 34), displacement))
+    } else {
+        triple(polynomial_scalar(displacement, half_coefficient, 30))
+    }
+}
+
+fn moderate_gamma(x: f64, negative: bool) Triple {
+    let center = if x <= 0.75 { 0.5 }
+        else if x <= 1.25 { 1.0 }
+        else if x <= 1.75 { 1.5 }
+        else if x <= 2.25 { 2.0 }
+        else if x <= 2.75 { 2.5 }
+        else if x <= 3.25 { 3.0 }
+        else { 3.5 }
+    let value = local_gamma(x, center)
+    if center >= 3.0 {
+        value = append(value, append(logarithm(x - 1.0), logarithm(x - 2.0)))
+    } else if center >= 2.0 {
+        value = append(value, logarithm(x - 1.0))
+    }
+    if center == 0.5 {
+        if !negative { value = append(value, negate(logarithm(x))) }
+    } else if negative {
+        value = append(value, logarithm(x))
+    }
+    value
+}
+
+fn extended_gamma(x: f64) Triple {
+    let magnitude = abs(x)
+    if magnitude < from_bits(0x39b0000000000000) { return negate(logarithm(magnitude)) }
+    if magnitude <= 0.25 {
+        let regular = multiply_scalar(polynomial_scalar(x, small_coefficient, 34), x)
+        return append(triple(regular), negate(logarithm(magnitude)))
+    }
+    let value = if magnitude <= 3.75 { moderate_gamma(magnitude, x < 0.0) }
+        else {
+            let argument = if x < 0.0 { fast_sum(magnitude, 1.0) } else { dd(magnitude, 0.0) }
+            asymptotic(argument)
+        }
+    if x < 0.0 {
+        let phase = if x < -0.5 { x - floor(x) } else { -x }
+        let sine = sinpipi(phase)
+        let log = logarithm(sine.hi)
+        log.lo += sine.lo / sine.hi + log.tiny
+        log.tiny = 0.0
+        value = negate(append(value, log))
+    }
+    normalize(normalize(value))
+}
+
+pub fn lgamma(value: f64) f64 {
+    let raw = bits(value)
+    let magnitude = raw & 0x7fffffffffffffff
+    if magnitude >= 0x7f5754d9278b51a6 {
+        if magnitude > 0x7ff0000000000000 { return value + value }
+        if raw == 0x7f5754d9278b51a6 { return from_bits(0x7feffffffffffffe) }
+        if raw == 0x7f5754d9278b51a7 { return from_bits(0x7fefffffffffffff) }
+        return from_bits(0x7ff0000000000000)
+    }
+    if floor(value) == value {
+        if value <= 0.0 { return from_bits(0x7ff0000000000000) }
+        if value == 1.0 || value == 2.0 { return 0.0 }
+    }
+    let result = extended_gamma(value)
+    let refined = near_root(value, dd(result.hi, result.lo))
+    refined.hi + refined.lo
+}
+
+const SMALL: [[uint; 2]; 34] = [
+    [0xbfe2788cfc6fb619, 0x3c56cb90701fbf92],
+    [0x3fea51a6625307d3, 0x3c71873d891220df],
+    [0xbfd9a4d55beab2d7, 0x3c44c26d1b4d5994],
+    [0x3fd151322ac7d848, 0x3c6b5f9120fdaca6],
+    [0xbfca8b9c17aa6149, 0xbc52e826b9f2e3f2],
+    [0x3fc5b40cb100c306, 0x3c44a79a5f96e16f],
+    [0xbfc2703a1dcea3ae, 0xbc663066fbe425d6],
+    [0x3fc010b36af86397, 0xbc47438c20a423a8],
+    [0xbfbc806706d57db4, 0xbc55a891c586f017],
+    [0x3fb9a01e385d5f8f, 0x3c49eb2a3ca8e809],
+    [0xbfb748c33114c6d5, 0xbc5505ae0736c854],
+    [0x3fb556ad63243bc2, 0xbc50cfd5c4f86f62],
+    [0xbfb3b1d971fc59e2, 0xbc29a19a5ba46076],
+    [0x3fb2496df8320d56, 0x3c551588f44e1564],
+    [0xbfb11133476e5f97, 0xbc4fb27c7d952db7],
+    [0x3fb00010064c948a, 0x3c3c2a9309d327a6],
+    [0xbfae1e2d312e9ab0, 0x3c4beee6edc135cf],
+    [0x3fac71ce3a414da2, 0x3c17d6e71837bc1d],
+    [0xbfaaf28a18673c39, 0x3c3df2c138661f9b],
+    [0x3fa9999b2dfca9bb, 0xbc4afb6a810fa7c2],
+    [0xbfa861874180c0f2, 0xbc4c7900b8893e2b],
+    [0x3fa745d2798dac6a, 0x3c2e962ae5d1c788],
+    [0xbfa642be2fd1947d, 0x3c294490a4e3d6b4],
+    [0x3fa55545da95a50b, 0x3c0b56c4cc4dd96b],
+    [0xbfa47ba80f965799, 0x3c33bcac9fdf0d1a],
+    [0x3fa3b24eb343ccef, 0xbc283fb9b692b013],
+    [0xbfa2eba18fc96750, 0xbc33069a0cc7e12d],
+    [0x3fa23b27295dc8b4, 0x3c3a6d42b2188101],
+    [0xbfa2136ba2a595c4, 0xbc4c2acae5604f9d],
+    [0x3fa191f0bce33ba9, 0xbc28470cbefa841a],
+    [0xbf9b86662fc0fb81, 0xbc3236cd67b781c2],
+    [0x3f99d6d718c336ab, 0x3c3c632d9ae925d4],
+    [0xbfa9ea8d7c263a80, 0xbc4bdcf945212655],
+    [0x3fa9f461fd74cc30, 0x3c35e5f99eb89ba4],
+]
+
+const HALF: [[uint; 2]; 30] = [
+    [0xbfbeeb95b094c191, 0xbc5346863f58b074],
+    [0x3fa2aed059bd608a, 0x3c0cd3d2ca77b58c],
+    [0x3fdde9e64df22ef3, 0xbc66d48ec99346d4],
+    [0xbfc1ae55b180726c, 0xbc4959aeebbdcd5b],
+    [0x3fae0f840dad61da, 0xbc4599fc3f5e3cc0],
+    [0xbf9da59d5374a543, 0xbc00628c37280b13],
+    [0x3f8f9ca39daa929c, 0xbbc69f468b73dadd],
+    [0xbf81a8ba4f0ea597, 0xbc27d1edde63f06c],
+    [0x3f7456f1ad666a3b, 0xbc131d73594fa521],
+    [0xbf67edb812f6426e, 0xbbf5f45d321e0ae2],
+    [0x3f5c9735ae9db2c1, 0xbbf827b962d41f07],
+    [0xbf5148a319eec639, 0x3bfa64298294f3a5],
+    [0x3f4517c5a1579f40, 0xbbc055841dae38a6],
+    [0xbf39eff1d1c8be2d, 0xbbcfba56c797e258],
+    [0x3f300c41c13e3352, 0xbb69c7d468e4cbd4],
+    [0xbf23f6dff22a8ffe, 0x3bb79e9e76cea415],
+    [0x3f18f36195536e0c, 0xbb99de6ad54f6997],
+    [0xbf0f4ea079eaf734, 0xbbafed2cdd5ce819],
+    [0x3f03b5e73a6bf0ce, 0xbb9b8bf8cedf2f5d],
+    [0xbef8e583400720b6, 0xbb958007f65918dc],
+    [0x3eef88ed0371a528, 0x3b4ca095e5525ba6],
+    [0xbee40597e1beb94d, 0x3b899bf6a1da80a1],
+    [0x3ed97b2f3649dc6a, 0x3b739d919c548f05],
+    [0xbed03fa905165ffe, 0x3b70e61588355356],
+    [0x3ec4c8df9a3d3680, 0xbb67a6689d0b7dd2],
+    [0xbeba9bafae87dbd3, 0x3b55777bb7ae251a],
+    [0x3eb0b2f2a9e11fe8, 0xbb4cf209a5b02c67],
+    [0xbea567358802c384, 0x3b4c44014666f1c9],
+    [0x3ea1219755496b17, 0xbb4b113ac02e4428],
+    [0xbe963804ffdcd648, 0x3b3ba1993b4ec9b7],
+]

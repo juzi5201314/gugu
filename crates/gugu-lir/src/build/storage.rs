@@ -53,6 +53,7 @@ impl Builder<'_> {
                 addressed[destination.local.index()] = true;
             }
         }
+        let constants = self.constant_storage(&addressed);
         for (index, local) in self.gir.locals.iter().enumerate() {
             let ty = local.ty.0;
             let lanes = self.scalar_lanes(ty);
@@ -70,6 +71,15 @@ impl Builder<'_> {
             if promotions.contains(&index) {
                 self.shared_promotions[index] =
                     Some(self.variable(id(index), 0, ValueType::pointer(Provenance::SharedHandle)));
+            }
+            if !promotions.contains(&index)
+                && let Some(constant) = constants[index]
+            {
+                self.storage.push(Storage::ReadOnly {
+                    constant,
+                    address: ValueId(u32::MAX),
+                });
+                continue;
             }
             if !addressed[index]
                 && let Some(lanes) = lanes
@@ -196,6 +206,11 @@ impl Builder<'_> {
         }
         self.emit(Op::StackCheck, &[], &[]);
         for index in 0..self.storage.len() {
+            if let Storage::ReadOnly { constant, .. } = self.storage[index] {
+                let literal = &self.gir.constants[constant.index()];
+                let address = self.bit_constant(&literal.value, literal.ty.0)?;
+                self.storage[index] = Storage::ReadOnly { constant, address };
+            }
             if let Storage::Stack { slot, .. } = self.storage[index] {
                 let address = self.emit_one(
                     Op::StackAddr(slot),
@@ -302,7 +317,7 @@ impl Builder<'_> {
                 let address = self.allocate(ty, layout.size, placement, None)?;
                 self.define(variable, address);
             }
-            Storage::Capture { .. } | Storage::Values(_) => {}
+            Storage::Capture { .. } | Storage::ReadOnly { .. } | Storage::Values(_) => {}
         }
         if let Some(arguments) = self.entry_arguments[local.index()].take()
             && !matches!(self.storage[local.index()], Storage::Values(_))

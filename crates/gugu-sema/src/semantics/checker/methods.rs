@@ -371,6 +371,12 @@ impl Checker<'_, '_> {
         receiver: bool,
         expected: Option<&Ty>,
     ) -> Ty {
+        // 数值接收者必须先确定机器类型才能查找固有方法；已有宽度约束保持原样。
+        let self_ty = if self.is_number(&self_ty) {
+            self.pattern_type(&self_ty)
+        } else {
+            self_ty
+        };
         if self.resolve(&self_ty) == Ty::Error {
             for &argument in args {
                 self.expression(argument, None);

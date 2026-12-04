@@ -49,6 +49,15 @@ pub struct ExpansionInputs {
     pub budget: Vec<u8>,
     /// 生成文本摘要，key 为生成快照逻辑路径。
     pub macros: BTreeMap<String, [u8; 32]>,
+    /// 按展开顺序保存片段，供内建 artifact 重放同一拼接路径。
+    pub fragments: Vec<RecordedFragment>,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct RecordedFragment {
+    call: Span,
+    slot: SourceSlot,
+    text: String,
 }
 
 /// 六项独立预算的运行账本。
@@ -169,16 +178,18 @@ pub fn run(
     external_packages: &BTreeSet<String>,
     prefix: Option<&crate::sema_prefix::SemaPrefix>,
     embed: Option<&semantics::comptime::embed::EmbedHost>,
+    first_module: usize,
+    replay: Option<&[RecordedFragment]>,
 ) -> Result<ExpansionInputs, Vec<Diagnostic>> {
     let mut budget = ExpansionBudget::default();
     let mut token_files: Vec<_> = modules.iter().map(TokenFileTable::new).collect();
     let mut inputs = ExpansionInputs::default();
     let mut round = 0_u32;
-    let mut generated = 0_u32;
+    let mut generated = u32::try_from(sources.expansions().len()).expect("展开数量可编码");
     // ItemId 在各模块内稠密且只追加；游标保证每个声明只展开一次。
     let mut derived = vec![0; modules.len()];
     // 模块级 expansion_limit 属性无论是否存在宏都必须通过校验。
-    for (module, parsed) in modules.iter().enumerate() {
+    for (module, parsed) in modules.iter().enumerate().skip(first_module) {
         expansion_limit_attribute(
             parsed,
             &token_files[module],
@@ -187,7 +198,7 @@ pub fn run(
         )?;
     }
     loop {
-        for (index, module) in modules.iter_mut().enumerate() {
+        for (index, module) in modules.iter_mut().enumerate().skip(first_module) {
             let package = module.package.clone();
             derive::run(
                 module,
@@ -197,51 +208,78 @@ pub fn run(
                 &mut derived[index],
             )?;
         }
-        let calls = collect(modules);
+        let calls = collect(modules, first_module);
         if calls.is_empty() {
             break;
         }
         round += 1;
-        // 阶段 A：冻结输入，在同一语义模型上求值本轮全部宏脚本。
-        let names =
-            names::analyze_with_prefix(package_identity, external_packages, modules, prefix)?;
-        // 展开阶段只做路径与宏解析，不构造 checker：GC 控制原语的授权集合在这里不被消费。
-        let mut model =
-            semantics::model::Model::new(modules, &names, &std::collections::BTreeSet::new())?;
-        model.embed = embed.cloned();
-        let mut round_hash = blake3::Hasher::new_derive_key("gugu-expand-round-input-v1");
-        for source in sources.snapshots() {
-            round_hash.update(
-                &u64::try_from(source.logical_path().len())
-                    .expect("路径长度可编码")
-                    .to_le_bytes(),
-            );
-            round_hash.update(source.logical_path().as_bytes());
-            round_hash.update(&source.content_hash());
-        }
-        let round_input = *round_hash.finalize().as_bytes();
-        let host = ExpandHost { queries };
-        let mut fragments = Vec::with_capacity(calls.len());
-        for call in &calls {
-            charge_expansion(&mut budget, &token_files, sources, modules, call)?;
-            let fragment = evaluate_macro(
-                &model,
-                sources,
-                call,
-                &host,
-                round,
-                &round_input,
-                modules[call.module]
-                    .package
-                    .as_ref()
-                    .map_or(cfg, |package| &package.cfg),
-                queries,
-                &mut budget,
-            )?;
-            fragments.push(fragment);
-        }
+        let fragments = if let Some(replay) = replay {
+            let start = inputs.fragments.len();
+            let recorded = replay
+                .get(start..start + calls.len())
+                .ok_or_else(|| crate::sema_prefix::invalid("内建宏展开片段数量不足"))?;
+            calls
+                .iter()
+                .zip(recorded)
+                .map(|(call, fragment)| {
+                    if fragment.call.file() != call.call.file()
+                        || fragment.call.start() != call.call.start()
+                        || fragment.call.end() != call.call.end()
+                        || fragment.call.expansion() != call.call.expansion()
+                        || fragment.slot != call.slot
+                    {
+                        return Err(crate::sema_prefix::invalid(
+                            "内建宏展开片段与调用位置不一致",
+                        ));
+                    }
+                    charge_expansion(&mut budget, &token_files, sources, modules, call)?;
+                    Ok(Fragment {
+                        slot: fragment.slot,
+                        text: fragment.text.clone(),
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            // 冻结输入，在同一语义模型上求值本轮全部宏脚本。
+            let names =
+                names::analyze_with_prefix(package_identity, external_packages, modules, prefix)?;
+            let mut model = semantics::model::Model::new(modules, &names, &BTreeSet::new())?;
+            model.embed = embed.cloned();
+            let mut round_hash = blake3::Hasher::new_derive_key("gugu-expand-round-input-v1");
+            for source in sources.snapshots() {
+                round_hash.update(&(source.logical_path().len() as u64).to_le_bytes());
+                round_hash.update(source.logical_path().as_bytes());
+                round_hash.update(&source.content_hash());
+            }
+            let round_input = *round_hash.finalize().as_bytes();
+            let host = ExpandHost { queries };
+            let mut fragments = Vec::with_capacity(calls.len());
+            for call in &calls {
+                charge_expansion(&mut budget, &token_files, sources, modules, call)?;
+                fragments.push(evaluate_macro(
+                    &model,
+                    sources,
+                    call,
+                    &host,
+                    round,
+                    &round_input,
+                    modules[call.module]
+                        .package
+                        .as_ref()
+                        .map_or(cfg, |package| &package.cfg),
+                    queries,
+                    &mut budget,
+                )?);
+            }
+            fragments
+        };
         // 阶段 B：注册展开并拼接生成片段。
         for (call, fragment) in calls.into_iter().zip(fragments) {
+            inputs.fragments.push(RecordedFragment {
+                call: call.call.clone(),
+                slot: fragment.slot,
+                text: fragment.text.clone(),
+            });
             splice_one(
                 modules,
                 sources,
@@ -256,14 +294,17 @@ pub fn run(
             )?;
         }
     }
+    if replay.is_some_and(|replay| replay.len() != inputs.fragments.len()) {
+        return Err(crate::sema_prefix::invalid("内建宏展开片段未全部消费"));
+    }
     inputs.budget = encode_budget(modules, &token_files, sources, &budget);
     Ok(inputs)
 }
 
 /// 收集本轮全部 active 源码宏，按调用位置稳定排序。
-fn collect(modules: &[ParsedModule]) -> Vec<MacroCall> {
+fn collect(modules: &[ParsedModule], first_module: usize) -> Vec<MacroCall> {
     let mut calls = Vec::new();
-    for (module, parsed) in modules.iter().enumerate() {
+    for (module, parsed) in modules.iter().enumerate().skip(first_module) {
         let arena = &parsed.arena;
         for (index, item) in arena.items.iter().enumerate() {
             let id = ItemId(index as u32);

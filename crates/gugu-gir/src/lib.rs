@@ -371,23 +371,59 @@ fn check_sources(
             None,
         )]);
     }
-    let (builtin_paths, runtime_paths) = install_builtin_sources(source_map, resources, entry)?;
+    let user_sources = source_map.take_unexpanded_snapshots();
+    let (builtin_paths, _) = install_builtin_sources(source_map, resources, "")?;
+    let builtin_cfg = cfg::CfgContext::target_only(cfg.target());
+    let mut modules = parse_modules(source_map, "", &builtin_cfg, &builtin_paths)?;
+    modules.sort_by(|left, right| left.path.cmp(&right.path));
+    let replay = match mode {
+        PrefixMode::Install => Some(prefix::BuiltinPrefix::expansions(
+            resources.prebuilt(),
+            resources.target_name(),
+        )?),
+        #[cfg(all(any(test, feature = "test-support"), feature = "slow-tests"))]
+        PrefixMode::Derive => None,
+    };
+    let mut expansion_inputs = expand_modules(
+        &mut modules,
+        source_map,
+        &builtin_cfg,
+        queries,
+        BUILTIN_PACKAGE_IDENTITY,
+        &BTreeSet::new(),
+        None,
+        None,
+        0,
+        replay.as_deref(),
+    )?;
+    let materialized_sources = source_map.snapshots().len();
+    let materialized_modules = modules.len();
+    let installed = cached_builtin_sources(resources, is_probe_builtin_source(entry))?;
+    let runtime_paths = installed.runtime_paths.clone();
+    for snapshot in installed
+        .snapshots
+        .iter()
+        .filter(|snapshot| is_probe_builtin_source(snapshot.logical_path()))
+        .cloned()
+        .chain(user_sources)
+    {
+        source_map.push_snapshot(snapshot).map_err(|error| {
+            vec![Diagnostic::error(
+                DiagnosticCode::ModuleInvalidPath,
+                format!("内建源单元与 package 源码冲突：{error}"),
+                None,
+            )]
+        })?;
+    }
     // 物化表决定编号前缀：内建块的位置与顺序都按它安装，缺表或校验失败即 compiler invariant。
     // 解码要在源安装之后：表里的源码位置按当前源码表重建。
     let prefix = match mode {
-        PrefixMode::Install => {
-            let materialized_sources = resources
-                .source_blobs()
-                .iter()
-                .filter(|blob| !is_probe_builtin_source(&blob.logical_path))
-                .count();
-            Some(prefix::BuiltinPrefix::decode(
-                resources.prebuilt(),
-                resources.target_name(),
-                materialized_sources,
-                source_map,
-            )?)
-        }
+        PrefixMode::Install => Some(prefix::BuiltinPrefix::decode(
+            resources.prebuilt(),
+            resources.target_name(),
+            materialized_sources,
+            source_map,
+        )?),
         #[cfg(all(any(test, feature = "test-support"), feature = "slow-tests"))]
         PrefixMode::Derive => None,
     };
@@ -397,13 +433,14 @@ fn check_sources(
         #[cfg(all(any(test, feature = "test-support"), feature = "slow-tests"))]
         PrefixMode::Derive => probe_module_paths(resources),
     };
-    let mut modules = gugu_sema::modules::parse_package_modules(
+    modules.extend(gugu_sema::modules::parse_package_modules(
         source_map,
         source_root,
         cfg,
-        &builtin_paths,
+        &installed.paths,
         packages,
-    )?;
+        materialized_sources,
+    )?);
     // 模块表定序：物化覆盖的内建模块（artifact 顺序）→ 未覆盖的内建模块 → 用户模块。
     modules.sort_by(|left, right| {
         (
@@ -427,7 +464,7 @@ fn check_sources(
         prefix.sema().verify_installed(&modules)?;
     }
     // 宏展开必须先于入口判定：`comptime source` 生成的 `fn main` 与源码 main 同等有效。
-    let expansion_inputs = expand_modules(
+    let suffix_inputs = expand_modules(
         &mut modules,
         source_map,
         cfg,
@@ -436,7 +473,11 @@ fn check_sources(
         external_packages,
         prefix.as_ref().map(prefix::BuiltinPrefix::sema),
         embed,
+        materialized_modules,
+        None,
     )?;
+    expansion_inputs.budget.extend(suffix_inputs.budget);
+    expansion_inputs.macros.extend(suffix_inputs.macros);
     // harness 域：收集测试/bench 与 doctest，生成 `__gugu_harness` 模块并把入口指向它。
     // doctest 模块按展开登记，其诊断回锚到文档围栏所在行。
     let harness_entry = harness::apply(&mut modules, source_map, cfg)
@@ -573,6 +614,8 @@ fn expand_modules(
     external_packages: &BTreeSet<String>,
     prefix: Option<&sema_prefix::SemaPrefix>,
     embed: Option<&gugu_sema::semantics::comptime::embed::EmbedHost>,
+    first_module: usize,
+    replay: Option<&[expand::RecordedFragment]>,
 ) -> Result<expand::ExpansionInputs, Vec<Diagnostic>> {
     expand::run(
         modules,
@@ -583,6 +626,8 @@ fn expand_modules(
         external_packages,
         prefix,
         embed,
+        first_module,
+        replay,
     )
     .map_err(|errors| expand::reanchor_errors(errors, source_map))
 }
@@ -665,6 +710,7 @@ fn derive_world(
 /// 因此这里的每个下标在用户编译中仍然有效。
 pub struct BuiltinDerivation {
     pub module_order: Vec<String>,
+    pub expansions: Vec<u8>,
     pub names: Vec<u8>,
     pub identities: Vec<u8>,
     pub checked: Vec<u8>,
@@ -696,7 +742,7 @@ pub fn derive_builtin(
     let mut modules = parse_modules(source_map, "", cfg, &builtin_paths)?;
     modules.sort_by(|left, right| left.path.cmp(&right.path));
     // 内建块没有入口判定，但展开必须发生：物化表要在与用户编译相同的展开后世界上形成。
-    expand_modules(
+    let expansions = expand_modules(
         &mut modules,
         source_map,
         cfg,
@@ -704,6 +750,8 @@ pub fn derive_builtin(
         BUILTIN_PACKAGE_IDENTITY,
         &BTreeSet::new(),
         None,
+        None,
+        0,
         None,
     )?;
     let module_order = modules.iter().map(|module| module.path.clone()).collect();
@@ -721,6 +769,7 @@ pub fn derive_builtin(
     )?;
     Ok(BuiltinDerivation {
         module_order,
+        expansions: encode_table(&expansions.fragments)?,
         names: encode_table(&names)?,
         identities: encode_table(&derived.identities)?,
         checked: encode_table(&derived.checked)?,
