@@ -1,0 +1,9 @@
+use libpkg.{triple}
+use libpkg.inner.{triple as nested_triple}
+
+fn answer(x: int) int {
+    let p = libpkg.inner.Point { x: 1, y: 2 }
+    triple(x) + nested_triple(x) + libpkg.inner.triple(x) + libpkg.inner.FACTOR + p.x + p.y
+}
+
+fn main() { _ = answer(7) }

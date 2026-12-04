@@ -501,6 +501,11 @@ impl<'a> Model<'a> {
         if *first == "std" && path.len() > 2 {
             return self.resolve_std_path(module, path);
         }
+        if path.len() > 1
+            && let Some(definition) = self.resolve_package_path(module, path)?
+        {
+            return Ok(definition);
+        }
         Err(self.error(module, format!("未解析名称 `{}`", path.join("."))))
     }
     pub fn form(&self, module: usize, id: TyId) -> Result<Ty, Diagnostic> {

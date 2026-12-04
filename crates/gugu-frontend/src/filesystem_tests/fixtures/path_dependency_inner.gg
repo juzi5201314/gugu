@@ -1,0 +1,3 @@
+pub fn triple(x: int) int = x * 3
+pub const FACTOR: int = 3
+pub struct Point { pub x: int, pub y: int }

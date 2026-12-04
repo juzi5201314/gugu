@@ -145,7 +145,10 @@ fn dependency_private_items_and_transitive_aliases_stay_inaccessible() {
         "base",
         "fn secret() int = 42\npub fn value() int = secret()\n",
     );
-    let (mut facade, facade_input) = dependency("facade", "pub use inner.{value}\n");
+    let (mut facade, facade_input) = dependency(
+        "facade",
+        "pub use inner.{value}\nuse inner.{value as hidden}\n",
+    );
     facade.dependencies.push(edge("inner", &base.id));
     for (source, index, code) in [
         (
@@ -157,6 +160,21 @@ fn dependency_private_items_and_transitive_aliases_stay_inaccessible() {
             "use inner.{value}\nfn main() { value() }\n",
             1,
             DiagnosticCode::ModuleNotFound,
+        ),
+        (
+            "fn main() { _ = math.secret() }\n",
+            0,
+            DiagnosticCode::InvalidType,
+        ),
+        (
+            "fn main() { _ = math.hidden() }\n",
+            1,
+            DiagnosticCode::InvalidType,
+        ),
+        (
+            "fn main() { _ = inner.value() }\n",
+            1,
+            DiagnosticCode::InvalidType,
         ),
     ] {
         let result = compile(
@@ -175,6 +193,32 @@ fn dependency_private_items_and_transitive_aliases_stay_inaccessible() {
             result.diagnostics()
         );
     }
+}
+
+#[test]
+fn path_dependency_submodule_functions_support_all_public_call_paths() {
+    let (library, input) = dependency("libpkg", "pub use inner.{triple}\n");
+    let input = replace_files(
+        &input,
+        &[(
+            "src/inner.gg",
+            include_str!("filesystem_tests/fixtures/path_dependency_inner.gg"),
+        )],
+    );
+    let result = compile_target(
+        include_str!("filesystem_tests/fixtures/path_dependency_consumer.gg"),
+        vec![library],
+        vec![input],
+        &[("libpkg", 0)],
+        TargetKind::Bin,
+        Compiler::compile_to_lir,
+    );
+    assert!(result.is_success(), "{:?}", result.diagnostics());
+    let mut harness = Harness::new(&result);
+    assert_eq!(
+        harness.invoke("src/main.gg", "answer", &[7], &mut vec![0; 65536]),
+        [69]
+    );
 }
 
 #[test]
