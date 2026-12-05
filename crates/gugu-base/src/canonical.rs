@@ -98,9 +98,9 @@ pub fn hash_derive_key<T: Serialize + ?Sized>(context: &str, value: &T) -> Resul
 
 /// 解码一个完整稳定二进制对象；尾随字节会被拒绝。
 pub fn from_slice<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, Error> {
-    let mut decoder = Decoder { bytes, offset: 0 };
+    let mut decoder = Decoder { bytes };
     let value = T::deserialize(&mut decoder)?;
-    if decoder.offset != bytes.len() {
+    if !decoder.bytes.is_empty() {
         return Err(Error::message("规范编码含尾随字节"));
     }
     Ok(value)
@@ -496,21 +496,17 @@ impl SerializeMap for MapEncoder<'_> {
 }
 
 struct Decoder<'a> {
+    // 只保存尚未消费的后缀，逐字段读取不再重复计算累计偏移。
     bytes: &'a [u8],
-    offset: usize,
 }
 impl<'a> Decoder<'a> {
     #[inline]
     fn take(&mut self, length: usize) -> Result<&'a [u8], Error> {
-        let end = self
-            .offset
-            .checked_add(length)
-            .ok_or_else(|| Error::message("规范编码偏移溢出"))?;
-        let bytes = self
+        let (bytes, remaining) = self
             .bytes
-            .get(self.offset..end)
+            .split_at_checked(length)
             .ok_or_else(|| Error::message("规范编码被截断"))?;
-        self.offset = end;
+        self.bytes = remaining;
         Ok(bytes)
     }
     #[inline]
@@ -557,10 +553,7 @@ impl<'de> SeqAccess<'de> for SequenceAccess<'_, 'de> {
     }
     #[inline]
     fn size_hint(&self) -> Option<usize> {
-        Some(
-            self.remaining
-                .min(self.decoder.bytes.len() - self.decoder.offset),
-        )
+        Some(self.remaining.min(self.decoder.bytes.len()))
     }
 }
 struct MapAccessImpl<'a, 'de> {
@@ -571,6 +564,7 @@ struct MapAccessImpl<'a, 'de> {
 }
 impl<'de> MapAccess<'de> for MapAccessImpl<'_, 'de> {
     type Error = Error;
+    #[inline]
     fn next_key_seed<K: de::DeserializeSeed<'de>>(
         &mut self,
         seed: K,
@@ -582,15 +576,16 @@ impl<'de> MapAccess<'de> for MapAccessImpl<'_, 'de> {
             return Ok(None);
         }
         self.value_pending = true;
-        let start = self.decoder.offset;
+        let start = self.decoder.bytes;
         let key = seed.deserialize(&mut *self.decoder)?;
-        let bytes = &self.decoder.bytes[start..self.decoder.offset];
+        let bytes = &start[..start.len() - self.decoder.bytes.len()];
         if self.previous_key.is_some_and(|previous| previous >= bytes) {
             return Err(Error::message("规范映射 key 未严格排序或重复"));
         }
         self.previous_key = Some(bytes);
         Ok(Some(key))
     }
+    #[inline]
     fn next_value_seed<V: de::DeserializeSeed<'de>>(&mut self, seed: V) -> Result<V::Value, Error> {
         if !self.value_pending {
             return Err(Error::message("规范映射未读取 key 就请求值"));
@@ -599,11 +594,9 @@ impl<'de> MapAccess<'de> for MapAccessImpl<'_, 'de> {
         self.remaining -= 1;
         seed.deserialize(&mut *self.decoder)
     }
+    #[inline]
     fn size_hint(&self) -> Option<usize> {
-        Some(
-            self.remaining
-                .min(self.decoder.bytes.len() - self.decoder.offset),
-        )
+        Some(self.remaining.min(self.decoder.bytes.len()))
     }
 }
 struct EnumAccessImpl<'a, 'de> {
@@ -613,6 +606,7 @@ struct EnumAccessImpl<'a, 'de> {
 impl<'a, 'de> EnumAccess<'de> for EnumAccessImpl<'a, 'de> {
     type Error = Error;
     type Variant = VariantAccessImpl<'a, 'de>;
+    #[inline]
     fn variant_seed<V: de::DeserializeSeed<'de>>(
         self,
         seed: V,
@@ -632,15 +626,19 @@ struct VariantAccessImpl<'a, 'de> {
 }
 impl<'a, 'de> VariantAccess<'de> for VariantAccessImpl<'a, 'de> {
     type Error = Error;
+    #[inline]
     fn unit_variant(self) -> Result<(), Error> {
         Ok(())
     }
+    #[inline]
     fn newtype_variant_seed<T: de::DeserializeSeed<'de>>(self, seed: T) -> Result<T::Value, Error> {
         seed.deserialize(self.decoder)
     }
+    #[inline]
     fn tuple_variant<V: Visitor<'de>>(self, len: usize, visitor: V) -> Result<V::Value, Error> {
         de::Deserializer::deserialize_tuple(self.decoder, len, visitor)
     }
+    #[inline]
     fn struct_variant<V: Visitor<'de>>(
         self,
         fields: &'static [&'static str],
@@ -655,6 +653,7 @@ impl<'de> Deserializer<'de> for &mut Decoder<'de> {
     fn deserialize_any<V: Visitor<'de>>(self, _visitor: V) -> Result<V::Value, Error> {
         Err(Error::message("规范编码不支持 deserialize_any"))
     }
+    #[inline]
     fn deserialize_bool<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
         match self.byte()? {
             0 => visitor.visit_bool(false),
@@ -662,67 +661,81 @@ impl<'de> Deserializer<'de> for &mut Decoder<'de> {
             _ => Err(Error::message("规范编码 bool 判别值无效")),
         }
     }
+    #[inline]
     fn deserialize_i8<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
         visitor.visit_i8(i8::from_le_bytes(
             self.take(1)?.try_into().expect("i8 width"),
         ))
     }
+    #[inline]
     fn deserialize_i16<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
         visitor.visit_i16(i16::from_le_bytes(
             self.take(2)?.try_into().expect("i16 width"),
         ))
     }
+    #[inline]
     fn deserialize_i32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
         visitor.visit_i32(i32::from_le_bytes(
             self.take(4)?.try_into().expect("i32 width"),
         ))
     }
+    #[inline]
     fn deserialize_i64<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
         visitor.visit_i64(i64::from_le_bytes(
             self.take(8)?.try_into().expect("i64 width"),
         ))
     }
+    #[inline]
     fn deserialize_i128<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
         visitor.visit_i128(i128::from_le_bytes(
             self.take(16)?.try_into().expect("i128 width"),
         ))
     }
+    #[inline]
     fn deserialize_u8<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
         visitor.visit_u8(self.byte()?)
     }
+    #[inline]
     fn deserialize_u16<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
         visitor.visit_u16(u16::from_le_bytes(
             self.take(2)?.try_into().expect("u16 width"),
         ))
     }
+    #[inline]
     fn deserialize_u32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
         visitor.visit_u32(self.u32()?)
     }
+    #[inline]
     fn deserialize_u64<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
         visitor.visit_u64(u64::from_le_bytes(
             self.take(8)?.try_into().expect("u64 width"),
         ))
     }
+    #[inline]
     fn deserialize_u128<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
         visitor.visit_u128(u128::from_le_bytes(
             self.take(16)?.try_into().expect("u128 width"),
         ))
     }
+    #[inline]
     fn deserialize_f32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
         visitor.visit_f32(f32::from_le_bytes(
             self.take(4)?.try_into().expect("f32 width"),
         ))
     }
+    #[inline]
     fn deserialize_f64<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
         visitor.visit_f64(f64::from_le_bytes(
             self.take(8)?.try_into().expect("f64 width"),
         ))
     }
+    #[inline]
     fn deserialize_char<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
         char::from_u32(self.u32()?)
             .ok_or_else(|| Error::message("规范编码字符无效"))
             .and_then(|value| visitor.visit_char(value))
     }
+    #[inline]
     fn deserialize_str<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
         let length = self.length()?;
         let bytes = self.take(length)?;
@@ -730,6 +743,7 @@ impl<'de> Deserializer<'de> for &mut Decoder<'de> {
             std::str::from_utf8(bytes).map_err(|_| Error::message("规范编码字符串不是 UTF-8"))?;
         visitor.visit_borrowed_str(value)
     }
+    #[inline]
     fn deserialize_string<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
         let length = self.length()?;
         let bytes = self.take(length)?;
@@ -737,15 +751,18 @@ impl<'de> Deserializer<'de> for &mut Decoder<'de> {
             .map_err(|_| Error::message("规范编码字符串不是 UTF-8"))?;
         visitor.visit_string(value)
     }
+    #[inline]
     fn deserialize_bytes<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
         let length = self.length()?;
         let bytes = self.take(length)?;
         visitor.visit_borrowed_bytes(bytes)
     }
+    #[inline]
     fn deserialize_byte_buf<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
         let length = self.length()?;
         visitor.visit_byte_buf(self.take(length)?.to_owned())
     }
+    #[inline]
     fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
         match self.byte()? {
             0 => visitor.visit_none(),
@@ -753,9 +770,11 @@ impl<'de> Deserializer<'de> for &mut Decoder<'de> {
             _ => Err(Error::message("规范编码 Option 判别值无效")),
         }
     }
+    #[inline]
     fn deserialize_unit<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
         visitor.visit_unit()
     }
+    #[inline]
     fn deserialize_unit_struct<V: Visitor<'de>>(
         self,
         _name: &'static str,
@@ -763,6 +782,7 @@ impl<'de> Deserializer<'de> for &mut Decoder<'de> {
     ) -> Result<V::Value, Error> {
         visitor.visit_unit()
     }
+    #[inline]
     fn deserialize_newtype_struct<V: Visitor<'de>>(
         self,
         _name: &'static str,
@@ -770,6 +790,7 @@ impl<'de> Deserializer<'de> for &mut Decoder<'de> {
     ) -> Result<V::Value, Error> {
         visitor.visit_newtype_struct(self)
     }
+    #[inline]
     fn deserialize_seq<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
         let length = self.length()?;
         let mut access = self.sequence(length);
@@ -779,6 +800,7 @@ impl<'de> Deserializer<'de> for &mut Decoder<'de> {
         }
         Ok(value)
     }
+    #[inline]
     fn deserialize_tuple<V: Visitor<'de>>(
         self,
         length: usize,
@@ -794,6 +816,7 @@ impl<'de> Deserializer<'de> for &mut Decoder<'de> {
         }
         Ok(value)
     }
+    #[inline]
     fn deserialize_tuple_struct<V: Visitor<'de>>(
         self,
         _name: &'static str,
@@ -802,6 +825,7 @@ impl<'de> Deserializer<'de> for &mut Decoder<'de> {
     ) -> Result<V::Value, Error> {
         self.deserialize_tuple(length, visitor)
     }
+    #[inline]
     fn deserialize_map<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
         let length = self.length()?;
         let mut access = MapAccessImpl {
@@ -816,6 +840,7 @@ impl<'de> Deserializer<'de> for &mut Decoder<'de> {
         }
         Ok(value)
     }
+    #[inline]
     fn deserialize_struct<V: Visitor<'de>>(
         self,
         _name: &'static str,
@@ -829,6 +854,7 @@ impl<'de> Deserializer<'de> for &mut Decoder<'de> {
         }
         Ok(value)
     }
+    #[inline]
     fn deserialize_enum<V: Visitor<'de>>(
         self,
         _name: &'static str,
@@ -843,12 +869,14 @@ impl<'de> Deserializer<'de> for &mut Decoder<'de> {
             index,
         })
     }
+    #[inline]
     fn deserialize_identifier<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
         self.deserialize_u32(visitor)
     }
     fn deserialize_ignored_any<V: Visitor<'de>>(self, _visitor: V) -> Result<V::Value, Error> {
         Err(Error::message("规范编码不支持忽略未知字段"))
     }
+    #[inline]
     fn is_human_readable(&self) -> bool {
         false
     }
@@ -897,7 +925,9 @@ mod tests {
         let mut trailing = bytes.clone();
         trailing.push(0);
         assert!(from_slice::<Sample>(&trailing).is_err());
-        assert!(from_slice::<Sample>(&bytes[..bytes.len() - 1]).is_err());
+        for length in 0..bytes.len() {
+            assert!(from_slice::<Sample>(&bytes[..length]).is_err());
+        }
     }
 
     #[test]
@@ -953,6 +983,50 @@ mod tests {
             pair
         );
         assert!(from_slice::<Sample>(br#"{"number":7}"#).is_err());
+    }
+
+    #[test]
+    fn remaining_input_preserves_nested_keys_and_zero_byte_values() {
+        #[derive(Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+        struct Empty {}
+
+        type Nested = BTreeMap<(u16, String), BTreeMap<String, Vec<Empty>>>;
+        let value: Nested = [(
+            (256, "外层".into()),
+            [("内层".into(), vec![Empty {}, Empty {}])].into(),
+        )]
+        .into();
+        let bytes = to_vec(&value).unwrap();
+        assert_eq!(from_slice::<Nested>(&bytes).unwrap(), value);
+        assert_eq!(
+            from_slice::<Vec<()>>(&to_vec(&vec![(); 3]).unwrap()).unwrap(),
+            vec![(); 3]
+        );
+        let mut oversized = to_vec(&(7_u8, String::new())).unwrap();
+        oversized[9..17].copy_from_slice(&u64::MAX.to_le_bytes());
+        assert!(from_slice::<(u8, String)>(&oversized).is_err());
+    }
+
+    #[test]
+    fn scalar_bits_survive_unaligned_reads() {
+        // 首个 u8 刻意打破后续字段对齐，浮点数按位比较以覆盖 NaN 与负零。
+        let value = (
+            1_u8,
+            u128::MAX,
+            i128::MIN,
+            '喵',
+            -0.0_f32,
+            f64::from_bits(0x7ff8_0000_0000_1234),
+        );
+        let bytes = to_vec(&value).unwrap();
+        let decoded: (u8, u128, i128, char, f32, f64) = from_slice(&bytes).unwrap();
+        assert_eq!(
+            (decoded.0, decoded.1, decoded.2, decoded.3),
+            (value.0, value.1, value.2, value.3)
+        );
+        assert_eq!(decoded.4.to_bits(), value.4.to_bits());
+        assert_eq!(decoded.5.to_bits(), value.5.to_bits());
+        assert_eq!(to_vec(&decoded).unwrap(), bytes);
     }
 
     #[test]

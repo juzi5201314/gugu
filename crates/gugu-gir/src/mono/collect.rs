@@ -90,7 +90,8 @@ pub fn close(
 ) -> Result<MonoWorldV1, Vec<Diagnostic>> {
     let (roots, seeds) = roots::collect(context, interner, queries)?;
     let record_roots = roots.record_keys;
-    let mut driver = Driver::new(context, interner, queries, record_roots);
+    let body_indices = body_indices(gir, context.module.definitions.len());
+    let mut driver = Driver::new(context, interner, queries, record_roots, body_indices);
     for seed in seeds {
         driver.enqueue_root(&seed)?;
     }
@@ -99,6 +100,21 @@ pub fn close(
     world.contracts =
         crate::contract::contract_view::collect(context).map_err(|error| vec![error])?;
     Ok(world)
+}
+
+/// `DefId` 在本次 HIR definition 表中稠密；按定义下标索引可避免每个实例线性扫描 GIR bodies。
+fn body_indices(gir: &crate::gir::GirWorldV1, definition_count: usize) -> Vec<Option<usize>> {
+    let mut indices = vec![None; definition_count];
+    for (body_index, body) in gir.bodies.iter().enumerate() {
+        let definition = body.owner.index();
+        debug_assert!(definition < indices.len());
+        debug_assert!(
+            indices[definition].is_none(),
+            "每个 DefId 至多有一个 GIR body"
+        );
+        indices[definition].get_or_insert(body_index);
+    }
+    indices
 }
 
 /// 闭合输入指纹：模块指纹 + 目标 + harness。
@@ -146,6 +162,7 @@ struct Driver<'a, 'b> {
     done: BTreeMap<[u8; 32], InstanceRecordV1>,
     root_digests: BTreeSet<[u8; 32]>,
     root_categories: BTreeMap<[u8; 32], RootCategoryV1>,
+    body_indices: Vec<Option<usize>>,
 }
 
 impl<'a, 'b> Driver<'a, 'b> {
@@ -154,6 +171,7 @@ impl<'a, 'b> Driver<'a, 'b> {
         interner: &'a mut MonoInterner,
         queries: &'a QueryEngine,
         record_roots: Vec<Vec<u8>>,
+        body_indices: Vec<Option<usize>>,
     ) -> Self {
         Self {
             context,
@@ -165,6 +183,7 @@ impl<'a, 'b> Driver<'a, 'b> {
             done: BTreeMap::new(),
             root_digests: BTreeSet::new(),
             root_categories: BTreeMap::new(),
+            body_indices,
         }
     }
 
@@ -230,11 +249,8 @@ impl<'a, 'b> Driver<'a, 'b> {
                             .collect::<Vec<_>>()
                     })?;
             }
-            if let Some(body) = gir
-                .bodies
-                .iter()
-                .find(|body| body.owner == entry.definition)
-            {
+            if let Some(body_index) = self.body_indices[entry.definition.index()] {
+                let body = &gir.bodies[body_index];
                 for glue in crate::contract::demand::referenced(self.context, body, &entry.bindings)
                 {
                     if let Some(definition) =

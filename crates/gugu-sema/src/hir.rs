@@ -168,21 +168,39 @@ pub struct Validated {
     module: std::sync::Arc<Module>,
     fingerprint: [u8; 32],
 }
+
+#[derive(Debug)]
+pub(crate) enum DecodeError {
+    Encoding,
+    Verify(crate::Diagnostic),
+}
+
 impl Validated {
     pub fn freeze(module: Module) -> Result<(Self, Vec<u8>), crate::Diagnostic> {
         module.verify()?;
         let bytes = crate::canonical::to_vec(&module).expect("HIR schema 序列化");
+        Ok((Self::from_verified(module, &bytes), bytes))
+    }
+
+    /// 解码物化 HIR，完整验证后共享各表；原规范字节直接参与指纹，不再编码整张表。
+    pub(crate) fn decode_shared(bytes: &[u8]) -> Result<Self, DecodeError> {
+        let mut module: Module =
+            crate::canonical::from_slice(bytes).map_err(|_| DecodeError::Encoding)?;
+        module.verify().map_err(DecodeError::Verify)?;
+        module.share();
+        Ok(Self::from_verified(module, bytes))
+    }
+
+    // 仅由已验证且持有同一份规范编码的入口调用；共享表示不改变 HIR 编码。
+    fn from_verified(module: Module, bytes: &[u8]) -> Self {
         let fingerprint = *blake3::Hasher::new_derive_key("gugu-validated-hir-v2")
-            .update(&bytes)
+            .update(bytes)
             .finalize()
             .as_bytes();
-        Ok((
-            Self {
-                module: std::sync::Arc::new(module),
-                fingerprint,
-            },
-            bytes,
-        ))
+        Self {
+            module: std::sync::Arc::new(module),
+            fingerprint,
+        }
     }
     pub fn module(&self) -> &Module {
         &self.module
@@ -216,4 +234,62 @@ pub struct Linkage {
     pub root_kind: super::semantics::linkage::RootLinkageKind,
     pub foreign: Option<super::semantics::foreign::ForeignEffect>,
     pub naked: bool,
+}
+
+#[cfg(test)]
+mod validated_tests {
+    use super::{DecodeError, Module, Source, Type, TypeId, Validated};
+    use crate::canonical;
+
+    #[test]
+    fn decoded_shared_hir_matches_frozen_bytes_and_fingerprint() {
+        let module = Module {
+            sources: vec![Source {
+                path: "内建.gg".to_owned(),
+                hash: [7; 32],
+                length: 12,
+            }],
+            types: vec![
+                Type::Unit,
+                Type::Ptr(TypeId(0)),
+                Type::Tuple(vec![TypeId(0), TypeId(1)]),
+            ]
+            .into(),
+            ..Module::default()
+        };
+        let (frozen, bytes) = Validated::freeze(module).expect("冻结合法 HIR");
+        let decoded = Validated::decode_shared(&bytes).expect("解码合法 HIR");
+        assert_eq!(decoded, frozen);
+        assert_eq!(canonical::to_vec(decoded.module()).unwrap(), bytes);
+
+        let mut session = decoded.module().clone();
+        assert!(std::ptr::eq(&session.types[0], &decoded.module().types[0]));
+        session.types.push(Type::Bool);
+        assert_eq!(decoded.module().types.len(), 3);
+        assert_eq!(session.types.len(), 4);
+    }
+
+    #[test]
+    fn decoded_shared_hir_rejects_invalid_structure_and_encoding() {
+        let invalid = Module {
+            types: vec![Type::Ptr(TypeId(0))].into(),
+            ..Module::default()
+        };
+        let bytes = canonical::to_vec(&invalid).unwrap();
+        let Err(DecodeError::Verify(error)) = Validated::decode_shared(&bytes) else {
+            panic!("解码 HIR 必须拒绝类型自引用");
+        };
+        assert_eq!(error, Validated::freeze(invalid).unwrap_err());
+
+        let (_, mut bytes) = Validated::freeze(Module::default()).unwrap();
+        assert!(matches!(
+            Validated::decode_shared(&bytes[..bytes.len() - 1]),
+            Err(DecodeError::Encoding)
+        ));
+        bytes.push(0);
+        assert!(matches!(
+            Validated::decode_shared(&bytes),
+            Err(DecodeError::Encoding)
+        ));
+    }
 }

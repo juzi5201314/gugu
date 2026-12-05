@@ -51,8 +51,11 @@ Heaptrack 采集使用 `--record-only`，离线分析显式调用 `heaptrack_pri
   `SourceMap` 重建名称/导入记录对应的 `Span` overlay 并校验源、模块前缀，记录本身共享；
   用户派生数据留在会话侧追加，编号与诊断位置不跨会话复用。稠密表保持共享前缀，owner
   的输入身份单独重建，不能在追加时展平整表。
-- 单态化上下文按稠密 `DefId` 索引首次 capture 的类型参数；runtime glue 源定义按
-  登记表槽位惰性索引，缺失也只记忆化到当前不可变 world，不跨编译复用。
+  首次加载 HIR 时，`Validated::decode_shared` 在完整解码与结构验证后直接从原规范字节
+  计算指纹并共享各表，省去整张 HIR 的重新编码；入口不接受可与字节混搭的外部 Module。
+- 单态化上下文按稠密 `DefId` 索引首次 capture 的类型参数；闭包按 `DefId` 索引 GIR body，
+  避免每个可达实例线性扫描 body 表。runtime glue 源定义按登记表槽位惰性索引，缺失也只
+  记忆化到当前不可变 world，不跨编译复用。
 - GIR/LIR 的后继与边遍历借用原始存储，不在固定点、可达性或 verifier 循环里构造
   临时 `Vec`；保留顺序、重复边、unwind/cancelled 与 switch 默认分支。poll 环检测
   的每个 DFS 栈帧持有迭代器，不随游标推进重复扫描、过滤和分配后继集合；编辑态
@@ -62,7 +65,9 @@ Heaptrack 采集使用 `--record-only`，离线分析显式调用 `heaptrack_pri
   本块生成的 use 集合只计算一次，实际位变化后才复制原始字长，不按扩容策略浪费大函数内存。
   操作 verifier 的短参数/结果列表和重写时的短边快照使用内联缓冲，较大列表仍扩容。
   更新不能污染已发布快照，不限制 arity、不截断位图，也不改变尾部 padding 的根判定。
-- 规范编码的字段与元素短路径允许跨 crate 内联；编码布局、长度校验和 GBC1 revision
+- 规范编解码的字段与元素短路径允许跨 crate 内联；解码游标只持有尚未消费的字节后缀，
+  读取按长度检查并推进切片，避免每字段累计偏移加法与重复范围判断；映射排序仍比较
+  完整 key 编码，零字节元素仍按声明数量消费，尾随字节仍拒绝。编码布局、长度校验和 GBC1 revision
   不因此改变。`canonical::hash_domain` / `hash_derive_key` 复用线程局部编码缓冲，
   `QueryResult::new` 改用流式 BLAKE3 摘要，消除大型 payload 的二次分配与拷贝。
 - `SourceSnapshot` 以 `Arc` 共享只读文本、行首表与摘要，内建源码快照克隆降为 O(1)；

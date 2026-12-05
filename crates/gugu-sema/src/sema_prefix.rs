@@ -110,10 +110,14 @@ impl DecodedSemaPrefix {
             decode_table(prebuilt, IDENTITIES_TABLE, &prebuilt.identities)?;
         // HIR 片段在这里跑完整结构 verifier：定义稳定键唯一、侧表与 owner 下标自洽、类型与
         // 声明引用完整。表字节的摘要已在上面比对过，这里钉的是结构。
-        let mut hir_module: crate::hir::Module = decode_table(prebuilt, HIR_TABLE, &prebuilt.hir)?;
-        hir_module.share();
-        let (hir, _) = crate::hir::Validated::freeze(hir_module)
-            .map_err(|error| invalid(&format!("内建块 HIR 片段结构非法：{error:?}")))?;
+        verify_table(prebuilt, HIR_TABLE, &prebuilt.hir)?;
+        let hir =
+            crate::hir::Validated::decode_shared(&prebuilt.hir).map_err(|error| match error {
+                crate::hir::DecodeError::Encoding => invalid("内建块的 hir.module 表不能解码"),
+                crate::hir::DecodeError::Verify(error) => {
+                    invalid(&format!("内建块 HIR 片段结构非法：{error:?}"))
+                }
+            })?;
         let type_index = hir
             .module()
             .types
@@ -393,13 +397,22 @@ pub fn decode_table<T: DeserializeOwned>(
     layer: &str,
     encoded: &[u8],
 ) -> Result<T, Vec<Diagnostic>> {
+    verify_table(prebuilt, layer, encoded)?;
+    crate::canonical::from_slice(encoded)
+        .map_err(|_| invalid(&format!("内建块的 {layer} 表不能解码")))
+}
+
+fn verify_table(
+    prebuilt: &RuntimePrebuiltV1,
+    layer: &str,
+    encoded: &[u8],
+) -> Result<(), Vec<Diagnostic>> {
     let declared = declared_content_digest(prebuilt, layer)
         .ok_or_else(|| invalid(&format!("内建块物化表缺少 {layer} 表指纹")))?;
     if table_fingerprint(layer, &[encoded]).1 != declared {
         return Err(invalid(&format!("内建块物化表的 {layer} 表内容摘要不符")));
     }
-    crate::canonical::from_slice(encoded)
-        .map_err(|_| invalid(&format!("内建块的 {layer} 表不能解码")))
+    Ok(())
 }
 
 /// 校验物化表里的位置都落在内建块前缀内。

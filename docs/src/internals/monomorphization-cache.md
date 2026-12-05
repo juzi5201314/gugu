@@ -353,6 +353,8 @@ collector 使用按 `MonoKey` 摘要字节序排列的 `BTreeSet` 作为 pending
 
 处理一个实例时，collector 从 monomorphic GIR 收集直接调用、函数值、vtable、类型 descriptor、global 和 glue 边，并把未见 key 插入 pending。调用自身或 SCC 中已标记 `Visiting` 的相同 key 只增加图边。沿一条实例化 ancestry 出现超过 256 个不同 `MonoKey`，或同一 generic definition 在 ancestry 中以严格增长的类型结构重复 128 次，报无法收敛的递归单态化；总实例达到 `u32::MAX` 报 `implementation-limit`。
 
+闭包开始时按稠密 `DefId` 为 GIR body 建立一次 `Vec<Option<body index>>`。每个可达实例据此常数时间定位 owner body，避免逐实例扫描完整 body 表；索引只覆盖本次不可变 HIR/GIR world，重复 owner 仍由调试断言检查。
+
 协程局部初始化器的结果发布，以及访问点的 `StaticRef` / `StaticInitialized`，都隐含调用 `coroutine_local` glue。collector 必须按 HIR 初始化表的 `Coroutine` 域登记这一需求，再沿真实源函数调用闭合分配和动态根登记入口；不能只在 LIR 引用符号而遗漏执行定义。两个访问操作的抽象效果必须保留可能分配和隐藏状态读写，不能把首次分配折叠为纯读取。
 
 “类型结构大小”固定为规范类型树节点数：每个 primitive/名义定义引用/泛型参数叶计 1，每个 tuple/array/reference/pointer/function/dyn/opaque/closure 构造器计 1并递归加全部类型实参，comptime scalar实参各计 1，结构化 comptime值按其规范值树计数；计数以 `u64` 饱和。同一 definition最近 128 次出现的总大小严格逐次增加才命中增长规则，大小不增或相同 key 的普通递归只形成图环。
