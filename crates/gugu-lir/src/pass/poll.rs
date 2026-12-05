@@ -15,7 +15,7 @@ use crate::gir::body::CallKind;
 use crate::hir;
 use crate::target::TargetOracle;
 use crate::{invalid, verify};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::num::NonZeroU32;
 
 /// 每个实例的 (摘要, 是否 poll-free 叶)，以及给出机器 op 成本的目标 oracle。
@@ -353,17 +353,48 @@ fn block_flow<'a>(
     ops: impl IntoIterator<Item = &'a Op>,
     assembly: &[hir::Assembly],
     info: &CalleeInfo,
-    mut cost: u32,
+    cost: u32,
 ) -> u32 {
+    block_transfer(ops, assembly, info).apply(cost)
+}
+
+#[derive(Clone, Copy, Default)]
+struct BlockTransfer {
+    resets: bool,
+    cost: u32,
+}
+
+impl BlockTransfer {
+    fn apply(self, input: u32) -> u32 {
+        if self.resets {
+            self.cost
+        } else {
+            input
+                .saturating_add(self.cost)
+                .min(POLL_BUDGET.saturating_add(1))
+        }
+    }
+}
+
+fn block_transfer<'a>(
+    ops: impl IntoIterator<Item = &'a Op>,
+    assembly: &[hir::Assembly],
+    info: &CalleeInfo,
+) -> BlockTransfer {
+    let mut transfer = BlockTransfer::default();
     for op in ops {
         let (cut, step) = op_flow(op, assembly, info);
-        cost = if cut {
-            0
+        if cut {
+            transfer.resets = true;
+            transfer.cost = 0;
         } else {
-            cost.saturating_add(step).min(POLL_BUDGET.saturating_add(1))
-        };
+            transfer.cost = transfer
+                .cost
+                .saturating_add(step)
+                .min(POLL_BUDGET.saturating_add(1));
+        }
     }
-    cost
+    transfer
 }
 
 /// 通用预算数据流；返回每个 block 的输出成本与全局最大值。
@@ -372,32 +403,50 @@ fn propagate<I: IntoIterator<Item = BlockId>>(
     entry: BlockId,
     order: &[BlockId],
     successors: impl Fn(BlockId) -> I,
-    mut out: impl FnMut(BlockId, u32) -> u32,
+    mut transfer: impl FnMut(BlockId) -> BlockTransfer,
 ) -> (Vec<u32>, u32) {
     let mut in_cost = vec![0u32; count];
     let mut out_cost = vec![0u32; count];
+    // BlockId 是 arena 内的稠密下标；删除洞不在 order 中，不参与传播。
+    debug_assert!(order.iter().all(|block| block.index() < count));
+    let mut transfers = vec![BlockTransfer::default(); count];
+    for &block in order {
+        transfers[block.index()] = transfer(block);
+    }
+    let mut path_len = vec![0usize; count];
+    let mut queued = vec![true; count];
+    let mut queue: VecDeque<_> = order.iter().copied().collect();
     let mut max_seen = 0;
     in_cost[entry.index()] = 0;
-    loop {
-        let mut changed = false;
-        for &block in order {
-            let current = out(block, in_cost[block.index()]);
-            if out_cost[block.index()] != current {
-                out_cost[block.index()] = current;
-                changed = true;
+    while let Some(block) = queue.pop_front() {
+        queued[block.index()] = false;
+        let current = transfers[block.index()].apply(in_cost[block.index()]);
+        out_cost[block.index()] = current;
+        max_seen = max_seen.max(current).max(in_cost[block.index()]);
+        for successor in successors(block) {
+            if in_cost[successor.index()] >= current {
+                continue;
             }
-            max_seen = max_seen.max(current).max(in_cost[block.index()]);
-            for successor in successors(block) {
-                if in_cost[successor.index()] < current {
-                    in_cost[successor.index()] = current;
-                    changed = true;
-                }
+            // 严格增长的见证路径若含有至少 V 条边，必含正成本、无 cut 的环；
+            // 饱和其输出与继续绕环直到预算上界完全相同。cut transfer 为常量，
+            // 不会重复严格增长，也不会把 cut 之前的成本带入后继。
+            path_len[successor.index()] = if transfers[block.index()].resets {
+                0
+            } else {
+                path_len[block.index()] + 1
+            };
+            in_cost[successor.index()] = if path_len[successor.index()] >= order.len() {
+                POLL_BUDGET.saturating_add(1)
+            } else {
+                current
+            };
+            if !queued[successor.index()] {
+                queued[successor.index()] = true;
+                queue.push_back(successor);
             }
-        }
-        if !changed {
-            return (out_cost, max_seen);
         }
     }
+    (out_cost, max_seen)
 }
 
 /// 从 body 自身的 `poll_free_leaf` 标记构造叶信息（叶成本未知按 0 计）。
@@ -436,7 +485,8 @@ fn body_flow_with(body: &Body, info: &CalleeInfo) -> (u32, Option<BlockId>) {
         return (linear_leaf_cost(body, info.target), None);
     }
     let view = Editor::graph_view(body);
-    let bounded = bounded_back_edges(&view, info);
+    let mut costs = None;
+    let bounded = bounded_back_edges(&view, info, &mut costs);
     let cost = body_costs(body, info, &bounded).1;
     (cost, clean_cycle(body, info, &bounded))
 }
@@ -455,7 +505,8 @@ pub fn body_clean_cycle(body: &Body, target: &dyn TargetOracle) -> Option<BlockI
 pub fn generic_body_flow(body: &Body, target: &dyn TargetOracle) -> (u32, Option<BlockId>) {
     let info = leaf_flags(body, target);
     let view = Editor::graph_view(body);
-    let bounded = bounded_back_edges(&view, &info);
+    let mut costs = None;
+    let bounded = bounded_back_edges(&view, &info, &mut costs);
     (
         body_costs(body, &info, &bounded).1,
         clean_cycle(body, &info, &bounded),
@@ -463,10 +514,15 @@ pub fn generic_body_flow(body: &Body, target: &dyn TargetOracle) -> (u32, Option
 }
 
 /// 可证明有界的计数循环回边：它们不构成 poll-free 环，也不参与成本饱和。
-fn bounded_back_edges(editor: &Editor, info: &CalleeInfo) -> BTreeSet<(BlockId, BlockId)> {
+fn bounded_back_edges(
+    editor: &Editor,
+    info: &CalleeInfo,
+    costs: &mut Option<Vec<u32>>,
+) -> BTreeSet<(BlockId, BlockId)> {
     let mut edges = BTreeSet::new();
     for natural in loops::analyze(editor) {
-        if natural.counted.is_none() || loop_total_cost(editor, &natural, info) > POLL_BUDGET {
+        if natural.counted.is_none() || loop_total_cost(editor, &natural, info, costs) > POLL_BUDGET
+        {
             continue;
         }
         for (_, edge) in editor.edges() {
@@ -493,13 +549,12 @@ fn body_costs(
             body.successors(block)
                 .filter(move |to| !bounded.contains(&(block, *to)))
         },
-        |block, cost| {
-            block_flow(
+        |block| {
+            block_transfer(
                 range(&body.blocks[block.index()].instructions)
                     .map(|index| &body.instructions[index].op),
                 &body.assembly,
                 info,
-                cost,
             )
         },
     )
@@ -512,16 +567,17 @@ fn editor_costs(editor: &Editor, info: &CalleeInfo) -> (Vec<u32>, u32) {
         editor.entry(),
         &order,
         |block| editor.successors(block),
-        |block, cost| {
-            block_flow(
-                (0..editor.instruction_count(block))
-                    .filter(|index| !editor.instruction((block, *index)).removed)
-                    .map(|index| &editor.instruction((block, index)).op),
-                &editor.assembly,
-                info,
-                cost,
-            )
-        },
+        |block| editor_transfer(editor, block, info),
+    )
+}
+
+fn editor_transfer(editor: &Editor, block: BlockId, info: &CalleeInfo) -> BlockTransfer {
+    block_transfer(
+        (0..editor.instruction_count(block))
+            .filter(|index| !editor.instruction((block, *index)).removed)
+            .map(|index| &editor.instruction((block, index)).op),
+        &editor.assembly,
+        info,
     )
 }
 
@@ -762,13 +818,14 @@ fn insert_polls(editor: &mut Editor, info: &CalleeInfo) -> Result<bool, Diagnost
     let mut last = String::new();
     for _ in 0..256 {
         let loops = loops::analyze(editor);
+        // 同一轮只读图共享整图成本；任何插点或 strip mining 都结束本轮并丢弃缓存。
+        let mut costs = None;
         let exempt: BTreeSet<BlockId> = loops
             .iter()
             .filter(|natural| {
-                natural
-                    .counted
-                    .as_ref()
-                    .is_some_and(|_| loop_total_cost(editor, natural, info) <= POLL_BUDGET)
+                natural.counted.as_ref().is_some_and(|_| {
+                    loop_total_cost(editor, natural, info, &mut costs) <= POLL_BUDGET
+                })
             })
             .flat_map(|natural| natural.blocks.iter().copied())
             .collect();
@@ -780,12 +837,12 @@ fn insert_polls(editor: &mut Editor, info: &CalleeInfo) -> Result<bool, Diagnost
             if natural
                 .counted
                 .as_ref()
-                .is_some_and(|_| loop_total_cost(editor, natural, info) <= POLL_BUDGET)
+                .is_some_and(|_| loop_total_cost(editor, natural, info, &mut costs) <= POLL_BUDGET)
             {
                 continue;
             }
             if let Some(counted) = &natural.counted
-                && strip_mine(editor, natural, counted, info)?
+                && strip_mine(editor, natural, counted, info, &mut costs)?
             {
                 stripped.insert(natural.header);
                 handled = true;
@@ -810,7 +867,7 @@ fn insert_polls(editor: &mut Editor, info: &CalleeInfo) -> Result<bool, Diagnost
             changed = true;
             continue;
         }
-        if let Some(block) = overflow_block(editor, info, &exempt) {
+        if let Some(block) = overflow_block(editor, info, &exempt, &mut costs) {
             last = format!("overflow block {}", block.0);
             insert_poll(editor, block, 1)?;
             changed = true;
@@ -863,7 +920,12 @@ fn loop_cycle_cost(editor: &Editor, natural: &LoopInfo, info: &CalleeInfo) -> u3
 ///
 /// 度量的是「进入循环头时的累计成本」。strip mining 后内层循环的 preheader 变成新外层 header，
 /// 该值恰好等于原 preheader 的输出成本；少算这部分会让内层被判为非豁免而被再次插点。
-fn entry_cost(editor: &Editor, natural: &LoopInfo, info: &CalleeInfo) -> u32 {
+fn entry_cost(
+    editor: &Editor,
+    natural: &LoopInfo,
+    info: &CalleeInfo,
+    costs: &mut Option<Vec<u32>>,
+) -> u32 {
     let Some(preheader) = editor
         .predecessors(natural.header)
         .into_iter()
@@ -872,8 +934,8 @@ fn entry_cost(editor: &Editor, natural: &LoopInfo, info: &CalleeInfo) -> u32 {
     else {
         return 0;
     };
-    let incoming = editor_costs(editor, info)
-        .0
+    let incoming = costs
+        .get_or_insert_with(|| editor_costs(editor, info).0)
         .get(preheader.from.index())
         .copied()
         .unwrap_or(0);
@@ -889,14 +951,19 @@ fn entry_cost(editor: &Editor, natural: &LoopInfo, info: &CalleeInfo) -> u32 {
 }
 
 /// 进入循环前的成本 + 全部迭代成本的保守上界。
-fn loop_total_cost(editor: &Editor, natural: &LoopInfo, info: &CalleeInfo) -> u32 {
+fn loop_total_cost(
+    editor: &Editor,
+    natural: &LoopInfo,
+    info: &CalleeInfo,
+    costs: &mut Option<Vec<u32>>,
+) -> u32 {
     let Some(counted) = &natural.counted else {
         return POLL_BUDGET.saturating_add(1);
     };
     let Some(trips) = trip_count(editor, natural, counted) else {
         return POLL_BUDGET.saturating_add(1);
     };
-    let entry = entry_cost(editor, natural, info);
+    let entry = entry_cost(editor, natural, info, costs);
     let cycle = loop_cycle_cost(editor, natural, info);
     let total = u128::from(entry) + u128::from(trips) * u128::from(cycle);
     u32::try_from(total).unwrap_or(POLL_BUDGET.saturating_add(1))
@@ -988,57 +1055,22 @@ fn overflow_block(
     editor: &Editor,
     info: &CalleeInfo,
     exempt: &BTreeSet<BlockId>,
+    costs: &mut Option<Vec<u32>>,
 ) -> Option<BlockId> {
-    let bounded = bounded_back_edges(editor, info);
+    let bounded = bounded_back_edges(editor, info, costs);
     let order = editor.reverse_postorder();
-    // BlockId 是稠密连续下标，按 Vec 索引避免在成本不动点循环里重复查 BTreeMap。
-    let slots = order
-        .iter()
-        .map(|block| block.index() + 1)
-        .max()
-        .unwrap_or(0)
-        .max(editor.entry().index() + 1);
-    let mut in_cost = vec![0u32; slots];
-    let mut out_cost = vec![0u32; slots];
-    let mut advancing = Vec::new();
-    let mut rounds = 0;
-    loop {
-        let mut changed = false;
-        advancing.clear();
-        for &block in &order {
-            let current = block_flow(
-                (0..editor.instruction_count(block))
-                    .filter(|index| !editor.instruction((block, *index)).removed)
-                    .map(|index| &editor.instruction((block, index)).op),
-                &editor.assembly,
-                info,
-                in_cost[block.index()],
-            );
-            out_cost[block.index()] = current;
-            for successor in editor.successors(block) {
-                if bounded.contains(&(block, successor)) {
-                    continue;
-                }
-                let idx = successor.index();
-                if idx < in_cost.len() && in_cost[idx] < current {
-                    in_cost[idx] = current;
-                    changed = true;
-                    advancing.push(successor);
-                }
-            }
-        }
-        rounds += 1;
-        // 无回边的最长路径至多经过每个块一次。超过该轮数仍增加说明存在
-        // 正成本环，其 poll-free 成本无界，直接提升到预算溢出态。
-        if rounds > order.len() {
-            for &block in &advancing {
-                in_cost[block.index()] = POLL_BUDGET + 1;
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
+    let (out_cost, _) = propagate(
+        editor.blocks.len(),
+        editor.entry(),
+        &order,
+        |block| {
+            let bounded = &bounded;
+            editor
+                .successors(block)
+                .filter(move |successor| !bounded.contains(&(block, *successor)))
+        },
+        |block| editor_transfer(editor, block, info),
+    );
     order.into_iter().find(|block| {
         !exempt.contains(block)
             && out_cost[block.index()] > POLL_BUDGET
@@ -1057,12 +1089,16 @@ fn strip_mine(
     natural: &LoopInfo,
     counted: &CountedLoop,
     info: &CalleeInfo,
+    costs: &mut Option<Vec<u32>>,
 ) -> Result<bool, Diagnostic> {
     if counted.step <= 0 || !matches!(counted.condition, Condition::Lt | Condition::Le) {
         return Ok(false);
     }
     let header = natural.header;
     let latch = counted.latch;
+    let Term::Jump(latch_edge) = editor.terminator(latch).clone() else {
+        return Ok(false);
+    };
     let cycle = loop_cycle_cost(editor, natural, info);
     if cycle == 0 || cycle > POLL_BUDGET {
         return Ok(false);
@@ -1077,7 +1113,7 @@ fn strip_mine(
     // 外层 header 自身还要执行 `iv + stride` 与边界比较；strip 后内层循环的 preheader 就是它，
     // 因此这两条指令的成本也属于内层的入口成本（否则内层总成本会越过预算并被再次插点）。
     let stride_cost = Op::Integer(IntOp::Add).poll_cost_with(&editor.assembly, info.target);
-    let entry = entry_cost(editor, natural, info)
+    let entry = entry_cost(editor, natural, info, costs)
         .saturating_add(stride_cost)
         .saturating_add(boundary);
     let available = POLL_BUDGET.saturating_sub(entry);
@@ -1204,9 +1240,6 @@ fn strip_mine(
         .clone();
     editor.redirect_edge(preheader_edge, outer, preheader_arguments);
     // 内层 latch：`iv_next < chunk_limit ? header : outer_latch`。
-    let Term::Jump(latch_edge) = editor.terminator(latch).clone() else {
-        return Ok(false);
-    };
     let latch_arguments = editor.edge(latch_edge).expect("活跃边").arguments.clone();
     let iv_next = latch_arguments[position];
     let latch_condition = editor.emit(
@@ -1250,3 +1283,6 @@ fn strip_mine(
     );
     Ok(true)
 }
+
+#[cfg(test)]
+mod tests;

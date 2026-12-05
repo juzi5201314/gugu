@@ -82,8 +82,9 @@ Heaptrack 采集使用 `--record-only`，离线分析显式调用 `heaptrack_pri
   widening 后只合并区间以外的事实，避免重复扫描四组区间；`narrow` 仅在 `widen` 实际将
   区间端点外推至 `±∞` 时执行，无外推循环的精确最小不动点直接跳过多余轮次。
 - `lir::verify::provenance` 增加直接栈来源（`Origin::Stack` 与短 `Derived` 链）零分配
-  快路径，对无栈槽函数跳过寿命固定点并按块分桶排序寿命事件；`lir::pass::poll` 成本
-  传播改用稠密 `Vec`。
+  快路径，对无栈槽函数跳过寿命固定点并按块分桶排序寿命事件；`lir::pass::poll` 预折叠
+  块成本、仅传播变更块、复用未改 CFG 上的循环入口成本，并将未被 cut 的正成本环快速
+  提升到预算饱和值。
 - `x64::codegen` 以借用视图零克隆计算 `FragmentPayload` 指纹，并对本次现算片段跳过重复
   自哈希；`x64::alloc::rewrite` 直接接管 `SelectedBlock` 所有权且不逐条克隆 `Inst`；
   `x64::layout::relax` 改为单次指令长度计算加纯整数前缀和松弛，不再在松弛循环中反复
