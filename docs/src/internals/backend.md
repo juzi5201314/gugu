@@ -397,6 +397,8 @@ fragment relocation 封闭为：
 
 ### Linux ELF64
 
+`platform_reserve_aligned` 以 `bytes + alignment` 过量预约虚址，按对齐后的基址裁去首尾。前缀长度为零时直接进入尾部裁剪，不调用 `munmap(base, 0)`；前缀非空时保留原来的释放顺序。有效对齐下前缀长度小于 `alignment`，因此尾部长度 `alignment - prefix` 始终非零。x64 lowering revision 24 覆盖此机器片段变更，使缓存与预编译元数据重新生成。
+
 `NativeLink.with_standard_library` 在 action key 形成前统一补齐动态配置：有导入且未显式给出解释器时采用目标 descriptor 的 `linux_interpreter`；build task 的 Library 项保留装载顺序，并为可达用户 extern 登记 Function 项。普通 ForeignBridge 在已有动态依赖时补齐目标 libc 的线程符号；没有任何动态依赖登记时仍拒绝隐式连接普通外调。
 
 [平台 ABI](../spec/platform-abi.md#executable-image-forms)给出 Linux external image profile。static PIE路径的内部 rt0在读取待重定位 global前由 `AT_PHDR` 与链接期 program header 虚址计算 load bias：`bias = AT_PHDR - phdr_vaddr`。首个 `PT_LOAD` 的 `p_vaddr` 与 `p_offset` 都是 0，`phdr_vaddr` 等于 `e_phoff`（64）。rt0 只解释 writer 生成的 relative relocation，checked 写入 `bias + addend` 并 `mprotect` 封闭 RELRO；未知 relocation、越界 target、重复槽或入口缺失在写出前失败。

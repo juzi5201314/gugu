@@ -189,7 +189,7 @@ impl Machine {
                     self.store(&ops[0], value);
                     self.set_reg(Rsp, self.get(Rsp) + 8);
                 }
-                "add" | "adc" | "sub" | "and" | "or" | "shl" | "shr" => {
+                "add" | "adc" | "sub" | "and" | "or" | "xor" | "shl" | "shr" => {
                     let (a, b) = (self.value(&ops[0]), self.value(&ops[1]));
                     let value = match form.mnemonic {
                         "add" => {
@@ -209,6 +209,7 @@ impl Machine {
                             result
                         }
                         "or" => a | b,
+                        "xor" => a ^ b,
                         "shl" => a.wrapping_shl((b & 63) as u32),
                         "shr" => a.wrapping_shr((b & 63) as u32),
                         _ => a & b,
@@ -230,11 +231,12 @@ impl Machine {
                     comparison = (self.value(&ops[0]), self.value(&ops[1]));
                     carry = comparison.0 < comparison.1;
                 }
-                "jmp" | "je" | "jne" | "jl" | "jg" | "jge" | "jae" | "jb" | "jbe" => {
+                "jmp" | "je" | "jne" | "js" | "jl" | "jg" | "jge" | "jae" | "jb" | "jbe" => {
                     let (a, b) = comparison;
                     let take = match form.mnemonic {
                         "je" => a == b,
                         "jne" => a != b,
+                        "js" => (a.wrapping_sub(b) as i64) < 0,
                         "jl" => (a as i64) < (b as i64),
                         "jae" => a >= b,
                         "jb" => carry,
@@ -315,6 +317,51 @@ impl Machine {
         assert!(self.script.is_empty(), "未消费的宿主调用");
         stop
     }
+}
+
+#[test]
+fn linux_reservation_trims_only_nonempty_ranges() {
+    for (base, alignment, aligned, trims) in [
+        (0x100000, 0x1000, 0x100000, &[(0x103000, 0x1000)][..]),
+        (0x100000, 0x2000, 0x100000, &[(0x103000, 0x2000)][..]),
+        (
+            0x101000,
+            0x2000,
+            0x102000,
+            &[(0x101000, 0x1000), (0x105000, 0x1000)][..],
+        ),
+    ] {
+        let mut script = vec![("syscall:9", base)];
+        script.extend(trims.iter().map(|_| ("syscall:11", 0)));
+        let mut machine = Machine::new(&script);
+        machine.set_reg(Rax, 0x3000);
+        machine.set_reg(Rbx, alignment);
+        let mut builder = Builder::new();
+        crate::x64::fragments::linux_reserve_aligned(&mut builder);
+        assert_eq!(machine.execute(builder), Stop::Return);
+        assert_eq!(machine.get(Rax), aligned);
+        assert_eq!(machine.get(Rsp), STACK);
+        assert_eq!(
+            machine.calls[0].1,
+            [0, 0x3000 + alignment, 0, 0x22, u64::MAX, 0]
+        );
+        for (call, &(address, bytes)) in machine.calls[1..].iter().zip(trims) {
+            assert_eq!(call.1[..2], [address, bytes]);
+        }
+    }
+}
+
+#[test]
+fn linux_reservation_preserves_mmap_failure() {
+    let error = (-12_i64) as u64;
+    let mut machine = Machine::new(&[("syscall:9", error)]);
+    machine.set_reg(Rax, 0x3000);
+    machine.set_reg(Rbx, 0x1000);
+    let mut builder = Builder::new();
+    crate::x64::fragments::linux_reserve_aligned(&mut builder);
+    assert_eq!(machine.execute(builder), Stop::Return);
+    assert_eq!(machine.get(Rax), error);
+    assert_eq!(machine.get(Rsp), STACK);
 }
 
 #[test]

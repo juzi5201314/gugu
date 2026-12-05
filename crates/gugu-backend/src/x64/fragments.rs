@@ -771,7 +771,7 @@ impl PlatformRangeCode {
 
 /// Linux `reserve_aligned(bytes = rax, align = rbx) -> base`：以 PROT_NONE 只预留虚址；
 /// 首段与增长区由 `platform_commit` 单独提交，失败返回负 errno。
-fn linux_reserve_aligned(builder: &mut Builder) {
+pub(super) fn linux_reserve_aligned(builder: &mut Builder) {
     // rsi = totalsize = bytes + align；随后进入 mmap 参数位。
     builder.emit(
         "mov",
@@ -898,6 +898,15 @@ fn linux_reserve_aligned(builder: &mut Builder) {
         Access::Write,
         vec![reg(gpr(Gpr::Rdx)), reg(gpr(Gpr::Rdi))],
     );
+    // 已对齐时前缀为空，只裁去非空尾部。
+    let tail = builder.label();
+    builder.emit(
+        "test",
+        RM64_R64,
+        Access::Read,
+        vec![reg(gpr(Gpr::Rsi)), reg(gpr(Gpr::Rsi))],
+    );
+    builder.emit("je", REL32, Access::Read, vec![Operand::Label(tail)]);
     builder.emit(
         "mov",
         RM64_R64,
@@ -911,6 +920,7 @@ fn linux_reserve_aligned(builder: &mut Builder) {
         vec![reg(gpr(Gpr::Rax)), imm(11)],
     );
     builder.emit("syscall", &[], Access::Read, Vec::new());
+    builder.define(tail);
     // 尾部：tail_len = align - front，tail_start = end - tail_len。
     builder.emit(
         "mov",
