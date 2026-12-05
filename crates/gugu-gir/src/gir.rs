@@ -27,7 +27,7 @@ use gugu_base::SharedTable;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-pub const WORLD_SCHEMA: u32 = 4;
+pub const WORLD_SCHEMA: u32 = 5;
 
 /// 缓存每个 `GirBody` 的规范指纹，避免在 `world_fingerprint` 与 `fragments_of` 中反复重编码内建前缀。
 #[derive(Clone, Debug, Default)]
@@ -68,6 +68,7 @@ pub struct GirFragment {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct GirWorldV1 {
     pub schema: u32,
+    pub optimization_goal: gugu_base::OptimizationGoal,
     pub hir_fingerprint: [u8; 32],
     pub bodies: SharedTable<GirBody>,
     pub fragments: Vec<GirFragment>,
@@ -79,6 +80,19 @@ pub struct GirWorldV1 {
 }
 
 impl GirWorldV1 {
+    /// 与最终执行集合对齐，再生成函数专属 GC/source 元数据。
+    pub fn retain_instances(&mut self, mut keep: impl FnMut(&[u8; 32]) -> bool) {
+        self.concrete.retain(|body| keep(&body.instance));
+        self.fingerprint = world_fingerprint_cached(
+            &self.bodies,
+            &self.body_fingerprints,
+            &self.fragments,
+            self.hir_fingerprint,
+            &self.placement,
+            &self.concrete,
+            self.optimization_goal,
+        );
+    }
     /// 返回资源 lease 动作数量：acquire、release、transfer、finalize。
     pub fn resource_action_counts(&self) -> (u32, u32, u32, u32) {
         let mut counts = (0_u32, 0_u32, 0_u32, 0_u32);
@@ -102,10 +116,18 @@ pub fn empty_world() -> GirWorldV1 {
     let placement = placement::PlacementWorldV1::empty();
     GirWorldV1 {
         schema: WORLD_SCHEMA,
+        optimization_goal: gugu_base::OptimizationGoal::default(),
         hir_fingerprint: [0; 32],
         bodies: SharedTable::default(),
         fragments: Vec::new(),
-        fingerprint: world_fingerprint(&SharedTable::default(), &[], [0; 32], &placement, &[]),
+        fingerprint: world_fingerprint(
+            &SharedTable::default(),
+            &[],
+            [0; 32],
+            &placement,
+            &[],
+            gugu_base::OptimizationGoal::default(),
+        ),
         placement,
         concrete: Vec::new(),
         body_fingerprints: CachedBodyFingerprints::default(),
@@ -118,6 +140,7 @@ pub fn world_fingerprint(
     hir_fingerprint: [u8; 32],
     placement: &placement::PlacementWorldV1,
     concrete: &[concrete::ConcreteBody],
+    goal: gugu_base::OptimizationGoal,
 ) -> [u8; 32] {
     world_fingerprint_cached(
         bodies,
@@ -126,6 +149,7 @@ pub fn world_fingerprint(
         hir_fingerprint,
         placement,
         concrete,
+        goal,
     )
 }
 
@@ -136,8 +160,10 @@ pub(crate) fn world_fingerprint_cached(
     hir_fingerprint: [u8; 32],
     placement: &placement::PlacementWorldV1,
     concrete: &[concrete::ConcreteBody],
+    goal: gugu_base::OptimizationGoal,
 ) -> [u8; 32] {
     let mut hash = blake3::Hasher::new_derive_key("gugu-gir-world-v3");
+    hash.update(goal.name().as_bytes());
     hash.update(&hir_fingerprint);
     hash.update(&(bodies.len() as u64).to_le_bytes());
     for (index, body) in bodies.iter().enumerate() {

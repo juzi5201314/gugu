@@ -128,6 +128,7 @@ pub fn input_fingerprint(context: &MonoContext<'_>) -> [u8; 32] {
         &crate::canonical::to_vec(crate::contract::demand::IMAGE_ENTRIES).expect("镜像执行根编码"),
     );
     bytes.push(u8::from(context.harness));
+    bytes.push(u8::from(context.record_functions));
     hash_domain("gugu-mono-close-input-v1", &bytes)
 }
 
@@ -266,7 +267,7 @@ impl<'a, 'b> Driver<'a, 'b> {
                         self.enqueue_root(&RootSeed {
                             key: entry.key.clone(),
                             entry,
-                            category: RootCategoryV1::RuntimeGlue,
+                            category: RootCategoryV1::RuntimeCandidate,
                         })?;
                     }
                 }

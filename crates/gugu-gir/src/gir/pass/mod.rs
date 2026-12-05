@@ -38,7 +38,7 @@ pub const GIR_PASS_ORDER: &[GirPass] = &[
 ];
 
 /// 管线 revision，进入 action key。
-pub const GIR_PIPELINE_REVISION: u32 = 6;
+pub const GIR_PIPELINE_REVISION: u32 = 7;
 
 impl GirPass {
     pub fn name(self) -> &'static str {
@@ -61,9 +61,10 @@ pub struct GirPassStats {
     pub checks_elided: u32,
 }
 
-pub fn policy_bytes() -> Vec<u8> {
+pub fn policy_bytes(goal: gugu_base::OptimizationGoal) -> Vec<u8> {
     crate::canonical::to_vec(&(
         GIR_PIPELINE_REVISION,
+        goal,
         GIR_PASS_ORDER
             .iter()
             .map(|pass| pass.name())
@@ -97,6 +98,7 @@ pub fn run(
                     callees.as_ref().expect("Inline 需要具体体表"),
                     &concrete.calls,
                     &concrete.types,
+                    world.optimization_goal,
                 ),
                 GirPass::SimplifyCfg => cfg::simplify(&mut editor),
                 GirPass::SparseConditionalConstants => constants::propagate(&mut editor),
@@ -137,6 +139,7 @@ pub fn run(
         world.hir_fingerprint,
         &world.placement,
         &world.concrete,
+        world.optimization_goal,
     );
     Ok(stats)
 }

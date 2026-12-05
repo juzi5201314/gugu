@@ -50,7 +50,11 @@ impl Group {
 }
 
 /// 为所有落 slot 的值分配槽位，并把槽下标写回分配结果。
-pub fn assign(values: &mut [ValueAllocation], regs: &impl RegisterFile) -> Result<Slots, Error> {
+pub fn assign(
+    values: &mut [ValueAllocation],
+    regs: &impl RegisterFile,
+    resumable: &[u32],
+) -> Result<Slots, Error> {
     let mut groups: Vec<(Group, Vec<usize>)> = Vec::new();
     let mut requests: Vec<usize> = values
         .iter()
@@ -62,6 +66,19 @@ pub fn assign(values: &mut [ValueAllocation], regs: &impl RegisterFile) -> Resul
     let mut slots: Vec<SpillSlot> = Vec::new();
     for index in requests {
         let value = &values[index];
+        // context_switch 的保存点可被多次恢复；寄存器由 context 恢复，栈内容不会。
+        // 跨保存点的 home 必须独占到帧退出，不能被后续一次性的 SSA 值覆盖。
+        let preserved = resumable.iter().any(|point| {
+            value
+                .segments
+                .iter()
+                .any(|&(start, end)| start <= *point && end > *point)
+        });
+        let ranges = if preserved {
+            &[(0, u32::MAX)][..]
+        } else {
+            &value.segments
+        };
         let group = Group::of(value.class, value.root, regs)?;
         let entry = match groups.iter_mut().find(|(key, _)| *key == group) {
             Some((_, list)) => list,
@@ -70,13 +87,10 @@ pub fn assign(values: &mut [ValueAllocation], regs: &impl RegisterFile) -> Resul
                 &mut groups.last_mut().expect("刚压入分组").1
             }
         };
-        let range = value.range;
-        let picked = entry.iter().copied().find(|slot| {
-            slots[*slot]
-                .ranges
-                .iter()
-                .all(|(start, end)| *end < range.0 || *start > range.1)
-        });
+        let picked = entry
+            .iter()
+            .copied()
+            .find(|slot| !super::overlaps(&slots[*slot].ranges, ranges));
         let slot = match picked {
             Some(slot) => slot,
             None => {
@@ -92,7 +106,8 @@ pub fn assign(values: &mut [ValueAllocation], regs: &impl RegisterFile) -> Resul
                 slot
             }
         };
-        slots[slot].ranges.push(range);
+        slots[slot].ranges.extend_from_slice(ranges);
+        slots[slot].ranges.sort_unstable();
         values[index].placement = Placement::Location(Location::Slot(
             u32::try_from(slot).map_err(|_| Error::new("too many spill slots"))?,
         ));

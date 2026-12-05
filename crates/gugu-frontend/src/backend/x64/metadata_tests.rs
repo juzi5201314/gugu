@@ -29,7 +29,16 @@ fn encoded_metadata_keeps_ranges_and_is_walked() {
     assert_eq!(plan.x64_source_name(), ".gugu.src");
     assert!(plan.x64_stackmap_section().starts_with(b"GUGUSM01"));
     assert!(plan.x64_unwind_section().starts_with(b"GUGUUN01"));
-    assert!(plan.x64_source_section().starts_with(b"GUGUSRC1"));
+    let source = runtime::source_map::SourceTable::decode(plan.x64_source_section())
+        .expect("源码位置表必须完整可解码");
+    assert_eq!(source.record_count(), plan.x64_source_records());
+    for (index, record) in source.records().enumerate() {
+        assert_eq!(source.record(index as u32), Some(record));
+        let (_, selected) = source
+            .lookup(record.function, record.pc_start)
+            .expect("源码 PC 可查找");
+        assert!(selected.pc_start <= record.pc_start && record.pc_start < selected.pc_end);
+    }
     assert!(plan.x64_stackmap_functions() > 0);
     assert!(plan.x64_unwind_functions() >= plan.x64_stackmap_functions());
     assert!(plan.x64_stackmap_safepoints() > 0);
@@ -109,6 +118,8 @@ fn windows_metadata_uses_pe_section_names() {
     assert!(plan.x64_stackmap_section().starts_with(b"GUGUSM01"));
     assert!(plan.x64_unwind_section().starts_with(b"GUGUUN01"));
     runtime::decode_tables(plan.x64_stackmap_section()).expect("Windows 栈图可解码");
+    runtime::source_map::SourceTable::decode(plan.x64_source_section())
+        .expect("Windows 源码位置可解码");
     assert_eq!(plan.linux_image_kind(), "");
     assert!(plan.linux_image().is_empty());
 }

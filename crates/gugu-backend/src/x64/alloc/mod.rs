@@ -153,10 +153,29 @@ pub struct ValueAllocation {
     pub root: RootClass,
     /// 区间，`end < start` 表示值已死。
     pub range: (u32, u32),
+    pub segments: Vec<(u32, u32)>,
     pub placement: Placement,
+    pub registers: Vec<crate::regalloc::RegisterSegment>,
 }
 
 impl ValueAllocation {
+    pub fn placement_at(&self, point: u32) -> Placement {
+        let slot = point * 2;
+        let index = self.registers.partition_point(|segment| segment.end < slot);
+        self.registers
+            .get(index)
+            .filter(|segment| segment.start <= slot)
+            .map_or(self.placement, |segment| {
+                Placement::Location(
+                    registers::location(crate::regalloc::Location::Reg(segment.reg))
+                        .expect("已校验的 x64 寄存器"),
+                )
+            })
+    }
+    pub fn covers_point(&self, point: u32) -> bool {
+        debug_assert!(point <= u32::MAX / 2);
+        crate::regalloc::covers(&self.segments, point * 2, point * 2 + 1)
+    }
     /// 是否有分配需求。
     pub const fn is_live(&self) -> bool {
         self.range.0 <= self.range.1
@@ -240,9 +259,10 @@ fn run(
     let symbol = selected.symbol.clone();
     let mut live = live::analyze(body, &selected)?;
     live::note_outgoing_roots(body, &selected, target, &mut live)?;
-    let scanned = scan::scan(&live)?;
+    let scanned = scan::scan(&live, &selected)?;
     let mut values = scanned.values;
-    let mut slots = slots::assign(&mut values)?;
+    let resumable = live::resumable_slots(body, &selected, &live);
+    let mut slots = slots::assign(&mut values, &resumable)?;
     let request = parallel::Request::new(body, &selected, &live, &values)?;
     // 第一遍解析只为判定是否需要 16 字节 copy scratch；布局完成后按真实偏移再解一次。
     let probe = request.resolve(None)?;

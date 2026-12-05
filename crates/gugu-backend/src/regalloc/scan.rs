@@ -1,4 +1,4 @@
-//! Deterministic weighted linear scan; one convex interval per value.
+//! 带活跃空洞的确定性加权扫描；物理寄存器只由相交的段互斥。
 
 use super::{
     Class, Error, Hint, LiveInfo, Location, PhysReg, Placement, RegSet, RegisterFile, Value,
@@ -38,6 +38,8 @@ pub fn scan(live: &LiveInfo, regs: &impl RegisterFile) -> Result<Scanned, Error>
                 class: value.class,
                 root: value.root,
                 range: value.range,
+                segments: value.segments.clone(),
+                registers: vec![],
                 placement: if value.range.0 <= value.range.1 {
                     Placement::Location(Location::Slot(u32::MAX))
                 } else {
@@ -47,6 +49,20 @@ pub fn scan(live: &LiveInfo, regs: &impl RegisterFile) -> Result<Scanned, Error>
         })
         .collect::<Result<Vec<_>, Error>>()?;
     for value in &live.values {
+        // 活跃段按起点严格排序且不重叠，首尾必须与摘要区间一致。
+        debug_assert!(value.segments.iter().all(|&(start, end)| start <= end));
+        debug_assert!(value.segments.windows(2).all(|pair| pair[0].1 < pair[1].0));
+        debug_assert!(
+            value.range.0 > value.range.1
+                || (value
+                    .segments
+                    .first()
+                    .is_some_and(|segment| segment.0 == value.range.0)
+                    && value
+                        .segments
+                        .last()
+                        .is_some_and(|segment| segment.1 == value.range.1))
+        );
         for crosses in [false, true] {
             for reg in regs.pool(value.class, crosses) {
                 RegSet::single(*reg)?;
@@ -61,44 +77,53 @@ pub fn scan(live: &LiveInfo, regs: &impl RegisterFile) -> Result<Scanned, Error>
         .collect::<Vec<_>>();
     order.sort_by_key(|i| (values[*i].range.0, values[*i].value));
     let blocked = blocked_masks(live);
-    let mut owners: [Option<usize>; 64] = [None; 64];
+    // PhysReg 是已校验的 0..64 编号；每个寄存器保存尚有未来活跃段的值。
+    let mut owners: [Vec<usize>; 64] = std::array::from_fn(|_| Vec::new());
     let mut stats = Statistics::default();
     for index in order {
         let value = &live.values[index];
         let (start, end) = value.range;
         for owner in &mut owners {
-            if owner.is_some_and(|other| values[other].range.1 < start) {
-                *owner = None;
-            }
+            owner.retain(|other| values[*other].range.1 >= start);
         }
         let first = live.points.partition_point(|p| p.def_slot < start);
         let cross_call = live.points[first..]
             .iter()
             .take_while(|p| p.use_slot <= end)
-            .any(|p| p.call);
+            .any(|p| p.call && super::covers(&value.segments, p.use_slot, p.def_slot));
         let (mask, forced) = blocked[index];
         let mut assigned = None;
         if !forced {
-            assigned = pick(value, mask, cross_call, &values, &owners, regs);
-            while assigned.is_none() {
-                let victim = victim_of(index, live, &values, &owners);
-                if victim == index {
-                    break;
-                }
-                if let Some(Location::Reg(reg)) = values[victim].location() {
-                    owners[usize::from(reg.0)] = None;
-                }
-                values[victim].placement = if live.values[victim].rematerializable {
-                    Placement::Rematerialize
+            let conflicts =
+                |other: &usize| super::overlaps(&value.segments, &values[*other].segments);
+            let occupied = RegSet(owners.iter().enumerate().fold(0, |mask, (reg, owners)| {
+                mask | if owners.iter().any(conflicts) {
+                    1_u64 << reg
                 } else {
-                    Placement::Location(Location::Slot(u32::MAX))
-                };
-                assigned = pick(value, mask, cross_call, &values, &owners, regs);
+                    0
+                }
+            }));
+            assigned = pick(value, mask.union(occupied), cross_call, &values, regs);
+            if assigned.is_none() {
+                assigned = victim_register(index, live, &owners, mask, cross_call, regs);
+                if let Some(reg) = assigned {
+                    owners[usize::from(reg.0)].retain(|other| {
+                        if !super::overlaps(&value.segments, &values[*other].segments) {
+                            return true;
+                        }
+                        values[*other].placement = if live.values[*other].rematerializable {
+                            Placement::Rematerialize
+                        } else {
+                            Placement::Location(Location::Slot(u32::MAX))
+                        };
+                        false
+                    });
+                }
             }
         }
         values[index].placement = match assigned {
             Some(reg) => {
-                owners[usize::from(reg.0)] = Some(index);
+                owners[usize::from(reg.0)].push(index);
                 Placement::Location(Location::Reg(reg))
             }
             None if value.rematerializable => Placement::Rematerialize,
@@ -113,7 +138,12 @@ pub fn scan(live: &LiveInfo, regs: &impl RegisterFile) -> Result<Scanned, Error>
         let occupied = owners
             .iter()
             .enumerate()
-            .filter(|(id, owner)| owner.is_some() && regs.class(PhysReg(*id as u8)) == value.class)
+            .filter(|(id, owners)| {
+                regs.class(PhysReg(*id as u8)) == value.class
+                    && owners
+                        .iter()
+                        .any(|other| values[*other].covers(start, start))
+            })
             .count() as u32;
         match stats
             .peaks
@@ -141,6 +171,9 @@ fn blocked_masks(live: &LiveInfo) -> Vec<(RegSet, bool)> {
                     .iter()
                     .take_while(|p| p.use_slot <= value.range.1)
                 {
+                    if !super::covers(&value.segments, point.use_slot, point.def_slot) {
+                        continue;
+                    }
                     mask = mask.union(point.mask);
                     forced |= point.pointer_spill && value.root.must_spill();
                 }
@@ -155,13 +188,10 @@ fn pick(
     mask: RegSet,
     cross_call: bool,
     values: &[ValueAllocation],
-    owners: &[Option<usize>; 64],
     regs: &impl RegisterFile,
 ) -> Option<PhysReg> {
     let free = |location: Location| match location {
-        Location::Reg(reg) => {
-            reg.0 < 64 && owners[usize::from(reg.0)].is_none() && !mask.contains(reg)
-        }
+        Location::Reg(reg) => reg.0 < 64 && !mask.contains(reg),
         Location::Slot(_) => false,
     };
     let hint = value.hints.iter().find_map(|hint| {
@@ -186,35 +216,50 @@ fn pick(
         .find(|reg| available(*reg))
 }
 
-fn victim_of(
+fn victim_register(
     index: usize,
     live: &LiveInfo,
-    values: &[ValueAllocation],
-    owners: &[Option<usize>; 64],
-) -> usize {
-    let key = |index: usize| {
-        let value = &live.values[index];
-        (
-            value.weight,
-            u128::from(value.range.1.saturating_sub(value.range.0)) + 1,
-        )
+    owners: &[Vec<usize>; 64],
+    mask: RegSet,
+    cross_call: bool,
+    regs: &impl RegisterFile,
+) -> Option<PhysReg> {
+    let value = &live.values[index];
+    let cost = |value: &Value| -> u128 {
+        if value.rematerializable {
+            return 0;
+        }
+        let length: u64 = value
+            .segments
+            .iter()
+            .map(|(start, end)| u64::from(end - start) + 1)
+            .sum();
+        u128::from(value.weight) * 1_000_000 / u128::from(length.max(1))
     };
-    let mut victim = index;
-    let mut best = key(index);
-    let mut candidates = owners.iter().flatten().copied().collect::<Vec<_>>();
-    candidates.sort_unstable();
-    candidates.dedup();
-    for candidate in candidates {
-        if values[candidate].location().is_none() {
+    let mut best = cost(value);
+    let mut chosen = None;
+    let mut farthest = 0;
+    // 只评估真正能释放当前合法寄存器的整组冲突值，绝不驱逐其它 class 或被 mask 禁用的值。
+    for &reg in regs.pool(value.class, cross_call) {
+        if !value.allowed.contains(reg) || mask.contains(reg) {
             continue;
         }
-        let next = key(candidate);
-        if u128::from(next.0) * best.1 < u128::from(best.0) * next.1
-            || (next == best && candidate > victim)
-        {
-            best = next;
-            victim = candidate;
+        let mut total = 0_u128;
+        let mut next_use = u32::MAX;
+        for &other in &owners[usize::from(reg.0)] {
+            let candidate = &live.values[other];
+            if !super::overlaps(&value.segments, &candidate.segments) {
+                continue;
+            }
+            total = total.saturating_add(cost(candidate));
+            let next = candidate.uses.partition_point(|slot| *slot < value.range.0);
+            next_use = next_use.min(candidate.uses.get(next).copied().unwrap_or(u32::MAX));
+        }
+        if total < best || (chosen.is_some() && total == best && next_use > farthest) {
+            best = total;
+            farthest = next_use;
+            chosen = Some(reg);
         }
     }
-    victim
+    chosen
 }

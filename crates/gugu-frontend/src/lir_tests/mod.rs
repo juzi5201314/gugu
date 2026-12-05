@@ -13,6 +13,8 @@ use crate::lir::{
     verify,
 };
 use crate::{Compilation, CompileRequest, Compiler, DiagnosticCode, TargetName};
+
+mod optimization;
 use std::num::NonZeroU32;
 
 /// 测试用目标 oracle：与 driver 注入的同一 x86_64 实现。
@@ -348,20 +350,13 @@ pub(crate) fn effects_link() -> crate::NativeLink {
 }
 fn named<'a>(compilation: &'a Compilation, name: &str) -> &'a Body {
     let module = compilation.hir.as_ref().unwrap().module();
-    let key = module
+    let bodies = compilation.lir.as_ref().unwrap().bodies();
+    module
         .definitions
         .iter()
-        .find(|definition| definition.name == name)
-        .unwrap()
-        .key;
-    compilation
-        .lir
-        .as_ref()
-        .unwrap()
-        .bodies()
-        .iter()
-        .find(|body| body.owner == key)
-        .unwrap()
+        .filter(|definition| definition.name == name)
+        .find_map(|definition| bodies.iter().find(|body| body.owner == definition.key))
+        .unwrap_or_else(|| panic!("缺少可执行函数 {name}"))
 }
 fn rejected(compilation: &Compilation, mut body: Body) {
     crate::lir::uses::rebuild(&mut body);
@@ -826,7 +821,8 @@ fn assert_records_root_live_values(compilation: &Compilation, fixture: &str) {
                     let definition =
                         body.values[usize::try_from(*value).expect("值下标适配宿主")].definition;
                     let (def_block, def_position) = match definition {
-                        Definition::Parameter { block, .. } => (block, 0),
+                        // 块参数在进入块时已经定义，先于该块第零条指令。
+                        Definition::Parameter { .. } => continue,
                         Definition::Instruction { instruction, .. } => {
                             let def_block = graph.instruction_blocks[instruction.index()];
                             (
@@ -1146,6 +1142,7 @@ fn pipeline_preserves_observable_effects() {
         compilation.hir.as_ref().unwrap().module(),
         &crate::target::baseline_cost_profile(),
         &ORACLE,
+        crate::OptimizationGoal::Speed,
     )
     .expect("固定管线必须通过每个 pass 后的结构 verifier");
     assert_eq!(effect_signature(&bodies[0]), before);

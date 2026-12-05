@@ -70,6 +70,8 @@ pub fn ensure_pool() { _ = state(processor()) }
 fn state(processor: uint) uint {
     let existing = word(processor + 4024)
     if existing != 0 { return existing }
+    std.runtime.network_service.install_filesystem(service, pending, shutdown)
+    std.runtime.resource.install_file_cleanup(enqueue_close)
     let created = control_allocate(4096)
     put(processor + 4024, created)
     created

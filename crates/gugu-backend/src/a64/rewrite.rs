@@ -46,20 +46,63 @@ pub(crate) fn rewrite_runtime(
             target: function.entry as u32,
         });
     }
+    let transfers = split_transfers(
+        allocation,
+        function.blocks.iter().map(|block| block.items.len()).sum(),
+    );
+    let mut point = 0;
     for (index, block) in function.blocks.iter().enumerate() {
         out.push(layout::Item::Label(index as u32));
         for site in &block.items {
+            let position = point * 2;
+            let moves = &transfers[point as usize];
+            point += 1;
+            for &(load, reg, slot) in moves {
+                if load {
+                    stack(&mut out, true, reg, offset(frame, slot)?)?;
+                }
+            }
             if let Item::Poll { block, instruction } = site.item {
                 runtime
                     .poll(&mut out, block, instruction)
                     .map_err(|e| e.context(&site.context))?;
                 continue;
             }
-            rewrite_item(&mut out, &site.item, allocation, frame, &mut runtime)
-                .map_err(|e| e.context(&site.context))?;
+            rewrite_item(
+                &mut out,
+                &site.item,
+                allocation,
+                frame,
+                &mut runtime,
+                position,
+            )
+            .map_err(|e| e.context(&site.context))?;
+            for &(load, reg, slot) in moves {
+                if !load {
+                    stack(&mut out, false, reg, offset(frame, slot)?)?;
+                }
+            }
         }
     }
     Ok((out, runtime.anchors))
+}
+
+fn split_transfers(allocation: &Allocation, points: usize) -> Vec<Vec<(bool, u8, u32)>> {
+    let mut result = vec![Vec::new(); points];
+    for value in &allocation.values {
+        let Some(Location::Slot(slot)) = value.location() else {
+            continue;
+        };
+        for segment in &value.registers {
+            if segment.load {
+                result[(segment.start / 2) as usize].push((true, segment.reg.0, slot));
+            }
+            if segment.store {
+                result[(segment.end / 2) as usize].push((false, segment.reg.0, slot));
+            }
+        }
+    }
+    result
 }
 
 pub(super) fn emit(
@@ -259,12 +302,20 @@ fn restore(out: &mut Vec<layout::Item>, frame: &Frame) -> Result<(), Error> {
 }
 
 pub(super) fn location(reg: MReg, allocation: &Allocation) -> Result<Option<Location>, Error> {
+    location_at(reg, allocation, u32::MAX)
+}
+
+fn location_at(
+    reg: MReg,
+    allocation: &Allocation,
+    position: u32,
+) -> Result<Option<Location>, Error> {
     match reg {
         MReg::Physical(id) if id < 64 && id != 31 => Ok(Some(Location::Reg(PhysReg(id)))),
         MReg::Physical(_) => Err(super::error("invalid physical GPR")),
-        MReg::Virtual(id) => match allocation.values.get(id as usize).map(|v| v.placement) {
-            Some(Placement::Location(loc)) => Ok(Some(loc)),
-            Some(Placement::Dead) => Ok(None),
+        MReg::Virtual(id) => match allocation.values.get(id as usize) {
+            Some(value) if value.placement == Placement::Dead => Ok(None),
+            Some(value) if value.location_at(position).is_some() => Ok(value.location_at(position)),
             _ => Err(super::error(
                 "missing allocation or unexpected rematerialization",
             )),
@@ -363,6 +414,7 @@ pub(super) fn rewrite_item(
     allocation: &Allocation,
     frame: &Frame,
     runtime: &mut super::sites::Emitter<'_>,
+    position: u32,
 ) -> Result<(), Error> {
     match item {
         Item::Memory(kind) => super::memory::lower(*kind, out, runtime),
@@ -411,7 +463,7 @@ pub(super) fn rewrite_item(
         Item::Constant { dest, .. }
         | Item::StackAddr { dest, .. }
         | Item::SymbolAddr { dest, .. } => {
-            let Some(loc) = location(MReg::Virtual(*dest), allocation)? else {
+            let Some(loc) = location_at(MReg::Virtual(*dest), allocation, position)? else {
                 return Ok(());
             };
             let reg = match loc {
@@ -456,7 +508,7 @@ pub(super) fn rewrite_item(
             Ok(())
         }
         Item::Incoming { dest, index } => {
-            let Some(loc) = location(MReg::Virtual(*dest), allocation)? else {
+            let Some(loc) = location_at(MReg::Virtual(*dest), allocation, position)? else {
                 return Ok(());
             };
             let reg = match loc {
@@ -610,6 +662,7 @@ pub(super) fn rewrite_item(
                 allocation,
                 frame,
                 runtime,
+                position,
             )
         }
         Item::TailCall { target, arguments } => {
@@ -626,7 +679,7 @@ pub(super) fn rewrite_item(
             emit(out, "ret", vec![Operand::Reg(Reg::x(30))])
         }
         Item::Inst(inst) => {
-            let operands = rewrite_operands(out, &inst.operands, allocation, frame)?;
+            let operands = rewrite_operands(out, &inst.operands, allocation, frame, position)?;
             out.push(layout::Item::Inst(Inst::new(inst.form, operands.operands)));
             for (reg, slot) in operands.stores {
                 stack(out, false, reg, offset(frame, slot)?)?;
@@ -638,7 +691,7 @@ pub(super) fn rewrite_item(
             operands,
             target,
         } => {
-            let operands = rewrite_operands(out, operands, allocation, frame)?;
+            let operands = rewrite_operands(out, operands, allocation, frame, position)?;
             if !operands.stores.is_empty() {
                 return Err(super::error("branch cannot define a virtual register"));
             }
@@ -730,6 +783,7 @@ fn arguments_to_abi(
         allocation,
         frame,
         runtime,
+        u32::MAX,
     )
 }
 
@@ -743,6 +797,7 @@ fn rewrite_operands(
     operands: &[MOperand],
     allocation: &Allocation,
     frame: &Frame,
+    position: u32,
 ) -> Result<Operands, Error> {
     let mut loaded = Vec::<(MReg, u8)>::new();
     for operand in operands {
@@ -754,7 +809,7 @@ fn rewrite_operands(
         };
         if let Some(source) = source
             && !loaded.iter().any(|(id, _)| *id == source)
-            && let Some(Location::Slot(slot)) = location(source, allocation)?
+            && let Some(Location::Slot(slot)) = location_at(source, allocation, position)?
         {
             let fp = allocation
                 .values
@@ -785,7 +840,7 @@ fn rewrite_operands(
             MOperand::Reg(reg, width, access) => (*reg, *width, !matches!(access, Access::Read)),
             MOperand::Address(reg) => (*reg, Width::X, false),
         };
-        let physical = match location(reg, allocation)?
+        let physical = match location_at(reg, allocation, position)?
             .ok_or_else(|| super::error("instruction uses dead value"))?
         {
             Location::Reg(reg) => reg.0,

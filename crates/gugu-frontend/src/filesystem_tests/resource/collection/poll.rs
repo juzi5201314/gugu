@@ -11,7 +11,7 @@ fn pressure_poll_dispatches_gc_once_and_preserves_stack_resource() {
     harness.gc_config = CONFIG;
     harness.block_budget = 32768;
     harness.clock.extend([1000, 1125]);
-    let (mut memory, _) = graph_memory();
+    let (mut memory, _) = graph_memory(&mut harness);
     let nursery = 4194304;
     let arena_bytes = 2097152;
     memory.resize((nursery + arena_bytes + 65536) as usize, 0);

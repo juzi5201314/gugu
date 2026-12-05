@@ -64,9 +64,11 @@ pub fn build_world(
         hir.fingerprint(),
         &placement,
         &[],
+        gugu_base::OptimizationGoal::default(),
     );
     Ok(GirWorldV1 {
         schema: WORLD_SCHEMA,
+        optimization_goal: gugu_base::OptimizationGoal::default(),
         hir_fingerprint: hir.fingerprint(),
         bodies,
         fragments: Vec::new(),
@@ -86,6 +88,7 @@ pub fn attach_fragments(world: GirWorldV1, mono: &MonoWorldV1) -> GirWorldV1 {
         world.hir_fingerprint,
         &world.placement,
         &world.concrete,
+        world.optimization_goal,
     );
     GirWorldV1 {
         fragments,

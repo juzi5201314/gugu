@@ -14,6 +14,7 @@ pub(crate) struct RegistryDef {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ConfigValues {
+    pub(crate) opt_level: Option<gugu_compiler::OptimizationGoal>,
     pub(crate) target: Option<String>,
     pub(crate) cache_dir: Option<PathBuf>,
     pub(crate) target_dir: Option<PathBuf>,
@@ -48,6 +49,8 @@ pub(crate) struct ConfigFile {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct BuildConfig {
+    #[serde(rename = "opt-level")]
+    opt_level: Option<gugu_compiler::OptimizationGoal>,
     target: Option<String>,
     #[serde(rename = "target-dir")]
     target_dir: Option<PathBuf>,
@@ -100,6 +103,9 @@ struct PermissionConfig {
 impl ConfigValues {
     /// `allow_token`：只有用户配置文件允许携带 `token`。
     pub(crate) fn apply(&mut self, config: ConfigFile, allow_token: bool) {
+        if config.build.opt_level.is_some() {
+            self.opt_level = config.build.opt_level;
+        }
         if config.build.target.is_some() {
             self.target = config.build.target;
         }
@@ -287,6 +293,24 @@ mod tests {
     use std::sync::{Mutex, MutexGuard};
 
     static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn optimization_config_validates_and_overrides_by_layer() {
+        use gugu_compiler::OptimizationGoal;
+        let mut values = ConfigValues::default();
+        for (text, goal) in [
+            ("size", OptimizationGoal::Size),
+            ("speed", OptimizationGoal::Speed),
+        ] {
+            let config =
+                toml::from_str::<ConfigFile>(&format!("[build]\nopt-level = '{text}'\n")).unwrap();
+            values.apply_test(config);
+            assert_eq!(values.opt_level, Some(goal));
+            values.apply_test(ConfigFile::default());
+            assert_eq!(values.opt_level, Some(goal));
+        }
+        assert!(toml::from_str::<ConfigFile>("[build]\nopt-level = 'fast'\n").is_err());
+    }
 
     struct EnvVarGuard {
         _lock: MutexGuard<'static, ()>,

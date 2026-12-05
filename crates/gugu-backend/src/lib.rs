@@ -9,6 +9,7 @@ pub mod a64;
 pub mod macho;
 mod metadata;
 mod native_link;
+pub mod reachability;
 pub mod regalloc;
 pub mod x64;
 pub use native_link::{NativeImport, NativeImportKind, NativeLink};
@@ -51,6 +52,7 @@ pub struct BackendPlan {
     pub lir_safepoint_count: u32,
     pub lir_fingerprint: [u8; 32],
     pub optimization_revision: u32,
+    pub optimization_goal: gugu_base::OptimizationGoal,
     pub poll_budget: u32,
     pub poll_count: u32,
     pub poll_free_leaf_count: u32,
@@ -644,6 +646,7 @@ pub fn plan(
         lir_safepoint_count: u32::try_from(lir.safepoints()).expect("LIR safepoint 数量适配 u32"),
         lir_fingerprint: lir.fingerprint(),
         optimization_revision: lir.optimization_revision(),
+        optimization_goal: lir.optimization_goal(),
         poll_budget: lir.poll_budget(),
         poll_count: u32::try_from(lir.poll_count()).expect("poll 数量适配 u32"),
         poll_free_leaf_count: u32::try_from(lir.poll_free_leaf_count())

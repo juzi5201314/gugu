@@ -34,12 +34,23 @@ fn fail() { unsafe { std.runtime.process_exit(2) } }
 fn mask_bit(signo: uint) uint { if signo == 0 || signo > 64 { return 0 } uint(1) << (signo - 1) }
 
 #[cfg(not(os = "macos"))]
-pub fn pending() bool { unsafe { ctl != 0 && word(ctl) != 0 } }
+pub fn pending() bool {
+    if ctl == 0 { return false }
+    let sub = word(ctl)
+    while sub != 0 {
+        if word(sub + 64) == 0 { return true }
+        sub = word(sub)
+    }
+    false
+}
 #[cfg(os = "macos")]
 pub fn pending() bool = ctl != 0 && word(ctl + 16) != 0
 
 fn control() uint {
     if ctl != 0 { return ctl }
+    std.runtime.network_service.install_signal(service, pending)
+    #[cfg(not(os = "windows"))]
+    std.runtime.network_service.install_signal_cleanup(shutdown)
     let page = control_allocate(4096)
     let i: uint = 0
     while i < 4096 { put(page + i, 0)
@@ -60,10 +71,10 @@ fn arm(extra_mask: uint) uint { unsafe {
     if merged == word(page + 16) { return 0 }
     put(page + 16, merged)
     put(word(page + 48), merged)
-    let blocked = native_call(14, 0, word(page + 48), 0, 8, 0, 0, 0, 0, 0)
+    let blocked = native.call(31, 0, word(page + 48), 0, 8, 0, 0)
     if blocked.error != 0 { return blocked.error }
     let fd = word(page + 8)
-    let created = native_call(289, if fd == 0 { ~uint(0) } else { fd }, word(page + 48), 8, 524288, 0, 0, 0, 0, 0)
+    let created = native.call(32, if fd == 0 { ~uint(0) } else { fd }, word(page + 48), 8, 526336, 0, 0)
     if created.error != 0 { return created.error }
     if fd == 0 { put(page + 8, created.value) }
     0
@@ -146,7 +157,29 @@ fn disarm_closed() {
     }
     if word(ctl + 16) != keep { darwin_disarm(ctl, keep) }
 }
-#[cfg(not(os = "macos"))]
+#[cfg(os = "linux")]
+fn disarm_closed() {
+    let keep: uint = 0
+    let sub = word(ctl)
+    while sub != 0 {
+        if word(sub + 64) == 0 { keep = keep | word(sub + 8) }
+        sub = word(sub)
+    }
+    let removed = word(ctl + 16) & ~keep
+    if removed == 0 { return }
+    let cell = word(ctl + 48)
+    put(cell, removed)
+    if native.call(31, 1, cell, 0, 8, 0, 0).error != 0 { fail() }
+    put(cell, keep)
+    put(ctl + 16, keep)
+    if keep == 0 {
+        if native.call(7, word(ctl + 8), 0, 0, 0, 0, 0).error != 0 { fail() }
+        put(ctl + 8, 0)
+    } else {
+        if native.call(32, word(ctl + 8), cell, 8, 526336, 0, 0).error != 0 { fail() }
+    }
+}
+#[cfg(os = "windows")]
 fn disarm_closed() {}
 #[cfg(os = "macos")]
 fn pump(page: uint) { _ = page }
@@ -191,6 +224,23 @@ fn cleanup(control: uint) { unsafe {
     complete_close(control, 0)
 } }
 
+/* 自然退出在所有资源关闭之后回收订阅队列；句柄存活期间仍允许取尽已关闭队列。*/
+#[cfg(not(os = "windows"))]
+fn shutdown() {
+    let page = ctl
+    let sub = word(page)
+    while sub != 0 {
+        let next = word(sub)
+        control_free(word(sub + 24), word(sub + 32) * RING_ENTRY_BYTES)
+        control_free(sub, SUB_BYTES)
+        sub = next
+    }
+    control_free(word(page + 40), SIGINFO_BYTES)
+    control_free(word(page + 48), 8)
+    control_free(page, 4096)
+    ctl = 0
+}
+
 /// `capacity` 是不同信号各自的队列深度；同一 signo 未取走时合并而不是占新槽。
 /// 直接返回资源值，使创建者到订阅句柄之间的租约传递保持连续。
 pub fn subscribe(mask: uint, capacity: uint) Option[resource.ResourceCell] { unsafe {
@@ -214,24 +264,9 @@ pub fn close(control: uint) { unsafe {
     resource.close_raw(control)
 } }
 
-/* 提交一次阻塞读：native worker 线程持有 in-flight 请求直到 signalfd 可读或 fd 关闭。*/
+/* Linux signalfd 非阻塞轮询，不能让无人订阅的原生读线程阻止进程退出。*/
 #[cfg(os = "linux")]
-fn pump(page: uint) { unsafe {
-    if word(page + 8) == 0 || word(page + 56) != 0 { return }
-    if word(page + 24) == 0 {
-        put(page + 24, control_allocate(REQUEST_BYTES))
-        put(page + 32, control_allocate(WORKER_STACK_BYTES) + WORKER_STACK_BYTES)
-    }
-    let req = word(page + 24)
-    let i: uint = 0
-    while i < REQUEST_BYTES { put(req + i, 0)
- i = i + 8 }
-    put(req + 8, 0)
-    put(req + 16, word(page + 8))
-    put(req + 24, word(page + 40))
-    put(req + 32, SIGINFO_BYTES)
-    if std.runtime.fs_start(req, word(page + 32)) == 0 { put(page + 56, 1) }
-} }
+fn pump(page: uint) { _ = page }
 /* Windows 泵：native worker 在事件上 WaitForSingleObject(INFINITE)；
    事件由 handler 片段 SetEvent，auto-reset 保证返回后自动清位。*/
 #[cfg(os = "windows")]
@@ -254,11 +289,10 @@ fn pump(page: uint) { unsafe {
 /* signalfd_siginfo 的 ssi_signo 在 +0（u32）。*/
 #[cfg(os = "linux")]
 fn harvest(page: uint) { unsafe {
-    if word(page + 56) == 0 { return }
-    let req = word(page + 24)
-    if std.runtime.fs_poll(req) == 0 { return }
-    put(page + 56, 0)
-    if word(req + REQUEST_ERROR) != 0 || word(req + REQUEST_VALUE) < 32 { return }
+    if word(page + 8) == 0 { return }
+    let result = native.call(33, word(page + 8), word(page + 40), SIGINFO_BYTES, 0, 0, 0)
+    if result.error == 11 || result.error == 4 { return }
+    if result.error != 0 || result.value != SIGINFO_BYTES { fail() }
     deliver(word(word(page + 40)) & 4294967295)
 } }
 /* Windows 收获：等待返回后把 ctl+72 掩码各位翻译成 signo 逐位投递（ctrl+1）。*/
@@ -334,13 +368,11 @@ fn wake_waiter(sub: uint) { unsafe {
     ready_hot(hot)
 } }
 
-/* 掩码同步：service 跑在每个 worker 线程上，把订阅并集掩码就地应用到当前线程；
-   之后 pump 派生的原生读线程随创建者继承掩码，pre-subscribe 的 worker 在下一轮
-   service 里自愈。避免信号落到未屏蔽线程执行默认动作。*/
+/* 每个 managed worker 在 service 时屏蔽当前捕获面；新原生线程继承创建者的掩码。*/
 #[cfg(os = "linux")]
 fn mask_sync(page: uint) { unsafe {
     if word(page + 16) == 0 { return }
-    let applied = native_call(14, 0, word(page + 48), 0, 8, 0, 0, 0, 0, 0)
+    let applied = native.call(31, 0, word(page + 48), 0, 8, 0, 0)
     if applied.error != 0 { panic("signal: sigprocmask 失败") }
 } }
 #[cfg(os = "windows")]

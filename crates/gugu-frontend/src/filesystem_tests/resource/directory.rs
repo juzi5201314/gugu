@@ -4,7 +4,7 @@ const ALIAS: u64 = 2048;
 
 fn setup(output: &Compilation) -> (ResourceHarness<'_>, Vec<u8>) {
     let mut harness = ResourceHarness::new(output);
-    let mut memory = memory();
+    let mut memory = memory(&mut harness);
     put(&mut memory, HOT + 48, COLD);
     put(&mut memory, CONTROL + 72, 2);
     put(&mut memory, ALIAS, CONTROL);

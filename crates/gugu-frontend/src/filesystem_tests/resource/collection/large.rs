@@ -4,7 +4,7 @@ pub(super) fn large_field_barrier_uses_registered_range_without_arena_probe() {
     let mut harness = runtime_harness();
     harness.gc_config = CONFIG;
     harness.block_budget = 32768;
-    let (mut memory, meta) = graph_memory();
+    let (mut memory, meta) = graph_memory(&mut harness);
     let payload = 6291456;
     memory.resize((payload + 4096) as usize, 0);
     let record = meta + 55576 + 64 * 64;
@@ -33,7 +33,7 @@ pub(super) fn large_mapping_is_traced_then_released_once(output: &Compilation) {
     let mut harness = ResourceHarness::new(output);
     harness.gc_config = CONFIG;
     harness.block_budget = 32768;
-    let (mut memory, meta) = graph_memory();
+    let (mut memory, meta) = graph_memory(&mut harness);
     let base = 262144;
     let payload = base + 4096;
     let record = meta + 55576 + 64 * 64;

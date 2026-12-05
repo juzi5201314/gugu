@@ -10,16 +10,49 @@ use std::fmt;
 /// runtime artifact 容器魔数。
 pub const ARTIFACT_MAGIC: [u8; 8] = *b"GUGURT01";
 /// runtime artifact schema。
-pub const ARTIFACT_SCHEMA: u32 = 4;
+pub const ARTIFACT_SCHEMA: u32 = 5;
 
 /// 内建块物化表的 schema：表集或表内布局变化时递增。
 /// 5：函数表项追加 poll 之后的 LIR body 层。
 /// 6：函数表项追加 absorb 之前的 x64 片段层。
-pub const PREBUILT_SCHEMA: u32 = 7;
+pub const PREBUILT_SCHEMA: u32 = 8;
 /// payload 的域隔离标签。
 pub const ARTIFACT_DOMAIN: &str = "gugu-runtime-artifact-v1";
 /// GBC payload 编码版本。
 pub const GBC_SCHEMA: u32 = 1;
+
+/// 编译目标代码的优化取向；不改变语言语义或源码 cfg。
+#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OptimizationGoal {
+    /// 优先运行速度。
+    #[default]
+    Speed,
+    /// 优先代码体积。
+    Size,
+}
+
+impl OptimizationGoal {
+    /// 稳定的配置与诊断名称。
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Speed => "speed",
+            Self::Size => "size",
+        }
+    }
+}
+
+impl std::str::FromStr for OptimizationGoal {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "speed" => Ok(Self::Speed),
+            "size" => Ok(Self::Size),
+            _ => Err(format!("未知优化目标 `{value}`，应为 speed 或 size")),
+        }
+    }
+}
 
 /// 当前 build-time 支持的目标。
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
@@ -131,6 +164,8 @@ pub struct RuntimeGenericTemplateV1 {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RuntimeFunctionArtifactV1 {
+    /// 该表项的优化取向；不同取向不能交叉安装。
+    pub optimization_goal: OptimizationGoal,
     /// 实例 MonoKey digest 的小写十六进制。
     pub stable_mono_key: String,
     /// 层字节的内容摘要（[`Self::content_fingerprint`]）；只作断言，安装端重算比对。
@@ -147,6 +182,7 @@ impl RuntimeFunctionArtifactV1 {
     /// key 与各层字节的内容摘要：每层先写 `u64` 小端长度再写字节。
     pub fn content_fingerprint(&self) -> [u8; 32] {
         let mut hash = blake3::Hasher::new_derive_key("gugu-builtin-function-v1");
+        hash.update(self.optimization_goal.name().as_bytes());
         hash.update(self.stable_mono_key.as_bytes());
         for layer in [&self.analysis, &self.lir, &self.x64] {
             hash.update(&(layer.len() as u64).to_le_bytes());
@@ -254,7 +290,7 @@ pub struct RuntimePrebuiltV1 {
     pub fingerprints: Vec<([u8; 32], [u8; 32])>,
     /// 函数表各层的 revision（层名 → 版本），按层名严格排序；函数表为空时也可为空。
     pub function_revisions: Vec<(String, u32)>,
-    /// 可安装内建实例，按 `stable_mono_key` 严格升序。
+    /// 可安装内建实例，按 `(optimization_goal, stable_mono_key)` 严格升序。
     pub functions: Vec<RuntimeFunctionArtifactV1>,
     /// 固定地板集：rt0 与 machine entry 恒需的内建模块，按逻辑路径严格升序。
     pub floor_modules: Vec<String>,
@@ -265,6 +301,10 @@ pub struct RuntimePrebuiltV1 {
 }
 
 impl RuntimePrebuiltV1 {
+    /// 同一取向的连续函数表视图；排序不变量由容器校验保证。
+    pub fn functions_for(&self, goal: OptimizationGoal) -> &[RuntimeFunctionArtifactV1] {
+        function_partition(&self.functions, goal)
+    }
     /// 校验物化表的结构不变量。
     ///
     /// 这里只查容器可判定的部分：层名与表内容的对应关系、每张表的域摘要口径由前端在安装时
@@ -373,10 +413,10 @@ impl RuntimePrebuiltV1 {
             .functions
             .iter()
             .any(|function| !well_formed(&function.stable_mono_key))
-            || self
-                .functions
-                .windows(2)
-                .any(|pair| pair[0].stable_mono_key >= pair[1].stable_mono_key)
+            || self.functions.windows(2).any(|pair| {
+                (pair[0].optimization_goal, &pair[0].stable_mono_key)
+                    >= (pair[1].optimization_goal, &pair[1].stable_mono_key)
+            })
         {
             return Err(RuntimeArtifactError::Manifest(
                 "函数表 key 必须是严格升序的 64 位小写十六进制 digest".to_owned(),
@@ -384,6 +424,16 @@ impl RuntimePrebuiltV1 {
         }
         Ok(())
     }
+}
+
+/// 从已验证排序的函数表中选择优化取向，保持安装下标在各层一致。
+pub fn function_partition(
+    functions: &[RuntimeFunctionArtifactV1],
+    goal: OptimizationGoal,
+) -> &[RuntimeFunctionArtifactV1] {
+    let start = functions.partition_point(|entry| entry.optimization_goal < goal);
+    let end = functions.partition_point(|entry| entry.optimization_goal <= goal);
+    &functions[start..end]
 }
 
 /// 完整 runtime artifact。
@@ -813,6 +863,7 @@ fn encode_payload(payload: &RuntimeArtifactPayloadV1) -> Result<Vec<u8>, Runtime
         }
         encoder.len(prebuilt.functions.len())?;
         for function in &prebuilt.functions {
+            encoder.u32(function.optimization_goal as u32);
             encoder.string(&function.stable_mono_key)?;
             encoder.digest(&function.fingerprint);
             encoder.bytes(&function.analysis)?;
@@ -940,6 +991,11 @@ fn decode_prebuilt(
     let mut functions = Vec::with_capacity(function_count);
     for _ in 0..function_count {
         functions.push(RuntimeFunctionArtifactV1 {
+            optimization_goal: match decoder.u32()? {
+                0 => OptimizationGoal::Speed,
+                1 => OptimizationGoal::Size,
+                _ => return Err(RuntimeArtifactError::Codec("无效的函数优化目标".to_owned())),
+            },
             stable_mono_key: decoder.string()?,
             fingerprint: decoder.digest()?,
             analysis: decoder.bytes()?,
@@ -1179,6 +1235,7 @@ mod tests {
     /// 一条函数表项；key 以两位前缀加零补齐成 64 位十六进制。
     fn sample_function(prefix: &str) -> RuntimeFunctionArtifactV1 {
         RuntimeFunctionArtifactV1 {
+            optimization_goal: OptimizationGoal::Speed,
             stable_mono_key: format!("{prefix:0<64}"),
             fingerprint: [3; 32],
             analysis: Bytes::from_static(&[1]),
@@ -1215,6 +1272,35 @@ mod tests {
             canonical_manifest_bytes(&artifact.manifest),
             "artifact 身份由 manifest 决定，不随 payload 变化"
         );
+    }
+
+    #[test]
+    fn prebuilt_optimization_partitions_round_trip_and_affect_identity() {
+        let mut prebuilt = sample_prebuilt();
+        let mut size = prebuilt.functions.clone();
+        for function in &mut size {
+            function.optimization_goal = OptimizationGoal::Size;
+        }
+        assert_ne!(
+            prebuilt.functions[0].content_fingerprint(),
+            size[0].content_fingerprint()
+        );
+        let count = size.len();
+        prebuilt.functions.extend(size);
+        let artifact = with_prebuilt(prebuilt);
+        artifact.validate().unwrap();
+        let decoded = RuntimeArtifactV1::decode(artifact.encode().unwrap().into()).unwrap();
+        assert_eq!(decoded, artifact);
+        let prebuilt = decoded.payload.prebuilt.unwrap();
+        for goal in [OptimizationGoal::Speed, OptimizationGoal::Size] {
+            assert_eq!(prebuilt.functions_for(goal).len(), count);
+            assert!(
+                prebuilt
+                    .functions_for(goal)
+                    .iter()
+                    .all(|function| function.optimization_goal == goal)
+            );
+        }
     }
 
     #[test]

@@ -25,22 +25,23 @@ pub(crate) fn allocate_roots(
 ) -> Result<Allocation, Error> {
     let mut site_positions = std::collections::BTreeMap::new();
     let count = function.types.len();
-    let words = count.div_ceil(64);
     let blocks = function.blocks.len();
     let mut values = vec![
         regalloc::live::Interval {
             start: u32::MAX,
             end: 0,
             uses: vec![],
+            definitions: vec![],
+            segments: vec![],
             rematerializable: false,
             weight: 0
         };
         count
     ];
-    let mut uses = vec![vec![0_u64; words]; blocks];
-    let mut defs = uses.clone();
     let mut points = Vec::new();
     let mut scan_points = Vec::new();
+    let mut resumable = Vec::new();
+    let context_switch = crate::x64::mangle::mangle_runtime("context_switch");
     let mut predecessors = vec![vec![]; blocks];
     for (block, selected) in function.blocks.iter().enumerate() {
         for successor in &selected.successors {
@@ -55,6 +56,10 @@ pub(crate) fn allocate_roots(
                 .and_then(|p| p.checked_mul(2))
                 .ok_or_else(|| super::error("A64 allocation position overflow"))?;
             let call = site.item.is_call();
+            if matches!(&site.item, super::machine::Item::Call { target, .. } if target == &context_switch)
+            {
+                resumable.push(position);
+            }
             let source = match site.item {
                 super::machine::Item::Poll { block, instruction } => Some((block, instruction)),
                 super::machine::Item::Call { safepoint, .. } => safepoint,
@@ -95,12 +100,11 @@ pub(crate) fn allocate_roots(
                     value.start = value.start.min(position);
                     value.end = value.end.max(position);
                     value.uses.push(position);
-                    uses[block][id as usize / 64] |= 1 << (id % 64);
                 }
                 if !matches!(access, Access::Read) {
+                    value.definitions.push(position + 1);
                     value.start = value.start.min(position + 1);
                     value.end = value.end.max(position + 1);
-                    defs[block][id as usize / 64] |= 1 << (id % 64);
                 }
             }
             points.push(regalloc::live::BlockPoint {
@@ -127,8 +131,6 @@ pub(crate) fn allocate_roots(
             .collect(),
         predecessors,
         entry: function.entry,
-        uses,
-        defs,
         points,
         values,
     })
@@ -156,6 +158,8 @@ pub(crate) fn allocate_roots(
                 },
                 rematerializable: false,
                 range: (v.start, v.end),
+                segments: v.segments,
+                uses: v.uses,
                 forced: false,
                 weight: v.weight,
                 hints: vec![],
@@ -163,7 +167,16 @@ pub(crate) fn allocate_roots(
             .collect(),
     };
     let mut scanned = regalloc::scan::scan(&input, registers).map_err(shared)?;
-    let slots = regalloc::slots::assign(&mut scanned.values, registers).map_err(shared)?;
+    let regions = promotion_regions(function);
+    regalloc::promote::run(
+        &input,
+        &mut scanned.values,
+        &regions,
+        registers,
+        abi::CALLER_SAVED,
+    );
+    let slots =
+        regalloc::slots::assign(&mut scanned.values, registers, &resumable).map_err(shared)?;
     Ok(Allocation {
         types: function.types.clone(),
         values: scanned.values,
@@ -171,6 +184,46 @@ pub(crate) fn allocate_roots(
         stats: scanned.stats,
         site_positions,
     })
+}
+
+fn promotion_regions(function: &Function) -> Vec<Vec<regalloc::promote::Access>> {
+    use super::machine::Item;
+    let mut regions = Vec::new();
+    let mut point = 0;
+    for block in &function.blocks {
+        let mut region = Vec::new();
+        for site in &block.items {
+            if matches!(
+                site.item,
+                Item::Inst(_)
+                    | Item::Constant { .. }
+                    | Item::StackAddr { .. }
+                    | Item::SymbolAddr { .. }
+                    | Item::Incoming { .. }
+            ) {
+                for (reg, access) in site.item.events() {
+                    if let MReg::Virtual(value) = reg {
+                        let read = access != Access::Write;
+                        let write = access != Access::Read;
+                        region.push(regalloc::promote::Access {
+                            value,
+                            point,
+                            read,
+                            write,
+                            cost: u32::from(read) + u32::from(write),
+                        });
+                    }
+                }
+            } else if !region.is_empty() {
+                regions.push(std::mem::take(&mut region));
+            }
+            point += 1;
+        }
+        if !region.is_empty() {
+            regions.push(region);
+        }
+    }
+    regions
 }
 
 pub fn shared(error: regalloc::Error) -> Error {

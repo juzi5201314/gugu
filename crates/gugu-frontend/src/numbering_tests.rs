@@ -81,9 +81,15 @@ fn assert_numbering_stable(label: &str, request: impl Fn() -> CompileRequest) {
 /// 空程序：只含 `main`。
 #[test]
 fn empty_program_installs_like_a_fresh_derivation() {
-    assert_numbering_stable("empty-main", || {
-        CompileRequest::single_file("main.gg", "fn main() {}\n", TargetName::X86_64Linux)
-    });
+    for goal in [
+        crate::OptimizationGoal::Speed,
+        crate::OptimizationGoal::Size,
+    ] {
+        assert_numbering_stable(goal.name(), || {
+            CompileRequest::single_file("main.gg", "fn main() {}\n", TargetName::X86_64Linux)
+                .with_optimization_goal(goal)
+        });
+    }
 }
 
 /// 泛型约束：接口 bound 驱动的实例化。
@@ -142,7 +148,7 @@ fn gc_probe_installs_like_a_fresh_derivation() {
 /// 这条断言把「内建块已安装」从输出等价性提升到工作量的可观测事实：内建块占 owner 表绝大多数
 /// 条目，若其中任何一个被重新降级，`Complete` 的 GIR cell 数量会立刻跳到数百。canonical 程序与
 /// 录制用的程序同形，函数表每一项都必须入选可安装集，这些实例不注册 `BuildLir` cell，录制了
-/// x64 层的实例也不注册 `CodegenFragment` cell。
+/// x64 层的实例也不注册 `CodegenFragment` cell。这里显式使用完整候选录制上下文。
 #[test]
 fn materialized_block_skips_builtin_derivation() {
     let mut source_map = crate::SourceMap::new(vec![
@@ -171,7 +177,7 @@ fn materialized_block_skips_builtin_derivation() {
             embed: None,
         },
         &engine,
-        crate::testing::resources(),
+        crate::testing::resources().for_function_recording(),
         crate::frontend::PrefixMode::Install,
     )
     .unwrap();
@@ -179,7 +185,7 @@ fn materialized_block_skips_builtin_derivation() {
     let recorded = crate::testing::resources()
         .prebuilt()
         .expect("测试 artifact 已物化")
-        .functions
+        .functions_for(crate::OptimizationGoal::Speed)
         .len();
     assert!(recorded > 100, "函数表应覆盖运行时实例：只有 {recorded} 项");
     assert_eq!(
@@ -260,7 +266,7 @@ fn materialized_block_skips_builtin_derivation() {
     .unwrap();
     let machine = prebuilt
         .unwrap()
-        .functions
+        .functions_for(crate::OptimizationGoal::Speed)
         .iter()
         .filter(|function| !function.x64.is_empty())
         .count();

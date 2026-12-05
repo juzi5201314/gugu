@@ -74,6 +74,7 @@ pub fn deadline_after(seconds: uint, nanos: uint) uint {
 pub fn sleep_until(deadline: uint, cancel: uint) uint { unsafe {
     if cancelled(cancel) { return CANCELLED }
     if expired(deadline, now()) { return 0 }
+    std.runtime.network_service.install_timer(service, pending)
     let node = control_allocate(NODE_BYTES)
     defer { control_free(node, NODE_BYTES) }
     heap_store_word(node + NODE_NEXT, 0)

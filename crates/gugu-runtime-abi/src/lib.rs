@@ -14,6 +14,7 @@ use target::{Rt0Kind, TargetName};
 
 pub use gugu_compiler_core::RuntimeSourceRecordV1 as RuntimeSource;
 pub use gugu_compiler_core::RuntimeSourceRole;
+pub use gugu_compiler_core::{OptimizationGoal, function_partition};
 pub use gugu_compiler_core::{
     RuntimeArtifactError, RuntimeArtifactManifestV1, RuntimeArtifactPayloadV1, RuntimeArtifactV1,
     RuntimeContractRecordV1, RuntimeFunctionArtifactV1, RuntimeGenericTemplateV1,
@@ -106,6 +107,7 @@ pub mod scheduler_schema;
     reason = "shared heap 契约段由 runtime raw、世界与 ImagePlan 消费"
 )]
 pub mod shared_heap_schema;
+pub mod source_map;
 #[allow(dead_code, reason = "栈尺寸与精确复制协议的确定性参照实现")]
 pub mod stack;
 #[allow(
@@ -997,6 +999,8 @@ pub const GLUE_DEFS: &[GlueDef] = &[
 #[derive(Clone, Copy, Debug)]
 pub struct RuntimeResources<'a> {
     artifact: &'a RuntimeArtifactV1,
+    optimization_goal: OptimizationGoal,
+    record_functions: bool,
     intrinsics: &'static [IntrinsicBoundary],
 }
 
@@ -1014,8 +1018,31 @@ impl<'a> RuntimeResources<'a> {
     pub fn new(artifact: &'a RuntimeArtifactV1) -> Self {
         Self {
             artifact,
+            optimization_goal: OptimizationGoal::default(),
+            record_functions: false,
             intrinsics: INTRINSICS,
         }
+    }
+
+    /// 设置用户代码与内建函数表共同使用的优化取向。
+    pub fn with_optimization_goal(mut self, goal: OptimizationGoal) -> Self {
+        self.optimization_goal = goal;
+        self
+    }
+
+    /// 构建期保留 runtime 标记入口，录制覆盖可选服务的函数表。
+    pub fn for_function_recording(mut self) -> Self {
+        self.record_functions = true;
+        self
+    }
+
+    pub fn records_functions(self) -> bool {
+        self.record_functions
+    }
+
+    /// 当前函数表分区。
+    pub fn optimization_goal(self) -> OptimizationGoal {
+        self.optimization_goal
     }
 
     /// 返回本变更登记的 runtime glue 绑定表。

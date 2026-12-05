@@ -26,6 +26,8 @@
 
 优先级：命令行 > 环境变量 > workspace 配置 > 用户配置 > 内置默认。
 
+优化目标默认 `speed`：`gugu build main.gg -O` 等价于 `--opt-level=speed`；`gugu build main.gg -Os` 等价于 `--opt-level=size`。也可在 `.gugu/config.toml` 的 `[build]` 中写 `opt-level = "size"`，命令行优先，重复指定报错。两档均保留独立可执行文件；size 降低内联预算、禁用扩张循环的优化，并共享安全的重复代码。预编译 runtime/std 按档位选择，缓存不会混用。
+
 ## 输出协议
 
 `--format json` 按行输出 JSONL 事件（诊断含 `code`/`severity`/span/notes）；`json-diagnostic-short` 只输出一条诊断。具体 schema 见[工具链与命令行](../spec/toolchain-cli.md)。

@@ -195,7 +195,28 @@ impl ValuePayload {
     fn of(value: &alloc::ValueAllocation) -> Self {
         let segments = match value.placement {
             alloc::Placement::Location(location) => {
-                vec![(value.range.0, value.range.1, location_code(location))]
+                let home = match location {
+                    alloc::Location::Gpr(reg) => {
+                        crate::regalloc::Location::Reg(crate::regalloc::PhysReg(reg.code()))
+                    }
+                    alloc::Location::Xmm(reg) => {
+                        crate::regalloc::Location::Reg(crate::regalloc::PhysReg(16 + reg.code()))
+                    }
+                    alloc::Location::Slot(slot) => crate::regalloc::Location::Slot(slot),
+                };
+                crate::regalloc::located_segments(&value.segments, &value.registers, home)
+                    .into_iter()
+                    .map(|(start, end, location)| {
+                        (
+                            start,
+                            end,
+                            match location {
+                                crate::regalloc::Location::Reg(reg) => i64::from(reg.0),
+                                crate::regalloc::Location::Slot(slot) => -i64::from(slot) - 1,
+                            },
+                        )
+                    })
+                    .collect()
             }
             alloc::Placement::Rematerialize | alloc::Placement::Dead => Vec::new(),
         };
@@ -206,15 +227,6 @@ impl ValuePayload {
             range: if value.is_live() { value.range } else { (0, 0) },
             segments,
         }
-    }
-}
-
-/// 位置的 payload 编码。
-fn location_code(location: alloc::Location) -> i64 {
-    match location {
-        alloc::Location::Gpr(gpr) => i64::from(gpr.code()),
-        alloc::Location::Xmm(xmm) => 16 + i64::from(xmm.code()),
-        alloc::Location::Slot(slot) => -i64::from(slot) - 1,
     }
 }
 
@@ -1210,7 +1222,8 @@ pub fn fragments(
         .map_err(|error| vec![invalid(error.message())])?;
     let encoder = contract.fingerprint();
     let lir_fingerprint = lir.fingerprint();
-    let entries = super::installed::entries(prebuilt).map_err(|error| vec![error])?;
+    let entries = super::installed::entries(prebuilt, lir.optimization_goal())
+        .map_err(|error| vec![error])?;
     let mut fragments = Vec::with_capacity(lir.bodies().len());
     for (index, (body, &from_table)) in lir.bodies().iter().zip(lir.installed()).enumerate() {
         let recorded = if from_table {

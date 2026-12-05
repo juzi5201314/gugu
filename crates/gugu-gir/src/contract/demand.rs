@@ -66,6 +66,16 @@ pub fn referenced(
     if body.kind == crate::gir::body::BodyKind::StaticInit && !coroutine_local(body.owner) {
         demand.insert("static_root_register");
     }
+    // LIR 在函数退出时释放仍占用栈槽的资源，参数也可能没有源级赋值。
+    // 非标量局部只登记候选；是否真正需要释放由最终 LIR 的调用边决定。
+    if body.locals.iter().skip(1).any(|local| {
+        !context
+            .type_at(local.ty, bindings)
+            .as_ref()
+            .is_ok_and(scalar)
+    }) {
+        demand.insert("resource_release");
+    }
     for statement in &body.statements {
         use crate::gir::body::{ResourceActionKind as Resource, ValueActionKind as Value};
         match &statement.kind {
@@ -88,12 +98,20 @@ pub fn referenced(
             _ => {}
         }
         if let StatementKind::Assign(place, value) = &statement.kind {
-            // 聚合写入托管槽时由 LIR 使用同一 descriptor 搬运与发布。
-            demand.insert("value_transfer");
-            demand.insert("value_forget");
-            demand.insert("resource_release");
+            // 标量写入不调用聚合搬运/遗忘入口。投影与泛型按实例绑定解析；
+            // 仍含复合类型的操作只登记候选，最终 LIR 执行闭包再按实际 placement 裁决。
+            if !place_type(context, body, *place, bindings)
+                .as_ref()
+                .is_some_and(scalar)
+            {
+                demand.extend(["value_transfer", "value_forget", "resource_release"]);
+            }
             match value {
-                Rvalue::Compare { .. } => {
+                Rvalue::Compare { left, .. }
+                    if !operand_type(context, body, left, bindings)
+                        .as_ref()
+                        .is_some_and(scalar) =>
+                {
                     demand.insert("string_compare");
                 }
                 // `+` 只在 string 结果上发 `concat` runtime 调用：按实例绑定代入后
@@ -205,6 +223,31 @@ pub fn referenced(
         }
     }
     for block in &body.blocks {
+        if let Terminator::Call {
+            callee: crate::gir::body::Callee::Dispatch(index),
+            ..
+        } = &block.terminator
+        {
+            let owner = &context.module.owners
+                [context.owner_of[body.owner.index()].expect("可执行 GIR 必须有 owner")];
+            let dispatch = &owner.dispatches[*index as usize];
+            // Eq/Ord 的内建派发在 LIR 才展开结构比较；它没有 Rvalue::Compare。
+            // 非标量 self 的字段可能含 string，候选仍由优化后的实际调用裁剪。
+            if dispatch.interface.as_ref().is_some_and(|interface| {
+                matches!(
+                    context.module.definitions[interface.definition.index()]
+                        .name
+                        .as_str(),
+                    "Eq" | "Ord"
+                )
+            }) && !context
+                .type_at(dispatch.self_ty, bindings)
+                .as_ref()
+                .is_ok_and(scalar)
+            {
+                demand.insert("string_compare");
+            }
+        }
         if matches!(&block.terminator, Terminator::Call { call_kind, .. } if *call_kind != crate::gir::body::CallKind::Managed)
         {
             demand.insert("foreign_copy");
@@ -241,4 +284,68 @@ pub fn referenced(
         }
     }
     demand
+}
+
+fn scalar(ty: &crate::semantics::Ty) -> bool {
+    use crate::semantics::Ty;
+    matches!(
+        ty,
+        Ty::Never
+            | Ty::Unit
+            | Ty::Bool
+            | Ty::Int { .. }
+            | Ty::Float(_)
+            | Ty::Char
+            | Ty::Ptr(_)
+            | Ty::TypeId
+    )
+}
+
+fn operand_type(
+    context: &MonoContext<'_>,
+    body: &GirBody,
+    operand: &crate::gir::body::Operand,
+    bindings: &BTreeMap<String, crate::semantics::Ty>,
+) -> Option<crate::semantics::Ty> {
+    use crate::gir::body::Operand;
+    match operand {
+        Operand::Copy(place) | Operand::MoveInternal(place) => {
+            place_type(context, body, *place, bindings)
+        }
+        Operand::Constant(id) => context
+            .type_at(body.constants[id.index()].ty, bindings)
+            .ok(),
+        Operand::Function(candidate) => context.type_at(candidate.signature, bindings).ok(),
+        Operand::LateConstRef { .. } => None,
+    }
+}
+
+fn place_type(
+    context: &MonoContext<'_>,
+    body: &GirBody,
+    place: crate::gir::body::Place,
+    bindings: &BTreeMap<String, crate::semantics::Ty>,
+) -> Option<crate::semantics::Ty> {
+    use crate::{gir::body::Projection, semantics::Ty};
+    let mut ty = context
+        .type_at(body.locals[place.local.index()].ty, bindings)
+        .ok()?;
+    for projection in &body.projections[place.range()] {
+        ty = match projection {
+            Projection::Field { field_ty, .. }
+            | Projection::TupleField { field_ty, .. }
+            | Projection::OpaqueCast(field_ty) => context.type_at(*field_ty, bindings).ok()?,
+            Projection::Deref => match ty {
+                Ty::Ref(inner) | Ty::Ptr(inner) => *inner,
+                _ => return None,
+            },
+            Projection::Index(_) | Projection::ConstantIndex { .. } => match ty {
+                Ty::Array(inner, _) | Ty::Slice(inner) => *inner,
+                _ => return None,
+            },
+            Projection::Downcast(_) => ty,
+            Projection::Subslice { .. } => return None,
+        };
+    }
+    Some(ty)
 }

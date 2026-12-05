@@ -10,7 +10,7 @@ pub(super) fn run_runtime_contracts() {
 fn shared_trim_resumes_bounded_scan_and_new_work_revokes_confirmation() {
     let mut harness = runtime_harness();
     harness.block_budget = 32768;
-    let (mut memory, _) = graph_memory();
+    let (mut memory, _) = graph_memory(&mut harness);
     let base = 131072;
     memory.resize(base + 18 * 8192, 0);
     for index in 0..18 {
@@ -54,7 +54,7 @@ fn shared_trim_resumes_bounded_scan_and_new_work_revokes_confirmation() {
 fn pressure_service_waits_for_resource_return_and_drains_both_caches() {
     let mut harness = runtime_harness();
     harness.block_budget = 32768;
-    let (mut memory, _) = graph_memory();
+    let (mut memory, _) = graph_memory(&mut harness);
     harness.reserve_script.push_back(73728);
     harness.run("shared", "shared_new_table", &[], &mut memory);
     let base = 90112;
@@ -106,7 +106,7 @@ fn pressure_reclaims_empty_shared_table_and_clears_reclaimable_bytes() {
     let mut harness = runtime_harness();
     harness.gc_config = CONFIG;
     harness.block_budget = 32768;
-    let (mut memory, _) = graph_memory();
+    let (mut memory, _) = graph_memory(&mut harness);
     let arena = 2097152;
     memory.resize((arena * 2 + 65536) as usize, 0);
     put(&mut memory, PROCESSOR + 3520, arena + 16);
@@ -152,7 +152,7 @@ fn shared_access_and_root_keep_payload_then_generation_rejects_stale_handle() {
     let mut harness = ResourceHarness::new(&output);
     harness.gc_config = CONFIG;
     harness.block_budget = 32768;
-    let (mut memory, _) = graph_memory();
+    let (mut memory, _) = graph_memory(&mut harness);
     let arena = 2097152;
     let table = 73728;
     let mapping = 262144;

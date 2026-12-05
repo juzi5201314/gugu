@@ -209,11 +209,14 @@ const LINUX: &[(i32, i32)] = &[
     (8, 291),
     (9, 233),
     (10, 232),
-    (21, 42), // connect
-    (22, 48), // shutdown
-    (23, 55), // getsockopt
-    (24, 45), // recvfrom
-    (25, 44), // sendto
+    (21, 42),  // connect
+    (22, 48),  // shutdown
+    (23, 55),  // getsockopt
+    (24, 45),  // recvfrom
+    (25, 44),  // sendto
+    (31, 14),  // 当前线程 rt_sigprocmask
+    (32, 289), // signalfd4
+    (33, 0),   // 非阻塞 signalfd read
 ];
 fn close_address(b: &mut Builder, done: LabelId) {
     let next = b.label();

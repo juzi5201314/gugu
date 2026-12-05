@@ -17,7 +17,7 @@ use crate::lir::stackmap::{self, LogicalRoot, LogicalSafepoint};
 use crate::runtime::{self, CodeLayout, SafepointLayout, StackLanding, TypedRoot};
 use crate::source::SourceFileId;
 use crate::target::TargetName;
-use source::{source_count, source_section};
+use source::source_section;
 
 use super::abi::{self, AbiSlot};
 use super::codegen::{FragmentPayload, SitePayload};
@@ -89,7 +89,7 @@ pub fn build(
     let (layouts, points, stack_index) = stackmap_inputs(&prepared);
     let stackmap_section = runtime::encode_stackmap(&layouts, &points)
         .map_err(|error| vec![invalid(error.message())])?;
-    let source_section = source_section(&prepared, &stack_index, sources)?;
+    let (source_section, source_record_count) = source_section(&prepared, &stack_index, sources)?;
     let decoded = runtime::decode_tables(&stackmap_section)
         .map_err(|error| vec![invalid(error.message())])?;
     check_joint(&prepared, &decoded, &unwind_functions)?;
@@ -113,10 +113,9 @@ pub fn build(
         map_count: consumed.maps,
         unwind_function_count: unwind_functions.len() as u32,
         landing_count,
-        source_record_count: 0,
+        source_record_count,
         fingerprint: [0; 32],
     };
-    metadata.source_record_count = source_count(&metadata.source_section)?;
     metadata.fingerprint = fingerprint(&metadata);
     if !strip_keeps(&metadata, target) {
         return Err(vec![invalid("strip 会删除运行时必需的栈图或展开记录")]);
@@ -439,7 +438,7 @@ fn layout_of(
         return Err(vec![invalid("调用、挂起或 bridge 点保留了用户寄存器根")]);
     }
     if matches!(anchor.kind, 0 | 2 | 3) {
-        verify_live_pointers_are_rooted(body, fragment, anchor, live, &slots, &typed)?;
+        verify_live_pointers_are_rooted(body, fragment, anchor, use_slot, live, &slots, &typed)?;
     }
     Ok(SafepointLayout {
         pc_offset: pc,
@@ -461,8 +460,8 @@ fn layout_of(
 /// （见 `alloc/scan.rs` 的 spill 规则）。因此只要一个值跨过点位存活，它在 frame 上的那个槽
 /// 就必须出现在本点的根位图或逐根条目里。
 ///
-/// 判定用 LIR 的跨点活跃集本身：物理层的分配区间是各块 `live_in`/`live_out` 边界的凸包，
-/// 会被跨越块边界的值撑到实际死亡的点位上，拿它当判据会误报（例如数值由本指令自身的展开
+/// 判定用 LIR 的跨点活跃集本身：物理活跃段包含整个机器展开的临时使用，
+/// 拿它当语义判据会误报（例如数值由本指令自身的展开
 /// 定义、而安全点落在该展开更靠后的点位）。逻辑根集合漏登记时物理层不会有任何报错：
 /// 收集器只是扫不到仍被持有的对象，等到真正回收才表现为悬垂指针或重复回收。这里把漏登记
 /// 变成编译期错误。
@@ -470,6 +469,7 @@ fn verify_live_pointers_are_rooted(
     body: &Body,
     fragment: &FragmentPayload,
     anchor: &LogicalSafepoint,
+    use_slot: Option<u32>,
     live: &LiveValues,
     slots: &[Vec<u64>; 5],
     typed: &[TypedRoot],
@@ -494,10 +494,12 @@ fn verify_live_pointers_are_rooted(
         let Some(found) = find_value(fragment, id(index)) else {
             continue;
         };
-        let Some(&(_, _, code)) = found.segments.first() else {
+        if found.segments.is_empty() {
             // 可重建的值（常量、栈地址）不占 frame 槽。
             continue;
-        };
+        }
+        let code = value_location_at(found, use_slot)?
+            .ok_or_else(|| vec![invalid("跨点存活的受管指针缺少安全点位置")])?;
         if code >= 0 {
             return Err(vec![invalid(&format!(
                 "跨点受管的 v{index} 停在工作集寄存器而不是 frame slot（root={} range={:?} def={:?}）",
@@ -733,12 +735,7 @@ fn place_value(
     let Some(found) = find_value(fragment, value) else {
         return Ok(());
     };
-    if let Some(slot) = use_slot
-        && !covers_slot(found.range, slot)
-    {
-        return Ok(());
-    }
-    let Some(code) = found.segments.first().map(|segment| segment.2) else {
+    let Some(code) = value_location_at(found, use_slot)? else {
         return Ok(());
     };
     if code >= 16 {
@@ -795,9 +792,20 @@ fn safepoint_slot(
     Some(point.use_slot)
 }
 
-fn covers_slot(range: (u32, u32), use_slot: u32) -> bool {
-    let def_slot = use_slot.saturating_add(1);
-    use_slot <= range.1 && def_slot >= range.0
+fn value_location_at(
+    value: &super::codegen::ValuePayload,
+    use_slot: Option<u32>,
+) -> Result<Option<i64>, Vec<Diagnostic>> {
+    if value.segments.is_empty() {
+        return Ok(None);
+    }
+    let slot = use_slot.ok_or_else(|| vec![invalid("值根缺少机器安全点位置")])?;
+    let index = value.segments.partition_point(|segment| segment.1 < slot);
+    Ok(value
+        .segments
+        .get(index)
+        .filter(|segment| segment.0 <= slot.saturating_add(1))
+        .map(|segment| segment.2))
 }
 fn landings_of(
     body: &Body,

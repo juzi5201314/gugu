@@ -8,5 +8,6 @@ const VALUE: int = comptime source {
     std.syntax.parse_source(f"{first}")
 }
 
+#[used]
 fn answer() int = VALUE
 fn main() { _ = answer() }

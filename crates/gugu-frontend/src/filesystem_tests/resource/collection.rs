@@ -21,9 +21,9 @@ const CURSOR: u64 = 28672;
 const SECOND_CONTROL: u64 = 32768;
 const ARENA: u64 = 131072;
 
-fn graph_memory() -> (Vec<u8>, u64) {
+fn graph_memory(harness: &mut ResourceHarness<'_>) -> (Vec<u8>, u64) {
     let config = crate::runtime::GcImageConfig::build();
-    let mut memory = resource_object_memory();
+    let mut memory = resource_object_memory(harness);
     memory.resize((ARENA + config.arena_bytes + 65536) as usize, 0);
     for (index, value) in config.words().into_iter().enumerate() {
         put(&mut memory, CONFIG + index as u64 * 8, value);
@@ -102,7 +102,7 @@ fn edge_staging_counts_batches_and_major_consumes_overflow() {
     let mut harness = runtime_harness();
     harness.gc_config = CONFIG;
     harness.block_budget = 32768;
-    let (mut memory, _) = graph_memory();
+    let (mut memory, _) = graph_memory(&mut harness);
     let scratch = 73728;
     put(&mut memory, PROCESSOR + 3560, scratch);
     for target in [4, 5] {
@@ -162,7 +162,7 @@ fn major_collection_preserves_reachable_resource_then_releases_cycle_once() {
     harness.gc_config = CONFIG;
     // 固定 arena 的 2048 位图字和单活跃块的 2048 granule 扫描，每步数个基本块。
     harness.block_budget = 32768;
-    let (mut memory, meta) = graph_memory();
+    let (mut memory, meta) = graph_memory(&mut harness);
     // 该夹具共同账本包含一个已提交堆块和两个文件控制页。
     put(&mut memory, PROCESSOR + 3920, 2097152 + 8192);
     put(&mut memory, PROCESSOR + 3928, 32768 + 8192);

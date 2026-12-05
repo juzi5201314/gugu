@@ -19,41 +19,62 @@ fn linux_subscription_returns_a_live_shared_resource_lease() {
     let mut memory = vec![0; 262144];
     h.current = 128;
     put(&mut memory, h.current + 16, 131072);
-    h.bridge_hook = Some(subscription_bridge);
+    h.native_hook = Some(subscription_native);
     assert_eq!(
         h.invoke("main.gg", "invalid_subscription", &[], &mut memory),
         [0]
     );
     assert!(h.calls.is_empty(), "无效订阅不能访问系统信号接口");
+    h.script
+        .extend([(31, 0, 0), (32, 7, 0), (31, 0, 0), (7, 0, 0)]);
     assert_eq!(h.invoke("main.gg", "subscription", &[], &mut memory), [0]);
-    assert_eq!(h.calls.len(), 2);
+    assert_eq!(h.calls.len(), 4);
+    assert_eq!(h.invoke(SIGNAL, "pending", &[], &mut memory), [0]);
+    h.invoke(SIGNAL, "service", &[], &mut memory);
+    assert_eq!(h.calls.len(), 4, "全部关闭后不再发起原生读取");
     assert!(h.close_requests.is_empty(), "信号资源不能走文件关闭队列");
+    h.invoke(RESOURCE, "shutdown", &[131072], &mut memory);
+    h.invoke(
+        "std/runtime/network_service.gg",
+        "shutdown",
+        &[131072],
+        &mut memory,
+    );
+    assert!(h.allocations.is_empty(), "退出必须归还订阅队列和信号控制页");
 }
 
-#[expect(clippy::ptr_arg, reason = "签名需与 bridge_hook 一致")]
-fn subscription_bridge(h: &mut Harness<'_>, args: &[u64], memory: &mut Vec<u8>) -> Vec<u64> {
-    assert_eq!(word(memory, args[2]), 2);
-    match args[0] {
-        14 => assert_eq!((args[1], args[3], args[4]), (0, 0, 8)),
-        289 => assert_eq!((args[1], args[3], args[4]), (u64::MAX, 8, 524288)),
+#[expect(clippy::ptr_arg, reason = "签名需与 native_hook 一致")]
+fn subscription_native(h: &mut Harness<'_>, op: u64, _: u64, memory: &mut Vec<u8>) {
+    let args = &h.calls.last().unwrap().1;
+    if op == 7 {
+        assert_eq!(args[0], 7);
+        return;
+    }
+    assert_eq!(word(memory, args[1]), 2);
+    match op {
+        31 => assert_eq!(
+            (args[0], args[2], args[3]),
+            (u64::from(h.calls.len() == 3), 0, 8)
+        ),
+        32 => assert_eq!((args[0], args[2], args[3]), (u64::MAX, 8, 526336)),
         other => panic!("意外信号操作 {other}"),
     }
-    h.calls.push((args[0], args.to_vec()));
-    vec![if args[0] == 289 { 7 } else { 0 }, 0]
 }
 
-#[expect(clippy::ptr_arg, reason = "签名需与 bridge_hook 一致")]
-fn linux_bridge(h: &mut Harness<'_>, args: &[u64], memory: &mut Vec<u8>) -> Vec<u64> {
-    let (operation, value, error) = h.script.pop_front().unwrap();
-    assert_eq!(args[0], operation);
-    if operation == 14 {
-        assert_eq!((args[1], args[3], args[4]), (0, 0, 8));
-    } else {
-        assert_eq!(operation, 289);
-        assert_eq!((args[1], args[3], args[4]), (u64::MAX, 8, 524288));
+#[expect(clippy::ptr_arg, reason = "签名需与 native_hook 一致")]
+fn linux_native(h: &mut Harness<'_>, operation: u64, _: u64, memory: &mut Vec<u8>) {
+    let args = &h.calls.last().unwrap().1;
+    if operation == 33 {
+        assert_eq!((args[0], args[2]), (7, 128));
+        return;
     }
-    assert_eq!(word(memory, args[2]), 1 << 9);
-    vec![value, error]
+    if operation == 31 {
+        assert_eq!((args[0], args[2], args[3]), (0, 0, 8));
+    } else {
+        assert_eq!(operation, 32);
+        assert_eq!((args[0], args[2], args[3]), (u64::MAX, 8, 526336));
+    }
+    assert_eq!(word(memory, args[1]), 1 << 9);
 }
 
 #[test]
@@ -65,17 +86,28 @@ fn linux_signal_arm_passes_kernel_sigset_size_before_signalfd_flags() {
     ));
     assert!(output.is_success(), "{:?}", output.diagnostics().items());
     for (script, expected) in [
-        (vec![(14, 0, 0), (289, 7, 0)], 0),
-        (vec![(14, 0, 0), (289, 0, 22)], 22),
-        (vec![(14, 0, 13)], 13),
+        (vec![(31, 0, 0), (32, 7, 0)], 0),
+        (vec![(31, 0, 0), (32, 0, 22)], 22),
+        (vec![(31, 0, 13)], 13),
     ] {
         let mut h = Harness::new(&output);
         let mut memory = vec![0; 262144];
-        h.bridge_hook = Some(linux_bridge);
+        h.native_hook = Some(linux_native);
         assert_eq!(h.invoke(SIGNAL, "arm", &[0], &mut memory), [0]);
         h.script.extend(script);
         assert_eq!(h.invoke(SIGNAL, "arm", &[1 << 9], &mut memory), [expected]);
         assert!(h.script.is_empty());
+        if expected == 0 {
+            let page = h.invoke(SIGNAL, "control", &[], &mut memory)[0];
+            // 调度器 hot 没有协程冷记录；同步掩码不能进入阻塞 bridge 或 park。
+            h.current = 128;
+            assert_eq!(word(&memory, h.current + 48), 0);
+            h.script.push_back((31, 0, 0));
+            h.invoke(SIGNAL, "mask_sync", &[page], &mut memory);
+            h.script.push_back((33, 0, 11));
+            h.invoke(SIGNAL, "harvest", &[page], &mut memory);
+            assert!(h.script.is_empty());
+        }
     }
 }
 

@@ -7,7 +7,7 @@ fn nonheap_reference_barriers_shade_targets_without_heap_metadata() {
     let mut harness = runtime_harness();
     harness.gc_config = CONFIG;
     harness.block_budget = 32768;
-    let (mut memory, meta) = graph_memory();
+    let (mut memory, meta) = graph_memory(&mut harness);
     put(&mut memory, PROCESSOR + 3576, 98304);
     put(&mut memory, PROCESSOR + 3560, 73728);
     put(&mut memory, PROCESSOR + 3600, 1);
@@ -56,7 +56,7 @@ pub(super) fn pinned_old_field_survives_minor_after_young_store() {
     let mut harness = runtime_harness();
     harness.gc_config = CONFIG;
     harness.block_budget = 32768;
-    let (mut memory, _) = graph_memory();
+    let (mut memory, _) = graph_memory(&mut harness);
     memory.resize((YOUNG + 2097152 + 65536) as usize, 0);
     memory.copy_within(
         ARENA as usize..(ARENA + 2097152 + 65536) as usize,
@@ -319,7 +319,7 @@ fn pin_pages_unlink_middle_head_and_tail_once(output: &Compilation) {
     let mut harness = ResourceHarness::new(output);
     harness.gc_config = CONFIG;
     harness.block_budget = 32768;
-    let (mut memory, _) = graph_memory();
+    let (mut memory, _) = graph_memory(&mut harness);
     let pages = [73728, 77824, 81920];
     let payloads = [ARENA + 16, ARENA + 48, ARENA + 80];
     put(&mut memory, COORDINATOR + 168, pages[0]);
@@ -378,7 +378,7 @@ fn nested_pin_keeps_object_graph_until_last_release(output: &Compilation) {
     harness.gc_config = CONFIG;
     harness.reserve_result = PIN_PAGE;
     harness.block_budget = 32768;
-    let (mut memory, meta) = graph_memory();
+    let (mut memory, meta) = graph_memory(&mut harness);
     put(&mut memory, 768, 1);
     put(&mut memory, 768 + 8, ARENA);
     put(&mut memory, 768 + 16, 2097152);

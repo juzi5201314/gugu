@@ -45,6 +45,7 @@ pub fn encode(fragment: &FragmentPayload) -> Vec<u8> {
 /// 本次编译的函数表项；层 revision 与当前编译器不符是 compiler invariant。
 pub(super) fn entries(
     prebuilt: Option<&RuntimePrebuiltV1>,
+    goal: gugu_base::OptimizationGoal,
 ) -> Result<&[RuntimeFunctionArtifactV1], Diagnostic> {
     let Some(prebuilt) = prebuilt.filter(|prebuilt| !prebuilt.functions.is_empty()) else {
         return Ok(&[]);
@@ -58,7 +59,7 @@ pub(super) fn entries(
     if declared != revisions() {
         return Err(invalid("内建函数表的 x64 层 revision 与当前编译器不符"));
     }
-    Ok(&prebuilt.functions)
+    Ok(prebuilt.functions_for(goal))
 }
 
 /// 安装：解码 LIR 层已安装 body 的 x64 层；未录制本层返回 `None`。

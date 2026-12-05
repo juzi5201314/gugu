@@ -5,6 +5,7 @@
 //! 本 crate 不依赖任何编译阶段；上层 crate 通过模块路径直接使用这里的类型。
 
 pub mod action;
+pub use gugu_compiler_core::OptimizationGoal;
 pub mod canonical;
 pub mod diagnostics;
 pub mod hash;

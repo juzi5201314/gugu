@@ -33,6 +33,12 @@ fn value(range: (u32, u32), weight: u64) -> Value {
         allowed: RegSet(u64::MAX),
         rematerializable: false,
         range,
+        segments: if range.0 <= range.1 {
+            vec![range]
+        } else {
+            vec![]
+        },
+        uses: vec![range.1],
         forced: false,
         weight,
         hints: vec![],
@@ -68,6 +74,7 @@ fn masks_constraints_and_last_use_boundaries() {
         placement(0)
     );
     input.values[0].range.1 = 2;
+    input.values[0].segments[0].1 = 2;
     assert_eq!(
         scan::scan(&input, &Tiny).unwrap().values[0].placement,
         placement(1)
@@ -184,23 +191,26 @@ fn slots_separate_roots_layouts_and_overlapping_endpoints() {
             class: Class(0),
             root: roots[(id % 3) as usize],
             range: (id / 3 * 2, id / 3 * 2 + 1),
+            segments: vec![(id / 3 * 2, id / 3 * 2 + 1)],
             placement: Placement::Location(Location::Slot(u32::MAX)),
+            registers: vec![],
         })
         .collect::<Vec<_>>();
-    let assigned = slots::assign(&mut values, &Tiny).unwrap();
+    let assigned = slots::assign(&mut values, &Tiny, &[]).unwrap();
     assert_eq!(assigned.slots.len(), 3);
     assert_eq!(assigned.spill_bytes, 24);
     for id in 0..3 {
         assert_eq!(values[id].location(), values[id + 3].location());
     }
     values[3].range = (1, 2);
+    values[3].segments = vec![(1, 2)];
     values[4].class = Class(1);
-    let assigned = slots::assign(&mut values, &Tiny).unwrap();
+    let assigned = slots::assign(&mut values, &Tiny, &[]).unwrap();
     assert_eq!(assigned.slots.len(), 5);
     assert_eq!((assigned.slots[4].size, assigned.slots[4].align), (16, 16));
-    assert!(slots::assign(&mut [], &Tiny).unwrap().slots.is_empty());
+    assert!(slots::assign(&mut [], &Tiny, &[]).unwrap().slots.is_empty());
     values[0].class = Class(9);
-    assert!(slots::assign(&mut values, &Tiny).is_err());
+    assert!(slots::assign(&mut values, &Tiny, &[]).is_err());
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -328,8 +338,6 @@ fn program() -> live::Program {
         successors: vec![],
         predecessors: vec![],
         entry: 0,
-        uses: vec![],
-        defs: vec![],
         points: vec![],
         values: vec![],
     }
@@ -340,8 +348,6 @@ fn normalized_cfg_intervals_and_weights() {
     let mut input = program();
     input.successors = vec![vec![1], vec![2], vec![]];
     input.predecessors = vec![vec![], vec![0], vec![1]];
-    input.uses = vec![vec![0], vec![0], vec![1]];
-    input.defs = vec![vec![1], vec![0], vec![0]];
     input.points = (0..3)
         .map(|block| live::BlockPoint {
             block,
@@ -355,6 +361,8 @@ fn normalized_cfg_intervals_and_weights() {
         start: 1,
         end: 4,
         uses: vec![4],
+        definitions: vec![1],
+        segments: vec![],
         rematerializable: false,
         weight: 0,
     }];
@@ -365,9 +373,182 @@ fn normalized_cfg_intervals_and_weights() {
     let mut invalid = program();
     invalid.successors = vec![vec![1]];
     invalid.predecessors = vec![vec![]];
-    invalid.uses = vec![vec![]];
-    invalid.defs = vec![vec![]];
     assert!(live::analyze(invalid).is_err());
     assert_eq!(live::loop_factor(0), 1);
     assert_eq!(live::loop_factor(100), 1_000_000);
+}
+
+#[test]
+fn holes_share_registers_and_ignore_clobbers_outside_live_segments() {
+    let mut sparse = value((0, 9), 8);
+    sparse.segments = vec![(0, 1), (8, 9)];
+    sparse.allowed = RegSet(1);
+    let mut middle = value((2, 7), 8);
+    middle.allowed = RegSet(1);
+    let mut clobber = point(4);
+    clobber.mask = RegSet(1);
+    let without_middle = LiveInfo {
+        values: vec![sparse.clone()],
+        points: vec![clobber],
+    };
+    assert_eq!(
+        scan::scan(&without_middle, &Tiny).unwrap().values[0].placement,
+        placement(0)
+    );
+    let together = LiveInfo {
+        values: vec![sparse, middle],
+        points: vec![],
+    };
+    let allocated = scan::scan(&together, &Tiny).unwrap();
+    assert!(
+        allocated
+            .values
+            .iter()
+            .all(|value| value.placement == placement(0))
+    );
+}
+
+#[test]
+fn read_before_redefinition_stays_live_through_predecessor() {
+    let mut input = program();
+    input.successors = vec![vec![1], vec![2], vec![]];
+    input.predecessors = vec![vec![], vec![0], vec![1]];
+    input.points = (0..6)
+        .map(|point| live::BlockPoint {
+            block: point / 2,
+            use_slot: point * 2,
+            def_slot: point * 2 + 1,
+            fixed_physical: false,
+            call: false,
+        })
+        .collect();
+    input.values = vec![live::Interval {
+        start: 1,
+        end: 10,
+        uses: vec![8, 10],
+        definitions: vec![1, 9],
+        segments: vec![],
+        rematerializable: false,
+        weight: 0,
+    }];
+    let values = live::analyze(input).unwrap();
+    assert_eq!(values[0].segments, vec![(1, 3), (4, 7), (8, 10)]);
+}
+
+#[test]
+fn victim_must_release_a_register_usable_by_the_current_class() {
+    let mut floating = value((0, 20), 0);
+    floating.class = Class(1);
+    let input = LiveInfo {
+        values: vec![
+            floating,
+            value((0, 20), 1),
+            value((0, 20), 2),
+            value((2, 8), 50),
+        ],
+        points: vec![],
+    };
+    let allocated = scan::scan(&input, &Tiny).unwrap();
+    assert_eq!(allocated.values[0].placement, placement(2));
+    assert!(matches!(
+        allocated.values[3].location(),
+        Some(Location::Reg(PhysReg(0 | 1)))
+    ));
+    assert!(
+        allocated.values[1..3]
+            .iter()
+            .any(|value| matches!(value.location(), Some(Location::Slot(_))))
+    );
+}
+
+#[test]
+fn split_spills_restore_home_at_call_and_reuse_it_afterwards() {
+    use promote::Access;
+    let mut root = value((0, 15), 12);
+    root.root = RootClass::HeapPointer;
+    root.forced = true;
+    let mut call = point(8);
+    call.pointer_spill = true;
+    call.call = true;
+    let input = LiveInfo {
+        values: vec![root],
+        points: vec![
+            point(0),
+            point(2),
+            point(4),
+            point(6),
+            call,
+            point(10),
+            point(12),
+            point(14),
+        ],
+    };
+    let mut allocated = scan::scan(&input, &Tiny).unwrap().values;
+    slots::assign(&mut allocated, &Tiny, &[]).unwrap();
+    let access = |point, read, write| Access {
+        value: 0,
+        point,
+        read,
+        write,
+        cost: u32::from(read) + u32::from(write),
+    };
+    let regions = vec![
+        vec![
+            access(0, false, true),
+            access(1, true, false),
+            access(2, true, false),
+        ],
+        vec![
+            access(5, true, false),
+            access(6, true, false),
+            access(7, true, false),
+        ],
+    ];
+    promote::run(&input, &mut allocated, &regions, &Tiny, RegSet(3));
+    let value = &allocated[0];
+    assert_eq!(value.registers.len(), 2);
+    assert!(!value.registers[0].load && value.registers[0].store);
+    assert!(value.registers[1].load && !value.registers[1].store);
+    assert_eq!(value.location_at(8), Some(Location::Slot(0)));
+    assert!(matches!(value.location_at(10), Some(Location::Reg(_))));
+    assert_eq!(
+        located_segments(&value.segments, &value.registers, Location::Slot(0)),
+        vec![
+            (0, 5, Location::Reg(PhysReg(0))),
+            (6, 9, Location::Slot(0)),
+            (10, 15, Location::Reg(PhysReg(0)))
+        ]
+    );
+}
+
+#[test]
+fn restored_context_keeps_spill_home_after_its_first_return() {
+    let input = LiveInfo {
+        values: [(0, 5), (6, 9), (10, 13)]
+            .into_iter()
+            .map(|range| {
+                let mut value = value(range, 1);
+                value.forced = true;
+                value
+            })
+            .collect(),
+        points: vec![],
+    };
+    let mut allocated = scan::scan(&input, &Tiny).unwrap().values;
+    let slots = slots::assign(&mut allocated, &Tiny, &[2]).unwrap();
+    assert_ne!(allocated[0].location(), allocated[1].location());
+    assert_eq!(allocated[1].location(), allocated[2].location());
+    assert_eq!(slots.slots.len(), 2);
+    // 调度循环写入后续 home，再次恢复保存的上下文仍须读到原处理器地址。
+    let mut memory = vec![0; slots.slots.len()];
+    for (index, value) in allocated.iter().enumerate() {
+        let Some(Location::Slot(slot)) = value.location() else {
+            unreachable!()
+        };
+        memory[slot as usize] = index + 1;
+    }
+    let Some(Location::Slot(saved)) = allocated[0].location() else {
+        unreachable!()
+    };
+    assert_eq!(memory[saved as usize], 1);
 }

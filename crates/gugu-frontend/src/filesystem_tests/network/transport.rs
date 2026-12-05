@@ -69,13 +69,15 @@ fn compile(target: TargetName) -> Compilation {
     assert!(output.is_success(), "{:?}", output.diagnostics().items());
     output
 }
-fn setup(h: &mut Harness<'_>, memory: &mut [u8]) {
+fn setup(h: &mut Harness<'_>, memory: &mut Vec<u8>) {
     put(memory, CELL, CONTROL);
     put(memory, CONTROL, 1);
     put(memory, CONTROL + 64, 42);
     put(memory, CONTROL + 72, 3);
     put(memory, CONTROL + 240, 2);
     h.current = SLOT;
+    // 手工构造 socket 控制页时，补上正常 net_wait.initialize 负责的关闭服务登记。
+    h.invoke("std/runtime/fs_platform.gg", "state", &[0], memory);
     h.park_hook = Some(|h, memory| {
         h.invoke(TRANSPORT, "service", &[], memory);
     });

@@ -89,7 +89,9 @@ fn rematerialized_values_preserve_old_sources_and_survive_memory_copies() {
         class: RegClass::Gpr,
         root: RootClass::NonPointer,
         range: (0, 1),
+        segments: vec![(0, 1)],
         placement,
+        registers: vec![],
     })
     .collect();
     let pairs = [

@@ -295,6 +295,7 @@ impl LeafEmitter<'_> {
             self.allocation,
             self.frame,
             sites,
+            u32::MAX,
         )?;
         for (argument, group_index) in self.arguments()? {
             let group = &self.plan.groups[group_index];

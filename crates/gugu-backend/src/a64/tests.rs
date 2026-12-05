@@ -32,7 +32,7 @@ fn frozen_contract() {
         .collect();
     assert_eq!(
         hex,
-        "1ebb035d7581228c33d5554df035e968094a496e0092098e93551ad8249bd2be"
+        "09a240e7119df1ba371da8c79c58b8a06fddd0e3293c18440e1ac21b1b51630b"
     );
 }
 

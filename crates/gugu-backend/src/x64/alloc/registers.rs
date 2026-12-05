@@ -141,6 +141,8 @@ pub fn to_core(value: &ValueAllocation) -> regalloc::ValueAllocation {
         class: Class(value.class.code()),
         root: value.root,
         range: value.range,
+        segments: value.segments.clone(),
+        registers: value.registers.clone(),
         placement: match value.placement {
             Placement::Dead => regalloc::Placement::Dead,
             Placement::Rematerialize => regalloc::Placement::Rematerialize,
@@ -163,6 +165,8 @@ pub fn from_core(value: regalloc::ValueAllocation) -> Result<ValueAllocation, Al
         },
         root: value.root,
         range: value.range,
+        segments: value.segments,
+        registers: value.registers,
         placement: match value.placement {
             regalloc::Placement::Dead => Placement::Dead,
             regalloc::Placement::Rematerialize => Placement::Rematerialize,

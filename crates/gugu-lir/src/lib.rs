@@ -39,11 +39,12 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 /// LIR query 与 world 的 schema，与 body revision 同步。
-pub const SCHEMA: u32 = 38;
+pub const SCHEMA: u32 = 39;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 struct World {
     schema: u32,
+    optimization_goal: gugu_base::OptimizationGoal,
     target: String,
     input_fingerprint: [u8; 32],
     bodies: Vec<body::Body>,
@@ -62,6 +63,57 @@ pub struct Validated {
 }
 
 impl Validated {
+    pub fn share_identical_functions(&mut self, protected: &std::collections::BTreeSet<[u8; 32]>) {
+        if self.optimization_goal() != gugu_base::OptimizationGoal::Size {
+            return;
+        }
+        let world = Arc::make_mut(&mut self.world);
+        let changed = pass::sharing::functions(&mut world.bodies, protected);
+        for (index, changed) in changed.into_iter().enumerate() {
+            if changed {
+                world.installed[index] = false;
+                world.body_fingerprints[index] = world.bodies[index].fingerprint();
+            }
+        }
+        world.fingerprint = world_fingerprint(world);
+    }
+    /// 裁剪后同步安装来源与缓存指纹，并重跑跨函数 verifier。
+    pub fn retain_instances(
+        mut self,
+        mono: &mono::MonoWorldV1,
+        mut keep: impl FnMut(&[u8; 32]) -> bool,
+    ) -> Result<Self, Diagnostic> {
+        let world = Arc::make_mut(&mut self.world);
+        let retained: Vec<bool> = world
+            .bodies
+            .iter()
+            .map(|body| keep(&body.instance))
+            .collect();
+        let mut index = 0;
+        world.bodies.retain(|_| {
+            let yes = retained[index];
+            index += 1;
+            yes
+        });
+        let mut index = 0;
+        world.installed.retain(|_| {
+            let yes = retained[index];
+            index += 1;
+            yes
+        });
+        let mut index = 0;
+        world.body_fingerprints.retain(|_| {
+            let yes = retained[index];
+            index += 1;
+            yes
+        });
+        world.fingerprint = world_fingerprint(world);
+        verify_world(world, mono)?;
+        Ok(self)
+    }
+    pub fn optimization_goal(&self) -> gugu_base::OptimizationGoal {
+        self.world.optimization_goal
+    }
     pub fn fingerprint(&self) -> [u8; 32] {
         self.world.fingerprint
     }
@@ -660,8 +712,8 @@ impl Validated {
 }
 
 /// 进入 action key 的优化策略规范字节。
-pub fn optimization_policy_bytes() -> Vec<u8> {
-    pass::policy::OptimizationPolicyV1::default().canonical_bytes()
+pub fn optimization_policy_bytes(goal: gugu_base::OptimizationGoal) -> Vec<u8> {
+    pass::policy::OptimizationPolicyV1::for_goal(goal).canonical_bytes()
 }
 
 #[expect(
@@ -683,11 +735,13 @@ pub fn build(
     ),
 ) -> Result<Validated, Vec<Diagnostic>> {
     let (installed_functions, prebuilt) = functions;
-    let entries = installed::entries(prebuilt, compression).map_err(|error| vec![error])?;
+    let goal = gir.optimization_goal;
+    let entries = installed::entries(prebuilt, compression, goal).map_err(|error| vec![error])?;
     let descriptor = target.descriptor();
     let profile = descriptor.cost_profile;
     let target = target.to_string();
     let mut hash = blake3::Hasher::new_derive_key("gugu-lir-input-v1");
+    hash.update(&optimization_policy_bytes(goal));
     hash.update(&hir.fingerprint());
     hash.update(&gir.fingerprint);
     hash.update(&mono.graph_fingerprint);
@@ -790,13 +844,21 @@ pub fn build(
         .iter()
         .map(|body| installed_instances.binary_search(&body.instance).is_ok())
         .collect();
-    pass::optimize_world(&mut bodies, &installed, hir.module(), &profile, oracle)?;
+    pass::optimize_world(
+        &mut bodies,
+        &installed,
+        hir.module(),
+        &profile,
+        oracle,
+        goal,
+    )?;
     for body in &bodies {
         verify::verify(body, hir.module(), oracle).map_err(|error| vec![error])?;
     }
     let body_fingerprints: Vec<[u8; 32]> = bodies.iter().map(body::Body::fingerprint).collect();
     let mut world = World {
         schema: SCHEMA,
+        optimization_goal: goal,
         target,
         input_fingerprint: fingerprint,
         bodies,

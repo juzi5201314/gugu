@@ -49,6 +49,7 @@ pub use frontend::format::{FormatError, format_source};
 pub use frontend::prebuild::{MaterializeError, closure_program_modules, materialize_tables};
 pub use gugu_backend::x64::strip::{StripResult, strip_image};
 pub use gugu_backend::{NativeImport, NativeImportKind, NativeLink};
+pub use gugu_base::OptimizationGoal;
 pub use gugu_gir::docs;
 pub use materialize::{materialize, materialize_functions};
 pub use project::{
@@ -106,6 +107,7 @@ use runtime::{RawPlanePolicyV1, RuntimeRawContractV1};
 #[derive(Clone, Debug)]
 pub struct CompileRequest {
     target: TargetName,
+    optimization_goal: OptimizationGoal,
     input: CompileInput,
     compression: CompressionPolicyV1,
     routing: RoutingPolicyV1,
@@ -197,6 +199,7 @@ impl CompileRequest {
     pub fn empty_package(target: TargetName) -> Self {
         Self {
             target,
+            optimization_goal: OptimizationGoal::default(),
             input: CompileInput::EmptyPackage,
             compression: CompressionPolicyV1::disabled(),
             routing: RoutingPolicyV1::default(),
@@ -221,6 +224,7 @@ impl CompileRequest {
                 bench: false,
             },
             compression: CompressionPolicyV1::disabled(),
+            optimization_goal: OptimizationGoal::default(),
             routing: RoutingPolicyV1::default(),
             provenance: ProvenancePolicyV1::release(),
             combining: CombiningPolicyV1::direct(),
@@ -266,6 +270,7 @@ impl CompileRequest {
     pub fn single_file_path(path: impl Into<PathBuf>, target: TargetName) -> Self {
         Self {
             target,
+            optimization_goal: OptimizationGoal::default(),
             input: CompileInput::File {
                 path: path.into(),
                 logical_path: None,
@@ -291,6 +296,7 @@ impl CompileRequest {
     pub fn library_file(path: impl Into<PathBuf>, target: TargetName) -> Self {
         Self {
             target,
+            optimization_goal: OptimizationGoal::default(),
             input: CompileInput::File {
                 path: path.into(),
                 logical_path: None,
@@ -347,12 +353,19 @@ impl CompileRequest {
                 generated_modules: Vec::new(),
                 build_task: package_target.kind() == TargetKind::Build,
             },
+            optimization_goal: OptimizationGoal::default(),
             compression: CompressionPolicyV1::disabled(),
             routing: RoutingPolicyV1::default(),
             provenance: ProvenancePolicyV1::release(),
             combining: CombiningPolicyV1::direct(),
             native_link: NativeLink::default(),
         }
+    }
+
+    /// 设置目标及其依赖的优化取向，默认优先运行速度。
+    pub fn with_optimization_goal(mut self, goal: OptimizationGoal) -> Self {
+        self.optimization_goal = goal;
+        self
     }
 
     /// 显式设置 cage profile 开关；默认关闭，即 full-pointer 语义。
@@ -755,6 +768,7 @@ impl Compiler {
     fn compile_inner(&self, request: CompileRequest, stage: CompileStage) -> Compilation {
         let CompileRequest {
             target,
+            optimization_goal,
             input,
             compression,
             routing,
@@ -767,7 +781,7 @@ impl Compiler {
         let descriptor = target.descriptor();
         graph.complete(ActionKind::ResolveTarget, target.to_string());
         let resources = match self.artifact_for_target(target).map(RuntimeResources::new) {
-            Ok(resources) => resources,
+            Ok(resources) => resources.with_optimization_goal(optimization_goal),
             Err(error) => {
                 diagnostics.push(Diagnostic::error(
                     DiagnosticCode::BackendInvariant,
@@ -849,7 +863,7 @@ impl Compiler {
             self.prefix_mode(),
         );
         let source_map = loaded.source_map;
-        let frontend = match frontend_result {
+        let mut frontend = match frontend_result {
             Ok(output) => output,
             Err(errors) => {
                 for diagnostic in errors {
@@ -941,7 +955,11 @@ impl Compiler {
             &self.queries,
             &source_map,
             (&frontend.installed, resources.prebuilt()),
-        ) {
+        )
+        .and_then(|lir| {
+            backend::reachability::retain(&resources, &frontend.hir, &frontend.mono, lir, target)
+                .map_err(|error| vec![error])
+        }) {
             Ok(lir) => lir,
             Err(errors) => {
                 for error in errors {
@@ -969,6 +987,11 @@ impl Compiler {
                 };
             }
         };
+        frontend.gir.retain_instances(|key| {
+            lir.bodies()
+                .binary_search_by_key(key, |body| body.instance)
+                .is_ok()
+        });
         #[cfg(any(test, feature = "test-support"))]
         if stage == CompileStage::Lir {
             graph.complete(
@@ -1584,8 +1607,8 @@ fn compilation_action_key(
         inputs.set_runtime_glues(codegen.glues);
     }
     inputs.set_query_registry(crate::query::registry_fingerprint());
-    let mut policy = frontend::gir::pass::policy_bytes();
-    policy.extend_from_slice(&lir::optimization_policy_bytes());
+    let mut policy = frontend::gir::pass::policy_bytes(lir.optimization_goal());
+    policy.extend_from_slice(&lir::optimization_policy_bytes(lir.optimization_goal()));
     inputs.set_optimization_policy(policy);
     for (key, digest) in &frontend.mono.public_summaries {
         inputs.add_public_summary(key.clone(), digest);
@@ -2106,6 +2129,7 @@ pub struct ImagePlan {
     lir_safepoint_count: u32,
     lir_fingerprint: [u8; 32],
     optimization_revision: u32,
+    optimization_goal: OptimizationGoal,
     poll_budget: u32,
     poll_count: u32,
     poll_free_leaf_count: u32,
@@ -2364,6 +2388,7 @@ impl ImagePlan {
             lir_safepoint_count: plan.lir_safepoint_count,
             lir_fingerprint: plan.lir_fingerprint,
             optimization_revision: plan.optimization_revision,
+            optimization_goal: plan.optimization_goal,
             poll_budget: plan.poll_budget,
             poll_count: plan.poll_count,
             poll_free_leaf_count: plan.poll_free_leaf_count,
@@ -3101,6 +3126,10 @@ impl ImagePlan {
     /// 返回固定优化管线的 revision。
     pub fn optimization_revision(&self) -> u32 {
         self.optimization_revision
+    }
+    /// 返回本镜像与 runtime/std 共同采用的优化取向。
+    pub fn optimization_goal(&self) -> OptimizationGoal {
+        self.optimization_goal
     }
     /// 返回 poll 预算。
     pub fn poll_budget(&self) -> u32 {

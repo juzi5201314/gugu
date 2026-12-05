@@ -16,12 +16,21 @@ pub(super) fn runtime_bodies() -> &'static (crate::frontend::hir::Module, Vec<Bo
 pub(super) fn runtime_bodies_for(
     target: super::TargetName,
 ) -> &'static (crate::frontend::hir::Module, Vec<Body>) {
+    &runtime_program(target).0
+}
+
+pub(super) type RuntimeProgram = (
+    (crate::frontend::hir::Module, Vec<Body>),
+    crate::frontend::gc::GcMetadataBundle,
+);
+
+pub(super) fn runtime_program(target: super::TargetName) -> &'static RuntimeProgram {
     use std::sync::OnceLock;
-    static LINUX_X64: OnceLock<(crate::frontend::hir::Module, Vec<Body>)> = OnceLock::new();
-    static WINDOWS_X64: OnceLock<(crate::frontend::hir::Module, Vec<Body>)> = OnceLock::new();
-    static MACOS_X64: OnceLock<(crate::frontend::hir::Module, Vec<Body>)> = OnceLock::new();
-    static LINUX_A64: OnceLock<(crate::frontend::hir::Module, Vec<Body>)> = OnceLock::new();
-    static MACOS_A64: OnceLock<(crate::frontend::hir::Module, Vec<Body>)> = OnceLock::new();
+    static LINUX_X64: OnceLock<RuntimeProgram> = OnceLock::new();
+    static WINDOWS_X64: OnceLock<RuntimeProgram> = OnceLock::new();
+    static MACOS_X64: OnceLock<RuntimeProgram> = OnceLock::new();
+    static LINUX_A64: OnceLock<RuntimeProgram> = OnceLock::new();
+    static MACOS_A64: OnceLock<RuntimeProgram> = OnceLock::new();
 
     let slot = match target {
         super::TargetName::X86_64Linux => &LINUX_X64,
@@ -31,18 +40,12 @@ pub(super) fn runtime_bodies_for(
         super::TargetName::Aarch64Macos => &MACOS_A64,
     };
     slot.get_or_init(|| {
-        let artifact = crate::testing::provider()
-            .artifact(target)
-            .expect("目标构建期 artifact");
-        let resources = crate::runtime::RuntimeResources::new(artifact);
-        let prebuilt = resources.prebuilt().expect("构建期生产函数表");
-        let hir = crate::canonical::from_slice(&prebuilt.hir).expect("生产 HIR 可解码");
-        let bodies = prebuilt
-            .functions
-            .iter()
-            .map(|function| crate::canonical::from_slice(&function.lir).expect("生产 LIR 可解码"))
-            .collect();
-        (hir, bodies)
+        // 解释器需要完整安装闭包及函数适配器；可缓存函数表只包含闭合的可安装子集。
+        super::process::protocol_source(
+            target,
+            include_str!("../../../gugu-compiler/tests/fixtures/fs_api.gg"),
+        )
+        .into_runtime()
     })
 }
 
@@ -348,7 +351,6 @@ impl<'a> Harness<'a> {
                                 self.freed.push((args[0], args[1]));
                                 return vec![];
                             }
-                            Some(("std/runtime/fs_platform.gg", "ensure_pool")) => return vec![],
                             Some((
                                 "std/runtime/network_service.gg",
                                 "install" | "install_resolver" | "install_process",

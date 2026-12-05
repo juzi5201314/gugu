@@ -304,7 +304,7 @@ placement schema 2 在分配点之外新增 region 计划：CFG 去掉直接挂�
 
 结构化比较的 equality 路径递归调用标量 `Eq`，不从排序结果为零推导相等。ordering 路径使用 -1 / 0 / 1 / 2 分别表示小于、相等、大于和无序；浮点 NaN 产生无序并沿数组与字段比较传播，不继续比较后续字段。最终直接序谓词在无序时均为 false。字符串与枚举 tag 的排序结果归一为 -1 / 0 / 1，不能与无序码混淆。
 
-具体 GIR 的类型编号只在本体内有效。内联前用稳定类型 key 映射 callee 的局部、常量和动作 descriptor 到 caller 的类型表；缺少所需类型时保留调用，不把局部编号直接复制到另一函数。当前语义 schema 为 38、LowerHir schema 为 22、GIR world schema 为 4、build schema 为 29、pipeline revision 为 5，LIR query/world schema 为 37、body revision 为 35；具体类型 schema 为 9，保留 `transparent` 以区别 Win64 的透明浮点与普通整数聚合，并保留 `packed` 以正确计算 C 聚合的成员自然对齐。`Call.foreign_arguments` 保留原始参数的车道范围、字节大小、对齐与 MEMORY 分类；x64 lowering revision 为 24、allocation revision 为 9、metadata revision 为 3。调用先保存全部 outgoing 栈参数，再执行寄存器并行拷贝，防止栈参数的源寄存器被较早的参数落位覆盖。C 按值临时副本和隐藏返回区地址保留 `Stack` provenance；verifier 仅在 `by_value` / `sret` 登记位置接受这种内部地址，用户传入的 managed/stack pointer 仍不能直接跨外部边界。两类 bridge 的参数包与 spill 槽都登记精确根，fixup 的 high-relative 深度不登记为根。并行拷贝删除包括栈槽在内的自拷贝；组内存在内存到内存搬运时，环值保存到 frame scratch，不能与中转所用 r11 重叠。
+具体 GIR 的类型编号只在本体内有效。内联前用稳定类型 key 映射 callee 的局部、常量和动作 descriptor 到 caller 的类型表；缺少所需类型时保留调用，不把局部编号直接复制到另一函数。当前语义 schema 为 38、LowerHir schema 为 22、GIR world schema 为 5、build schema 为 29、pipeline revision 为 7，LIR query/world schema 为 39、body revision 为 35；具体类型 schema 为 9，保留 `transparent` 以区别 Win64 的透明浮点与普通整数聚合，并保留 `packed` 以正确计算 C 聚合的成员自然对齐。`Call.foreign_arguments` 保留原始参数的车道范围、字节大小、对齐与 MEMORY 分类；x64 lowering revision 为 25、allocation revision 为 11、metadata revision 为 4，A64 encoder revision 为 6。调用先保存全部 outgoing 栈参数，再执行寄存器并行拷贝，防止栈参数的源寄存器被较早的参数落位覆盖。C 按值临时副本和隐藏返回区地址保留 `Stack` provenance；verifier 仅在 `by_value` / `sret` 登记位置接受这种内部地址，用户传入的 managed/stack pointer 仍不能直接跨外部边界。两类 bridge 的参数包与 spill 槽都登记精确根，fixup 的 high-relative 深度不登记为根。并行拷贝删除包括栈槽在内的自拷贝；组内存在内存到内存搬运时，环值保存到 frame scratch，不能与中转所用 r11 重叠。
 
 `Call.foreign_signature` 在所有目标上保留源 C 参数（含零大小项但不含隐藏 sret/callee 车道）和返回值的大小、对齐、整数符号性、标量/聚合类别，以及 1–4 个同质浮点成员的位宽和字段偏移。嵌套数组/结构递归展开；union 取同一浮点基类型的最大成员，不把重叠字段重复计数；透明包装按唯一非零字段分类。具体 GIR 的 `c_repr` 保留整数 repr 枚举的符号性和 union 身份，不能从已展平车道反推这些属性。该元数据进入正常规范序列化和指纹，不因目标跳过。C 导出也使用同一描述。`variadic` 是可选的原始固定参数个数而非车道编号；前端仍拒绝 C 可变参数。managed/runtime 调用不携带 C 描述；其它外调缺失描述、形状错误或参数组大小/对齐不符由 verifier 拒绝。
 
@@ -348,7 +348,7 @@ monomorphic GIR 必须按以下顺序处理；pass 可以在没有匹配机会�
 14. `LowerLayoutAndAbi`：把聚合、枚举、调用和返回映射为具体字节布局；
 15. `BuildLirSsa`：构造 LIR、block 参数和 memory SSA；把剩余 `LateConstRef` 物化为当前 late 结果，直接 `TypeId` 值仍使用稳定类型 metadata relocation。
 
-内联成本先按单态化 GIR 计算：普通 statement 为 1，分支为 2，直接调用为 5，分配为 8，可能 suspend 的操作为 32。compiler intrinsic 和不产生独立机器 frame 的 glue 在启发式前强制展开。其余非递归 callee成本不超过 32时成为候选；在整个实例图只有一个直接调用点时上限为 128。递归 SCC、普通 `ForeignBridge`、`ForeignBridge[DirtyCpu]`、`ForeignLeaf`、naked、含 `Suspend` 或无法复制 cleanup 区域的 body从不成为候选；两种 bridge 和 leaf 外调都只能作为调用边界 lowering，不能把 native 函数体内联进 GIR。
+内联成本先按单态化 GIR 计算：普通 statement 为 1，分支为 2，直接调用为 5，分配为 8，可能 suspend 的操作为 32。compiler intrinsic 和不产生独立机器 frame 的 glue 在启发式前强制展开。当前 speed 档候选上限为 32，size 档上限为 5。递归 SCC、普通 `ForeignBridge`、`ForeignBridge[DirtyCpu]`、`ForeignLeaf`、naked、含 `Suspend` 或无法复制 cleanup 区域的 body从不成为候选；两种 bridge 和 leaf 外调都只能作为调用边界 lowering，不能把 native 函数体内联进 GIR。
 
 候选必须同时满足当前 `TargetDescriptor` 的 `BackendCostProfile`：按 hot/cold code size估算不能越过 caller的 `inline_hot_bytes` / `inline_cold_bytes`，并预留 caller的 frame、poll、stack-map和 spill预算；profile的 I-cache/code-size权重用于拒绝会扩大冷代码或热点 footprint的候选。没有 profile时使用已验证 baseline，但不能以固定 GIR statement cost 宣称适配任一 CPU。
 
@@ -364,7 +364,7 @@ monomorphic GIR 必须按以下顺序处理；pass 可以在没有匹配机会�
 
 ### dyn 擦除与 vtable shim
 
-vtable 的前 8 byte 是类型头：前 4 byte 保存冻结类型表中的具体 `TypeId`，后 4 byte 为零；方法槽从偏移 8 开始。`is`、`downcast`、`downcast_copy` 在 LIR 直接读取类型头并与目标 `TypeId` 比较，引用接收者先解引用至胖对。成功恢复构造 `Some`（变体 0），失败构造 `None`（变体 1），与 `Option` 的规范变体顺序一致；引用恢复用零偏移 `PtrOffset` 从载荷基址派生 interior root，复制恢复先取得资源 lease，再执行既有 COW 封存或位复制。只有成功写入的载荷登记 GC 根。`downcast_copy` 的泛型效果包含写入、COW 封存与可能分配，堆事实必须失效；`is` 与借用恢复不使这些事实失效。单态化需求收集登记复制恢复的 `resource_acquire` 与 `cow_snapshot` 源入口，具体 LIR 根据载荷的 passing 类别消除不需要的动作。该路径没有未实现的 runtime 反射 glue；A64 encoder revision 为 4。
+vtable 的前 8 byte 是类型头：前 4 byte 保存冻结类型表中的具体 `TypeId`，后 4 byte 为零；方法槽从偏移 8 开始。`is`、`downcast`、`downcast_copy` 在 LIR 直接读取类型头并与目标 `TypeId` 比较，引用接收者先解引用至胖对。成功恢复构造 `Some`（变体 0），失败构造 `None`（变体 1），与 `Option` 的规范变体顺序一致；引用恢复用零偏移 `PtrOffset` 从载荷基址派生 interior root，复制恢复先取得资源 lease，再执行既有 COW 封存或位复制。只有成功写入的载荷登记 GC 根。`downcast_copy` 的泛型效果包含写入、COW 封存与可能分配，堆事实必须失效；`is` 与借用恢复不使这些事实失效。单态化需求收集登记复制恢复的 `resource_acquire` 与 `cow_snapshot` 源入口，具体 LIR 根据载荷的 passing 类别消除不需要的动作。该路径没有未实现的 runtime 反射 glue。
 
 `Rvalue::DynErase` 不调用 runtime 擦除入口。LIR 直接按源类型 descriptor 在 LocalHeap 分配载荷对象，把已经按语言复制语义形成的源值移入该对象，再把数据指针和 `Symbol::Vtable { interface, concrete }` 的 metadata 指针写入 16 byte 胖对；fat pair 仍是 `(0, GcHeap)`、`(8, Metadata)` 两条 ABI lane。mono vtable root 记录接口键、具体类型、`dyn` 类型键以及按 trait 槽顺序解析出的具体方法实例，冻结 `TypeUniverse` 后同一组合必须解析到同一方法表。
 
@@ -484,6 +484,10 @@ LIR 构造后按下列顺序运行：
 16. `LowerPollFastPaths`；
 17. `PrepareRegisterAllocation`，分裂关键边并生成并行 copy；
 18. 后端指令选择、寄存器分配和 frame layout。
+
+优化目标参与整条管线与预编译缓存身份。size 档跳过 `LoopVersioningAndUnswitching` 与 `LoopVectorizationAndUnrolling`；在死值删除后运行 `ShareTerminalBlocks`，只合并无 cleanup、无根初始化/lifetime 事件、无 safepoint 的同形纯计算返回块。块参数和局部结果归一编号，外部输入保留原值身份，重定向入边时保持参数顺序。speed 档不运行该共享 pass。
+
+最终执行闭包之前，size 档还按签名、值定义、操作数与 CFG 结构合并纯叶函数的直接调用目标。入口/导出/`#[used]`、runtime glue、vtable shim、函数取址与 adapter 目标均受保护；不合并带栈槽、safepoint 或副作用的函数。改变调用的 body 重新计算指纹并取消已安装机器码标记。随后从执行根沿实际调用、取址与机器重定位求闭包，同步裁剪 LIR/GIR concrete 与函数元数据，类型宇宙不重新编号。
 
 任何 pass 都不得删除一个仍可能触发调度或 GC 的 safepoint，不得把 GC provenance 降为 `Raw` 以逃避栈图，也不得把 panic 条件变成未定义行为。浮点优化不使用 reassociation、`NaN` 假设、flush-to-zero 或 fast-math。
 

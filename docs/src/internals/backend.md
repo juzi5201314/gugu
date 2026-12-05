@@ -22,6 +22,15 @@ CPU可接受面只读取[平台 CPU 基线](../spec/platform-abi.md#cpu-baseline
 
 ## 标准库系统依赖
 
+Linux 的同步 `net_call` 请求 31/32/33 分别执行当前线程的 `rt_sigprocmask`、`signalfd4` 与非阻塞 `read`，
+x64 系统调用号为 14/289/0，A64 为 135/74/63，前两项传递四个参数，读取传递三个参数。
+信号订阅与服务掩码同步使用该短调用路径，不创建阻塞 worker，也不访问当前协程冷记录。
+signalfd 使用 `CLOEXEC | NONBLOCK`；关闭订阅后重新计算有效掩码，解除已无订阅的信号屏蔽，最后一个订阅关闭时同步关闭 fd。
+关闭记录不计入 pending，非阻塞读取遇到 EAGAIN 或 EINTR 留到下一轮服务。
+Linux 与 macOS 信号控制页按需登记退出清理；资源关闭完成后，由服务注册表回收订阅环形队列、订阅记录、读取缓冲、掩码与控制页，再验证原生映射账本排空。
+
+runtime 候选依赖覆盖运算符比较与内建 `Eq`/`Ord` 派发：后者在 LIR 才展开结构比较，非标量接收者可能包含字符串字段。最终执行闭包只保留展开后仍引用的比较入口。文件协议测试也执行请求池的服务登记，使间接关闭回调与生产路径一致。
+
 `std.math` 的数学函数由随工具链物化的 Gugu 源码内核实现，不登记系统 libm 导入，也不要求 CPU 基线以外的 FMA 指令。指数、对数、双曲函数与根函数沿用 SLEEF 3.9.0 的非 FMA 运算顺序及双项浮点展开；特殊函数使用 CORE-MATH `85430b3e` 的系数与精度路径。移植文件保留各自的 Boost Software License 1.0 或 MIT 许可。不得重结合这些表达式或把两个独立舍入的乘加静默收缩成 FMA。
 
 软件 `math_fma` 用 `u128` 保存至多 106 位的精确乘积，把对齐损失折为 sticky 位，最后只舍入一次；相消时的有效位与次正规结果共用同一整数舍入。平方根同样使用整数尾数开方和精确余数。指数缩放把尾数低位保留到次正规数的最终舍入，避免先舍入为 binary64 再缩放产生二次舍入。默认正确性测试在 LIR 解释器内执行源码内核，固定参考值由 MPFR 的有向舍入生成，运行测试不依赖 MPFR 或外部进程；超越函数检查结果是否位于精确值的两个相邻浮点数之间。
@@ -56,7 +65,7 @@ LIR 后端严格按以下顺序运行：
 2. `SelectInstructions`：选择 x86_64 opcode、address mode 和 fixed-register constraint；
 3. `ScheduleBlocks`：固定 block layout、fallthrough 和冷路径；
 4. `BuildLiveIntervals`：计算物理 register class、liveness 和 call/safepoint constraint；
-5. `AllocateRegisters`：全局线性扫描、单条保守区间和 spill；
+5. `AllocateRegisters`：带空洞活跃区段的全局线性扫描、稳定 spill home 与直线区域内的局部提升；
 6. `ResolveParallelCopies`：消除 block 参数、call/return shuffle；
 7. `LayoutFrame`：分配 outgoing、local、spill、save slot 并生成 prologue/epilogue；
 8. `BuildStackMapsAndUnwind`：在最终位置构造根、frame 和 landing metadata；
@@ -228,21 +237,23 @@ Batch publish的CAS retry是合法cyclic runtime CFG，不得包在`NoSafepointR
 
 ## 线性扫描寄存器分配
 
-共享算法位于 `gugu-backend/src/regalloc/`：`live` 消费规范化 CFG、use/def 位图与点位事件，完成活跃定点、凸区间及循环加权；`scan` 执行带 mask、拷贝提示与重物化的确定性加权线性扫描；`slots` 按 `(size, align, root_class)` 复用不相交区间的槽；`parallel` 按稳定顺序调度物理拷贝并打断环。共享层不依赖 x64、LIR 类型或指令编码。
+共享算法位于 `gugu-backend/src/regalloc/`：`live` 消费规范化 CFG、use/def 位图与点位事件，完成活跃定点、带空洞区段及循环加权；`scan` 执行带 mask、拷贝提示与重物化的确定性加权线性扫描；`promote` 在架构提供的安全直线区域内提升 spill 值；`slots` 按 `(size, align, root_class)` 复用不相交区段的槽；`parallel` 按稳定顺序调度物理拷贝并打断环。共享层不依赖 x64、LIR 类型或指令编码。
 
-`RegisterFile` 提供架构局部的物理寄存器身份、寄存器类、普通/跨调用偏好池、spill size/align 与 copy scratch。操作数读写、固定读写和调用 clobber 由架构适配器规范化为事件及候选 mask；每值 `allowed` 集合表达低字节等约束。x64 保留 form 解释、权威逻辑根集与 outgoing-root 扩展、ABI/frame、spill rewrite，以及 scratch 保存序列；共享调度器只决定搬运顺序。局部身份不代替 payload 的寄存器编码，x64 通过显式转换保留既有编号、分配统计及指纹。后续 A64 适配器复用这些算法，不另建分配路径；本次提取不接入 A64 lowering 或登记目标。
+`RegisterFile` 提供架构局部的物理寄存器身份、寄存器类、普通/跨调用偏好池、spill size/align 与 copy scratch。操作数读写、固定读写和调用 clobber 由架构适配器规范化为事件及候选 mask；每值 `allowed` 集合表达低字节等约束。x64 保留 form 解释、权威逻辑根集与 outgoing-root 扩展、ABI/frame、spill rewrite，以及 scratch 保存序列；共享调度器只决定搬运顺序。局部身份不代替 payload 的寄存器编码，x64 通过显式转换保留既有编号、分配统计及指纹。A64 适配器复用同一套活跃分析、扫描、槽复用与局部提升算法，目标自身负责机器事件、ABI 和物理重写。
 
 ### interval
 
 block 按最终 layout 编号，每条 instruction 获得间隔为 2 的 position：`use_slot = 2p`、`def_slot = 2p + 1`，相邻 instruction 之间留出定义与使用分开的缝隙。一个**点位**（point）是分配与 stack map 共用的最小单位，携带 `(site, kind, block, instructions, mask, clobber, pointer_spill, fixed_physical, outgoing_roots)`：`kind` 取 `Normal`/`Call`/`Bridge`/`Prologue`，由 LIR op 的规范 safepoint 种类推出；`mask` 是该点位会写或会读的物理寄存器集合，加上 form 自带 clobber，Call 点位再加全部 caller-saved GPR（`rax, rcx, rdx, rbx, rsi, rdi, r8, r9, r10`）与全部 XMM，`CallReturn`、会分配的调用、`SuspendResume`、普通与 dirty `ForeignBridge`、会挂起的 `Select` 以及 `Invoke` 把 `pointer_spill` 置位；`PollResume` 同样置位，`ForeignLeaf`、`PollFreeLeaf` 不置位。调用点另在 `outgoing_roots` 记录 outgoing 区里的指针字。读也必须进 mask：ABI 返回寄存器（`rax`、`rbx`、`rdx`、`xmm0`、`xmm1`）在返回值搬运点只是被**读**，若只按写建 mask，转换或 scratch 仍可能覆写它们。
 
-liveness 按 CFG fixed point 求得，block 参数与 edge copy 在 predecessor 末端建 use；某个值的 interval 是**单条保守区间**：`start` 取 `live_in` 首点与所有读点最小值，`end` 取 `live_out` 末点与所有写点最大值。这与"在每个 clobber 点把区间切开、边界插转换 move"的经典做法不同：块内存在 `Switch` trampoline、`GcAlloc` 快慢路这类**同一 block 内的条件跳转**，块参数还可能由多条边定义并跨 backedge 使用，边界 move 无法保证在所有路径上恰好执行一次；统一按值给一个位置、溢出值在使用处读回、定义处写回，可证明地对任意 CFG 成立，代价是牺牲了分裂带来的更细粒度着色。
+liveness 按 CFG fixed point 求得，block 参数与 edge copy 在 predecessor 末端建 use。共享分析按读写位置推导每块首次定义前的 use，以 `in = use ∪ (out − def)` 迭代；同一点位的全部读早于全部写，不能因块内后续重定义抹掉入口读取。每值保存按机器位置排序的闭区段，各块中的触碰点与 `live_in`/`live_out` 决定该块区段；布局中不活跃的块形成空洞。点位保留真实 CFG block ID，不能把布局序号当成块身份。没有机器点位的块不产生伪造的零号区段；`start/end` 仅为首尾摘要。
+
+每值先获得全局寄存器位置或稳定 spill home。局部提升只在不跨机器标签、跳转、调用、并行拷贝与块边界的直线区域内借用 caller-saved 寄存器；首点按需载入、末点按需写回，收益必须大于边界搬运成本。提升段排除固定 mask、全局活跃值和已提升值的冲突，且不能跨 pointer-spill 点。块内 trampoline、快慢路、回边与异常边因此始终经稳定 home 衔接，位置表按点位记录实际寄存器/槽位置。
 
 spill weight 使用 `u64` 饱和累加：普通 use 1，含 fixed-register 或 Call/Bridge 点位的 use 4，紧跟在同 block 内 Call/Bridge 点之后的 use 再乘 2，loop depth `d` 乘 `min(10^d, 1_000_000)`（支配树回边识别自然循环，非可归约环退回 SCC 计数并按深度 1 处理）。定义是 `IConst`/`FConst`/`SymbolAddr`/`StackAddr` 的值为 rematerializable，weight 为 0；当它本来会被溢出时改为"无位置"：定义站点整段丢弃，每个使用处按原 lowering 重新物化一次。
 
 ### 分配规则
 
-GPR 和 XMM 独立分配。可用 GPR 池是 `rax, rcx, rdx, rbx, rsi, rdi, r8, r9, r10, rbp, r12, r13`——`rsp`、`r14`、`r15` 与内部 ABI 保留的 scratch `r11` 不参与；XMM 池是 `xmm0..xmm15`。值跨 Call/Bridge 点位活跃时优先 `rbp, r12, r13`（callee-saved，被调者会保存），其余情况按上表顺序；`pointer_spill` 点位上，根类要求必须落栈的值（managed heap 指针、stack 指针）直接占用 spill slot，整条活跃区间不再进寄存器；`PollResume` 也置该标记，由系统栈上的 collector 回写 spill 槽。调用点另记录 outgoing 区里的指针字（值编号、根类、相对 outgoing 区起点的偏移），寄存器参数仍留给 `MorestackEntry`。
+GPR 和 XMM 独立分配。可用 GPR 池是 `rax, rcx, rdx, rbx, rsi, rdi, r8, r9, r10, rbp, r12, r13`——`rsp`、`r14`、`r15` 与内部 ABI 保留的 scratch `r11` 不参与；XMM 池是 `xmm0..xmm15`。值跨 Call/Bridge 点位活跃时优先 `rbp, r12, r13`（callee-saved，被调者会保存），其余情况按上表顺序；`pointer_spill` 点位上，根类要求必须落栈的值（managed heap 指针、stack 指针）拥有稳定 spill home。安全点之间可局部提升，但进入安全点前须写回，恢复后从 collector 已更新的槽重新读取；`PollResume` 同样遵守该规则。逻辑根锚定覆盖完整需求范围，不能因机器活跃空洞提前复用根槽。调用点另记录 outgoing 区里的指针字（值编号、根类、相对 outgoing 区起点的偏移），寄存器参数仍留给 `MorestackEntry`。
 
 候选寄存器必须同时满足三条：不在该值覆盖范围内任一点位的 `mask` 里、当前没有别的活跃值占用、通过宽度检查（8 位操作数的值只能放在能编码 `r/m8` 的寄存器上，溢出槽不受限）。选择用确定性的候选序，不使用随机或哈希顺序。
 机器点位的 use/def slot 同序递增；候选掩码及跨调用查询先二分跳过 `def_slot < interval.start` 的前缀，只遍历 `use_slot <= interval.end` 的覆盖部分，区间端点语义保持不变。
@@ -252,11 +263,15 @@ GPR 和 XMM 独立分配。可用 GPR 池是 `rax, rcx, rdx, rbx, rsi, rdi, r8, 
 逐根初始化查询直接检查当前块中该根的最后一条有效事件；没有对应事件时读取块入口的 must 位图，不为单个根复制全部槽状态。根为未初始化时仍保留动态位图检查，不能通过性能优化放宽精确根条件。
 块入口初始化事实按槽顺序拼接为连续根位图，槽起点由前缀和定位；零根槽不单独分配位图。前驱交集与事件应用仍使用相同根编号和 must 语义。
 
-没有可用候选时，在当前 interval 与占用冲突的候选中选择 `spill_weight / remaining_length` 最低者 spill；比例用 `u128` 交叉乘法比较，不使用宿主浮点。相等时 spill 稳定 value ID 较大者。**分类与占用都按点位推进**：候选检查使用该值覆盖范围内全部点位 mask 的并集，因此一次放置对整条区间成立。
+没有空闲候选时，只评估同寄存器类、满足 allowed 与活跃段 mask 的合法寄存器。一个寄存器可承载多个互不相交值；驱逐成本必须覆盖与当前值冲突的整组占用者，不能只驱逐其中一个。成本为循环权重乘 `1_000_000` 再除以总活跃长度，以整数计算；重物化成本为零。同成本优先驱逐下次使用较远的一组，最终以稳定候选顺序确定结果。mask 与跨调用约束只作用于实际活跃段，空洞不造成伪冲突。
 
 被 spill 的值没有寄存器位置：读取它的操作数在指令前插入一次载入（`mov`/`movsd`/`movups`，目标取该点位空闲的 scratch），宽度够的操作数（`Rm8/16/32/64`、`XmmRm`）直接换成 `[rsp + slot_offset]`；只接受寄存器的操作数（和 `Mem` 的 base/index）先载入 scratch。写它的站点按宽度落地：`Rm64`/`XmmRm` 直接写内存；窄宽度或仅寄存器形式先写 scratch，再在该站点内该值最后一次写入之后补一次写回（值在此后仍活跃才发射）。槽内保持**零扩展规范形**，所以窄写必须先把槽读进 scratch 做字节合并，32/64 位写则直接覆盖整个寄存器。
 
-stack spill slot 按 `(size, root_class)` 分组复用：heap 指针、stack 指针与 non-pointer/XMM 分开，只有 live range 不重叠才可共用。`V128` slot 固定 size/align 均为 16 并属于 non-pointer。slot 分配按 `(start, value)` 排序，在每个分组内选择 offset 最低的可用槽，因此偏移是确定性的。
+分配后消除全宽自拷贝及紧邻的同寄存器 spill 写回/重载；32 位自拷贝具有清高位语义，必须保留。重载若是标签入口也必须保留。删除指令后同步重映射标签和 ABI 区域边界，不能改变返回 PC、展开或源码位置绑定。
+
+stack spill slot 按 `(size, align, root_class)` 分组复用：heap 指针、stack 指针与 non-pointer/XMM 分开，只有全部活跃区段不重叠才可共用。`V128` slot 固定 size/align 均为 16 并属于 non-pointer。slot 分配按 `(start, value)` 排序，在每个分组内选择 offset 最低的可用槽，因此偏移是确定性的。stack map 按安全点 slot 查询位置段，不把第一段的位置用于整个函数。
+
+`context_switch` 保存点可能被调度器反复恢复，context 只恢复寄存器，不恢复原栈字节。x64 与 A64 适配器登记保存点，跨点溢出值的 home 独占到帧退出；后续 SSA 值不能复用该槽。普通调用和不跨保存点的值继续按区段复用。该占用规则独立于 stack map 的实际活跃范围，不制造额外逻辑根。
 
 ### parallel copy
 
@@ -349,7 +364,7 @@ epilogue从固定 slot恢复 callee-saved、`add rsp, frame_size`、`ret`。prol
 
 普通`ForeignBridge` lowering把`foreign_bridge.lease_word`作为完整64-bit expected state。native返回的hot block只执行一次`lock cmpxchg qword ptr [r14 + state_offset]`，从精确`Foreign(g)`转为`Running(g)`；成功边先检查当前processor pending poll/GC再直接恢复coroutine stack，不能访问BatchInbox、injection或任何scheduler控制锁。失败边是cold block，调用runtime等待scan lock、取得idle processor或通过登记的ProducerHandle batch publish。该CAS同时线性化lifecycle与processor lease，backend不得另发`_Psyscall`式processor状态store/CAS。DirtyCpu mode在metadata中固定为detached并跳过该hot block。bridge call仍按C ABI clobber caller-saved值并在进入前物化全部pointer roots；返回快路径不削弱stack map要求。
 
-寄存器分配后按[栈图](stack-maps.md)生成 safepoint root。`CallReturn`/suspend/普通 `ForeignBridge`/`ForeignBridge[DirtyCpu]` 点把所有用户 pointer spill；两种 bridge在 coroutine stack物化 ABI frame并以 high-relative offset登记，native段不生成 native stack map。counted inner chunk edge与 uncounted countdown-only edge都没有 map，只有实际 poll-word检查后的 resume label生成 `PollResume`；poisoned prologue复用 `MorestackEntry`。`ForeignLeaf`只有在其它 effect要求 `CallReturn` 时才建立普通调用记录。instruction offset在 branch relaxation和encoding后最终回填。回填使用站点上的 `call_return_pc`（最后一条 `call` 的下一条指令）和 `morestack_pc`（`morestack_or_poll` 返回后的第一字节）。生成的三节进入镜像计划：Linux 为 `.gugu.stackmap`、`.eh_frame`、`.gugu.src`，Windows 为 `.gugustk`、`.xdata`、`.gugusrc`。栈图表只收录至少一个安全点的函数，展开表按同一符号序收录全部函数，`unwind_index` 指向展开表序号。源码记录使用 [GC metadata](gc-metadata.md) 的 32 字节 `SourceRecord` 布局，function index 是栈图表下标。`--strip` 丢掉 `.debug*` 与 `.symtab`，上述三节必须留下。写出前用 runtime walker 消费每一条函数与安全点（整张栈图只解码一次），再逐函数校验落地链的最内层选择（`check_landings` 只读落地记录，不重解码 section）。
+寄存器分配后按[栈图](stack-maps.md)生成 safepoint root。`CallReturn`/suspend/普通 `ForeignBridge`/`ForeignBridge[DirtyCpu]` 点把所有用户 pointer spill；两种 bridge在 coroutine stack物化 ABI frame并以 high-relative offset登记，native段不生成 native stack map。counted inner chunk edge与 uncounted countdown-only edge都没有 map，只有实际 poll-word检查后的 resume label生成 `PollResume`；poisoned prologue复用 `MorestackEntry`。`ForeignLeaf`只有在其它 effect要求 `CallReturn` 时才建立普通调用记录。instruction offset在 branch relaxation和encoding后最终回填。回填使用站点上的 `call_return_pc`（最后一条 `call` 的下一条指令）和 `morestack_pc`（`morestack_or_poll` 返回后的第一字节）。生成的三节进入镜像计划：Linux 为 `.gugu.stackmap`、`.eh_frame`、`.gugu.src`，Windows 为 `.gugustk`、`.xdata`、`.gugusrc`。栈图表只收录至少一个安全点的函数，展开表按同一符号序收录全部函数，`unwind_index` 指向展开表序号。源码记录使用 [GC metadata](gc-metadata.md) 的 `GUGUSRC2` 分块差分格式，function index 是栈图表下标，逻辑记录编号及定位精度保持不变；共享读取器在写出前完整校验并逐记录比较，`METADATA_REVISION = 4` 使旧缓存失效。`--strip` 丢掉 `.debug*` 与 `.symtab`，上述三节必须留下。写出前用 runtime walker 消费每一条函数与安全点（整张栈图只解码一次），再逐函数校验落地链的最内层选择（`check_landings` 只读落地记录，不重解码 section）。
 
 每个 function 生成唯一 `UnwindFunction { code_rva: u64, code_size: u32, frame_size: u32, saved_gpr_mask: u16, landing_start: u32, landing_count: u16, flags: u16 }`。landing table 每项固定为 `LandingRecord { pc_start: u32, pc_end: u32, landing_pc: u32, cleanup_chain: u32 }`，按 `pc_start` 严格递增且范围不重叠；offset 都相对 function code 起点，`cleanup_chain == u32::MAX` 表示只恢复传播。
 

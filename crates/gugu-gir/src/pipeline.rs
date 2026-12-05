@@ -36,6 +36,8 @@ pub fn derive(
     cfg: &super::cfg::CfgContext,
     queries: &crate::query::QueryEngine,
     prefix: Option<&super::prefix::BuiltinPrefix<'_>>,
+    optimization_goal: gugu_base::OptimizationGoal,
+    record_functions: bool,
 ) -> Result<DerivedWorld, Vec<Diagnostic>> {
     let SemaWorld {
         lints,
@@ -50,7 +52,7 @@ pub fn derive(
         lower_dependency,
     } = sema;
     let gir = super::gir::build_world(&hir, queries, sources, prefix)?;
-    let context = super::mono::keys::MonoContext::new(
+    let mut context = super::mono::keys::MonoContext::new(
         &model,
         &checked,
         &identities,
@@ -59,6 +61,7 @@ pub fn derive(
         cfg.target(),
         cfg.harness(),
     );
+    context.record_functions = record_functions;
     let mut mono_world = super::mono::close(&context, queries, &gir)?;
     crate::contract::coroutine_layout::verify_a64_source(&context).map_err(|error| vec![error])?;
     // 内建 link 未被裁剪时，契约记录类型目录直取物化表：七个 layout verifier 仍随后逐字段
@@ -68,7 +71,7 @@ pub fn derive(
     }
     super::late::run(hir.module(), &mut mono_world, queries, sources)?;
     let gir = super::gir::attach_fragments(gir, &mono_world);
-    let entries = prefix.map_or(&[][..], super::prefix::BuiltinPrefix::functions);
+    let entries = prefix.map_or(&[][..], |prefix| prefix.functions(optimization_goal));
     let installed =
         crate::functions::InstalledFunctions::resolve(hir.module(), &mono_world, entries)
             .map_err(|error| vec![error])?;
@@ -95,6 +98,7 @@ pub fn derive(
     )?;
     mono_world.public_summaries = summaries;
     let mut gir = gir;
+    gir.optimization_goal = optimization_goal;
     gir.concrete = super::gir::concrete::build(&context, &gir, &mono_world)?;
     // pass::run 已在全部变换完成后刷新 world 指纹，此处直接消费同一冻结结果。
     let gir_stats = super::gir::pass::run(&mut gir, hir.module(), &analysis_world)?;

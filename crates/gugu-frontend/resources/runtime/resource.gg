@@ -3,8 +3,7 @@
  * 当前只有一个managed worker；native完成必须经service回到该worker更新状态。
  */
 use std.runtime.heap.{heap_word, heap_store_word, heap_word32, heap_store_word32, heap_fail}
-use std.runtime.fs_platform.{enqueue_close, await_close}
-use std.runtime.fs_platform as filesystem
+use std.runtime.fs_platform.{await_close}
 use std.runtime.network_service as network
 use std.runtime.resource_state.{reclaim, register, pending_return, complete_close}
 use std.runtime.scheduler.{park_current, ready_hot}
@@ -21,6 +20,8 @@ pub const CLOSE_REQUEST_OFFSET: uint = 96
 static child_cleanup: Option[fn(uint)] = None
 static pipe_cleanup: Option[fn(uint)] = None
 static signal_cleanup: Option[fn(uint)] = None
+static file_cleanup: Option[fn(uint, uint, uint)] = None
+pub fn install_file_cleanup(cleanup: fn(uint, uint, uint)) { file_cleanup = Some(cleanup) }
 pub fn install_process_cleanup(child: fn(uint), pipe: fn(uint)) {
     child_cleanup = Some(child)
     pipe_cleanup = Some(pipe)
@@ -68,9 +69,9 @@ pub fn shutdown(processor: uint) {
         }
         control = next
     }
-    while filesystem.pending(processor) || network.pending(processor) {
+    while network.pending_filesystem(processor) || network.pending(processor) {
         network.poll(processor)
-        filesystem.service(processor)
+        network.poll_filesystem(processor)
     }
     while heap_word(processor + 4016) != 0 { reclaim(heap_word(processor + 4016)) }
 }
@@ -184,5 +185,8 @@ fn request_close(control: uint) {
     }
     if heap_word(control + 80) != 0 { return }
     heap_store_word32(control + 8, state | QUEUED)
-    enqueue_close(control, heap_word(control + 64), heap_word(control + 72))
+    match file_cleanup {
+        Some(cleanup) => cleanup(control, heap_word(control + 64), heap_word(control + 72)),
+        None => heap_fail(),
+    }
 }

@@ -402,13 +402,17 @@ impl Emit<'_> {
     pub(super) fn occupied(&self, point: u32) -> Clobbers {
         let mut occupied = Clobbers::NONE;
         for value in self.values {
-            if !value.is_live() || !super::super::live::range_covers_point(value.range, point) {
+            if !value.is_live() || !value.covers_point(point) {
                 continue;
             }
-            match value.location() {
-                Some(Location::Gpr(gpr)) => occupied = occupied.union(Clobbers::gpr(gpr)),
-                Some(Location::Xmm(xmm)) => occupied = occupied.union(Clobbers::xmm(xmm)),
-                Some(Location::Slot(_)) | None => {}
+            match value.placement_at(point) {
+                Placement::Location(Location::Gpr(gpr)) => {
+                    occupied = occupied.union(Clobbers::gpr(gpr))
+                }
+                Placement::Location(Location::Xmm(xmm)) => {
+                    occupied = occupied.union(Clobbers::xmm(xmm))
+                }
+                _ => {}
             }
         }
         occupied

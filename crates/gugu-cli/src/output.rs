@@ -295,6 +295,7 @@ pub(crate) fn image_plan_payload(plan: &gugu_compiler::ImagePlan) -> Value {
         "lir-safepoint-count": plan.lir_safepoint_count(),
         "lir-fingerprint": plan.lir_fingerprint(),
         "optimization-revision": plan.optimization_revision(),
+        "optimization-goal": plan.optimization_goal().name(),
         "poll-budget": plan.poll_budget(),
         "poll-count": plan.poll_count(),
         "poll-free-leaf-count": plan.poll_free_leaf_count(),

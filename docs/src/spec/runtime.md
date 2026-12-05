@@ -33,6 +33,8 @@ ELF/PE自重定位、TLS、metadata验证、heap/scheduler建立和平台 fault 
 原生内存预约的长度必须先按实际 OS 页大小向上舍入，再交给平台边界；预约与释放账本使用同一舍入长度。启动配置、处理器与架构控制存储也遵守这一规则，实际建立的映射与已提交页必须完整计入启动内存账本。
 对齐预约裁去多余范围时，只向平台提交非空的释放区间；原始映射已满足对齐时，不得发出长度为零的前缀释放请求。
 
+文件、计时器与信号服务可以在首次实际使用时登记。首次请求发布前必须建立对应服务与清理路径；按需登记不得丢失唤醒、取消或完成事件，也不得改变自然退出的等待和资源回收语义。没有使用这些 API 的程序不必包含其执行体。
+
 镜像 runtime 的 `current_slot()` machine intrinsic 返回当前协程控制块句柄；x86_64 上该句柄来自固定保留的 `r14` 并通过内部返回寄存器 `rax` 交付。它不分配内存、不切换上下文，也不改变协程状态。
 
 `gc_config()` machine intrinsic 返回编译器生成的只读 `GcImageConfig` 记录的地址。记录由 compiler 生成并随镜像一起写出，字段全部是 64 位无符号整数、按固定顺序连续排列，取值只来自已验证的 schema 与 profile：`revision`、`byte_len`、四个 schema 号、三个 profile revision、arena/block/line/granule/object-header 尺寸、TLAB span、nursery 触发量与年龄、对齐上限、card/stamp/edge 容量、每写预算、mark shard 数、pacing 预算与压力阈值。`byte_len` 由记录布局派生，runtime 在启动期用 `revision` 与 `byte_len` 校验自己读到的记录与 compiler 写出的记录一致，不一致按 `RuntimeInvariant` fatal 结束。该原语不分配内存、不切换上下文，也不改变 GC 状态。LocalHeap 的 schema 变化会同时拒绝旧的 arena side metadata；超过 block 或配置对齐上限的对象使用页粒度 LargeMapping，不回退到普通 block。
@@ -239,6 +241,8 @@ JSON 报告使用 schema `gugu-runtime-report-v1`，每个事件一行，字段�
 
 ## 信号与外部终止
 
+信号服务同步 OS 信号掩码时，操作必须作用于当前调度线程；不能把线程局部掩码变更委托给阻塞 worker。调度器栈上的信号轮询不得依赖用户协程的冷记录或挂起用户协程。
+
 `std.signal` 是显式订阅接口。普通终止信号没有订阅者时遵循目标 OS 默认动作；runtime 不自动把 SIGINT/SIGTERM 转成根取消，也不启动隐藏的 graceful shutdown。用户可以在一个受监督协程中接收事件，再显式取消工作并等待已有用户协程。
 
 可订阅的跨目标信号集合为：
@@ -286,6 +290,8 @@ fn SignalSubscription.dropped(self: &Self) uint
 默认订阅队列容量为 16。一个进程可以有多个订阅；每个订阅都收到匹配信号的独立副本。相同信号在同一订阅尚未取走时合并为一个 `SignalEvent`，`occurrences` 递增并在 `uint::MAX` 饱和；计数饱和后的额外到达也计入 `dropped()`。不同信号占用不同队列项。队列满时新信号不阻塞 OS 信号处理路径，计入 `dropped()` 并继续保留已经排队的事件。
 
 `recv` 只挂起当前协程，`try_recv` 不阻塞；关闭且取尽队列后返回 `signal.Error::Closed`。关闭订阅不影响其它订阅；某个信号没有任何订阅者后，runtime 恢复该目标的默认处理动作。订阅的建立和关闭都在线性化点生效，信号处理器绝不直接运行 Gugu 用户代码。最后一个 `SignalSubscription` 句柄 lease 释放等价于 `close()`。在 macOS 上，若该关闭移除了某个信号的最后一个订阅，信号的原生处理动作在关闭或释放返回前恢复，不等待下一轮调度。
+
+Linux 与 macOS 的已关闭订阅不再阻止自然退出；所有协程与资源清理结束后，信号服务归还订阅队列及控制存储，退出检查不得遗留这些映射。
 
 信号到达时如果程序已有订阅，runtime 把事件投递给匹配订阅，不触发隐式取消、panic 或进程退出。用户可以把 `SignalEvent` 映射到 `CancelSource.cancel()`，随后按[并发与调度](concurrency.md)和[资源租约](standard-library.md)规则完成清理。没有订阅者时，普通信号的默认 OS 动作生效；runtime 在能够使用 signal-safe 输出时先尝试一条 `signal` termination 报告，再恢复默认动作。报告失败不得阻止或改变默认动作，也不能把默认终止改成等待用户协程。
 

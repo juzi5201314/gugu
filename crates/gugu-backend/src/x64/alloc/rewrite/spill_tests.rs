@@ -31,7 +31,9 @@ fn allocated_with_end(sequence: Lowered, value_end: u32) -> Sequence {
             class: RegClass::Gpr,
             root: super::super::RootClass::NonPointer,
             range: (0, value_end),
+            segments: vec![(0, value_end)],
             placement: Placement::Location(Location::Slot(value)),
+            registers: vec![],
         })
         .collect();
     let plan = live::site_plan(&sequence).unwrap();
@@ -63,6 +65,7 @@ fn allocated_with_end(sequence: Lowered, value_end: u32) -> Sequence {
         target: TargetName::X86_64Linux,
         scratch_gpr: Clobbers::gpr(Gpr::R11),
         traffic: Cell::new(SpillTraffic::default()),
+        transfers: vec![],
     };
     let mut pending = pending_stores(
         &emit,

@@ -6,13 +6,10 @@ use std.runtime.pressure.{pressure_service}
 use std.runtime.gc.{gc_config_check}
 use std.runtime.collect.{gc_boot}
 use std.runtime.native_memory as mapping
-use std.runtime.fs_platform as filesystem
 use std.runtime.resource as resource
 use std.runtime.network_service as network
 use std.runtime.process_context as process_context
-use std.runtime.timer as timer
 use std.runtime.control as control
-use std.runtime.signal as signal
 use std.runtime.roots.{ROOT_NO_ENTRY}
 use std.runtime.roots as roots
 
@@ -489,7 +486,7 @@ pub fn rt0_start(params: *Rt0Params, bias: uint) uint {
         }
         control.mark_terminating()
         resource.shutdown(processor_addr)
-        filesystem.shutdown(processor_addr)
+        network.shutdown_filesystem(processor_addr)
         network.shutdown(processor_addr)
         process_context.shutdown()
         mapping.verify_drained(processor_addr)
@@ -500,14 +497,13 @@ pub fn rt0_start(params: *Rt0Params, bias: uint) uint {
 fn resume_with_io(state: uint, processor: uint) uint {
     loop {
         network.poll(processor)
-        filesystem.service(processor)
+        network.poll_filesystem(processor)
         callback_service(processor)
         pressure_service(processor)
-        timer.service()
-        signal.service()
+        network.poll_events()
         let ready = resume_ready(state)
         if ready != 0 { return ready }
-        if !filesystem.pending(processor) && !callback_pending() && !network.pending(processor) && !timer.pending() && !signal.pending() && live_count(processor) == 0 { return 0 };
+        if !network.pending_filesystem(processor) && !callback_pending() && !network.pending(processor) && !network.pending_events() && live_count(processor) == 0 { return 0 };
         unsafe { std.runtime.scheduler_idle() }
     }
 }

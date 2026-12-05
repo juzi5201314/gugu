@@ -23,9 +23,9 @@ mod tests;
 use clap::{ArgAction, Args, CommandFactory, Parser, Subcommand, error::ErrorKind};
 use gugu_compiler::{
     CachePolicy, CompileRequest, Compiler, DependencyCache, DependencyDomain, DependencyInput,
-    EMBEDDED_ARTIFACTS, LockGraph, Package, PackageSource, Project, ResolveOptions, TargetKind,
-    TargetName, TargetSelection, candidates_from_lock, default_cache_root,
-    prepare_dependency_inputs,
+    EMBEDDED_ARTIFACTS, LockGraph, OptimizationGoal, Package, PackageSource, Project,
+    ResolveOptions, TargetKind, TargetName, TargetSelection, candidates_from_lock,
+    default_cache_root, prepare_dependency_inputs,
 };
 use serde_json::json;
 use std::{
@@ -41,6 +41,9 @@ use crate::{
 };
 #[derive(Clone, Debug, Default, Args)]
 pub(crate) struct GlobalArgs {
+    /// 优化取向：speed（默认，-O）或 size（-Os）。
+    #[arg(long, global = true, value_name = "speed|size")]
+    pub(crate) opt_level: Option<OptimizationGoal>,
     /// 输出格式。
     #[arg(long, value_enum, global = true)]
     pub(crate) format: Option<OutputFormat>,
@@ -364,7 +367,7 @@ fn main() {
 fn run_process() -> i32 {
     let arguments = env::args_os().collect::<Vec<_>>();
     let format = format_hint(&arguments);
-    match Cli::try_parse_from(arguments) {
+    match parse_arguments(arguments) {
         Ok(cli) => execute(cli, internal_options_enabled()),
         Err(error) => {
             let exit_code = match error.kind() {
@@ -381,6 +384,42 @@ fn run_process() -> i32 {
             exit_code
         }
     }
+}
+
+/// `-Os` 是一个完整的优化选项；分隔符之后是程序实参，必须逐字保留。
+fn parse_arguments(arguments: impl IntoIterator<Item = OsString>) -> Result<Cli, clap::Error> {
+    let mut program_args = false;
+    let mut optimization_selected = false;
+    let mut normalized = Vec::new();
+    for argument in arguments {
+        if argument == "--" {
+            program_args = true;
+        }
+        if !program_args
+            && (argument == "-O"
+                || argument == "-Os"
+                || argument == "--opt-level"
+                || argument
+                    .to_str()
+                    .is_some_and(|text| text.starts_with("--opt-level=")))
+        {
+            if optimization_selected {
+                return Err(clap::Error::raw(
+                    clap::error::ErrorKind::ArgumentConflict,
+                    "优化档位只能指定一次",
+                ));
+            }
+            optimization_selected = true;
+        }
+        normalized.push(if !program_args && argument == "-O" {
+            OsString::from("--opt-level=speed")
+        } else if !program_args && argument == "-Os" {
+            OsString::from("--opt-level=size")
+        } else {
+            argument
+        });
+    }
+    Cli::try_parse_from(normalized)
 }
 
 fn format_hint(arguments: &[OsString]) -> OutputFormat {
@@ -547,6 +586,7 @@ fn resolve_global(raw: &GlobalArgs) -> Result<GlobalArgs, String> {
         || config.deny_yanked.unwrap_or(false);
     apply_permission_options(&mut options, &config);
     options.target = raw.target.clone().or(environment_target).or(config.target);
+    options.opt_level = Some(raw.opt_level.or(config.opt_level).unwrap_or_default());
     // 保留无名的 --bin（选择全部 bin）；只把空的显式名字归一为空。
     options.bin = raw
         .bin
@@ -667,8 +707,10 @@ fn run_compile(file: Option<PathBuf>, options: &GlobalArgs, check_only: bool) ->
         clippy::disallowed_methods,
         reason = "CLI build/check 需要完整编译结果和镜像计划"
     )]
-    let compilation = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS)
-        .compile(CompileRequest::single_file_path(source.clone(), target));
+    let compilation = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS).compile(
+        CompileRequest::single_file_path(source.clone(), target)
+            .with_optimization_goal(options.opt_level.unwrap_or_default()),
+    );
     print_compilation(&compilation, check_only, options, target);
     if materialize::materialize_single_file(
         &source,
@@ -827,7 +869,8 @@ pub(crate) fn compile_package(
             features.clone(),
             external_packages,
         )
-        .with_dependencies(lock, inputs);
+        .with_dependencies(lock, inputs)
+        .with_optimization_goal(options.opt_level.unwrap_or_default());
         // test/bench 域覆盖：`gugu test --lib` / `gugu bench --lib` 在对应域下
         // 编译 lib 内部 #[test]/#[bench] 项；对已是该域的 target 是幂等的。
         request = match (domain, package_target.kind()) {

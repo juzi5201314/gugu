@@ -2,6 +2,36 @@ use super::{Cli, Command};
 use clap::Parser;
 
 #[test]
+fn optimization_aliases_and_conflicts() {
+    use super::{OptimizationGoal, parse_arguments};
+    let parse = |args: &[&str]| parse_arguments(args.iter().map(std::ffi::OsString::from));
+    for (flag, goal) in [
+        ("-O", OptimizationGoal::Speed),
+        ("-Os", OptimizationGoal::Size),
+        ("--opt-level=speed", OptimizationGoal::Speed),
+        ("--opt-level=size", OptimizationGoal::Size),
+    ] {
+        for args in [vec!["gugu", flag, "build"], vec!["gugu", "build", flag]] {
+            assert_eq!(parse(&args).unwrap().global.opt_level, Some(goal));
+        }
+    }
+    assert_eq!(parse(&["gugu", "build"]).unwrap().global.opt_level, None);
+    for args in [
+        vec!["gugu", "-O", "build", "-Os"],
+        vec!["gugu", "build", "-O", "--opt-level=speed"],
+        vec!["gugu", "build", "--opt-level=fast"],
+    ] {
+        assert!(parse(&args).is_err(), "{args:?}");
+    }
+    let cli = parse(&["gugu", "run", "-Os", "--", "-O", "--opt-level=size"]).unwrap();
+    assert_eq!(cli.global.opt_level, Some(OptimizationGoal::Size));
+    let Some(Command::Run { args, .. }) = cli.command else {
+        panic!("应解析为 run");
+    };
+    assert_eq!(args, ["-O", "--opt-level=size"]);
+}
+
+#[test]
 fn run_separator_keeps_program_arguments_out_of_target_selection() {
     for (arguments, expected_target, expected_args) in [
         (vec!["gugu", "run"], None, vec![]),

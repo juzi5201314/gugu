@@ -4,13 +4,19 @@ pub use super::registers::{GPR_POOL, XMM_POOL};
 use super::{AllocError, AllocationStats, Hint, LiveInfo, ValueAllocation, registers};
 use crate::regalloc::{self, Class, PhysReg, RegSet};
 
+#[path = "promote.rs"]
+mod promote;
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Scanned {
     pub values: Vec<ValueAllocation>,
     pub stats: AllocationStats,
 }
 
-pub fn scan(live: &LiveInfo) -> Result<Scanned, AllocError> {
+pub fn scan(
+    live: &LiveInfo,
+    selected: &super::super::select::SelectedFunction,
+) -> Result<Scanned, AllocError> {
     let input = regalloc::LiveInfo {
         values: live.values.iter().map(|value| regalloc::Value {
             class: Class(value.class.code()), root: value.root,
@@ -19,6 +25,7 @@ pub fn scan(live: &LiveInfo) -> Result<Scanned, AllocError> {
                 matches!(reg, Some(super::Location::Gpr(gpr)) if gpr.is_byte_encodable())
             }).fold(0, |bits, id| bits | (1_u64 << id))),
             rematerializable: value.rematerializable, range: (value.start, value.end),
+            segments: value.segments.clone(), uses: value.uses.clone(),
             forced: value.forced, weight: value.weight,
             hints: value.hints.iter().filter_map(|hint| match hint {
                 Hint::Register(Reg::Gpr(reg), _) => Some(regalloc::Hint::Register(registers::gpr(*reg))),
@@ -32,8 +39,29 @@ pub fn scan(live: &LiveInfo) -> Result<Scanned, AllocError> {
             pointer_spill: point.pointer_spill, call: point.kind.is_call_or_bridge(),
         }).collect(),
     };
-    let scanned = regalloc::scan::scan(&input, &registers::X64Registers)
+    let mut scanned = regalloc::scan::scan(&input, &registers::X64Registers)
         .map_err(|error| AllocError::new(error.to_string()))?;
+    let regions = promote::regions(selected)?;
+    // 局部提升只借 caller-saved，不改变本函数保存 callee-saved 的契约。
+    let available = RegSet(
+        !registers::mask(
+            super::super::reg::Clobbers::gpr(super::super::reg::Gpr::Rbp)
+                .union(super::super::reg::Clobbers::gpr(
+                    super::super::reg::Gpr::R12,
+                ))
+                .union(super::super::reg::Clobbers::gpr(
+                    super::super::reg::Gpr::R13,
+                )),
+        )
+        .0,
+    );
+    regalloc::promote::run(
+        &input,
+        &mut scanned.values,
+        &regions,
+        &registers::X64Registers,
+        available,
+    );
     let peak = |class| {
         scanned
             .stats

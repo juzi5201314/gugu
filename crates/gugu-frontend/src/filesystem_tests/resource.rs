@@ -1,7 +1,7 @@
 //! 资源终结、计数、关闭与账本回收执行真实 LIR；平台操作和调度由固定钩子控制。
 use super::harness::{runtime_bodies, runtime_bodies_for};
 use super::{Compilation, CompileRequest, Compiler, TargetName};
-use crate::lir::body::{Body, CallTarget, Op, Symbol};
+use crate::lir::body::{Body, CallTarget, Op, RuntimeCall, Symbol};
 
 mod admission;
 mod callback;
@@ -42,6 +42,8 @@ pub(super) struct ResourceHarness<'a> {
     instances: std::collections::HashMap<[u8; 32], &'a Body>,
     runtime_bodies: std::collections::HashMap<(&'a str, &'a str), &'a Body>,
     globals: std::collections::HashMap<[u8; 32], u64>,
+    functions: Vec<[u8; 32]>,
+    registration_types: Option<(u64, &'static crate::frontend::gc::GcMetadataBundle)>,
     next_global: u64,
     submitted: Vec<Vec<u64>>,
     reports: Vec<Vec<u8>>,
@@ -72,16 +74,25 @@ pub(super) struct ResourceHarness<'a> {
 
 impl<'a> ResourceHarness<'a> {
     fn new(output: &'a Compilation) -> Self {
-        Self::from_bodies(
-            output.hir.as_ref().unwrap().module(),
-            output.lir.as_ref().unwrap().bodies(),
-        )
+        let bodies = output.lir.as_ref().unwrap().bodies();
+        let target = TargetName::parse(&bodies[0].target).unwrap();
+        let (hir, runtime) = runtime_bodies_for(target);
+        let mut harness = Self::from_bodies(hir, runtime);
+        let compiled = Self::from_bodies(output.hir.as_ref().unwrap().module(), bodies);
+        harness.instances.extend(compiled.instances);
+        harness.runtime_bodies.extend(compiled.runtime_bodies);
+        harness
     }
 
     pub(super) fn from_bodies(hir: &'a crate::frontend::hir::Module, bodies: &'a [Body]) -> Self {
         let instances = bodies.iter().map(|body| (body.instance, body)).collect();
-        let owners: std::collections::HashMap<_, _> =
-            bodies.iter().map(|body| (body.owner, body)).collect();
+        let mut owners = std::collections::HashMap::new();
+        for body in bodies {
+            let entry = owners.entry(body.owner).or_insert(body);
+            if !body.name.ends_with("$function") {
+                *entry = body;
+            }
+        }
         let runtime_bodies = hir
             .definitions
             .iter()
@@ -97,7 +108,10 @@ impl<'a> ResourceHarness<'a> {
             instances,
             runtime_bodies,
             globals: std::collections::HashMap::new(),
-            next_global: 12288,
+            functions: Vec::new(),
+            registration_types: None,
+            // 固定测试内存的最后 1 KiB 留给全局变量，避开 12288 的 GC 状态和 raw 请求。
+            next_global: 15360,
             submitted: Vec::new(),
             reports: Vec::new(),
             reclaimed: Vec::new(),
@@ -138,6 +152,30 @@ impl<'a> ResourceHarness<'a> {
             .is_some_and(|candidate| candidate.instance == body.instance)
     }
 
+    fn function(&mut self, instance: [u8; 32]) -> u64 {
+        let index = self
+            .functions
+            .iter()
+            .position(|key| *key == instance)
+            .unwrap_or_else(|| {
+                self.functions.push(instance);
+                self.functions.len() - 1
+            });
+        index as u64 + 1
+    }
+
+    fn install_file_cleanup(&mut self, memory: &mut Vec<u8>) {
+        let body = self.body("fs_platform", "enqueue_close");
+        let adapter = if body.name.ends_with("$function") {
+            body.instance
+        } else {
+            crate::lir::function_adapter::key(&body.instance, false)
+        };
+        let callback = self.function(adapter);
+        // 直接构造文件控制页的测试也必须完成正常 open 路径的关闭回调登记。
+        self.run("resource", "install_file_cleanup", &[callback, 0], memory);
+    }
+
     pub(super) fn run(
         &mut self,
         module: &str,
@@ -146,6 +184,14 @@ impl<'a> ResourceHarness<'a> {
         memory: &mut Vec<u8>,
     ) -> Vec<u64> {
         let body = self.body(module, name);
+        let mut arguments = args.to_vec();
+        if body.name.ends_with("$function") {
+            let environment = usize::from(
+                body.signature.sret.is_some() && body.params(body.entry).len() == args.len() + 2,
+            );
+            arguments.insert(environment, 0);
+        }
+        let args = arguments.as_slice();
         if let Some((bytes, _, _)) = body.signature.sret
             && body.params(body.entry).len() == args.len() + 2
         {
@@ -169,6 +215,7 @@ impl<'a> ResourceHarness<'a> {
     fn evaluate(&mut self, body: &Body, args: &[u64], memory: &mut Vec<u8>) -> Vec<u64> {
         self.depth += 1;
         assert!(self.depth <= 32, "固定资源调用链不得无限递归");
+        let types = self.registration_types;
         let budget = self.block_budget;
         let returned = super::interpret_bounded(
             body,
@@ -186,6 +233,7 @@ impl<'a> ResourceHarness<'a> {
             budget,
         );
         self.depth -= 1;
+        self.registration_types = types;
         returned
     }
 
@@ -196,6 +244,66 @@ impl<'a> ResourceHarness<'a> {
         memory: &mut Vec<u8>,
     ) -> Vec<u64> {
         let target = match target {
+            super::Boundary::Storage(Op::SymbolAddr(Symbol::TypeDescriptor(key))) => {
+                let (base, metadata) = *self.registration_types.get_or_insert_with(|| {
+                    let body = self.runtime_bodies.values().next().unwrap();
+                    let target = TargetName::parse(&body.target).unwrap();
+                    let metadata = &super::harness::runtime_program(target).1;
+                    let base = memory.len() as u64;
+                    memory.extend_from_slice(&metadata.type_section);
+                    (base, metadata)
+                });
+                let index = metadata
+                    .world
+                    .types
+                    .iter()
+                    .position(|entry| entry.type_key == *key)
+                    .expect("函数回调类型已冻结");
+                return vec![
+                    base + crate::runtime::gc_metadata_section::descriptor_offset(index as u32),
+                ];
+            }
+            super::Boundary::Call(CallTarget::Runtime(
+                call @ (RuntimeCall::ValueCopy
+                | RuntimeCall::ValuePublish
+                | RuntimeCall::ValueDrop
+                | RuntimeCall::ValueForget
+                | RuntimeCall::ValueTransfer
+                | RuntimeCall::CowSnapshot
+                | RuntimeCall::ResourceAcquire
+                | RuntimeCall::ResourceRelease
+                | RuntimeCall::ResourceTransfer
+                | RuntimeCall::ResourceFinalize),
+            )) => {
+                return self.run(
+                    "value",
+                    crate::backend::x64::mangle::runtime_call_name(*call),
+                    args,
+                    memory,
+                );
+            }
+            super::Boundary::Storage(Op::SymbolAddr(
+                symbol @ (Symbol::Instance(_) | Symbol::FunctionAdapter { .. }),
+            )) => {
+                let instance = match symbol {
+                    Symbol::Instance(key) => *key,
+                    Symbol::FunctionAdapter {
+                        target,
+                        has_environment,
+                    } => crate::lir::function_adapter::key(target, *has_environment),
+                    _ => unreachable!(),
+                };
+                return vec![self.function(instance)];
+            }
+            super::Boundary::Indirect { code } => {
+                let instance = self.functions[args[code] as usize - 1];
+                let arguments: Vec<_> = args
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, &value)| (index != code).then_some(value))
+                    .collect();
+                return self.evaluate(self.instances[&instance], &arguments, memory);
+            }
             super::Boundary::Storage(Op::SymbolAddr(Symbol::Global {
                 key,
                 bytes,
@@ -206,6 +314,7 @@ impl<'a> ResourceHarness<'a> {
                     std::collections::hash_map::Entry::Vacant(entry) => {
                         let address = self.next_global;
                         self.next_global += bytes.div_ceil(8) * 8;
+                        assert!(self.next_global <= 16384, "固定测试全局区容量");
                         entry.insert(address);
                         address
                     }
@@ -329,7 +438,10 @@ impl<'a> ResourceHarness<'a> {
             self.on_park.take().expect("未登记 park 事件")(self, memory);
             Vec::new()
         } else if self.is_body(body, "roots", "gc_types_section") {
-            vec![TYPE_SECTION]
+            vec![
+                self.registration_types
+                    .map_or(TYPE_SECTION, |(base, _)| base),
+            ]
         } else if self.is_body(body, "scheduler", "ready_hot") {
             self.woken.push(args[0]);
             Vec::new()
@@ -361,7 +473,7 @@ impl<'a> ResourceHarness<'a> {
     }
 }
 
-fn memory() -> Vec<u8> {
+fn memory(harness: &mut ResourceHarness<'_>) -> Vec<u8> {
     let mut memory = vec![0; 16384];
     put(&mut memory, HOT + 16, PROCESSOR);
     put(&mut memory, CONTROL + 192, PROCESSOR);
@@ -376,6 +488,7 @@ fn memory() -> Vec<u8> {
     put(&mut memory, CONTROL, 1);
     put(&mut memory, CONTROL + 64, 42);
     put(&mut memory, CONTROL + 72, 1);
+    harness.install_file_cleanup(&mut memory);
     memory
 }
 
@@ -412,7 +525,7 @@ fn compile_fs_api() -> Compilation {
 
 fn last_lease_waits_for_operation_then_closes_and_reclaims_once(output: &Compilation) {
     let mut harness = ResourceHarness::new(output);
-    let mut memory = memory();
+    let mut memory = memory(&mut harness);
     harness.run("resource", "acquire_control", &[CONTROL], &mut memory);
     assert_eq!(
         harness.run("resource", "begin", &[CELL], &mut memory),
@@ -451,7 +564,7 @@ fn explicit_close_is_shared_idempotent_and_preserves_error(output: &Compilation)
     for error in [0, 5] {
         let mut harness = ResourceHarness::new(output);
         harness.completion_error = error;
-        let mut memory = memory();
+        let mut memory = memory(&mut harness);
         harness.run("resource", "acquire_control", &[CONTROL], &mut memory);
         for _ in 0..2 {
             assert_eq!(
@@ -478,8 +591,8 @@ const OBJECT: u64 = 512;
 const RESOURCE_FLAG: u64 = 0x40000000000;
 const FORWARDED_FLAG: u64 = 0x4000000000;
 
-fn resource_object_memory() -> Vec<u8> {
-    let mut memory = memory();
+fn resource_object_memory(harness: &mut ResourceHarness<'_>) -> Vec<u8> {
+    let mut memory = memory(harness);
     put(&mut memory, OBJECT, RESOURCE_FLAG);
     put(&mut memory, OBJECT + 8, 8);
     put(&mut memory, OBJECT + 16, CONTROL);
@@ -496,7 +609,7 @@ fn resource_object_memory() -> Vec<u8> {
 fn gc_finalization_releases_resource_leaf_once_and_skips_forwarded_copy(output: &Compilation) {
     for flags in [RESOURCE_FLAG, RESOURCE_FLAG | FORWARDED_FLAG, 0] {
         let mut harness = ResourceHarness::new(output);
-        let mut memory = resource_object_memory();
+        let mut memory = resource_object_memory(&mut harness);
         put(&mut memory, OBJECT, flags);
         for _ in 0..2 {
             harness.run("collect", "finalize_resource", &[OBJECT], &mut memory);
@@ -539,7 +652,7 @@ fn gc_finalization_nested_program_resumes_without_managed_allocation(output: &Co
     for tag in [0, 1] {
         let mut harness = ResourceHarness::new(output);
         // 此 harness 不接受托管分配边界；资源遍历取地址产生的盒会立即失败。
-        let mut memory = resource_object_memory();
+        let mut memory = resource_object_memory(&mut harness);
         let descriptor = TYPE_SECTION + 128;
         let leaf = descriptor + 80;
         put(&mut memory, TYPE_SECTION + 48, 320);
@@ -701,7 +814,7 @@ fn full_worker_pool_keeps_waiter_queued_until_credit_is_returned(output: &Compil
 
 fn reclaim_unlinks_middle_tail_and_head_and_drains_ledger(output: &Compilation) {
     let mut harness = ResourceHarness::new(output);
-    let mut memory = memory();
+    let mut memory = memory(&mut harness);
     let nodes = [CONTROL, 1024, 2048];
     put(&mut memory, PROCESSOR + 3968, 3 * 4096);
     put(&mut memory, PROCESSOR + 3976, 3 * 4096);

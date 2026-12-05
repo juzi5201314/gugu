@@ -128,6 +128,7 @@ pub fn record(
                 .ok_or_else(|| invariant("录制的内建实例不在分析 world 中".to_owned()))?;
             let (lir, x64) = lower(&digest)?;
             let mut artifact = RuntimeFunctionArtifactV1 {
+                optimization_goal: gir.optimization_goal,
                 stable_mono_key: digest_hex(&digest),
                 fingerprint: [0; 32],
                 analysis: analysis.into(),

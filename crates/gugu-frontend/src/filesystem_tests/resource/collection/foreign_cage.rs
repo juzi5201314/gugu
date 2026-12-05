@@ -18,7 +18,7 @@ fn foreign_cage_address_requires_live_pin_before_submission() {
     harness.gc_config = CONFIG;
     harness.block_budget = 32768;
     harness.reserve_result = 98304;
-    let (mut memory, _) = graph_memory();
+    let (mut memory, _) = graph_memory(&mut harness);
     put(&mut memory, 768, 1);
     put(&mut memory, 768 + 8, ARENA);
     put(&mut memory, 768 + 16, 2097152);

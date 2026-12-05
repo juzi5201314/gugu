@@ -132,7 +132,7 @@ fn compressed_fields_and_roots_survive_minor_and_major() {
     let mut harness = runtime_harness();
     harness.gc_config = CONFIG;
     harness.block_budget = 32768;
-    let (mut memory, _) = graph_memory();
+    let (mut memory, _) = graph_memory(&mut harness);
     memory.resize((YOUNG + 2097152 + 65536) as usize, 0);
     memory.copy_within(
         ARENA as usize..(ARENA + 2097152 + 65536) as usize,

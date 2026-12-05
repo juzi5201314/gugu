@@ -1,0 +1,47 @@
+//! 两档优化的真实运行验收：可选服务、取消、跨协程闭包与 GC 根。
+use std.fs
+use std.path.{Path}
+use std.text.{Bytes}
+use std.time.{Duration, sleep, sleep_cancel}
+use std.sync.{CancelSource}
+use std.signal.{Signal, subscribe}
+use std.io.{println}
+
+fn main() {
+    let channel = chan[fn() int](1)
+    let captured = 41
+    let callback = fn() int { captured + 1 }
+    channel.send(callback)
+    std.runtime.collect()
+    let receiver = async {
+        let received = match channel.recv() { Ok(value) => value, Err(_) => panic("接收失败") }
+        sleep(Duration::from_millis(1))
+        std.runtime.collect()
+        received()
+    }
+    if callback() != 42 { panic("闭包根丢失") }
+    match receiver.wait() { Ok(42) => (), _ => panic("协程结果错误") }
+
+    let cancel = CancelSource::new()
+    let token = cancel.token()
+    cancel.cancel()
+    match sleep_cancel(Duration::from_secs(1), &token) {
+        Err(_) => (), Ok(_) => panic("取消失败"),
+    }
+    let signals = [Signal::Interrupt]
+    let subscription = match subscribe(signals[..]) {
+        Ok(value) => value, Err(_) => panic("信号订阅失败"),
+    }
+    subscription.close()
+
+    let path = Path::from_string("gugu-optimization-runtime.txt")
+    match fs.write(path, Bytes::from_string("optimization")) {
+        Ok(_) => (), Err(_) => panic("写文件失败"),
+    }
+    defer { _ = fs.remove_file(path) }
+    match fs.read_string(path) {
+        Ok(text) => { if text != "optimization" { panic("读文件内容错误") } },
+        Err(_) => panic("读文件失败"),
+    }
+    println("optimization runtime ok")
+}

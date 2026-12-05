@@ -35,6 +35,9 @@ fn net_operations_translate_arguments_and_result_protocol() {
         (23, 209, 5),
         (24, 207, 6),
         (25, 206, 6),
+        (31, 135, 4),
+        (32, 74, 4),
+        (33, 63, 3),
     ] {
         let arguments = [11, 22, 33, 44, 55, 66];
         let mut vm = net_vm(op, &arguments);
@@ -56,7 +59,7 @@ fn net_operations_translate_arguments_and_result_protocol() {
 
 #[test]
 fn net_errors_and_unsupported_requests_zero_value() {
-    for operation in [0, 4, 8, 21, 24, 25] {
+    for operation in [0, 4, 8, 21, 24, 25, 31, 32] {
         let mut vm = net_vm(operation, &[0; 6]);
         assert_eq!(
             vm.run_result(&net_code(), |vm| vm.registers[0] = (-11_i64) as u64),

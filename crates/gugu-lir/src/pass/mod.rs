@@ -14,6 +14,7 @@ pub mod loops;
 pub mod policy;
 pub mod poll;
 pub mod rewrite;
+pub mod sharing;
 pub mod strength;
 pub mod vectorize;
 pub mod versioning;
@@ -34,6 +35,7 @@ pub enum LirPass {
     AlgebraicSimplification,
     GlobalValueNumbering,
     DeadStoreAndDeadValueElimination,
+    ShareTerminalBlocks,
     CanonicalizeLoops,
     LoopInvariantCodeMotion,
     StrengthReduction,
@@ -55,6 +57,7 @@ pub const LIR_PASS_ORDER: &[LirPass] = &[
     LirPass::AlgebraicSimplification,
     LirPass::GlobalValueNumbering,
     LirPass::DeadStoreAndDeadValueElimination,
+    LirPass::ShareTerminalBlocks,
     LirPass::CanonicalizeLoops,
     LirPass::LoopInvariantCodeMotion,
     LirPass::StrengthReduction,
@@ -77,6 +80,7 @@ impl LirPass {
             Self::AlgebraicSimplification => "AlgebraicSimplification",
             Self::GlobalValueNumbering => "GlobalValueNumbering",
             Self::DeadStoreAndDeadValueElimination => "DeadStoreAndDeadValueElimination",
+            Self::ShareTerminalBlocks => "ShareTerminalBlocks",
             Self::CanonicalizeLoops => "CanonicalizeLoops",
             Self::LoopInvariantCodeMotion => "LoopInvariantCodeMotion",
             Self::StrengthReduction => "StrengthReduction",
@@ -110,6 +114,7 @@ fn run_pass(
         LirPass::AlgebraicSimplification => constants::algebraic_simplify(editor),
         LirPass::GlobalValueNumbering => gvn::run(editor),
         LirPass::DeadStoreAndDeadValueElimination => dce::run(editor),
+        LirPass::ShareTerminalBlocks => sharing::tails(editor),
         LirPass::CanonicalizeLoops => loops::canonicalize(editor),
         LirPass::LoopInvariantCodeMotion => licm::run(editor),
         LirPass::StrengthReduction => strength::run(editor),
@@ -134,6 +139,7 @@ pub fn optimize_world(
     module: &hir::Module,
     profile: &BackendCostProfile,
     target: &dyn TargetOracle,
+    goal: gugu_base::OptimizationGoal,
 ) -> Result<(), Vec<Diagnostic>> {
     let mut optimized = Vec::with_capacity(bodies.len());
     for (body, installed) in bodies.drain(..).zip(installed) {
@@ -145,6 +151,18 @@ pub fn optimize_world(
             .map_err(|error| vec![pack(LirPass::VerifySsaAndMemory.name(), error)])?;
         let mut editor = Editor::new(body);
         for pass in LIR_PASS_ORDER {
+            if *pass == LirPass::ShareTerminalBlocks && goal != gugu_base::OptimizationGoal::Size {
+                continue;
+            }
+            // 版本化和展开会复制循环体；size 保留标量优化及相同的安全点语义。
+            if goal == gugu_base::OptimizationGoal::Size
+                && matches!(
+                    pass,
+                    LirPass::LoopVersioningAndUnswitching | LirPass::LoopVectorizationAndUnrolling
+                )
+            {
+                continue;
+            }
             if matches!(
                 pass,
                 LirPass::VerifySsaAndMemory | LirPass::PrepareRegisterAllocation

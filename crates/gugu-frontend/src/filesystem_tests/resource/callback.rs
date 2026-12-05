@@ -91,7 +91,6 @@ fn runtime_transactions_defer_poll_but_user_loop_keeps_scheduler_entry() {
     ));
     assert!(output.is_success(), "{:?}", output.diagnostics().items());
     let machine = output.x64_fragments().unwrap();
-    let harness = ResourceHarness::new(&output);
     let user = super::super::named(&output, "user_loop");
     let fragment = machine.find(&mangle::mangle_function(user)).unwrap();
     assert!(
@@ -106,6 +105,15 @@ fn runtime_transactions_defer_poll_but_user_loop_keeps_scheduler_entry() {
             .iter()
             .any(|r| r.target == mangle::mangle_runtime("runtime_poll_defer"))
     );
+    // 用户空循环不再保活文件服务；在真实使用文件 API 的镜像中检查 runtime 事务。
+    let filesystem = Compiler::shared().compile_full_for_test(fs_api_request());
+    assert!(
+        filesystem.is_success(),
+        "{:?}",
+        filesystem.diagnostics().items()
+    );
+    let harness = ResourceHarness::new(&filesystem);
+    let machine = filesystem.x64_fragments().unwrap();
     let runtime = harness.body("fs_platform", "service_pool");
     let fragment = machine.find(&mangle::mangle_function(runtime)).unwrap();
     assert!(

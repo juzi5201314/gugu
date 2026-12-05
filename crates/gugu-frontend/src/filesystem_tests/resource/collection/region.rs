@@ -5,7 +5,7 @@ pub(super) fn region_field_barrier_and_minor_preserve_young_reference() {
     let mut harness = runtime_harness();
     harness.gc_config = CONFIG;
     harness.block_budget = 32768;
-    let (mut memory, _) = graph_memory();
+    let (mut memory, _) = graph_memory(&mut harness);
     let old = 2097152;
     let young = 4194304;
     let base = 7340032;
@@ -56,7 +56,7 @@ pub(super) fn retired_region_keeps_fields_and_pin_until_last_root_then_releases_
     let mut harness = ResourceHarness::new(output);
     harness.gc_config = CONFIG;
     harness.block_budget = 32768;
-    let (mut memory, meta) = graph_memory();
+    let (mut memory, meta) = graph_memory(&mut harness);
     let base = 4194304;
     let second = base + 65536;
     memory.resize((second + 65536) as usize, 0);

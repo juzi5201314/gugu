@@ -788,20 +788,33 @@ TypeId、count 为 1。登记期间源值仍由初始化器的精确栈根保活
 实际动态分派表是后端按 `Symbol::Vtable { interface, concrete }` 单独发射的编译期 blob；x64 放入只读数据，A64 ELF 按该 writer 的静态重定位契约使用 file-backed RW data，语言层仍没有可变别名。每个可调用 trait 方法占一个 8 byte 代码地址槽，顺序与 trait 声明槽过滤掉语言内建非 callable 项后的顺序一致；writer 用同一份 `BlobRelocation` 机制在布局后回填方法入口。`self: &Self` 槽指向 compiler-generated vtable shim：shim 收到 dyn 对象引用，读出数据指针后调用单态方法。无 COW/resource 动作且直接 ABI 不超过 16 byte 的按值 `self` 由 shim 从 payload 重新加载接收者车道；COW/resource 或间接 ABI 的按值 receiver 当前在编译期拒绝，不能退化为直接调用具体方法。`dyn Any` 的 `type_of` 走固有实现，不占可调用 vtable 槽。`dyn` data pointer 由 stack/object descriptor 追踪，vtable pointer 是 metadata pointer，不加入 GC root。
 arena allocation owner 同时维护该 arena 的 card mailbox；`CardMarkBatch` 消费只合并 card index/range 并设置 dirty byte，不重新扫描对象，也不改变 `MarkTicket` 的 mark work。card mailbox 为空不是 minor cycle 完成条件，未消费 batch 必须由 owner credit 和 pressure 账本继续保留。
 
-每个 `SourceRecord` 固定 32 字节：
+每个逻辑 `SourceRecord` 保留以下字段，磁盘表示使用 `GUGUSRC2` 紧凑源码位置表，不再逐条写出八个 `u32`：
 
 ```text
 function_index: u32
 pc_start:       u32
 pc_end:         u32
-path_offset:    u32
-path_len:       u32
+path:           UTF-8 逻辑路径
 line:           u32
 column:         u32
 flags:          u32
 ```
 
-function index与 stack-map function table相同，PC 为 function-relative 半开范围。path 是 package-relative逻辑 UTF-8路径，不含 workspace绝对路径；line/column 从 1开始。`source_strings_len` 不得超过 `u32::MAX`，每个 `path_offset/path_len` 都相对 source string pool并经 checked range验证。flags bit 0 `PANIC_SITE`、bit 1 `SYNTHETIC`，其余为 0。records 按 function index、pc_start、pc_end和路径 bytes排序，范围可以因内联 attribution嵌套；查找选择覆盖 PC 的最短范围，再按记录序打破相等。source string pool按 bytes去重排序。这组 PC 记录由代码生成写入源码位置节（Linux `.gugu.src`，Windows `.gugusrc`），魔数 `GUGUSRC1`；`.gugu.meta` 继续保存类型、根与 vtable 的来源条目。两处记录都不得被 `--strip` 删除。
+function index 与 stack-map function table 相同，PC 为 function-relative 半开范围。path 是 package-relative 逻辑 UTF-8 路径，不含 workspace 绝对路径；line/column 从 1 开始。flags bit 0 `PANIC_SITE`、bit 1 `SYNTHETIC`，其余为 0。records 按 function index、pc_start、pc_end 和路径 bytes 稳定排序，范围可以因内联 attribution 嵌套；查找选择覆盖 PC 的最短范围，再按逻辑记录序打破相等。压缩不合并逻辑记录，因此 `SourceRecord32` 仍指向原来的精确记录编号。
+
+`gugu-runtime-abi::source_map` 统一实现编码、校验、遍历、精确编号访问与 PC 查询。后端直接借用 SourceMap 的路径，不逐站点复制字符串。字节格式全部使用 little-endian，整表长度与目录偏移不超过 `u32::MAX`：
+
+- 32 字节头：8 字节 `GUGUSRC2`，随后六个 `u32`：版本 2、逻辑记录数、函数目录数、块数、文件数、字符串池字节数。
+- 函数目录每项 16 字节：`function_index`、首逻辑记录编号、记录数、首块编号。函数编号严格递增，可稀疏；记录与块必须连续覆盖。
+- 块目录每项 16 字节：首 `pc_start`、块内最大 `pc_end`、该函数截至本块的最大 `pc_end`、相对编码流起点的字节偏移。每函数按原记录序切块，除末块外每块恰好 32 条，块间独立重启；目录偏移严格递增，首偏移为零，末块消费到表尾。
+- 文件目录为 `file_count + 1` 个 `u32` 字符串池偏移，随后是按 UTF-8 bytes 去重排序的非空路径池；相邻偏移确定长度，记录内只引用文件编号。
+- 块流初态：PC 为目录首 PC，文件编号、行、列均为零。连续相同 `(file, line, column, flags)` 记录共享一条位置头；头是 canonical ULEB128，低两位保存 flags，bit 2/3/4 分别标记文件/行/列改变，bit 5 起保存重复次数减一。按标记依序写文件编号、ZigZag 行差、列号。每条原始记录仍独立保存范围：ULEB128 的 bit 1 起为长度减一，bit 0 标记是否还有 ZigZag 的 `pc_start - previous_pc_end`；省略时范围连续。第一条相对块首 PC，负差允许重叠。重复次数不能越过块界。
+
+读取器借用镜像字节，不分配、不整表解压。精确编号访问二分函数目录后至多解码 32 条；PC 查询二分函数与块起点，按块最大终点跳过无关块，并用函数内前缀最大终点停止回扫，确保跨块嵌套范围不漏选。同长时使用全局逻辑编号，不能因为逆序访问块而改变 tie-break。最坏情况下重叠候选可跨多个块，不能宣称任意 PC 查询都只解码一块。
+
+写出前必须经同一读取器完整验证目录、UTF-8、canonical ULEB128、溢出、记录顺序、PC 边界、行列、块索引与记录数，再逐条与原始逻辑记录比较。截断、未知版本或索引不一致直接拒绝，不保留旧格式分支。机器 metadata revision 为 4，使旧片段/镜像缓存失效。这组 PC 记录仍写入原有源码位置节（Linux `.gugu.src`，Windows `.gugusrc`，内部 x64 Mach-O 为 `__gugu_source`）；`.gugu.meta` 继续保存类型、根与 vtable 的来源条目。两处记录都不得被 `--strip` 删除。当前镜像报告没有接入 PC 源码位置表，新增共享查询器与写出前验证不扩展报告行为。
+
+`cargo bench -p gugu-runtime-abi --bench source_map -- <源码位置表文件>` 消费从真实镜像提取的表，报告记录数、函数数、字节数，以及编码与校验、完整校验、逐编号查询和逐 PC 查询的耗时。基准遍历实际记录全集，不在默认正确性测试中计时；正确性用例单独覆盖空表、跨块共享位置、稀疏函数编号、嵌套与同长范围、完整 `u32` 差分边界、截断和损坏目录。
 
 ## scheduler non-moving slab 与 queue-page grace
 

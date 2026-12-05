@@ -43,6 +43,7 @@ pub fn encode(body: &Body) -> Vec<u8> {
 pub(crate) fn entries(
     prebuilt: Option<&RuntimePrebuiltV1>,
     compression: CompressionPolicyV1,
+    goal: gugu_base::OptimizationGoal,
 ) -> Result<&[RuntimeFunctionArtifactV1], Diagnostic> {
     let Some(prebuilt) = prebuilt.filter(|prebuilt| !prebuilt.functions.is_empty()) else {
         return Ok(&[]);
@@ -57,7 +58,7 @@ pub(crate) fn entries(
         return Err(invalid("内建函数表的 LIR 层 revision 与当前编译器不符"));
     }
     Ok(if compression == RECORDED_COMPRESSION {
-        &prebuilt.functions
+        prebuilt.functions_for(goal)
     } else {
         &[]
     })

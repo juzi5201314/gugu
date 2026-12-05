@@ -286,7 +286,7 @@ fn place_value(
         .values
         .get(value as usize)
         .ok_or_else(|| super::error("logical root has no allocation"))?;
-    if allocated.range.0 > position || allocated.range.1 < position {
+    if !allocated.covers(position, position) {
         return Err(super::error(
             "logical root does not cover its selected safepoint",
         ));

@@ -37,6 +37,8 @@
 | `--no-default-features` | 禁用默认 feature |
 | `--all-features` | 启用所有 feature |
 | `--strip` | 对最终镜像执行 strip |
+| `-O`、`--opt-level=speed` | 优先执行速度；默认优化目标 |
+| `-Os`、`--opt-level=size` | 优先镜像体积；应用、依赖与 runtime/std 使用同一档 |
 | `--permission` | 启用 build.gg 权限门 |
 | `-A` | 允许 build.gg 全部操作 |
 | `--read-allows <glob>` | 预授权读路径 |
@@ -50,6 +52,8 @@
 | `-Z <flag>` | 编译器内部开发开关；见[开发接口](#development-interface) |
 
 参数优先级：命令行参数 > 环境变量 > workspace 本地配置 > 用户配置 > 内置默认。
+
+优化目标只接受 `speed` 或 `size`，没有环境变量覆盖项；命令行优先于 `[build] opt-level`。同一次命令重复指定优化目标（包括混用别名）是用法错误。`run` 等命令的 `--` 之后属于程序参数，不解析优化别名。宿主 `build.gg` 使用默认 speed 档；目标程序的档位不传播到宿主构建任务。
 
 ## 子命令
 
@@ -260,6 +264,8 @@ NDJSON，每行一个 JSON 对象。信封：
 
 `build` 与 `check` 的 bootstrap 输出按以下顺序发布 `build-start`、零个或多个诊断、`build-finish`。`--quiet` 省略进度事件但保留诊断和最终事件；`json-diagnostic-short` 只发布诊断事件，包括 `compiler-diagnostic` 与 `cli-error`。
 
+成功构建的 `image-plan` 对象包含 `optimization-goal`，值为本次实际选择的 `speed` 或 `size`。
+
 NDJSON 的 `file` 与诊断消息只能包含逻辑相对路径；工作区外的路径使用 `<external>/` 加文件名。诊断、进度和错误 payload 不得包含凭据、token、密码或私钥，检测到敏感键值时使用 `<redacted>`。
 
 路径脱敏必须保留消息中的语言记号：文档注释标记 `///`、`//!` 不是绝对路径，文本与 JSON 诊断都按原样显示这些标记。
@@ -294,6 +300,7 @@ NDJSON 的 `file` 与诊断消息只能包含逻辑相对路径；工作区外�
 ```toml
 [build]
 target = "x86_64-linux"
+opt-level = "speed"
 jobs = 8
 
 [cache]

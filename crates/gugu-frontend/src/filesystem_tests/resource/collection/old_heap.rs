@@ -23,7 +23,7 @@ fn old_heap_growth_preserves_cross_arena_roots_and_reclaims_unreachable_objects(
     let mut h = pin_harness();
     h.gc_config = CONFIG;
     h.block_budget = 32768;
-    let (mut memory, meta) = graph_memory();
+    let (mut memory, meta) = graph_memory(&mut h);
     memory.resize((SECOND_ARENA + 2097152 + 65536) as usize, 0);
     // 满块状态由固定账本提供，不分配数万对象来达到边界。
     for block in 0..64 {

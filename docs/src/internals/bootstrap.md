@@ -25,6 +25,12 @@ runtime 的契约入口为 record-only 根：用于原有 size/align/offset/mana
 
 placement 在实例闭合后才形成，源引用/取址可能在后续落 LocalHeap/TurnRegion；因此这些真实地址操作会保守要求两种分配域和屏障入口，不能只扫描显式 `AllocObject`。这是闭包形成前缺少最终 placement 证据的固定选择，不恢复全部 runtime `#[used]` 根。
 
+早期隐含需求标记为 `RuntimeCandidate`，只保证 GIR/LIR 派生所需候选存在。优化后的 LIR 与目标机器片段的实际重定位共同建立执行图，从入口、初始化、用户 `#[used]`、导出以及启动哨兵求固定点；取址、vtable shim、cleanup 与间接调用适配器同样形成边。裁剪同步更新 LIR body、已安装实例、指纹与 GIR concrete 集合，GC 元数据随后派生；冻结类型宇宙保持原编号。
+
+artifact schema 5、prebuilt schema 8 将函数表按 `(OptimizationGoal, stable_mono_key)` 排序，构建时分别录制 speed 与 size 的完整候选表。录制上下文保留 runtime 的标记入口及其依赖，覆盖文件、定时器等可选服务；该上下文参与单态化缓存身份，用户编译仍只从实际需求收集运行时。当前会话只选择本档切片，优化目标进入 GIR/LIR 策略、机器码与 action 缓存身份。提前录制候选不意味着最终镜像保留全部函数；执行闭包仍由目标程序决定。size 重写调用后失效受影响的预编译机器片段，禁止复用指向旧函数的重定位。
+
+可选服务沿用 `network_service` 登记机制：文件系统首次建池时安装 poll/pending/shutdown 与文件关闭回调，计时器首次发布等待前安装事件服务，信号首次建立控制记录前安装事件服务。槽由唯一 managed 调度执行流读写，native worker 只处理 raw 请求。调度顺序保持网络、文件、callback、pressure、timer、signal；退出先完成资源关闭再停止文件与网络服务。
+
 最终 image assembly 保留原有 target、encoder/raw/LIR fingerprint、符号、relocation、frame、stackmap、unwind 与 source metadata 验证。artifact manifest digest、当前需求及记录目录共同参与 runtime contract 身份。
 
 `text` 保留人读的 action/诊断/最终结果，诊断按 `级别[代码]: 消息`、`--> 文件:行:列` 与带行号源码片段块渲染；`json` 为 NDJSON 事件信封，bootstrap 的构建事件顺序固定为 `build-start`、诊断、`build-finish`；`json-diagnostic-short` 只发布诊断事件。NDJSON 对源码路径使用逻辑相对路径，对工作区外路径使用 `<external>/文件名`，并清理凭据键值。

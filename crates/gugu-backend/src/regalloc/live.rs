@@ -1,4 +1,4 @@
-//! CFG fixed point, convex intervals and deterministic loop-weighted uses.
+//! CFG 不动点、带空洞的活跃区间与循环加权使用成本。
 use super::Error;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -6,6 +6,9 @@ pub struct Interval {
     pub start: u32,
     pub end: u32,
     pub uses: Vec<u32>,
+    pub definitions: Vec<u32>,
+    /// 按起点排序、互不相交的闭区间；slot 是指令读/写位置。
+    pub segments: Vec<(u32, u32)>,
     pub rematerializable: bool,
     pub weight: u64,
 }
@@ -27,18 +30,13 @@ pub struct Program {
     pub successors: Vec<Vec<usize>>,
     pub predecessors: Vec<Vec<usize>>,
     pub entry: usize,
-    pub uses: Vec<Vec<u64>>,
-    pub defs: Vec<Vec<u64>>,
     pub points: Vec<BlockPoint>,
     pub values: Vec<Interval>,
 }
 
 pub fn analyze(mut program: Program) -> Result<Vec<Interval>, Error> {
     let count = program.successors.len();
-    let words = program.values.len().div_ceil(64);
     if program.predecessors.len() != count
-        || program.uses.len() != count
-        || program.defs.len() != count
         || (count > 0 && program.entry >= count)
         || program
             .successors
@@ -47,19 +45,19 @@ pub fn analyze(mut program: Program) -> Result<Vec<Interval>, Error> {
             .flatten()
             .any(|id| *id >= count)
         || program
-            .uses
-            .iter()
-            .chain(&program.defs)
-            .any(|bits| bits.len() != words)
-        || program
             .points
             .iter()
             .any(|point| point.block as usize >= count)
     {
         return Err(Error::new("invalid normalized allocation CFG"));
     }
-    let liveness = liveness(&program.successors, &program.uses, &program.defs);
     let bounds = block_bounds(&program.points, count);
+    for value in &mut program.values {
+        value.uses.sort_unstable();
+        value.definitions.sort_unstable();
+    }
+    let (uses, defs) = block_events(&bounds, &program.values);
+    let liveness = liveness(&program.successors, &uses, &defs);
     intervals(&bounds, &mut program.values, &liveness);
     let depths = loop_depths(&program.predecessors, program.entry);
     weights(&program.points, &depths, &mut program.values);
@@ -69,6 +67,33 @@ pub fn analyze(mut program: Program) -> Result<Vec<Interval>, Error> {
 pub struct Liveness {
     live_in: Vec<Vec<u64>>,
     live_out: Vec<Vec<u64>>,
+}
+
+/// 入口 use 只记录块内首次定义前的读取；同一点位的全部读早于全部写。
+fn block_events(bounds: &[BlockBounds], values: &[Interval]) -> (Vec<Vec<u64>>, Vec<Vec<u64>>) {
+    let words = values.len().div_ceil(64);
+    let mut uses = vec![vec![0; words]; bounds.len()];
+    let mut defs = uses.clone();
+    for (block, bound) in bounds.iter().enumerate() {
+        for (index, value) in values.iter().enumerate() {
+            let first = |events: &[u32]| {
+                events
+                    .get(events.partition_point(|slot| *slot < bound.first_use))
+                    .copied()
+                    .filter(|slot| *slot <= bound.last_def)
+            };
+            let definition = first(&value.definitions);
+            if definition.is_some() {
+                defs[block][index / 64] |= 1 << (index % 64);
+            }
+            if first(&value.uses)
+                .is_some_and(|use_slot| definition.is_none_or(|def_slot| use_slot < def_slot))
+            {
+                uses[block][index / 64] |= 1 << (index % 64);
+            }
+        }
+    }
+    (uses, defs)
 }
 
 fn liveness(successors: &[Vec<usize>], uses: &[Vec<u64>], defs: &[Vec<u64>]) -> Liveness {
@@ -84,8 +109,8 @@ fn liveness(successors: &[Vec<usize>], uses: &[Vec<u64>], defs: &[Vec<u64>]) -> 
             }
             let mut entry = out.clone();
             for (word, def) in defs[index].iter().enumerate() {
-                entry[word] |= uses[index][word];
                 entry[word] &= !def;
+                entry[word] |= uses[index][word];
             }
             if out != live_out[index] {
                 live_out[index] = out;
@@ -115,21 +140,37 @@ fn intervals(bounds: &[BlockBounds], values: &mut [Interval], liveness: &Livenes
         if !value.is_live() {
             continue;
         }
-        let mut start = value.start;
-        let mut end = value.end;
+        value.segments.clear();
         for (bound, (live_in, live_out)) in bounds
             .iter()
             .zip(liveness.live_in.iter().zip(&liveness.live_out))
         {
+            if bound.first_use > bound.last_def {
+                continue;
+            }
+            let mut start = u32::MAX;
+            let mut end = 0;
+            for touches in [&value.uses, &value.definitions] {
+                let first = touches.partition_point(|slot| *slot < bound.first_use);
+                let stop = touches.partition_point(|slot| *slot <= bound.last_def);
+                if first < stop {
+                    start = start.min(touches[first]);
+                    end = end.max(touches[stop - 1]);
+                }
+            }
             if bit(live_in, index) {
-                start = start.min(bound.first_use);
+                start = bound.first_use;
             }
             if bit(live_out, index) {
-                end = end.max(bound.last_def);
+                end = bound.last_def;
+            }
+            if start <= end {
+                value.segments.push((start, end));
             }
         }
-        value.start = start;
-        value.end = end;
+        value.segments.sort_unstable();
+        value.start = value.segments.first().map_or(u32::MAX, |range| range.0);
+        value.end = value.segments.last().map_or(0, |range| range.1);
     }
 }
 
@@ -158,11 +199,6 @@ fn block_bounds(points: &[BlockPoint], blocks: usize) -> Vec<BlockBounds> {
         let bound = &mut bounds[point.block as usize];
         bound.first_use = bound.first_use.min(point.use_slot);
         bound.last_def = bound.last_def.max(point.def_slot);
-    }
-    for bound in &mut bounds {
-        if bound.first_use == u32::MAX {
-            bound.first_use = 0;
-        }
     }
     bounds
 }

@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// `CollectMonoRoots` 结果 schema。
-pub const ROOTS_SCHEMA: u32 = 5;
+pub const ROOTS_SCHEMA: u32 = 6;
 
 /// 一个根实例种子：key、工作条目与类别。
 #[derive(Clone)]
@@ -38,6 +38,8 @@ pub enum RootCategoryV1 {
     ComptimeReference,
     LateClosure,
     RuntimeGlue,
+    /// lowering 前的候选需求；最终可达性必须由实际操作和机器引用决定。
+    RuntimeCandidate,
 }
 
 /// 根集合：executable 根按 key 摘要输出，record 根只保存稳定定义 key。
@@ -155,8 +157,9 @@ fn compute_roots(
         let category = if linkage.export_name.is_some() {
             RootCategoryV1::Export
         } else if linkage.used
-            && !context.definition_ref[linkage.definition.index()]
-                .is_some_and(|reference| context.model.is_runtime_source(reference.module))
+            && (context.record_functions
+                || !context.definition_ref[linkage.definition.index()]
+                    .is_some_and(|reference| context.model.is_runtime_source(reference.module)))
         {
             RootCategoryV1::Used
         } else {

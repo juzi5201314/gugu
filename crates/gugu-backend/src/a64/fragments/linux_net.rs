@@ -25,6 +25,9 @@ const METHODS: &[(usize, u16, u8)] = &[
     (23, 209, 5),
     (24, 207, 6),
     (25, 206, 6),
+    (31, 135, 4),
+    (32, 74, 4),
+    (33, 63, 3),
 ];
 
 /// x0 = net_call operation, x1 = net_platform packet; native stack required.

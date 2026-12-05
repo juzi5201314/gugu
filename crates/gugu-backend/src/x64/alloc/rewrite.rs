@@ -37,6 +37,7 @@ use crate::lir::body::{Body, Definition, Op, Type};
 use crate::target::TargetName;
 
 mod emit;
+mod simplify;
 use emit::emit_moves;
 
 /// 改写阶段累计的溢出流量统计。
@@ -76,6 +77,65 @@ pub struct Emit<'a> {
     pub scratch_gpr: Clobbers,
     /// 溢出流量累加器。
     traffic: Cell<SpillTraffic>,
+    /// 按稠密点位编号索引局部寄存器段的边界搬运。
+    transfers: Vec<Vec<(bool, EmittedMove)>>,
+}
+
+/// 改写一个函数的全部站点并重拼序列。
+fn split_transfers(
+    body: &Body,
+    values: &[ValueAllocation],
+    points: usize,
+) -> Result<Vec<Vec<(bool, EmittedMove)>>, AllocError> {
+    let mut result = vec![Vec::new(); points];
+    for value in values {
+        let Some(Location::Slot(slot)) = value.location() else {
+            continue;
+        };
+        for segment in &value.registers {
+            let reg = frame::loc_of(super::registers::location(crate::regalloc::Location::Reg(
+                segment.reg,
+            ))?);
+            let ty = body.values[value.value as usize].kind.ty;
+            if segment.load {
+                result[(segment.start / 2) as usize].push((
+                    true,
+                    EmittedMove::Move {
+                        src: Loc::Slot(slot),
+                        dst: reg,
+                        ty,
+                    },
+                ));
+            }
+            if segment.store {
+                result[(segment.end / 2) as usize].push((
+                    false,
+                    EmittedMove::Move {
+                        src: reg,
+                        dst: Loc::Slot(slot),
+                        ty,
+                    },
+                ));
+            }
+        }
+    }
+    Ok(result)
+}
+
+fn emit_transfers(
+    emit: &Emit<'_>,
+    builder: &mut Builder,
+    point: u32,
+    before: bool,
+) -> Result<(), AllocError> {
+    if let Some(transfers) = emit.transfers.get(point as usize) {
+        for (load, mov) in transfers {
+            if *load == before {
+                emit_moves(emit, builder, std::slice::from_ref(mov))?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// 改写一个函数的全部站点并重拼序列。
@@ -102,6 +162,7 @@ pub fn rewrite(
         target,
         scratch_gpr: scratch_pool(frame),
         traffic: Cell::new(SpillTraffic::default()),
+        transfers: split_transfers(body, values, live.points.len())?,
     };
     let entry_order = blocks
         .iter()
@@ -451,6 +512,7 @@ fn rewrite_sequence(
                 }
             }
             lowered.sequence = builder.finish().sequence;
+            simplify::run(&mut lowered.sequence, emit, &mut region);
             return Ok(region);
         }
     }
@@ -460,6 +522,7 @@ fn rewrite_sequence(
     for (offset, entry) in entries.iter().enumerate() {
         define_labels(&mut builder, &mut labels, entry.instructions.start)?;
         let point = points.start + u32::try_from(offset).expect("点位偏移适配 u32");
+        emit_transfers(emit, &mut builder, point, true)?;
         match &entry.pairs {
             Some(_) => {
                 if let Some(group) = resolution.point(point) {
@@ -479,6 +542,7 @@ fn rewrite_sequence(
                 )?;
             }
         }
+        emit_transfers(emit, &mut builder, point, false)?;
     }
     define_labels(
         &mut builder,
@@ -492,6 +556,7 @@ fn rewrite_sequence(
         )));
     }
     lowered.sequence = builder.finish().sequence;
+    simplify::run(&mut lowered.sequence, emit, &mut region);
     Ok(region)
 }
 
@@ -607,7 +672,7 @@ fn rewrite_instruction(
                     .values
                     .get(*id as usize)
                     .ok_or_else(|| AllocError::new(format!("指令引用未登记的值 v{id}")))?;
-                match value.placement {
+                match value.placement_at(point) {
                     Placement::Location(Location::Gpr(gpr)) => {
                         operands.push(Operand::Reg(Reg::Gpr(gpr)));
                     }
@@ -693,7 +758,7 @@ fn is_self_move(form: &table::Form, operands: &[Operand]) -> bool {
     if operands.len() != 2 || form.operands.len() != 2 {
         return false;
     }
-    if form.operands[0] != form.operands[1] || form.access != [Access::Write, Access::Read] {
+    if !simplify::full_move(form) {
         return false;
     }
     matches!((&operands[0], &operands[1]), (Operand::Reg(left), Operand::Reg(right)) if left == right)
@@ -802,7 +867,7 @@ fn value_register(
         .values
         .get(id as usize)
         .ok_or_else(|| AllocError::new(format!("指令引用未登记的值 v{id}")))?;
-    match value.placement {
+    match value.placement_at(point) {
         Placement::Location(Location::Gpr(gpr)) => Ok(Reg::Gpr(gpr)),
         Placement::Location(Location::Xmm(_)) => Err(AllocError::new("地址计算不能用 XMM 值")),
         Placement::Location(Location::Slot(slot)) => {

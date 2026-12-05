@@ -1,0 +1,16 @@
+//! 执行闭包、纯叶函数合并与函数身份保留。
+fn discarded() int = 40
+fn same_left(value: int) int = value * 9 + 3
+fn same_right(value: int) int = value * 9 + 3
+fn callback(value: int) int = value + 7
+fn callback_other(value: int) int = value + 7
+#[used]
+fn kept() int = 12
+#[used]
+fn invoke(function: fn(int) int, value: int) int = function(value)
+fn main() {
+    if false { _ = discarded() }
+    let function = callback
+    _ = invoke(function, same_left(1) + same_right(2))
+    _ = invoke(callback_other, 3)
+}

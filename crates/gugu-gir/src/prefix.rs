@@ -217,8 +217,8 @@ impl<'a> BuiltinPrefix<'a> {
     }
 
     /// 内建实例的函数表；为空表示物化表未录制函数层。
-    pub fn functions(&self) -> &'a [RuntimeFunctionArtifactV1] {
-        self.functions
+    pub fn functions(&self, goal: gugu_base::OptimizationGoal) -> &'a [RuntimeFunctionArtifactV1] {
+        crate::runtime::function_partition(self.functions, goal)
     }
 }
 

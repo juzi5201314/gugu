@@ -22,6 +22,7 @@ pub fn run(
     callees: &BTreeMap<[u8; 32], &crate::gir::concrete::ConcreteBody>,
     calls: &[ConcreteCall],
     types: &[crate::gir::concrete::TypeLayout],
+    goal: gugu_base::OptimizationGoal,
 ) -> Result<Outcome, Diagnostic> {
     let mut inlined = 0;
     for block in editor.live_blocks() {
@@ -61,7 +62,12 @@ pub fn run(
         {
             continue;
         }
-        if cost(&callee.body) > INLINE_MAX_COST {
+        // size 只接受不超过调用序列成本的纯叶体，避免多调用点复制放大代码。
+        let budget = match goal {
+            gugu_base::OptimizationGoal::Speed => INLINE_MAX_COST,
+            gugu_base::OptimizationGoal::Size => 5,
+        };
+        if cost(&callee.body) > budget {
             continue;
         }
         let Some(mut plan) = plan(&callee.body) else {

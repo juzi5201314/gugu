@@ -10,14 +10,26 @@
 
 ## 默认正确性套件
 
+两档优化的真实运行验收使用 `crates/gugu-compiler/tests/fixtures/optimization_runtime.gg`，
+覆盖通道传递闭包、显式 GC、协程恢复、定时等待与取消、信号订阅关闭、文件读写及退出清理。
+在该目录分别执行 `gugu build optimization_runtime.gg -O --target-dir /tmp/gugu-speed`
+与 `gugu build optimization_runtime.gg -Os --target-dir /tmp/gugu-size`，预先创建输出目录；
+在 `/tmp` 运行两个镜像，均须输出 `optimization runtime ok` 并以 0 退出。
+该验收涉及真实线程和文件，不进入默认单测。空程序另用 `fn main() {}` 测量，
+`--format json` 的 `build-finish.payload.image-plan` 同时报出镜像字节、机器码字节、
+静态指令、函数、spill/reload 与源码表大小；静态总数包含实际可达的 runtime，不能当作 main 本体的指令数。
+Speed 和 Size 分别记录结果；减少内联可能保留额外调用，Size 不保证每个输入都严格小于 Speed。
+
 语言、标准库和协议用例按所检查的产物选择编译阶段：只校验词法/语法、类型诊断、冻结 HIR
 或 `gugu doc` 输出的用例走 `Compiler::compile_sema_for_test`；只观察单态化闭包、GIR 或
 前端分析结果的用例走 `Compiler::compile_frontend_for_test`；检查 LIR 或解释执行用户程序的
 用例走 `Compiler::compile_to_lir`。这些入口与完整编译共享目标选择、内建制品与前置校验。
-资源协议用例可直接解释构建期 artifact 中的生产 LIR（按目标进程内缓存一次），同组测试复用
+资源协议用例复用安装编译路径获得完整生产 LIR 与类型描述符（按目标进程内缓存一次）；预编译函数表只是可缓存子集，不能用作完整执行闭包。同组测试复用
 `Harness` 与线性内存并在场景间重置状态；需要访问私有 `std.runtime.*` 的探针模块以
 `std/runtime/fixtures/` 前缀追加到已物化 artifact 之后，避免为了单份探针重编全部标准库。
 文档围栏按原登记逐块执行，普通围栏编译到已验证 LIR，带预期输出的围栏继续逐字节比较解释器的输出。
+
+手工构造文件或 socket 控制页时，测试必须补齐正常创建路径负责的关闭回调登记。登记使用真实函数适配器、类型描述符和值发布逻辑；DNS 请求完成后的共享 worker 池须在服务退出时释放。测试若独立解释可能被内联移除的用户函数，应以 `#[used]` 明确其观测入口；运行时片段断言则使用实际需要该服务的输入，不能要求无关程序保留它。
 
 检查 runtime 契约、物理栈图、机器码、目标 ABI、重定位或镜像的用例使用对应的后端产物。
 概述示例检查多文件项目完整编译产出的 ELF，A64 镜像用例验证目标装配。CI 的格式化与集合用例还执行

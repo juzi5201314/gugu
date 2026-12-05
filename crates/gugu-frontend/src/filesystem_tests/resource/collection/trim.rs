@@ -6,8 +6,8 @@ const TOTAL: u64 = BLOCK_BYTES + 8192;
 fn put32(memory: &mut [u8], at: u64, value: u32) {
     memory[at as usize..at as usize + 4].copy_from_slice(&value.to_le_bytes());
 }
-fn empty_block() -> (Vec<u8>, u64, u64) {
-    let (mut memory, meta) = graph_memory();
+fn empty_block(harness: &mut ResourceHarness<'_>) -> (Vec<u8>, u64, u64) {
+    let (mut memory, meta) = graph_memory(harness);
     let record = meta + 55576;
     put(&mut memory, meta + 24, 0);
     put32(&mut memory, record + 56, HeapBlockState::Free.raw());
@@ -41,7 +41,7 @@ fn pressure_decommit_preserves_failed_mapping_and_recommits_reused_block() {
     let mut harness = runtime_harness();
     harness.gc_config = CONFIG;
     harness.block_budget = 32768;
-    let (mut memory, _, record) = empty_block();
+    let (mut memory, _, record) = empty_block(&mut harness);
     harness.decommit_error = 12;
     assert_eq!(trim(&mut harness, &mut memory), 0);
     assert_eq!(word(&memory, PROCESSOR + 3928), TOTAL);
@@ -95,7 +95,7 @@ fn large_object_mapping_charges_heap_partition_without_file_subtotal() {
     let mut harness = runtime_harness();
     harness.gc_config = CONFIG;
     harness.block_budget = 32768;
-    let (mut memory, _) = graph_memory();
+    let (mut memory, _) = graph_memory(&mut harness);
     // 大对象入口按 2 MiB 反推当前 arena；使用对齐的固定地址与独立元数据。
     let arena = 2097152;
     memory.resize((arena * 2 + 65536) as usize, 0);
@@ -127,7 +127,7 @@ fn region_allocation_commits_data_and_reset_removes_only_payload() {
     harness.gc_config = CONFIG;
     harness.block_budget = 32768;
     harness.reserve_result = 131072;
-    let (mut memory, _) = graph_memory();
+    let (mut memory, _) = graph_memory(&mut harness);
     memory.resize(196608, 0);
     let committed_before = word(&memory, PROCESSOR + 3928);
     let heap_before = word(&memory, PROCESSOR + 3960);
@@ -161,7 +161,7 @@ fn region_allocation_commits_data_and_reset_removes_only_payload() {
 }
 
 fn pressure_decommit_rejects_leases_candidates_objects_and_active_allocator() {
-    let (original, meta, record) = empty_block();
+    let (original, meta, record) = empty_block(&mut runtime_harness());
     // incoming、allocator、scanner、evacuation、candidate、state、commit、live line、object、TLAB、pressure。
     for (address, value) in [
         (record + 24, 1),

@@ -175,6 +175,7 @@ pub fn attach(mut world: GirWorldV1, placement: PlacementWorldV1) -> GirWorldV1 
         world.hir_fingerprint,
         &world.placement,
         &world.concrete,
+        world.optimization_goal,
     );
     world
 }

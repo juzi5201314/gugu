@@ -237,6 +237,8 @@ fn captured_resource_cell_keeps_one_lease_until_its_environment_dies() {
     harness.park_hook = Some(complete_captured_file_close);
     for asynchronous in [false, true] {
         harness.reset_for_next_call(&mut memory);
+        // 测试直接构造 File 控制页，先执行正常 open 路径负责的请求池与关闭回调登记。
+        harness.invoke("std/runtime/fs_platform.gg", "state", &[0], &mut memory);
         put(&mut memory, 64, 1024);
         // 一份外部租约和一份移交给 File 参数的租约；捕获不应增加第三份。
         put(&mut memory, 1024, 2);

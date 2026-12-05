@@ -24,15 +24,13 @@
 //!
 //! # 区间与分配单位
 //!
-//! 每个值得到一个凸区间：起点取所有触碰点与 `live_in` 入口的最小 slot，终点取所有触碰点与
-//! `live_out` 出口的最大 slot。块级活跃把「活跃但无触碰」的区域（穿越的 mid block、循环
-//! 回边）折进区间，循环参数因此覆盖整个循环。
+//! 每个值得到一组有序半开活跃段；CFG 活跃保留穿越中间块和回边的值，不占用死块的空洞。
+//! 起止包络仅用于排序，寄存器冲突与普通 spill home 复用均检查真实活跃段。
 //!
-//!   分配单位是**值本身**，不按 clobber 点切段：点位边界上的过渡 move 只在「该边界位于
-//! def 到 use 的每条路径上」时才正确，而块内冷路径的 `jmp`（`GcAlloc` 的快/慢两条路径、
-//! `SafepointPoll` 把 `call` 放在冷路）、多定义（块参数由多条入边定义）与跨越布局顺序的
-//! 回边都会破坏这个前提。统一位置换来可证明的正确性：插入的 move 只有「定义处写位置」与
-//! 「使用处读位置」两种，都只依赖当前路径。非指针跨 call 仍优先 `rbp/r12/r13`；
+//! 全局分配以值为单位；溢出值只在无分支、无调用和根安全点的直线区提升到寄存器，
+//! 边界写回稳定 home，避免把局部过渡错误地放在并非必经的冷路径上。
+//! 跨可重复恢复 context_switch 的溢出值独占 home，恢复时不依赖后续路径写入的栈内容。
+//! 非指针跨 call 仍优先 `rbp/r12/r13`；
 //! `CallReturn`、会分配的调用、挂起 `Select`、挂起与 bridge 上的 managed/stack 指针整段落槽，
 //! `PollFreeLeaf` 与 `ForeignLeaf` 不落槽。
 
@@ -126,6 +124,8 @@ pub struct ValueLive {
     pub rematerializable: bool,
     /// 使用 slot，按点位顺序递增。
     pub uses: Vec<u32>,
+    pub definitions: Vec<u32>,
+    pub segments: Vec<(u32, u32)>,
     /// 区间起点；`end < start` 表示值已死（没有分配需求）。
     pub start: u32,
     /// 区间终点。
@@ -143,14 +143,6 @@ impl ValueLive {
     pub const fn is_live(&self) -> bool {
         self.start <= self.end
     }
-}
-
-/// 值区间是否覆盖点位下标 `point`。区间端点是 slot（`use_slot = 2p`），不能拿下标直接比。
-pub fn range_covers_point(range: (u32, u32), point: u32) -> bool {
-    debug_assert!(point <= u32::MAX / 2, "点位下标必须能换成 slot");
-    let use_slot = point * 2;
-    let def_slot = use_slot + 1;
-    use_slot <= range.1 && def_slot >= range.0
 }
 
 /// 全部点位、站点索引与值属性。
@@ -217,9 +209,6 @@ pub fn analyze(body: &Body, selected: &SelectedFunction) -> Result<LiveInfo, All
     let mut sites: Vec<SitePoints> = Vec::new();
     // 每个站点对应的布局序块、LIR 指令与点位区间：用于把逻辑根集映射回点位。
     let mut site_slots: Vec<(u32, u32, u32, u32)> = Vec::new();
-    let words = value_count.div_ceil(64);
-    let mut uses = vec![vec![0_u64; words]; body.blocks.len()];
-    let mut defs = vec![vec![0_u64; words]; body.blocks.len()];
 
     for (order, block) in selected.blocks.iter().enumerate() {
         let lir = block.id.index();
@@ -236,8 +225,6 @@ pub fn analyze(body: &Body, selected: &SelectedFunction) -> Result<LiveInfo, All
                 order,
                 &mut points,
                 &mut values,
-                &mut uses[lir],
-                &mut defs[lir],
             )?;
             sites.push(SitePoints {
                 site: index,
@@ -261,8 +248,6 @@ pub fn analyze(body: &Body, selected: &SelectedFunction) -> Result<LiveInfo, All
             order,
             &mut points,
             &mut values,
-            &mut uses[lir],
-            &mut defs[lir],
         )?;
         let last = u32::try_from(points.len()).expect("点位数适配 u32");
         // 边实参拷贝由 `copies::edge_copies` 在分配阶段直接从 LIR 生成，其源值不出现在任何已
@@ -287,8 +272,6 @@ pub fn analyze(body: &Body, selected: &SelectedFunction) -> Result<LiveInfo, All
                     event(
                         body,
                         &mut values,
-                        &mut uses[lir],
-                        &mut defs[lir],
                         Reg::Virtual(argument.0),
                         Event::Use,
                         point,
@@ -327,12 +310,10 @@ pub fn analyze(body: &Body, selected: &SelectedFunction) -> Result<LiveInfo, All
             })
             .collect(),
         entry: body.entry.index(),
-        uses,
-        defs,
         points: points
             .iter()
             .map(|point| crate::regalloc::live::BlockPoint {
-                block: point.block,
+                block: selected.blocks[point.block as usize].id.0,
                 use_slot: point.use_slot,
                 def_slot: point.def_slot,
                 fixed_physical: point.fixed_physical,
@@ -345,6 +326,8 @@ pub fn analyze(body: &Body, selected: &SelectedFunction) -> Result<LiveInfo, All
                 start: value.start,
                 end: value.end,
                 uses: value.uses.clone(),
+                definitions: value.definitions.clone(),
+                segments: Vec::new(),
                 rematerializable: value.rematerializable,
                 weight: value.weight,
             })
@@ -355,6 +338,8 @@ pub fn analyze(body: &Body, selected: &SelectedFunction) -> Result<LiveInfo, All
         value.start = interval.start;
         value.end = interval.end;
         value.weight = interval.weight;
+        value.segments = interval.segments;
+        value.uses = interval.uses;
     }
     anchor_coverage(body, &site_slots, &mut values)?;
     Ok(LiveInfo {
@@ -362,6 +347,32 @@ pub fn analyze(body: &Body, selected: &SelectedFunction) -> Result<LiveInfo, All
         sites,
         values,
     })
+}
+
+/// context_switch 的返回点可能被重复恢复，跨点栈槽需要独占。
+pub(super) fn resumable_slots(
+    body: &Body,
+    selected: &SelectedFunction,
+    live: &LiveInfo,
+) -> Vec<u32> {
+    selected
+        .blocks
+        .iter()
+        .flat_map(|block| block.sites.iter().map(Some).chain(std::iter::once(None)))
+        .enumerate()
+        .filter(|(_, site)| {
+            site.is_some_and(|site| {
+                matches!(
+                    body.instructions[site.instruction as usize].op,
+                    Op::RuntimeMachineCall(crate::runtime::RuntimeMachineOp::ContextSwitch)
+                )
+            })
+        })
+        .flat_map(|(index, _)| live.sites[index].points.clone())
+        .map(|point| &live.points[point as usize])
+        .filter(|point| point.kind.is_call_or_bridge())
+        .map(|point| point.use_slot)
+        .collect()
 }
 
 /// 值的静态属性与定义来源。
@@ -382,6 +393,8 @@ fn collect_values(body: &Body) -> Vec<ValueLive> {
                 byte_operand: false,
                 rematerializable,
                 uses: Vec::new(),
+                definitions: Vec::new(),
+                segments: Vec::new(),
                 forced: false,
                 start: u32::MAX,
                 end: 0,
@@ -406,8 +419,6 @@ fn visit_site(
     block: u32,
     points: &mut Vec<Point>,
     values: &mut [ValueLive],
-    uses: &mut [u64],
-    defs: &mut [u64],
 ) -> Result<(), AllocError> {
     let entries = site_plan(lowered)?;
     let prologue = kind == SiteKind::Prologue;
@@ -437,8 +448,8 @@ fn visit_site(
         match &entry.pairs {
             Some(pairs) => {
                 for pair in pairs {
-                    event(body, values, uses, defs, pair.src, Event::Use, &point)?;
-                    event(body, values, uses, defs, pair.dest, Event::Def, &point)?;
+                    event(body, values, pair.src, Event::Use, &point)?;
+                    event(body, values, pair.dest, Event::Def, &point)?;
                     point.fixed_physical |= is_physical(pair.src) || is_physical(pair.dest);
                 }
                 for pair in pairs {
@@ -469,12 +480,12 @@ fn visit_site(
                             }
                             match access {
                                 Access::Read | Access::Address => {
-                                    event(body, values, uses, defs, *reg, Event::Use, &point)?;
+                                    event(body, values, *reg, Event::Use, &point)?;
                                 }
                                 Access::Write | Access::ReadWrite => {
-                                    event(body, values, uses, defs, *reg, Event::Def, &point)?;
+                                    event(body, values, *reg, Event::Def, &point)?;
                                     if matches!(access, Access::ReadWrite) {
-                                        event(body, values, uses, defs, *reg, Event::Use, &point)?;
+                                        event(body, values, *reg, Event::Use, &point)?;
                                     }
                                 }
                             }
@@ -482,7 +493,7 @@ fn visit_site(
                         Operand::Mem(mem) => {
                             for reg in [mem.base, mem.index].into_iter().flatten() {
                                 if matches!(reg, Reg::Virtual(_)) {
-                                    event(body, values, uses, defs, reg, Event::Use, &point)?;
+                                    event(body, values, reg, Event::Use, &point)?;
                                 } else {
                                     point.fixed_physical = true;
                                 }
@@ -524,8 +535,6 @@ fn visit_site(
 fn event(
     body: &Body,
     values: &mut [ValueLive],
-    uses: &mut [u64],
-    defs: &mut [u64],
     reg: Reg,
     slot: Event,
     point: &Point,
@@ -548,15 +557,13 @@ fn event(
             value.uses.push(point.use_slot);
             point.use_slot
         }
-        Event::Def => point.def_slot,
+        Event::Def => {
+            value.definitions.push(point.def_slot);
+            point.def_slot
+        }
     };
     value.start = value.start.min(touch);
     value.end = value.end.max(touch);
-    let bits = match slot {
-        Event::Use => &mut *uses,
-        Event::Def => &mut *defs,
-    };
-    bits[index / 64] |= 1_u64 << (index % 64);
     Ok(())
 }
 
@@ -732,6 +739,8 @@ fn anchor_coverage(
                 slot.start = slot.start.min(cover_first);
                 slot.end = slot.end.max(cover_last);
                 slot.forced = true;
+                // 根槽在整个逻辑生命周期内保持稳定，避免 GC 更新后读到旧寄存器副本。
+                slot.segments = vec![(slot.start, slot.end)];
             }
         }
     }

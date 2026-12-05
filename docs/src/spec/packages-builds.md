@@ -240,7 +240,9 @@ workspace 使用根目录的一个 `gugu.lock`。普通解析命令采用 Cargo 
 
 ## 单一编译流水线
 
-Gugu 没有 dev/release/test/bench profile，没有自定义 profile，也没有 `--release`。所有普通 target 使用同一套稳定默认优化流水线：编译器执行常规优化、生成运行时所需源位置和行号信息，并按当前编译器固定策略选择内联、LTO 等内部参数。清单不能覆盖依赖的优化级别或 codegen 配置。
+Gugu 没有 dev/release/test/bench profile，没有自定义 profile，也没有 `--release`。优化取向只有 `speed`（默认，优先运行速度）和 `size`（优先代码体积）：命令行 `-O` / `-Os` 分别等价于 `--opt-level=speed` / `--opt-level=size`。同一次命令只能指定一次优化取向。
+
+配置文件 `.gugu/config.toml` 的 `[build] opt-level = "speed" | "size"` 设置默认取向，沿用配置文件覆盖顺序，命令行优先。目标、依赖和 runtime/std 使用同一取向；宿主 `build.gg` 工具固定使用 `speed`，缓存身份与目标编译隔离。优化取向及策略版本进入编译缓存身份，不成为源码 cfg。编译器仍生成运行时所需源位置和行号信息；清单不能单独覆盖依赖的优化取向或 codegen 配置。
 
 test 与 bench 是正交 target/harness 模式，不是 profile。实现还可以提供 race、coverage 等插桩，但它们不能成为源码 cfg 或改变用户 API。源码只能观察 `cfg(test)` 和 `cfg(bench)`；test/bench 与任何插桩选择都进入编译缓存 key。
 

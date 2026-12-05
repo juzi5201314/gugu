@@ -32,11 +32,11 @@ pub const ENCODER_REVISION: u32 = 4;
 /// 进程与环境机器入口以及启动 argv 载荷扩展。
 /// vtable 方法槽越过保存具体 TypeId 的八字节类型头。
 /// Linux 对齐预约只裁剪非空前缀。
-pub const LOWERING_REVISION: u32 = 24;
+pub const LOWERING_REVISION: u32 = 25;
 /// 寄存器分配与 frame 规则 revision：候选过滤、spill 权重、frame 布局顺序与 prologue 形状。
-pub const ALLOCATION_REVISION: u32 = 9;
+pub const ALLOCATION_REVISION: u32 = 11;
 /// 栈图、unwind 与 source record 的生成规则 revision。
-pub const METADATA_REVISION: u32 = 3;
+pub const METADATA_REVISION: u32 = 4;
 
 /// 契约指纹域。
 const ENCODER_DOMAIN: &str = "gugu-x64-encoder-v1";

@@ -20,6 +20,31 @@ pub(super) struct Protocol {
 }
 
 impl Protocol {
+    pub(super) fn into_runtime(self) -> super::harness::RuntimeProgram {
+        let hir = self.frontend.hir.module();
+        let builtin: std::collections::HashSet<_> = hir
+            .definitions
+            .iter()
+            .filter(|definition| {
+                definition.location.as_ref().is_some_and(|location| {
+                    hir.sources[location.source as usize]
+                        .path
+                        .starts_with("std/")
+                })
+            })
+            .map(|definition| definition.key)
+            .collect();
+        // 补入其它夹具时不能用安装输入的 main 覆盖被测程序的入口。
+        let bodies = self
+            .lir
+            .bodies()
+            .iter()
+            .filter(|body| builtin.contains(&body.owner))
+            .cloned()
+            .collect();
+        ((hir.clone(), bodies), self.metadata)
+    }
+
     pub(super) fn harness(&self) -> Harness<'_> {
         let mut harness = Harness::from_bodies(self.frontend.hir.module(), self.lir.bodies());
         harness.set_sizes(&self.frontend.gir);

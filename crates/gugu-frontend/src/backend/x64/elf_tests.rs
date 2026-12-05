@@ -632,7 +632,11 @@ fn compiled_main_is_static_pie_without_interpreter() {
     assert_eq!(&bytes[0..4], &[0x7f, b'E', b'L', b'F']);
     assert!(bytes.windows(8).any(|window| window == b"GUGUSM01"));
     assert!(bytes.windows(8).any(|window| window == b"GUGUUN01"));
-    assert!(bytes.windows(8).any(|window| window == b"GUGUSRC1"));
+    assert!(
+        bytes
+            .windows(8)
+            .any(|window| window == crate::runtime::source_map::MAGIC)
+    );
     let entry = plan.linux_entry_vaddr() as usize;
     assert_eq!(&bytes[entry..entry + 3], &[0x48, 0x8d, 0x1d]);
     let again = Compiler::new().compile_full_for_test(CompileRequest::single_file(

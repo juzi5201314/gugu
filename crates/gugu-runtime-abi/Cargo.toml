@@ -18,3 +18,7 @@ unicode-segmentation = "1.13.3"
 
 gugu-base = { path = "../gugu-base" }
 gugu-compiler-core = { path = "../gugu-compiler-core" }
+
+[[bench]]
+name = "source_map"
+harness = false

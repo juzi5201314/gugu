@@ -13,6 +13,10 @@ fn linux_socket_calls_preserve_arguments_and_native_errno() {
         (23, "syscall:55", 0, 0, 0),
         (24, "syscall:45", 3, 3, 0),
         (25, "syscall:44", (-90i64) as u64, 0, 90),
+        (31, "syscall:14", 0, 0, 0),
+        (32, "syscall:289", 7, 7, 0),
+        (31, "syscall:14", (-22i64) as u64, 0, 22),
+        (33, "syscall:0", (-11i64) as u64, 0, 11),
     ] {
         let mut machine = Machine::new(&[(syscall, returned)]);
         machine.set_reg(Rax, op);

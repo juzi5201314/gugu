@@ -19,7 +19,7 @@ pub(super) fn run_all() {
 fn callback_poll_parent_keeps_exact_roots_during_yield() {
     let mut harness = runtime_harness();
     harness.block_budget = 32768;
-    let (mut memory, _) = graph_memory();
+    let (mut memory, _) = graph_memory(&mut harness);
     install_caller(&mut memory, 1, false);
     verify_live(&mut harness, &mut memory);
     remove_roots(&mut harness, &mut memory);
@@ -30,7 +30,7 @@ fn foreign_return_maps_preserve_caller_resource_during_native_wait() {
         let mut harness = runtime_harness();
         harness.gc_config = CONFIG;
         harness.block_budget = 32768;
-        let (mut memory, _) = graph_memory();
+        let (mut memory, _) = graph_memory(&mut harness);
         install_caller(&mut memory, 3, dirty);
         assert_eq!(scan(&mut harness, &mut memory, 3), 3);
         assert_eq!(word(&memory, ROOTS + 16), 2);
@@ -62,7 +62,7 @@ fn parked_stack_preserves_file_until_coroutine_leaves_registry() {
     let mut harness = runtime_harness();
     harness.gc_config = CONFIG;
     harness.block_budget = 32768;
-    let (mut memory, _) = graph_memory();
+    let (mut memory, _) = graph_memory(&mut harness);
     let nodes = 90112;
     let parked = 96000;
     let cold = 96256;

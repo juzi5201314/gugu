@@ -33,7 +33,16 @@ pub fn materialize_functions(
     ) {
         Vec::new()
     } else {
-        record_functions(&artifact, target).map_err(MaterializeError::Derive)?
+        let mut functions = Vec::new();
+        for goal in [
+            crate::OptimizationGoal::Speed,
+            crate::OptimizationGoal::Size,
+        ] {
+            functions.extend(
+                record_functions(&artifact, target, goal).map_err(MaterializeError::Derive)?,
+            );
+        }
+        functions
     };
     let prebuilt = artifact
         .payload
@@ -54,8 +63,11 @@ pub fn materialize_functions(
 fn record_functions(
     artifact: &RuntimeArtifactV1,
     target: TargetName,
+    goal: crate::OptimizationGoal,
 ) -> Result<Vec<crate::RuntimeFunctionArtifactV1>, Vec<crate::Diagnostic>> {
-    let resources = RuntimeResources::new(artifact);
+    let resources = RuntimeResources::new(artifact)
+        .with_optimization_goal(goal)
+        .for_function_recording();
     let prebuilt = resources.prebuilt().expect("物化表刚写入 artifact");
     let cfg = CfgContext::target_only(target);
     let queries = QueryEngine::new();

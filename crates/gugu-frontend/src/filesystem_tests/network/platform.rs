@@ -128,6 +128,8 @@ fn resolver_contract(target: TargetName) {
             [100, 101]
         );
         assert_eq!(h.woken, [h.current]);
+        // 请求完成后仍保留共享 worker 池；服务退出才释放这一映射。
+        h.invoke("std/runtime/fs_platform.gg", "shutdown", &[0], &mut memory);
         assert!(h.allocations.is_empty(), "请求 raw 页必须释放");
         assert_eq!(h.invoke(DNS, "pending", &[0], &mut memory), [0]);
     }

@@ -1,5 +1,5 @@
-// 唯一网络 service 槽。只有网络 API 安装函数值，rt0 本身不引用网络平台实现，
-// 因而无网络程序不会因调度器地板集而引入 Winsock 或 resolver。
+// 按需 service 槽。API 在首次发布请求之前安装函数值，宿主 worker 只处理 raw 请求，
+// service 槽的读写沿用调度器所属执行流；rt0 不直接引用可选平台实现。
 struct NetworkService {
     poll: fn(uint),
     pending: fn(uint) bool,
@@ -8,6 +8,35 @@ struct NetworkService {
 static network: Option[NetworkService] = None
 static resolver: Option[NetworkService] = None
 static process: Option[NetworkService] = None
+static filesystem: Option[NetworkService] = None
+struct EventService { poll: fn(), pending: fn() bool }
+static timer: Option[EventService] = None
+static signal: Option[EventService] = None
+static signal_cleanup: Option[fn()] = None
+pub fn install_filesystem(poll: fn(uint), pending: fn(uint) bool, shutdown: fn(uint)) {
+    filesystem = Some(NetworkService { poll, pending, shutdown })
+}
+pub fn install_timer(poll: fn(), pending: fn() bool) { timer = Some(EventService { poll, pending }) }
+pub fn install_signal(poll: fn(), pending: fn() bool) { signal = Some(EventService { poll, pending }) }
+pub fn install_signal_cleanup(cleanup: fn()) { signal_cleanup = Some(cleanup) }
+pub fn poll_filesystem(processor: uint) { if let Some(service) = filesystem { (service.poll)(processor) }; }
+pub fn pending_filesystem(processor: uint) bool {
+    if let Some(service) = filesystem { return (service.pending)(processor) }
+    false
+}
+pub fn shutdown_filesystem(processor: uint) {
+    if let Some(service) = filesystem { (service.shutdown)(processor) };
+    filesystem = None
+}
+pub fn poll_events() {
+    if let Some(service) = timer { (service.poll)() };
+    if let Some(service) = signal { (service.poll)() };
+}
+pub fn pending_events() bool {
+    if let Some(service) = timer { if (service.pending)() { return true }; }
+    if let Some(service) = signal { return (service.pending)() }
+    false
+}
 pub fn install_process(poll: fn(uint), pending: fn(uint) bool, shutdown: fn(uint)) {
     process = Some(NetworkService { poll, pending, shutdown })
 }
@@ -31,6 +60,10 @@ pub fn pending(processor: uint) bool {
     false
 }
 pub fn shutdown(processor: uint) {
+    if let Some(cleanup) = signal_cleanup { cleanup() };
+    signal_cleanup = None
+    signal = None
+    timer = None
     if let Some(service) = process { (service.shutdown)(processor) };
     process = None
     if let Some(service) = network { (service.shutdown)(processor) };
