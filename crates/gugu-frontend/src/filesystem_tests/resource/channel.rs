@@ -4,11 +4,13 @@ const CHANNEL: u64 = 512;
 const PAYLOAD: u64 = 3072;
 
 fn channel_program() -> Compilation {
-    let output = Compiler::shared().compile_to_lir(CompileRequest::single_file(
-        "main.gg",
-        include_str!("../fixtures/channel_waits.gg"),
-        TargetName::X86_64Linux,
-    ));
+    let output = Compiler::shared()
+        .for_interpreter(RUNTIME_ENTRIES)
+        .compile_to_lir(CompileRequest::single_file(
+            "main.gg",
+            include_str!("../fixtures/channel_waits.gg"),
+            TargetName::X86_64Linux,
+        ));
     assert!(output.is_success(), "{:?}", output.diagnostics().items());
     output
 }

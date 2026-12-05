@@ -1,5 +1,4 @@
 //! 执行 Windows 绑定及自然退出的生产 LIR，仅原生网络和 worker 完成使用固定响应。
-use super::super::harness::runtime_bodies_for;
 use super::super::process::{Protocol, protocol_source};
 use super::*;
 use crate::lir::body::CallTarget;
@@ -25,10 +24,6 @@ fn windows_bound_sockets_close_once_before_winsock_shutdown_without_coroutine_st
 
 fn socket_shutdown(program: &Protocol, entry: &str, explicit: bool) {
     let mut h = program.harness();
-    let (hir, bodies) = runtime_bodies_for(TargetName::X86_64Windows);
-    let runtime = Harness::from_bodies(hir, bodies);
-    h.bodies.extend(runtime.bodies);
-    h.names.extend(runtime.names);
     h.call_hook = Some(shutdown_calls);
     h.machine_hook = Some(close_worker);
     h.park_hook = Some(|h, memory| {

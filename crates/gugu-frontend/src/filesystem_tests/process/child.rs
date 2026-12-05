@@ -10,10 +10,6 @@ fn child_wait_and_live_leases_allow_natural_runtime_shutdown() {
 
 fn child_shutdown(output: &Protocol, waited: bool, pipes: bool) {
     let mut h = output.harness();
-    let (hir, bodies) = super::super::harness::runtime_bodies();
-    let runtime = Harness::from_bodies(hir, bodies);
-    h.bodies.extend(runtime.bodies);
-    h.names.extend(runtime.names);
     let mut memory = vec![0; 524288];
     let processor = 262144;
     put(&mut memory, h.current + 16, processor);

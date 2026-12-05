@@ -3,16 +3,18 @@ use super::*;
 
 #[test]
 fn foreign_cage_address_requires_live_pin_before_submission() {
-    let output = Compiler::shared().compile_to_lir(
-        CompileRequest::single_file(
-            "main.gg",
-            include_str!("../../../../../gugu-compiler/tests/fixtures/foreign_pointer.gg"),
-            TargetName::X86_64Linux,
-        )
-        .with_compression_policy(
-            crate::runtime::compression_schema::CompressionPolicyV1::cage(8388608),
-        ),
-    );
+    let output = Compiler::shared()
+        .for_interpreter(RUNTIME_ENTRIES)
+        .compile_to_lir(
+            CompileRequest::single_file(
+                "main.gg",
+                include_str!("../../../../../gugu-compiler/tests/fixtures/foreign_pointer.gg"),
+                TargetName::X86_64Linux,
+            )
+            .with_compression_policy(
+                crate::runtime::compression_schema::CompressionPolicyV1::cage(8388608),
+            ),
+        );
     assert!(output.is_success(), "{:?}", output.diagnostics().items());
     let mut harness = ResourceHarness::new(&output);
     harness.gc_config = CONFIG;

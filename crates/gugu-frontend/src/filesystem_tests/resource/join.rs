@@ -8,11 +8,13 @@ const DESC: u64 = 7100;
 
 #[test]
 fn native_error_one_does_not_complete_join() {
-    let output = Compiler::shared().compile_to_lir(CompileRequest::single_file(
-        "main.gg",
-        include_str!("../../../../gugu-compiler/tests/fixtures/fs_join_error.gg"),
-        TargetName::X86_64Linux,
-    ));
+    let output = Compiler::shared()
+        .for_interpreter(RUNTIME_ENTRIES)
+        .compile_to_lir(CompileRequest::single_file(
+            "main.gg",
+            include_str!("../../../../gugu-compiler/tests/fixtures/fs_join_error.gg"),
+            TargetName::X86_64Linux,
+        ));
     assert!(output.is_success(), "{:?}", output.diagnostics().items());
     let mut harness = ResourceHarness::new(&output);
     let mut memory = request_memory();

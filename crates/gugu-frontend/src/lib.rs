@@ -465,6 +465,8 @@ pub struct Compilation {
     docs: Option<gugu_gir::docs::DocWorld>,
     #[cfg(any(test, feature = "test-support"))]
     mono_summary: Option<(u32, [u8; 32])>,
+    #[cfg(test)]
+    interpreter_metadata: Option<frontend::gc::GcMetadataBundle>,
 }
 
 impl Compilation {
@@ -653,6 +655,8 @@ impl Compilation {
 pub struct Compiler {
     queries: std::sync::Arc<query::QueryEngine>,
     artifacts: &'static dyn RuntimeArtifactProvider,
+    #[cfg(test)]
+    interpreter_roots: Option<&'static [(&'static str, &'static str)]>,
     /// 测试专用：强制内建块从源码派生，用于比对两条加载路径的编号无关指纹。
     #[cfg(all(test, feature = "slow-tests"))]
     derive_builtins: bool,
@@ -678,6 +682,8 @@ impl Compiler {
         Self {
             queries: std::sync::Arc::new(query::QueryEngine::new()),
             artifacts,
+            #[cfg(test)]
+            interpreter_roots: None,
             #[cfg(all(test, feature = "slow-tests"))]
             derive_builtins: false,
         }
@@ -712,6 +718,15 @@ impl Compiler {
     pub(crate) fn shared() -> Self {
         static SHARED: std::sync::LazyLock<Compiler> = std::sync::LazyLock::new(Compiler::new);
         SHARED.clone()
+    }
+
+    /// 在被测程序的同一次编译中保留 runtime 入口，并生成同一类型世界的 GC 元数据。
+    #[cfg(test)]
+    pub(crate) fn for_interpreter(&self, roots: &'static [(&'static str, &'static str)]) -> Self {
+        Self {
+            interpreter_roots: Some(roots),
+            ..self.clone()
+        }
     }
 
     /// 内建块的加载方式：生产会话按物化表安装，测试会话可以强制现算。
@@ -807,8 +822,17 @@ impl Compiler {
                     docs: None,
                     #[cfg(any(test, feature = "test-support"))]
                     mono_summary: None,
+                    #[cfg(test)]
+                    interpreter_metadata: None,
                 };
             }
+        };
+
+        #[cfg(test)]
+        let resources = if let Some(roots) = self.interpreter_roots {
+            resources.with_runtime_roots().with_runtime_entries(roots)
+        } else {
+            resources
         };
 
         let mut loaded = match load_input(input, target) {
@@ -834,6 +858,8 @@ impl Compiler {
                     docs: None,
                     #[cfg(any(test, feature = "test-support"))]
                     mono_summary: None,
+                    #[cfg(test)]
+                    interpreter_metadata: None,
                 };
             }
         };
@@ -888,6 +914,8 @@ impl Compiler {
                     docs: None,
                     #[cfg(any(test, feature = "test-support"))]
                     mono_summary: None,
+                    #[cfg(test)]
+                    interpreter_metadata: None,
                 };
             }
         };
@@ -921,6 +949,8 @@ impl Compiler {
                 docs: Some(frontend.docs),
                 #[cfg(any(test, feature = "test-support"))]
                 mono_summary,
+                #[cfg(test)]
+                interpreter_metadata: None,
             };
         }
         #[cfg(any(test, feature = "test-support"))]
@@ -942,6 +972,8 @@ impl Compiler {
                 action_key: None,
                 docs: Some(frontend.docs),
                 mono_summary,
+                #[cfg(test)]
+                interpreter_metadata: None,
             };
         }
         let oracle = target_oracle(target);
@@ -984,6 +1016,8 @@ impl Compiler {
                     docs: Some(frontend.docs),
                     #[cfg(any(test, feature = "test-support"))]
                     mono_summary,
+                    #[cfg(test)]
+                    interpreter_metadata: None,
                 };
             }
         };
@@ -1004,6 +1038,23 @@ impl Compiler {
                 ),
             );
             graph.skip_after(ActionKind::BuildIr, "测试请求只编译到已验证 LIR");
+            #[cfg(test)]
+            let interpreter_metadata = if self.interpreter_roots.is_some() {
+                match frontend::gc::derive(
+                    &frontend.mono.universe,
+                    &frontend.gir,
+                    frontend.hir.module(),
+                ) {
+                    Ok(metadata) => Some(metadata),
+                    Err(error) => {
+                        diagnostics.push(error);
+                        graph.fail(ActionKind::BuildIr, "解释器 GC metadata 构造失败");
+                        None
+                    }
+                }
+            } else {
+                None
+            };
             diagnostics.sort();
             return Compilation {
                 graph,
@@ -1020,6 +1071,8 @@ impl Compiler {
                 action_key: None,
                 docs: Some(frontend.docs),
                 mono_summary,
+                #[cfg(test)]
+                interpreter_metadata,
             };
         }
         let _ = stage;
@@ -1049,6 +1102,8 @@ impl Compiler {
                         docs: Some(frontend.docs),
                         #[cfg(any(test, feature = "test-support"))]
                         mono_summary,
+                        #[cfg(test)]
+                        interpreter_metadata: None,
                     };
                 }
             };
@@ -1079,9 +1134,13 @@ impl Compiler {
                     docs: Some(frontend.docs),
                     #[cfg(any(test, feature = "test-support"))]
                     mono_summary,
+                    #[cfg(test)]
+                    interpreter_metadata: None,
                 };
             }
         };
+        #[cfg(test)]
+        let interpreter_metadata = self.interpreter_roots.map(|_| gc_metadata.clone());
         // runtime raw 平面契约：输入来自冻结前端产物与目标描述，与 LIR 一起构成内部表示。
         let raw_contract = match raw_model::derive(
             target,
@@ -1124,6 +1183,8 @@ impl Compiler {
                     docs: Some(frontend.docs),
                     #[cfg(any(test, feature = "test-support"))]
                     mono_summary,
+                    #[cfg(test)]
+                    interpreter_metadata,
                 };
             }
         };
@@ -1237,6 +1298,8 @@ impl Compiler {
                         docs: Some(frontend.docs),
                         #[cfg(any(test, feature = "test-support"))]
                         mono_summary,
+                        #[cfg(test)]
+                        interpreter_metadata,
                     };
                 }
             }
@@ -1328,6 +1391,8 @@ impl Compiler {
                     docs: Some(frontend.docs),
                     #[cfg(any(test, feature = "test-support"))]
                     mono_summary,
+                    #[cfg(test)]
+                    interpreter_metadata,
                 };
             }
             Err(message) => {
@@ -1355,6 +1420,8 @@ impl Compiler {
                     docs: Some(frontend.docs),
                     #[cfg(any(test, feature = "test-support"))]
                     mono_summary,
+                    #[cfg(test)]
+                    interpreter_metadata,
                 };
             }
         };
@@ -1393,6 +1460,8 @@ impl Compiler {
             docs: Some(frontend.docs),
             #[cfg(any(test, feature = "test-support"))]
             mono_summary,
+            #[cfg(test)]
+            interpreter_metadata,
         }
     }
 }

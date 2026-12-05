@@ -117,7 +117,7 @@ fn body_indices(gir: &crate::gir::GirWorldV1, definition_count: usize) -> Vec<Op
     indices
 }
 
-/// 闭合输入指纹：模块指纹 + 目标 + harness。
+/// 闭合输入指纹：模块、目标、harness 与 runtime 根策略。
 pub fn input_fingerprint(context: &MonoContext<'_>) -> [u8; 32] {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&context.module.input_fingerprint);
@@ -128,7 +128,12 @@ pub fn input_fingerprint(context: &MonoContext<'_>) -> [u8; 32] {
         &crate::canonical::to_vec(crate::contract::demand::IMAGE_ENTRIES).expect("镜像执行根编码"),
     );
     bytes.push(u8::from(context.harness));
-    bytes.push(u8::from(context.record_functions));
+    bytes.push(u8::from(context.retain_runtime_roots));
+    if !context.runtime_entries.is_empty() {
+        bytes.extend_from_slice(
+            &crate::canonical::to_vec(context.runtime_entries).expect("额外 runtime 入口编码"),
+        );
+    }
     hash_domain("gugu-mono-close-input-v1", &bytes)
 }
 

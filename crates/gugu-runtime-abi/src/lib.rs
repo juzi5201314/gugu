@@ -1000,7 +1000,8 @@ pub const GLUE_DEFS: &[GlueDef] = &[
 pub struct RuntimeResources<'a> {
     artifact: &'a RuntimeArtifactV1,
     optimization_goal: OptimizationGoal,
-    record_functions: bool,
+    retain_runtime_roots: bool,
+    runtime_entries: &'a [(&'a str, &'a str)],
     intrinsics: &'static [IntrinsicBoundary],
 }
 
@@ -1019,7 +1020,8 @@ impl<'a> RuntimeResources<'a> {
         Self {
             artifact,
             optimization_goal: OptimizationGoal::default(),
-            record_functions: false,
+            retain_runtime_roots: false,
+            runtime_entries: &[],
             intrinsics: INTRINSICS,
         }
     }
@@ -1030,14 +1032,26 @@ impl<'a> RuntimeResources<'a> {
         self
     }
 
-    /// 构建期保留 runtime 标记入口，录制覆盖可选服务的函数表。
-    pub fn for_function_recording(mut self) -> Self {
-        self.record_functions = true;
+    /// 保留 runtime 标记入口及其依赖，供构建期函数表录制与进程内解释使用。
+    pub fn with_runtime_roots(mut self) -> Self {
+        self.retain_runtime_roots = true;
         self
     }
 
-    pub fn records_functions(self) -> bool {
-        self.record_functions
+    /// 是否保留 runtime 标记入口；普通用户编译仍按实际需求收集运行时。
+    pub fn retains_runtime_roots(self) -> bool {
+        self.retain_runtime_roots
+    }
+
+    /// 显式保留指定源路径中的 runtime 函数，依赖仍由原单态化闭包收集。
+    pub fn with_runtime_entries(mut self, entries: &'a [(&'a str, &'a str)]) -> Self {
+        self.runtime_entries = entries;
+        self
+    }
+
+    /// 当前编译额外声明的 runtime 执行入口；普通编译与函数录制默认为空。
+    pub fn runtime_entries(self) -> &'a [(&'a str, &'a str)] {
+        self.runtime_entries
     }
 
     /// 当前函数表分区。

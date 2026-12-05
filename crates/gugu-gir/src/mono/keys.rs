@@ -153,8 +153,10 @@ pub struct MonoContext<'a> {
     pub sources: &'a SourceMap,
     pub target: TargetName,
     pub harness: bool,
-    /// 仅构建期录制可安装函数表时保留 runtime 标记入口。
-    pub record_functions: bool,
+    /// 构建期函数表录制与进程内解释保留 runtime 标记入口及其依赖。
+    pub retain_runtime_roots: bool,
+    /// 调用方显式声明的 runtime 源路径与函数名，复用同一执行依赖闭包。
+    pub runtime_entries: &'a [(&'a str, &'a str)],
     /// DefId 在本次 HIR 中连续；按定义直接索引 owner 与 callable。
     pub owner_of: Vec<Option<usize>>,
     pub callable_of: Vec<Option<CallableId>>,
@@ -252,7 +254,8 @@ impl<'a> MonoContext<'a> {
             target,
             sources,
             harness,
-            record_functions: false,
+            retain_runtime_roots: false,
+            runtime_entries: &[],
             definition_ref,
             owner_of,
             callable_of,

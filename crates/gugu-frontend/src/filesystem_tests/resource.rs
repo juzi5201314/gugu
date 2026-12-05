@@ -1,5 +1,5 @@
 //! 资源终结、计数、关闭与账本回收执行真实 LIR；平台操作和调度由固定钩子控制。
-use super::harness::{runtime_bodies, runtime_bodies_for};
+use super::harness::{RESOURCE_ENTRIES as RUNTIME_ENTRIES, runtime_program};
 use super::{Compilation, CompileRequest, Compiler, TargetName};
 use crate::lir::body::{Body, CallTarget, Op, RuntimeCall, Symbol};
 
@@ -13,13 +13,11 @@ mod join;
 mod snapshot;
 
 fn runtime_harness() -> ResourceHarness<'static> {
-    let (hir, bodies) = runtime_bodies();
-    ResourceHarness::from_bodies(hir, bodies)
+    runtime_harness_for(TargetName::X86_64Linux)
 }
 
 fn runtime_harness_for(target: TargetName) -> ResourceHarness<'static> {
-    let (hir, bodies) = runtime_bodies_for(target);
-    ResourceHarness::from_bodies(hir, bodies)
+    ResourceHarness::new(runtime_program(target))
 }
 
 const CELL: u64 = 128;
@@ -43,7 +41,8 @@ pub(super) struct ResourceHarness<'a> {
     runtime_bodies: std::collections::HashMap<(&'a str, &'a str), &'a Body>,
     globals: std::collections::HashMap<[u8; 32], u64>,
     functions: Vec<[u8; 32]>,
-    registration_types: Option<(u64, &'static crate::frontend::gc::GcMetadataBundle)>,
+    metadata: Option<&'a crate::frontend::gc::GcMetadataBundle>,
+    registration_types: Option<(u64, &'a crate::frontend::gc::GcMetadataBundle)>,
     next_global: u64,
     submitted: Vec<Vec<u64>>,
     reports: Vec<Vec<u8>>,
@@ -75,12 +74,13 @@ pub(super) struct ResourceHarness<'a> {
 impl<'a> ResourceHarness<'a> {
     fn new(output: &'a Compilation) -> Self {
         let bodies = output.lir.as_ref().unwrap().bodies();
-        let target = TargetName::parse(&bodies[0].target).unwrap();
-        let (hir, runtime) = runtime_bodies_for(target);
-        let mut harness = Self::from_bodies(hir, runtime);
-        let compiled = Self::from_bodies(output.hir.as_ref().unwrap().module(), bodies);
-        harness.instances.extend(compiled.instances);
-        harness.runtime_bodies.extend(compiled.runtime_bodies);
+        let mut harness = Self::from_bodies(output.hir.as_ref().unwrap().module(), bodies);
+        harness.metadata = Some(
+            output
+                .interpreter_metadata
+                .as_ref()
+                .expect("资源解释器与被测程序共用 GC 类型世界"),
+        );
         harness
     }
 
@@ -109,6 +109,7 @@ impl<'a> ResourceHarness<'a> {
             runtime_bodies,
             globals: std::collections::HashMap::new(),
             functions: Vec::new(),
+            metadata: None,
             registration_types: None,
             // 固定测试内存的最后 1 KiB 留给全局变量，避开 12288 的 GC 状态和 raw 请求。
             next_global: 15360,
@@ -246,9 +247,7 @@ impl<'a> ResourceHarness<'a> {
         let target = match target {
             super::Boundary::Storage(Op::SymbolAddr(Symbol::TypeDescriptor(key))) => {
                 let (base, metadata) = *self.registration_types.get_or_insert_with(|| {
-                    let body = self.runtime_bodies.values().next().unwrap();
-                    let target = TargetName::parse(&body.target).unwrap();
-                    let metadata = &super::harness::runtime_program(target).1;
+                    let metadata = self.metadata.expect("编译结果包含 GC 类型元数据");
                     let base = memory.len() as u64;
                     memory.extend_from_slice(&metadata.type_section);
                     (base, metadata)
@@ -518,7 +517,9 @@ fn resource_lifecycle_admission_and_directory_contracts() {
 }
 
 fn compile_fs_api() -> Compilation {
-    let output = Compiler::shared().compile_to_lir(fs_api_request());
+    let output = Compiler::shared()
+        .for_interpreter(RUNTIME_ENTRIES)
+        .compile_to_lir(fs_api_request());
     assert!(output.is_success(), "{:?}", output.diagnostics().items());
     output
 }

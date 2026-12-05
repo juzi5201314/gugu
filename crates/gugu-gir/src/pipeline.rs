@@ -30,6 +30,10 @@ pub struct DerivedWorld {
 }
 
 /// 在语义层产物上完成 GIR 层派生。
+#[expect(
+    clippy::too_many_arguments,
+    reason = "派生入口共同接收语义世界、query 与 runtime 根策略"
+)]
 pub fn derive(
     sema: SemaWorld<'_>,
     sources: &crate::SourceMap,
@@ -37,7 +41,8 @@ pub fn derive(
     queries: &crate::query::QueryEngine,
     prefix: Option<&super::prefix::BuiltinPrefix<'_>>,
     optimization_goal: gugu_base::OptimizationGoal,
-    record_functions: bool,
+    retain_runtime_roots: bool,
+    runtime_entries: &[(&str, &str)],
 ) -> Result<DerivedWorld, Vec<Diagnostic>> {
     let SemaWorld {
         lints,
@@ -61,7 +66,8 @@ pub fn derive(
         cfg.target(),
         cfg.harness(),
     );
-    context.record_functions = record_functions;
+    context.retain_runtime_roots = retain_runtime_roots;
+    context.runtime_entries = runtime_entries;
     let mut mono_world = super::mono::close(&context, queries, &gir)?;
     crate::contract::coroutine_layout::verify_a64_source(&context).map_err(|error| vec![error])?;
     // 内建 link 未被裁剪时，契约记录类型目录直取物化表：七个 layout verifier 仍随后逐字段

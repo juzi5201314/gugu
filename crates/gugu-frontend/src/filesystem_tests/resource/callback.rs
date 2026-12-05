@@ -112,9 +112,8 @@ fn runtime_transactions_defer_poll_but_user_loop_keeps_scheduler_entry() {
         "{:?}",
         filesystem.diagnostics().items()
     );
-    let harness = ResourceHarness::new(&filesystem);
     let machine = filesystem.x64_fragments().unwrap();
-    let runtime = harness.body("fs_platform", "service_pool");
+    let runtime = super::super::runtime_body(&filesystem, "fs_platform", "service_pool");
     let fragment = machine.find(&mangle::mangle_function(runtime)).unwrap();
     assert!(
         fragment
@@ -142,11 +141,13 @@ fn windows_callback_adapters_roundtrip_scalar_mixed_and_large_values() {
 
 fn verify_adapters(target: TargetName) {
     {
-        let output = Compiler::shared().compile_to_lir(CompileRequest::single_file(
-            "main.gg",
-            include_str!("../../../../gugu-compiler/tests/fixtures/callback.gg"),
-            target,
-        ));
+        let output = Compiler::shared()
+            .for_interpreter(RUNTIME_ENTRIES)
+            .compile_to_lir(CompileRequest::single_file(
+                "main.gg",
+                include_str!("../../../../gugu-compiler/tests/fixtures/callback.gg"),
+                target,
+            ));
         assert!(output.is_success(), "{:?}", output.diagnostics().items());
         let mut harness = ResourceHarness::new(&output);
         for export in output.lir.as_ref().unwrap().exports() {

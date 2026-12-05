@@ -13,42 +13,12 @@ mod windows_arguments;
 const PIPE: &str = "std/runtime/process_pipe.gg";
 const CONTEXT: &str = "std/runtime/process_context.gg";
 
-pub(super) struct Protocol {
-    frontend: crate::frontend::FrontendOutput,
-    lir: crate::lir::Validated,
-    metadata: crate::frontend::gc::GcMetadataBundle,
-}
+pub(super) struct Protocol(Compilation);
 
 impl Protocol {
-    pub(super) fn into_runtime(self) -> super::harness::RuntimeProgram {
-        let hir = self.frontend.hir.module();
-        let builtin: std::collections::HashSet<_> = hir
-            .definitions
-            .iter()
-            .filter(|definition| {
-                definition.location.as_ref().is_some_and(|location| {
-                    hir.sources[location.source as usize]
-                        .path
-                        .starts_with("std/")
-                })
-            })
-            .map(|definition| definition.key)
-            .collect();
-        // 补入其它夹具时不能用安装输入的 main 覆盖被测程序的入口。
-        let bodies = self
-            .lir
-            .bodies()
-            .iter()
-            .filter(|body| builtin.contains(&body.owner))
-            .cloned()
-            .collect();
-        ((hir.clone(), bodies), self.metadata)
-    }
-
     pub(super) fn harness(&self) -> Harness<'_> {
-        let mut harness = Harness::from_bodies(self.frontend.hir.module(), self.lir.bodies());
-        harness.set_sizes(&self.frontend.gir);
-        harness.metadata = Some(self.metadata.clone());
+        let mut harness = Harness::new(&self.0);
+        harness.metadata.clone_from(&self.0.interpreter_metadata);
         harness
     }
 }
@@ -61,54 +31,19 @@ fn protocol(target: TargetName) -> Protocol {
 }
 
 pub(super) fn protocol_source(target: TargetName, source: &str) -> Protocol {
-    use crate::frontend::{self, PrefixMode, SourceInput, cfg::CfgContext};
-    let queries = crate::QueryEngine::new();
-    let mut sources = crate::SourceMap::new(vec![
-        crate::SourceSnapshot::from_str("main.gg", source).unwrap(),
-    ])
-    .unwrap();
-    let resources =
-        crate::runtime::RuntimeResources::new(crate::testing::provider().artifact(target).unwrap());
-    let frontend = frontend::bootstrap_with(
-        SourceInput::Sources {
-            packages: &[],
-            source_map: &mut sources,
-            entry: "main.gg",
-            source_root: "",
-            package_identity: "single-file",
-            require_main: true,
-            cfg: &CfgContext::target_only(target),
-            external_packages: &Default::default(),
-            embed: None,
-        },
-        &queries,
-        resources,
-        PrefixMode::Install,
-    )
-    .unwrap();
-    let lir = crate::lir::build(
-        &frontend.hir,
-        &frontend.gir,
-        &frontend.mono,
-        target,
-        crate::CompressionPolicyV1::disabled(),
-        crate::target_oracle(target).as_ref(),
-        &queries,
-        &sources,
-        (&frontend.installed, resources.prebuilt()),
-    )
-    .unwrap();
-    let metadata = crate::frontend::gc::derive(
-        &frontend.mono.universe,
-        &frontend.gir,
-        frontend.hir.module(),
-    )
-    .unwrap();
-    Protocol {
-        frontend,
-        lir,
-        metadata,
-    }
+    protocol_source_with_entries(target, source, &[])
+}
+
+pub(super) fn protocol_source_with_entries(
+    target: TargetName,
+    source: &str,
+    entries: &'static [(&'static str, &'static str)],
+) -> Protocol {
+    let output = Compiler::shared()
+        .for_interpreter(entries)
+        .compile_to_lir(CompileRequest::single_file("main.gg", source, target));
+    assert!(output.is_success(), "{:?}", output.diagnostics().items());
+    Protocol(output)
 }
 
 fn store(memory: &mut [u8], address: u64, values: &[u64]) {
@@ -184,7 +119,7 @@ fn windows_process_protocol_contracts() {
     let output = protocol(TargetName::X86_64Windows);
     environment::windows_invalid_environment_block_is_freed_before_error_returns(&output);
     pipe::windows_cancel_keeps_overlapped_request_until_terminal_completion(&output);
-    context::windows_command_line_round_trips_empty_quotes_slashes_and_surrogates();
+    context::windows_command_line_round_trips_empty_quotes_slashes_and_surrogates(&output);
 }
 
 #[test]

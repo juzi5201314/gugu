@@ -332,17 +332,16 @@ fn channel_try_preserves_payloads_and_error_variants_a64() {
 }
 
 fn channel_try_preserves_payloads_and_error_variants(target: TargetName) {
-    let output = Compiler::shared().compile_to_lir(CompileRequest::single_file(
-        "main.gg",
-        include_str!("fixtures/channel_try_payloads.gg"),
-        target,
-    ));
+    let output =
+        Compiler::shared()
+            .for_interpreter(&[])
+            .compile_to_lir(CompileRequest::single_file(
+                "main.gg",
+                include_str!("fixtures/channel_try_payloads.gg"),
+                target,
+            ));
     assert!(output.is_success(), "{:?}", output.diagnostics().items());
     let mut harness = Harness::new(&output);
-    let (hir, bodies) = super::harness::runtime_bodies();
-    let runtime = Harness::from_bodies(hir, bodies);
-    harness.bodies.extend(runtime.bodies);
-    harness.names.extend(runtime.names);
     harness.call_hook = Some(channel_calls);
     harness.current = 128;
     let mut memory = vec![0; 65536];
@@ -377,17 +376,16 @@ fn channel_try_preserves_payloads_and_error_variants(target: TargetName) {
 
 #[test]
 fn successive_selects_bind_their_own_payloads() {
-    let output = Compiler::shared().compile_to_lir(CompileRequest::single_file(
-        "main.gg",
-        include_str!("fixtures/successive_selects.gg"),
-        TargetName::X86_64Linux,
-    ));
+    let output =
+        Compiler::shared()
+            .for_interpreter(&[])
+            .compile_to_lir(CompileRequest::single_file(
+                "main.gg",
+                include_str!("fixtures/successive_selects.gg"),
+                TargetName::X86_64Linux,
+            ));
     assert!(output.is_success(), "{:?}", output.diagnostics().items());
     let mut harness = Harness::new(&output);
-    let (hir, bodies) = super::harness::runtime_bodies();
-    let runtime = Harness::from_bodies(hir, bodies);
-    harness.bodies.extend(runtime.bodies);
-    harness.names.extend(runtime.names);
     harness.call_hook = Some(channel_calls);
     harness.current = 128;
     let mut memory = vec![0; 65536];

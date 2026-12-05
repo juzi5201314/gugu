@@ -143,11 +143,13 @@ fn pressure_reclaims_empty_shared_table_and_clears_reclaimable_bytes() {
 
 #[test]
 fn shared_access_and_root_keep_payload_then_generation_rejects_stale_handle() {
-    let output = Compiler::shared().compile_to_lir(CompileRequest::single_file(
-        "main.gg",
-        include_str!("../../../../../gugu-compiler/tests/fixtures/shared_pin.gg"),
-        TargetName::X86_64Linux,
-    ));
+    let output = Compiler::shared()
+        .for_interpreter(RUNTIME_ENTRIES)
+        .compile_to_lir(CompileRequest::single_file(
+            "main.gg",
+            include_str!("../../../../../gugu-compiler/tests/fixtures/shared_pin.gg"),
+            TargetName::X86_64Linux,
+        ));
     assert!(output.is_success(), "{:?}", output.diagnostics().items());
     let mut harness = ResourceHarness::new(&output);
     harness.gc_config = CONFIG;

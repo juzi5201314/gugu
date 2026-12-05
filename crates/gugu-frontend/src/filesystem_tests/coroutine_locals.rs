@@ -1,4 +1,4 @@
-use super::harness::{Harness, put, runtime_bodies, word};
+use super::harness::{Harness, put, word};
 use super::{CompileRequest, Compiler, TargetName};
 use crate::lir::body::{CallTarget, RuntimeCall};
 
@@ -35,18 +35,16 @@ fn calls(
 fn setup() -> (Harness<'static>, Vec<u8>) {
     static OUTPUT: std::sync::OnceLock<crate::Compilation> = std::sync::OnceLock::new();
     let output = OUTPUT.get_or_init(|| {
-        Compiler::shared().compile_to_lir(CompileRequest::single_file(
-            "main.gg",
-            include_str!("fixtures/coroutine_locals.gg"),
-            TargetName::X86_64Linux,
-        ))
+        Compiler::shared()
+            .for_interpreter(&[])
+            .compile_to_lir(CompileRequest::single_file(
+                "main.gg",
+                include_str!("fixtures/coroutine_locals.gg"),
+                TargetName::X86_64Linux,
+            ))
     });
     assert!(output.is_success(), "{:?}", output.diagnostics().items());
     let mut harness = Harness::new(output);
-    let (hir, bodies) = runtime_bodies();
-    let runtime = Harness::from_bodies(hir, bodies);
-    harness.bodies.extend(runtime.bodies);
-    harness.names.extend(runtime.names);
     harness.call_hook = Some(calls);
     harness.heap = 32768;
     let mut memory = vec![0; 65536];

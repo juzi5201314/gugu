@@ -14,6 +14,10 @@ use crate::semantics::DefRef;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+#[cfg(test)]
+#[path = "roots_tests.rs"]
+mod tests;
+
 /// `CollectMonoRoots` 结果 schema。
 pub const ROOTS_SCHEMA: u32 = 6;
 
@@ -157,7 +161,7 @@ fn compute_roots(
         let category = if linkage.export_name.is_some() {
             RootCategoryV1::Export
         } else if linkage.used
-            && (context.record_functions
+            && (context.retain_runtime_roots
                 || !context.definition_ref[linkage.definition.index()]
                     .is_some_and(|reference| context.model.is_runtime_source(reference.module)))
         {
@@ -166,6 +170,16 @@ fn compute_roots(
             continue;
         };
         push(context, interner, &mut seeds, linkage.definition, category)?;
+    }
+    for &(source, name) in context.runtime_entries {
+        let definition = runtime_entry(context, source, name)?;
+        push(
+            context,
+            interner,
+            &mut seeds,
+            definition,
+            RootCategoryV1::Used,
+        )?;
     }
     // static/const 初始化器：有 owner 的初始化条目。
     for initialization in &context.module.initialization {
@@ -211,6 +225,40 @@ fn compute_roots(
     // late 依赖随可达的具体 owner 收集，不能把泛型声明当作空实参根。
     // runtime/std 源树当前为 bootstrap 空单元，lang item 根集合为空。
     Ok(seeds.into_values().collect())
+}
+
+fn runtime_entry(
+    context: &MonoContext<'_>,
+    source: &str,
+    name: &str,
+) -> Result<hir::DefId, Diagnostic> {
+    let (index, _) = context
+        .module
+        .definitions
+        .iter()
+        .enumerate()
+        .find(|(index, definition)| {
+            definition.kind == hir::DefinitionKind::Function
+                && context.owner_of[*index].is_some()
+                && definition.name == name
+                && definition.location.as_ref().is_some_and(|location| {
+                    context.module.sources
+                        [usize::try_from(location.source).expect("源编号适配宿主")]
+                    .path
+                        == source
+                })
+        })
+        .ok_or_else(|| {
+            restore_error(format!("额外 runtime 入口 `{source}::{name}` 缺少执行定义"))
+        })?;
+    if !context.definition_ref[index]
+        .is_some_and(|reference| context.model.is_runtime_source(reference.module))
+    {
+        return Err(restore_error(format!(
+            "额外 runtime 入口 `{source}::{name}` 不属于 runtime 源"
+        )));
+    }
+    Ok(hir::DefId(u32::try_from(index).expect("定义编号适配 u32")))
 }
 
 fn record_keys(context: &MonoContext<'_>) -> Vec<Vec<u8>> {

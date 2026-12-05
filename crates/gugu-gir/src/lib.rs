@@ -571,7 +571,8 @@ fn check_sources(
         prefix.as_ref(),
         embed,
         resources.optimization_goal(),
-        resources.records_functions(),
+        resources.retains_runtime_roots(),
+        resources.runtime_entries(),
     )?;
     let mut lints = semantics::must_use_lints(&modules, &derived.checked, source_map)
         .map_err(|errors| expand::reanchor_errors(errors, source_map))?;
@@ -686,7 +687,8 @@ fn derive_world(
     prefix: Option<&prefix::BuiltinPrefix<'_>>,
     embed: Option<&gugu_sema::semantics::comptime::embed::EmbedHost>,
     optimization_goal: gugu_base::OptimizationGoal,
-    record_functions: bool,
+    retain_runtime_roots: bool,
+    runtime_entries: &[(&str, &str)],
 ) -> Result<(names::NameResolution, pipeline::DerivedWorld), Vec<Diagnostic>> {
     let sema_prefix = prefix.map(prefix::BuiltinPrefix::sema);
     let names =
@@ -710,7 +712,8 @@ fn derive_world(
         queries,
         prefix,
         optimization_goal,
-        record_functions,
+        retain_runtime_roots,
+        runtime_entries,
     )
     .map_err(|errors| expand::reanchor_errors(errors, source_map))?;
     Ok((names, derived))
@@ -779,7 +782,8 @@ pub fn derive_builtin(
         None,
         None,
         resources.optimization_goal(),
-        resources.records_functions(),
+        resources.retains_runtime_roots(),
+        resources.runtime_entries(),
     )?;
     Ok(BuiltinDerivation {
         module_order,

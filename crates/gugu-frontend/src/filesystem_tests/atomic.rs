@@ -1,4 +1,4 @@
-use super::harness::{Harness, put, runtime_bodies_for, word};
+use super::harness::{Harness, put, word};
 use super::{CompileRequest, Compiler, TargetName};
 
 #[test]
@@ -12,17 +12,16 @@ fn atomic_scalar_widths_preserve_values_and_share_storage_a64() {
 }
 
 fn atomic_scalar_widths_preserve_values_and_share_storage(target: TargetName) {
-    let output = Compiler::shared().compile_to_lir(CompileRequest::single_file(
-        "main.gg",
-        include_str!("fixtures/atomic.gg"),
-        target,
-    ));
+    let output =
+        Compiler::shared()
+            .for_interpreter(&[])
+            .compile_to_lir(CompileRequest::single_file(
+                "main.gg",
+                include_str!("fixtures/atomic.gg"),
+                target,
+            ));
     assert!(output.is_success(), "{:?}", output.diagnostics().items());
     let mut harness = Harness::new(&output);
-    let (hir, bodies) = runtime_bodies_for(target);
-    let runtime = Harness::from_bodies(hir, bodies);
-    harness.bodies.extend(runtime.bodies);
-    harness.names.extend(runtime.names);
     harness.current = 128;
     harness.heap = 65536;
     let mut memory = vec![0; 131072];

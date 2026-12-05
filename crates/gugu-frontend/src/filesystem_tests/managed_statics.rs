@@ -1,4 +1,4 @@
-use super::harness::{Harness, put, runtime_bodies, word};
+use super::harness::{Harness, put, word};
 use super::{CompileRequest, Compiler, TargetName};
 use crate::lir::body::{CallTarget, RuntimeCall};
 
@@ -16,7 +16,8 @@ fn protocol() -> (crate::frontend::FrontendOutput, crate::lir::Validated) {
     ])
     .unwrap();
     let resources =
-        crate::runtime::RuntimeResources::new(crate::testing::provider().artifact(target).unwrap());
+        crate::runtime::RuntimeResources::new(crate::testing::provider().artifact(target).unwrap())
+            .with_runtime_roots();
     let frontend = crate::frontend::bootstrap_with(
         SourceInput::Sources {
             packages: &[],
@@ -104,10 +105,6 @@ fn managed_static_roots_follow_initialization_mutation_and_enum_tags() {
         )
         .unwrap(),
     );
-    let (hir, bodies) = runtime_bodies();
-    let runtime = Harness::from_bodies(hir, bodies);
-    harness.bodies.extend(runtime.bodies);
-    harness.names.extend(runtime.names);
     harness.call_hook = Some(calls);
     harness.heap = 131072;
     let mut memory = vec![0; 1048576];

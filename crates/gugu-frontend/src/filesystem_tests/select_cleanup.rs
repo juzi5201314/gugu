@@ -1,5 +1,5 @@
 //! 固定调度事件覆盖超时胜出后的 Join 与通道败选注销，不使用真实计时器。
-use super::harness::{Harness, put, runtime_bodies, word};
+use super::harness::{Harness, put, word};
 
 const CHANNEL_MODULE: &str = "std/runtime/channel.gg";
 const SCHEDULER: &str = "std/runtime/scheduler.gg";
@@ -14,19 +14,17 @@ const OTHER_CHANNEL: u64 = 8704;
 fn setup() -> (Harness<'static>, Vec<u8>) {
     static PROGRAM: std::sync::OnceLock<super::Compilation> = std::sync::OnceLock::new();
     let output = PROGRAM.get_or_init(|| {
-        let output = super::Compiler::shared().compile_to_lir(super::CompileRequest::single_file(
-            "main.gg",
-            include_str!("fixtures/successive_selects.gg"),
-            super::TargetName::X86_64Linux,
-        ));
+        let output = super::Compiler::shared()
+            .for_interpreter(&[])
+            .compile_to_lir(super::CompileRequest::single_file(
+                "main.gg",
+                include_str!("fixtures/successive_selects.gg"),
+                super::TargetName::X86_64Linux,
+            ));
         assert!(output.is_success(), "{:?}", output.diagnostics().items());
         output
     });
-    let (hir, bodies) = runtime_bodies();
-    let mut h = Harness::from_bodies(hir, bodies);
-    let program = Harness::new(output);
-    h.bodies.extend(program.bodies);
-    h.names.extend(program.names);
+    let mut h = Harness::new(output);
     let mut memory = vec![0; 65536];
     h.heap = 32768;
     for (at, value) in [

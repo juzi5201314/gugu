@@ -2,11 +2,13 @@
 use super::*;
 
 fn compile_stats() -> Compilation {
-    let output = Compiler::shared().compile_to_lir(CompileRequest::single_file(
-        "main.gg",
-        include_str!("../../../../gugu-compiler/tests/fixtures/runtime_stats.gg"),
-        TargetName::X86_64Linux,
-    ));
+    let output = Compiler::shared()
+        .for_interpreter(RUNTIME_ENTRIES)
+        .compile_to_lir(CompileRequest::single_file(
+            "main.gg",
+            include_str!("../../../../gugu-compiler/tests/fixtures/runtime_stats.gg"),
+            TargetName::X86_64Linux,
+        ));
     assert!(output.is_success(), "{:?}", output.diagnostics().items());
     output
 }
@@ -60,11 +62,13 @@ fn windows_aligned_reservation_contracts() {
 #[test]
 fn native_reservations_round_lengths_and_account_a64_boot_pages() {
     // A64 artifact 尚未录制函数表，须从同目标的物化前端表生成一次真实 LIR。
-    let output = Compiler::shared().compile_to_lir(CompileRequest::single_file(
-        "main.gg",
-        include_str!("../fixtures/native_memory.gg"),
-        TargetName::Aarch64Linux,
-    ));
+    let output = Compiler::shared()
+        .for_interpreter(RUNTIME_ENTRIES)
+        .compile_to_lir(CompileRequest::single_file(
+            "main.gg",
+            include_str!("../fixtures/native_memory.gg"),
+            TargetName::Aarch64Linux,
+        ));
     assert!(output.is_success(), "{:?}", output.diagnostics().items());
     for page in [4096_u64, 16384, 65536] {
         let mut harness = ResourceHarness::new(&output);

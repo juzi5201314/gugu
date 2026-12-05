@@ -130,11 +130,13 @@ pub(super) fn pinned_old_field_survives_minor_after_young_store() {
 }
 
 fn pin_compilation() -> Compilation {
-    let output = Compiler::shared().compile_to_lir(CompileRequest::single_file(
-        "main.gg",
-        include_str!("../../../../../gugu-compiler/tests/fixtures/pin.gg"),
-        TargetName::X86_64Linux,
-    ));
+    let output = Compiler::shared()
+        .for_interpreter(RUNTIME_ENTRIES)
+        .compile_to_lir(CompileRequest::single_file(
+            "main.gg",
+            include_str!("../../../../../gugu-compiler/tests/fixtures/pin.gg"),
+            TargetName::X86_64Linux,
+        ));
     assert!(output.is_success(), "{:?}", output.diagnostics().items());
     output
 }

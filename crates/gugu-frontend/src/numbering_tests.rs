@@ -177,7 +177,7 @@ fn materialized_block_skips_builtin_derivation() {
             embed: None,
         },
         &engine,
-        crate::testing::resources().for_function_recording(),
+        crate::testing::resources().with_runtime_roots(),
         crate::frontend::PrefixMode::Install,
     )
     .unwrap();

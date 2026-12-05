@@ -9,28 +9,41 @@ pub(super) fn put(memory: &mut [u8], at: u64, value: u64) {
     memory[at as usize..at as usize + 8].copy_from_slice(&value.to_le_bytes());
 }
 
-pub(super) fn runtime_bodies() -> &'static (crate::frontend::hir::Module, Vec<Body>) {
+/// 资源协议直接调用的入口；依赖和关闭回调适配器由同一次编译的实际引用闭包补齐。
+pub(super) const RESOURCE_ENTRIES: &[(&str, &str)] = &[
+    ("std/runtime/fs_platform.gg", "ensure_pool"),
+    ("std/runtime/shared.gg", "shared_new_table"),
+    ("std/runtime/shared.gg", "gc_shared_alloc"),
+    ("std/runtime/shared.gg", "gc_resolve_shared_handle"),
+    ("std/runtime/shared.gg", "gc_shared_access_begin"),
+    ("std/runtime/shared.gg", "gc_shared_access_end"),
+    ("std/runtime/shared.gg", "shared_payload"),
+    ("std/runtime/shared.gg", "shared_sweep"),
+    ("std/runtime/shared.gg", "shared_trim"),
+];
+
+pub(super) fn runtime_bodies() -> (&'static crate::frontend::hir::Module, &'static [Body]) {
     runtime_bodies_for(super::TargetName::X86_64Linux)
 }
 
 pub(super) fn runtime_bodies_for(
     target: super::TargetName,
-) -> &'static (crate::frontend::hir::Module, Vec<Body>) {
-    &runtime_program(target).0
+) -> (&'static crate::frontend::hir::Module, &'static [Body]) {
+    let output = runtime_program(target);
+    (
+        output.hir.as_ref().unwrap().module(),
+        output.lir.as_ref().unwrap().bodies(),
+    )
 }
 
-pub(super) type RuntimeProgram = (
-    (crate::frontend::hir::Module, Vec<Body>),
-    crate::frontend::gc::GcMetadataBundle,
-);
-
-pub(super) fn runtime_program(target: super::TargetName) -> &'static RuntimeProgram {
+/// 仅直接测试 runtime 的场景使用；有用户程序的解释器直接消费该程序的完整编译结果。
+pub(super) fn runtime_program(target: super::TargetName) -> &'static Compilation {
     use std::sync::OnceLock;
-    static LINUX_X64: OnceLock<RuntimeProgram> = OnceLock::new();
-    static WINDOWS_X64: OnceLock<RuntimeProgram> = OnceLock::new();
-    static MACOS_X64: OnceLock<RuntimeProgram> = OnceLock::new();
-    static LINUX_A64: OnceLock<RuntimeProgram> = OnceLock::new();
-    static MACOS_A64: OnceLock<RuntimeProgram> = OnceLock::new();
+    static LINUX_X64: OnceLock<Compilation> = OnceLock::new();
+    static WINDOWS_X64: OnceLock<Compilation> = OnceLock::new();
+    static MACOS_X64: OnceLock<Compilation> = OnceLock::new();
+    static LINUX_A64: OnceLock<Compilation> = OnceLock::new();
+    static MACOS_A64: OnceLock<Compilation> = OnceLock::new();
 
     let slot = match target {
         super::TargetName::X86_64Linux => &LINUX_X64,
@@ -40,12 +53,15 @@ pub(super) fn runtime_program(target: super::TargetName) -> &'static RuntimeProg
         super::TargetName::Aarch64Macos => &MACOS_A64,
     };
     slot.get_or_init(|| {
-        // 解释器需要完整安装闭包及函数适配器；可缓存函数表只包含闭合的可安装子集。
-        super::process::protocol_source(
-            target,
-            include_str!("../../../gugu-compiler/tests/fixtures/fs_api.gg"),
-        )
-        .into_runtime()
+        let output = super::Compiler::shared()
+            .for_interpreter(RESOURCE_ENTRIES)
+            .compile_to_lir(super::CompileRequest::single_file(
+                "main.gg",
+                include_str!("fixtures/main_unit.gg"),
+                target,
+            ));
+        assert!(output.is_success(), "{:?}", output.diagnostics().items());
+        output
     })
 }
 

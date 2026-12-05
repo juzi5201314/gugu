@@ -105,6 +105,10 @@ fn setup() -> (Harness<'static>, Vec<u8>) {
     let mut h = Harness::from_bodies(hir, bodies);
     h.machine_hook = Some(machine);
     h.heap = 24576;
+    (h, panic_memory())
+}
+
+fn panic_memory() -> Vec<u8> {
     let mut memory = vec![0; 65536];
     for (at, value) in [
         (STATE, HOT),
@@ -121,7 +125,7 @@ fn setup() -> (Harness<'static>, Vec<u8>) {
     memory[MESSAGE as usize..MESSAGE as usize + 4].copy_from_slice(b"boom");
     memory[PATH as usize..PATH as usize + 7].copy_from_slice(b"test.gg");
     panic_metadata(&mut memory);
-    (h, memory)
+    memory
 }
 
 fn dispatch(h: &mut Harness<'_>, memory: &mut Vec<u8>) {
@@ -251,7 +255,7 @@ fn caught_panic_preserves_payload_and_allows_another_unwind() {
         compiled.diagnostics().items()
     );
     let mut h = Harness::new(&compiled);
-    let (_, mut memory) = setup();
+    let mut memory = panic_memory();
     h.heap = 32768;
     h.machine_hook = Some(machine);
     h.current = HOT;
@@ -312,7 +316,7 @@ fn catch_runs_inner_defers_and_leaves_outer_scope_alive() {
         compiled.diagnostics().items()
     );
     let mut h = Harness::new(&compiled);
-    let (_, mut memory) = setup();
+    let mut memory = panic_memory();
     h.heap = 32768;
     h.current = HOT;
     h.call_hook = Some(catch_calls);
@@ -344,7 +348,7 @@ fn catch_unwinds_function_and_vtable_adapters_at_suspend_return_sites() {
     );
     let world = compiled.x64_world().unwrap();
     let mut h = Harness::new(&compiled);
-    let (_, mut memory) = setup();
+    let mut memory = panic_memory();
     h.machine_hook = Some(machine);
     h.heap = 32768;
     let maps = memory.len() as u64;

@@ -1,5 +1,5 @@
 //! 跨目标执行公开 Unix socket 与 Resolver 路径，系统边界仅使用固定协议响应。
-use super::super::process::{Protocol, protocol_source};
+use super::super::process::{Protocol, protocol_source, protocol_source_with_entries};
 use super::*;
 
 const DNS: &str = "std/runtime/net_resolver.gg";
@@ -112,7 +112,11 @@ fn resolver_numeric_and_localhost_preserve_system_order_on_macos() {
 }
 
 fn resolver_contract(target: TargetName) {
-    let program = protocol_source(target, include_str!("../fixtures/net_resolver.gg"));
+    let program = protocol_source_with_entries(
+        target,
+        include_str!("../fixtures/net_resolver.gg"),
+        &[(NATIVE, "family6")],
+    );
     for (entry, expected) in [("resolve_numeric", 4), ("resolve_localhost", 64)] {
         let mut h = program.harness();
         let mut memory = vec![0; 262144];

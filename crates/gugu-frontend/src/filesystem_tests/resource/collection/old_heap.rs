@@ -7,11 +7,13 @@ const DIRECTORY: u64 = 73728;
 fn pin_harness() -> ResourceHarness<'static> {
     static OUTPUT: std::sync::OnceLock<Compilation> = std::sync::OnceLock::new();
     let output = OUTPUT.get_or_init(|| {
-        let output = Compiler::shared().compile_to_lir(CompileRequest::single_file(
-            "main.gg",
-            include_str!("../../../../../gugu-compiler/tests/fixtures/pin.gg"),
-            TargetName::X86_64Linux,
-        ));
+        let output = Compiler::shared()
+            .for_interpreter(RUNTIME_ENTRIES)
+            .compile_to_lir(CompileRequest::single_file(
+                "main.gg",
+                include_str!("../../../../../gugu-compiler/tests/fixtures/pin.gg"),
+                TargetName::X86_64Linux,
+            ));
         assert!(output.is_success(), "{:?}", output.diagnostics().items());
         output
     });

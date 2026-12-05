@@ -1,8 +1,9 @@
 use super::*;
 
-pub(super) fn windows_command_line_round_trips_empty_quotes_slashes_and_surrogates() {
-    let (hir, bodies) = super::super::harness::runtime_bodies_for(TargetName::X86_64Windows);
-    let mut h = Harness::from_bodies(hir, bodies);
+pub(super) fn windows_command_line_round_trips_empty_quotes_slashes_and_surrogates(
+    output: &Protocol,
+) {
+    let mut h = output.harness();
     let mut m = vec![0; 131072];
     let command = r#""C:\app name\probe.exe" "" "a b" "x\"y" "tail\\" "汉字🙂" "$();""#;
     let bytes: Vec<_> = command

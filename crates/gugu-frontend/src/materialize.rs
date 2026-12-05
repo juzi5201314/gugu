@@ -67,7 +67,7 @@ fn record_functions(
 ) -> Result<Vec<crate::RuntimeFunctionArtifactV1>, Vec<crate::Diagnostic>> {
     let resources = RuntimeResources::new(artifact)
         .with_optimization_goal(goal)
-        .for_function_recording();
+        .with_runtime_roots();
     let prebuilt = resources.prebuilt().expect("物化表刚写入 artifact");
     let cfg = CfgContext::target_only(target);
     let queries = QueryEngine::new();
