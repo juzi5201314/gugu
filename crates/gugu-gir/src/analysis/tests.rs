@@ -2,6 +2,8 @@
 
 use crate::analysis::{AnalysisPolicyV1, ProofStatus, WORLD_SCHEMA_VERSION};
 
+mod resolved;
+
 #[test]
 fn analysis_policy_bytes_change_action_key() {
     use gugu_project::ActionInputs;

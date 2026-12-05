@@ -2,6 +2,7 @@
 //!
 //! 热路径按 LocalId/ExprId 稠密下标用 `Vec` 存区间；关系只覆盖 IV、下标和长度。
 
+use super::resolved::DerivedDirty;
 use crate::hir::{ExprId, LocalId};
 
 /// 有符号整数区间。`lo > hi` 表示空集；`lo == i128::MIN` / `hi == i128::MAX` 表示 ±∞。
@@ -258,14 +259,11 @@ pub struct AbstractState {
     ///
     /// `sync_resolved` 每次调用都把该固定集并入状态，重复归并只是纯扫描；标记为真时
     /// 可直接跳过。只有会收缩关系集的操作（`bump_local`、`bump_heap`，或与未同步状态
-    /// 求交）才复位标记，因此 99% 的重复同步都是 O(1)。
+    /// 求交）才复位标记，重复同步可直接跳过关系归并。
     pub relations_synced: bool,
-    /// 本状态是否已完成 `sync_resolved` 的全部派生（`resolved` 表的表达式区间与关系集），
-    /// 且此后没有任何区间或关系写入。
-    ///
-    /// 派生是状态上的幂等纯函数：只要状态没变，重算必然得到同一结果。任何区间/关系写入
-    /// （`set_range`、`bump_*`、`join`、`widen`）都复位它，因此标记为真时跳过派生严格等价。
-    derived_synced: bool,
+    /// 上次派生后变化的 local/表达式；值与长度共用依赖键，批量写入使全部派生失效。
+    /// 该信息只调度重算，不属于抽象事实，不参与收敛判断。
+    derived_dirty: DerivedDirty,
     pub effects: EffectFacts,
 }
 
@@ -286,7 +284,7 @@ impl AbstractState {
             foreign_version: 0,
             relations: Vec::new(),
             relations_synced: false,
-            derived_synced: false,
+            derived_dirty: DerivedDirty::All,
             effects: EffectFacts::default(),
         }
     }
@@ -331,17 +329,22 @@ impl AbstractState {
         }
         *slot = interval;
         // 区间实际发生变化时才令已派生的表达式区间失效。
-        self.derived_synced = false;
+        self.derived_dirty.mark(key);
     }
 
     /// 返回 `sync_resolved` 的派生结果是否仍与当前状态一致。
     pub fn derived_ready(&self) -> bool {
-        self.derived_synced
+        matches!(&self.derived_dirty, DerivedDirty::Keys(keys) if keys.is_empty())
     }
 
     /// 标记派生结果已按当前状态重算完毕。
+    #[cfg(test)]
     pub fn mark_derived(&mut self) {
-        self.derived_synced = true;
+        self.derived_dirty = DerivedDirty::clean();
+    }
+
+    pub(super) fn take_derived_dirty(&mut self) -> DerivedDirty {
+        std::mem::replace(&mut self.derived_dirty, DerivedDirty::clean())
     }
 
     /// 复用已有 `Vec` 缓冲复制状态，避免固定点每块每轮重复分配/释放 8 块堆内存。
@@ -358,7 +361,7 @@ impl AbstractState {
         self.foreign_version = other.foreign_version;
         self.relations.clone_from(&other.relations);
         self.relations_synced = other.relations_synced;
-        self.derived_synced = other.derived_synced;
+        self.derived_dirty.clone_from(&other.derived_dirty);
         self.effects = other.effects;
     }
 
@@ -367,11 +370,12 @@ impl AbstractState {
         self.reachable = false;
         self.relations.clear();
         self.relations_synced = false;
-        self.derived_synced = false;
+        self.derived_dirty = DerivedDirty::All;
         self.effects = EffectFacts::default();
     }
 
-    /// 语义相等：两个不可达状态视为相等（忽略保留容量内的旧事实字节）。
+    /// 语义相等只比较抽象事实；同步元数据与脏键写入顺序不影响 narrowing 收敛。
+    /// 两个不可达状态视为相等，忽略保留容量内的旧事实字节。
     pub fn semantic_eq(&self, other: &Self) -> bool {
         if self.reachable != other.reachable {
             return false;
@@ -379,16 +383,20 @@ impl AbstractState {
         if !self.reachable {
             return true;
         }
-        self == other
+        self.local_range == other.local_range
+            && self.expr_range == other.expr_range
+            && self.local_len == other.local_len
+            && self.expr_len == other.expr_len
+            && self.init == other.init
+            && self.alias == other.alias
+            && self.local_version == other.local_version
+            && self.heap_version == other.heap_version
+            && self.foreign_version == other.foreign_version
+            && self.relations == other.relations
+            && self.effects == other.effects
     }
 
     pub fn join(&mut self, other: &Self) -> bool {
-        self.join_common(other, false)
-    }
-
-    /// `relations_done` 表示调用方已完成与 `other` 的关系求交（widen 路径），
-    /// 跳过第二次求交；此时 `self.relations` 必为 `other.relations` 的子集。
-    fn join_common(&mut self, other: &Self, relations_done: bool) -> bool {
         if !other.reachable {
             return false;
         }
@@ -401,6 +409,13 @@ impl AbstractState {
         changed |= join_intervals(&mut self.expr_range, &other.expr_range);
         changed |= join_intervals(&mut self.local_len, &other.local_len);
         changed |= join_intervals(&mut self.expr_len, &other.expr_len);
+        changed |= self.join_facts(other);
+        changed
+    }
+
+    /// 合并区间之外的状态事实；join 与 widen 共用此路径，避免 widen 后再扫描区间。
+    fn join_facts(&mut self, other: &Self) -> bool {
+        let mut changed = false;
         for (slot, &ready) in self.init.iter_mut().zip(&other.init) {
             if *slot && !ready {
                 *slot = false;
@@ -422,12 +437,10 @@ impl AbstractState {
             self.foreign_version = other.foreign_version;
             changed = true;
         }
-        if !relations_done {
-            changed |= intersect_relations(&mut self.relations, &other.relations);
-        }
+        changed |= intersect_relations(&mut self.relations, &other.relations);
         // 求交只保留双方共有的关系：两边都覆盖 body 关系集时结果仍覆盖，否则必须复位。
         self.relations_synced &= other.relations_synced;
-        self.derived_synced = false;
+        self.derived_dirty = DerivedDirty::All;
         let before_effects = self.effects;
         self.effects.join(other.effects);
         changed |= self.effects != before_effects;
@@ -455,9 +468,7 @@ impl AbstractState {
         changed |= widen_intervals(&mut self.expr_range, &other.expr_range, widened_bound);
         changed |= widen_intervals(&mut self.local_len, &other.local_len, widened_bound);
         changed |= widen_intervals(&mut self.expr_len, &other.expr_len, widened_bound);
-        // widen 语义上必然先收缩关系集；求交一次即可，join_common 里跳过重复求交。
-        changed |= intersect_relations(&mut self.relations, &other.relations);
-        changed |= self.join_common(other, true);
+        changed |= self.join_facts(other);
         changed
     }
 
@@ -474,7 +485,7 @@ impl AbstractState {
         });
         // 写入后的本地可能被移出固定关系集，下一处程序点必须重新同步。
         self.relations_synced = false;
-        self.derived_synced = false;
+        self.derived_dirty.mark(ValueKey::Local(local));
     }
 
     pub fn bump_heap(&mut self) {
@@ -484,7 +495,7 @@ impl AbstractState {
         self.expr_len.fill(Interval::UNKNOWN);
         self.relations.clear();
         self.relations_synced = false;
-        self.derived_synced = false;
+        self.derived_dirty = DerivedDirty::All;
     }
 
     pub fn bump_foreign(&mut self) {
@@ -516,6 +527,11 @@ impl AbstractState {
             return;
         }
         debug_assert!(additions.windows(2).all(|pair| pair[0] < pair[1]));
+        if self.relations.is_empty() {
+            // 入口和堆失效后没有旧关系，直接复制固定集，省去缺项计数、填充与归并。
+            self.relations.extend_from_slice(additions);
+            return;
+        }
         let mut original = 0;
         let mut missing = 0;
         for relation in additions {
@@ -618,8 +634,7 @@ fn join_versions(slots: &mut [u32], other: &[u32]) -> bool {
 mod tests {
     use super::*;
 
-    /// 派生标记只允许以下三种情况保持有效：刚完成派生、克隆、以及不改变区间的读取。
-    /// 任何区间或关系写入都必须复位它，否则 `sync_resolved` 会跳过本该重算的派生。
+    /// 区间写入与批量失效必须触发派生；读取和状态复制保留同步信息。
     #[test]
     fn derived_flag_tracks_every_state_write() {
         let mut state = AbstractState::entry(2, 2, 1);
@@ -654,6 +669,75 @@ mod tests {
         state.mark_derived();
         state.widen(&other);
         assert!(!state.derived_ready(), "widen 必须复位标记");
+    }
+
+    #[test]
+    fn semantic_equality_ignores_sync_metadata() {
+        let mut left = AbstractState::entry(2, 0, 0);
+        left.mark_derived();
+        let mut right = left.clone();
+        for local in [LocalId(0), LocalId(1)] {
+            left.set_range(ValueKey::Local(local), Interval::point(7));
+        }
+        for local in [LocalId(1), LocalId(0)] {
+            right.set_range(ValueKey::Local(local), Interval::point(7));
+        }
+        assert!(left.semantic_eq(&right), "脏键顺序不能影响收敛");
+        right.mark_derived();
+        right.relations_synced = true;
+        assert!(left.semantic_eq(&right), "同步标记不属于抽象事实");
+        right.set_range(ValueKey::Local(LocalId(0)), Interval::point(8));
+        assert!(!left.semantic_eq(&right));
+    }
+
+    #[test]
+    fn widening_merges_non_interval_facts_and_tracking_flags() {
+        let mut state = AbstractState::entry(1, 1, 1);
+        state.local_range[0] = Interval { lo: 1, hi: 4 };
+        state.expr_range[0] = Interval { lo: 3, hi: 6 };
+        state.local_len[0] = Interval { lo: 5, hi: 8 };
+        state.expr_len[0] = Interval { lo: 7, hi: 10 };
+        let retained = Relation::new(ValueKey::Local(LocalId(0)), ValueKey::Expr(ExprId(0)), 0);
+        let removed = Relation::new(ValueKey::Local(LocalId(0)), ValueKey::Expr(ExprId(0)), 1);
+        state.relations = vec![retained, removed];
+        state.relations.sort_unstable();
+        state.relations_synced = true;
+        state.mark_derived();
+
+        let mut other = AbstractState::entry(1, 1, 1);
+        other.local_range[0] = Interval { lo: 0, hi: 5 };
+        other.expr_range[0] = Interval { lo: 2, hi: 7 };
+        other.local_len[0] = Interval { lo: 4, hi: 9 };
+        other.expr_len[0] = Interval { lo: 6, hi: 11 };
+        other.init[0] = false;
+        other.alias[0] = AliasClass::Heap;
+        other.local_version[0] = 2;
+        other.heap_version = 3;
+        other.foreign_version = 4;
+        other.relations.push(retained);
+        other.relations_synced = false;
+        other.effects.panic = true;
+
+        let mut widened_bound = false;
+        assert!(state.widen_tracked(&other, &mut widened_bound));
+        assert!(widened_bound, "端点外推必须记录 widening");
+        assert_eq!(state.local_range[0], Interval::UNKNOWN);
+        assert_eq!(state.expr_range[0], Interval::UNKNOWN);
+        assert_eq!(state.local_len[0], Interval::UNKNOWN);
+        assert_eq!(state.expr_len[0], Interval::UNKNOWN);
+        assert!(!state.init[0]);
+        assert_eq!(state.alias[0], AliasClass::Heap);
+        assert_eq!(state.local_version[0], 2);
+        assert_eq!(state.heap_version, 3);
+        assert_eq!(state.foreign_version, 4);
+        assert_eq!(state.relations, [retained]);
+        assert!(!state.relations_synced);
+        assert!(!state.derived_ready());
+        assert!(state.effects.panic);
+
+        let mut widened_bound = false;
+        assert!(!state.widen_tracked(&other, &mut widened_bound));
+        assert!(!widened_bound, "稳定状态不能报告新的端点外推");
     }
 
     #[test]

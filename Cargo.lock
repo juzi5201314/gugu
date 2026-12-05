@@ -457,6 +457,7 @@ dependencies = [
  "gugu-runtime-abi",
  "gugu-sema",
  "serde",
+ "smallvec",
 ]
 
 [[package]]

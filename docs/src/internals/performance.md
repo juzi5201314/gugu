@@ -77,9 +77,10 @@ Heaptrack 采集使用 `--record-only`，离线分析显式调用 `heaptrack_pri
   `gir::pass::cow` 对无 `CowSnapshot` 函数早退并用稠密 `Vec` 替代 `BTreeMap`；
   `gir::placement::region_decisions` 对无受管分配的函数跳过 `RegionFacts` 支配与边界分析。
 - 过程内抽象分析固定点在块与轮次间复用 `AbstractState` 与分支暂存缓冲，采用回调式
-  边展开消除每块/每边克隆与 `Vec` 分配；`sync_resolved` 仅在赋值与读取点按需触发；
-  `narrow` 仅在 `widen` 实际将区间端点外推至 `±∞` 时执行，无外推循环的精确最小不动点
-  直接跳过多余轮次。
+  边展开消除每块/每边克隆与 `Vec` 分配；`sync_resolved` 预计算固定类型边界，按发生变化的
+  local/表达式增量派生；同一 local 的依赖连续存放，避免整表扫描与共享动态区间缓存；
+  widening 后只合并区间以外的事实，避免重复扫描四组区间；`narrow` 仅在 `widen` 实际将
+  区间端点外推至 `±∞` 时执行，无外推循环的精确最小不动点直接跳过多余轮次。
 - `lir::verify::provenance` 增加直接栈来源（`Origin::Stack` 与短 `Derived` 链）零分配
   快路径，对无栈槽函数跳过寿命固定点并按块分桶排序寿命事件；`lir::pass::poll` 成本
   传播改用稠密 `Vec`。

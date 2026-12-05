@@ -16,6 +16,7 @@ test-support = []
 blake3 = "1"
 bytes.workspace = true
 serde.workspace = true
+smallvec.workspace = true
 
 gugu-base = { path = "../gugu-base" }
 gugu-compiler-core = { path = "../gugu-compiler-core" }

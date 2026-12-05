@@ -1,6 +1,7 @@
 //! GIR 语句与终结符上的抽象状态转移。
 
 use super::domain::{AbstractState, AliasClass, Interval, Relation, ValueKey};
+use super::resolved::ResolvedExpressions;
 use super::transfer;
 use super::types::FunctionSummary;
 use crate::ast::BinOp;
@@ -26,17 +27,12 @@ pub struct IndexedBody<'a> {
     body: &'a GirBody,
     offsets: Vec<usize>,
     expressions: Vec<ExprId>,
-    resolved: Vec<(ExprId, hir::LocalId)>,
+    resolved: ResolvedExpressions,
     relations: Vec<Relation>,
-    /// `resolved` 的派生缓存，与 `resolved` 同长：`(本地区间, 本地长度区间, 表达式区间)`。
-    ///
-    /// 派生结果只由这两个输入决定（表达式类型固定），因此输入未变时可直接复用，
-    /// 不必重跑 `clamp_integer`；缓存按 body 分析期存活，随 `IndexedBody` 一起丢弃。
-    resolved_cache: std::cell::RefCell<Vec<(Interval, Interval, Interval)>>,
 }
 
 impl<'a> IndexedBody<'a> {
-    pub fn new(body: &'a GirBody, owner: &Owner) -> Self {
+    pub fn new(module: &Module, body: &'a GirBody, owner: &Owner) -> Self {
         let mut offsets = vec![0; body.locals.len() + 1];
         for local in body.expression_locals.iter().flatten() {
             debug_assert!(local.index() < body.locals.len());
@@ -54,23 +50,9 @@ impl<'a> IndexedBody<'a> {
                 positions[local.index()] += 1;
             }
         }
-        let resolved: Vec<_> = owner
-            .expressions
-            .iter()
-            .enumerate()
-            .filter_map(|(index, expression)| {
-                if let hir::ExprKind::Resolved(hir::Res::Local(local)) = expression.kind {
-                    Some((
-                        ExprId(u32::try_from(index).expect("表达式编号已由 HIR 验证")),
-                        local,
-                    ))
-                } else {
-                    None
-                }
-            })
-            .collect();
-        let mut relations = Vec::with_capacity(resolved.len() * 4);
-        for &(expr, local) in &resolved {
+        let resolved = ResolvedExpressions::new(module, owner);
+        let mut relations = Vec::with_capacity(resolved.pairs().len() * 4);
+        for (expr, local) in resolved.pairs() {
             for (left, right) in [
                 (ValueKey::Expr(expr), ValueKey::Local(local)),
                 (ValueKey::ExprLen(expr), ValueKey::LocalLen(local)),
@@ -80,15 +62,12 @@ impl<'a> IndexedBody<'a> {
             }
         }
         relations.sort_unstable();
-        let cached =
-            vec![(Interval::UNKNOWN, Interval::UNKNOWN, Interval::UNKNOWN); resolved.len()];
         Self {
             body,
             offsets,
             expressions,
             resolved,
             relations,
-            resolved_cache: std::cell::RefCell::new(cached),
         }
     }
 
@@ -121,7 +100,7 @@ pub fn execute_statement(
 ) {
     match kind {
         StatementKind::Assign(place, rvalue) => {
-            sync_resolved(module, owner, body, state);
+            sync_resolved(body, state);
             assign(module, owner, body, state, *place, rvalue, callees, compare);
         }
         StatementKind::Atomic { .. } | StatementKind::Volatile { .. } => state.bump_foreign(),
@@ -159,7 +138,7 @@ pub fn for_each_successor(
     callees: &dyn Fn(CallSite) -> Option<FunctionSummary>,
     mut on_edge: impl FnMut(BlockId, &AbstractState),
 ) {
-    sync_resolved(module, owner, body, state);
+    sync_resolved(body, state);
     match terminator {
         Terminator::Goto { target } => on_edge(*target, state),
         Terminator::SwitchInt {
@@ -188,7 +167,7 @@ pub fn for_each_successor(
             ..
         } => {
             transfer::apply_site(module, owner, state, *site, callees);
-            sync_resolved(module, owner, body, state);
+            sync_resolved(body, state);
             if destination.is_local()
                 && let CallSite::Expression(id) = *site
             {
@@ -464,56 +443,17 @@ fn eval_len(
     place_len(body, state, place)
 }
 
-pub fn sync_resolved(
-    module: &Module,
-    owner: &Owner,
-    body: &IndexedBody<'_>,
-    state: &mut AbstractState,
-) {
+pub fn sync_resolved(body: &IndexedBody<'_>, state: &mut AbstractState) {
     if !state.reachable {
         return;
     }
-    // `body.relations` 是每个 body 固定的关系集，`resolved` 派生是状态上的幂等纯函数：
-    // 只要区间没有改动，重复同步只会重算出同一结果，因此按标记跳过。
     if !state.derived_ready() {
-        derive_resolved(module, owner, body, state);
+        body.resolved.sync(state);
     }
     if !state.relations_synced {
         state.relate_sorted(&body.relations);
         state.relations_synced = true;
     }
-}
-
-/// 把 `body.resolved` 的表达式区间从当前本地区间重新派生出来。
-///
-/// 每个条目的结果只由「本地区间 + 本地长度区间」决定（表达式类型固定），因此按这两个输入
-/// 缓存：输入未变时直接写入缓存值，跳过 `clamp_integer` 与类型查询。
-fn derive_resolved(
-    module: &Module,
-    owner: &Owner,
-    body: &IndexedBody<'_>,
-    state: &mut AbstractState,
-) {
-    if body.resolved.is_empty() {
-        state.mark_derived();
-        return;
-    }
-    let mut cache = body.resolved_cache.borrow_mut();
-    for (index, &(expr, local)) in body.resolved.iter().enumerate() {
-        let base = state.local_range[local.index()];
-        let len = state.local_len[local.index()];
-        let slot = &mut cache[index];
-        if slot.0 != base || slot.1 != len {
-            *slot = (
-                base,
-                len,
-                transfer::integer_range(module, owner, expr, base),
-            );
-        }
-        state.expr_range[expr.index()] = slot.2;
-        state.expr_len[expr.index()] = len;
-    }
-    state.mark_derived();
 }
 
 fn seed_local_array_len(

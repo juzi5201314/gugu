@@ -10,6 +10,7 @@ mod interpret;
 pub mod policy;
 mod prove;
 pub mod query;
+mod resolved;
 pub mod solver;
 mod transfer;
 mod transfer_gir;
@@ -24,7 +25,7 @@ pub use types::{
     WORLD_SCHEMA_VERSION,
 };
 
-pub const ANALYSIS_SEMANTICS_REVISION: u32 = 8;
+pub const ANALYSIS_SEMANTICS_REVISION: u32 = 9;
 
 pub fn empty_world() -> AnalysisWorldV1 {
     AnalysisWorldV1 {

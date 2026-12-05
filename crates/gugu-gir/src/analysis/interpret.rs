@@ -43,7 +43,7 @@ pub(super) fn analyze_generic(
     callees: &dyn Fn(CallSite) -> Option<FunctionSummary>,
     passing: &PassingTable,
 ) -> BodyResult {
-    let indexed = IndexedBody::new(body, owner);
+    let indexed = IndexedBody::new(module, body, owner);
     let body = &indexed;
     let locals = owner.locals.len();
     let exprs = owner.expressions.len();
@@ -155,7 +155,7 @@ pub(super) fn analyze_linear_leaf(
     {
         return None;
     }
-    let indexed = IndexedBody::new(body, owner);
+    let indexed = IndexedBody::new(module, body, owner);
     let mut state = AbstractState::entry(
         owner.locals.len(),
         owner.expressions.len(),
@@ -166,7 +166,7 @@ pub(super) fn analyze_linear_leaf(
     let mut compare = None;
     for statement in &body.statements {
         if let StatementKind::Assign(_, Rvalue::CheckedOp { check, .. }) = &statement.kind {
-            transfer_gir::sync_resolved(module, owner, &indexed, &mut state);
+            transfer_gir::sync_resolved(&indexed, &mut state);
             let check = &owner.checks[usize::try_from(*check).expect("检查编号适配宿主")];
             proofs.push((
                 check.expression,
@@ -185,7 +185,7 @@ pub(super) fn analyze_linear_leaf(
             &mut compare,
         );
     }
-    transfer_gir::sync_resolved(module, owner, &indexed, &mut state);
+    transfer_gir::sync_resolved(&indexed, &mut state);
     let mut summary = FunctionSummary::default();
     absorb_effects(&mut summary, &state);
     let returns = state.range(ValueKey::Expr(owner.body));
@@ -459,7 +459,7 @@ fn collect_proofs(
         // inbound 已由不动点求得；末个检查后的转移不能影响本块任何证明。
         for statement in &statements[..=last_check] {
             if let StatementKind::Assign(_, Rvalue::CheckedOp { check, .. }) = &statement.kind {
-                transfer_gir::sync_resolved(module, owner, body, &mut state);
+                transfer_gir::sync_resolved(body, &mut state);
                 let check = &owner.checks[usize::try_from(*check).expect("检查编号适配宿主")];
                 proofs.push(ProofFact {
                     key: RuntimeCheckKey {
@@ -517,7 +517,7 @@ fn summarize(
         );
         absorb_effects(&mut summary, &state);
         if matches!(body.blocks[index].terminator, Terminator::Return) {
-            transfer_gir::sync_resolved(module, owner, body, &mut state);
+            transfer_gir::sync_resolved(body, &mut state);
             returns = returns.join(state.range(ValueKey::Expr(owner.body)));
             let next = return_relation(owner, &state, owner.body);
             if !saw_return {
