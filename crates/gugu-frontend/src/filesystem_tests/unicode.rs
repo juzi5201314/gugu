@@ -1,7 +1,6 @@
 use super::{CompileRequest, Compiler, TargetName, harness::Harness, named};
 
-#[test]
-fn unicode_full_casing_and_segment_boundaries_execute_in_lir() {
+fn check_unicode_full_casing_and_segment_boundaries() {
     let output = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",
         include_str!("fixtures/unicode.gg"),
@@ -58,7 +57,7 @@ fn unicode_full_casing_and_segment_boundaries_execute_in_lir() {
     }
 }
 
-fn check_boundaries(vectors: &str, kind: u64, shard: usize) {
+fn check_boundaries(vectors: &str, kind: u64) {
     let output = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",
         include_str!("fixtures/unicode_boundaries.gg"),
@@ -67,13 +66,16 @@ fn check_boundaries(vectors: &str, kind: u64, shard: usize) {
     assert!(output.is_success(), "{:?}", output.diagnostics().items());
     let mut harness = Harness::new(&output);
     let mut memory = vec![0; 262144];
+    let probe = named(&output, "boundary_probe");
+    let mut input = String::new();
+    let mut boundaries = Vec::new();
     for (index, line) in vectors.lines().enumerate() {
         let body = line.split('#').next().unwrap().trim();
-        if body.is_empty() || index % 4 != shard {
+        if body.is_empty() {
             continue;
         }
-        let mut input = String::new();
-        let mut boundaries = Vec::new();
+        input.clear();
+        boundaries.clear();
         for token in body.split_whitespace() {
             match token {
                 "÷" => {
@@ -87,12 +89,7 @@ fn check_boundaries(vectors: &str, kind: u64, shard: usize) {
             }
         }
         for boundary in boundaries.windows(2) {
-            let result = harness.text(
-                named(&output, "boundary_probe"),
-                &input[boundary[0]..],
-                &[kind],
-                &mut memory,
-            );
+            let result = harness.text(probe, &input[boundary[0]..], &[kind], &mut memory);
             assert_eq!(
                 result,
                 [u64::try_from(boundary[1] - boundary[0]).unwrap()],
@@ -104,20 +101,9 @@ fn check_boundaries(vectors: &str, kind: u64, shard: usize) {
     }
 }
 
-macro_rules! boundary_shards {
-    ($fixture:literal, $kind:literal, $($name:ident: $shard:literal),+ $(,)?) => {
-        $(#[test]
-        fn $name() {
-            check_boundaries(include_str!($fixture), $kind, $shard);
-        })+
-    };
+#[test]
+fn unicode_conformance() {
+    check_unicode_full_casing_and_segment_boundaries();
+    check_boundaries(include_str!("fixtures/GraphemeBreakTest.txt"), 0);
+    check_boundaries(include_str!("fixtures/WordBreakTest.txt"), 1);
 }
-
-boundary_shards!("fixtures/GraphemeBreakTest.txt", 0,
-    unicode_grapheme_conformance_0: 0, unicode_grapheme_conformance_1: 1,
-    unicode_grapheme_conformance_2: 2, unicode_grapheme_conformance_3: 3,
-);
-boundary_shards!("fixtures/WordBreakTest.txt", 1,
-    unicode_word_conformance_0: 0, unicode_word_conformance_1: 1,
-    unicode_word_conformance_2: 2, unicode_word_conformance_3: 3,
-);

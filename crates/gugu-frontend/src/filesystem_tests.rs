@@ -66,22 +66,29 @@ use crate::lir::body::{
 };
 use crate::{Compilation, CompileRequest, Compiler, TargetName};
 use std::cmp::Ordering;
+use std::collections::HashSet;
 
 fn named<'a>(output: &'a Compilation, name: &str) -> &'a Body {
     let module = output.hir.as_ref().unwrap().module();
-    output
-        .lir
-        .as_ref()
-        .unwrap()
-        .bodies()
+    let mut definitions = module
+        .definitions
         .iter()
-        .find(|body| {
-            module
-                .definitions
-                .iter()
-                .any(|definition| definition.key == body.owner && definition.name == name)
-        })
-        .expect("真实标准库函数")
+        .filter(|definition| definition.name == name)
+        .map(|definition| definition.key);
+    let first = definitions.next().expect("真实标准库函数");
+    let mut bodies = output.lir.as_ref().unwrap().bodies().iter();
+    if let Some(second) = definitions.next() {
+        // 名称可跨模块重复：收集匹配 key 后，按原 LIR body 顺序选第一个。
+        let mut keys = HashSet::from([first, second]);
+        keys.extend(definitions);
+        bodies
+            .find(|body| keys.contains(&body.owner))
+            .expect("真实标准库函数")
+    } else {
+        bodies
+            .find(|body| body.owner == first)
+            .expect("真实标准库函数")
+    }
 }
 
 fn runtime_body<'a>(output: &'a Compilation, module: &str, name: &str) -> &'a Body {
