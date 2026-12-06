@@ -786,7 +786,7 @@ CAS 比较不等则 CLREX 后返回 actual/false，不写内存；只对排他�
 ### A64 image/data world（内部）
 
 私有 image/data foundation 由 `a64::codegen::build(BuildRequest)` 围绕同一 compile
-pipeline 构造，不接入 TargetName 或 plan dispatch。`World` 持有 writer 共用的 Section、
+pipeline 构造，生产前端按目标架构经 `a64::program` 调用。`World` 持有 writer 共用的 Section、
 Location、符号、代码重定位和数据指针重定位；ELF writer 已使用同一节容器，调用方可直接
 消费该图。输入 body 与定义按稳定符号排序，常量按字节去重并提升到最大所需对齐，typed
 局部 Data 绑定在选择前传入，不能在汇编后按字符串猜测局部下标。
@@ -794,9 +794,9 @@ Location、符号、代码重定位和数据指针重定位；ELF writer 已使�
 普通 Global 分配 `8 + bytes` 的零初始化块；coverage 使用独立域的 32-bit 非原子计数器。
 TLS 继续明确拒绝。其余 typed 符号复用 canonical mangler，并要求 compiled body 或显式
 Definition；显式 blob 的 Pointer 保留 offset、target 与 addend。该阶段不从空定义制造
-类型记录、vtable 或适配器别名，也不宣称已连接 frozen universe 的生产元数据生成。
+类型记录、vtable 或适配器别名；这些内容由当前 frozen universe、可达 body 与 runtime catalog 生成。
 
-所有 compiled body 仍走 runtime 选择、分配、frame、site 与 metadata 路径。world 将其放进
+未安装的 body 走 runtime 选择、分配、frame、site 与 metadata 路径；已安装 body 读取同源物化的 `ImageFragment`，跳过选指、分配与机器编码。安装仅适用于 LIR 未被改写且机器层非空的实例，`World.installed_functions` 记录实际命中数。安装端完整校验实例符号、代码对齐、重定位范围与种类以及 stack map/unwind；现算片段复用编码与 metadata 构造时的既有校验，再由 world 放进
 同一代码节，用真实函数偏移聚合 `a64_binding::Sections`，追加独立 maps/CFA 节；fragment
 base 是代码节起点，不是 Mach-O image base。`World::macho_request` 固定全部节、导入、fixup 和符号形状，
 指令重定位不就地回填——目标解析后转为请求携带的 `macho::Arm64Relocation` 记录，
@@ -805,8 +805,9 @@ base 是代码节起点，不是 Mach-O image base。`World::macho_request` 固�
 native data 的 SymbolAddr 多一次槽读取，blob 中的 native data 指针用 chained bind。
 请求入口目前是所选 managed body；`a64::program::build` 把 world、`DarwinRuntime`/
 `LinuxRuntime` 启动契约（见 `link_entry` 条目）与 `runtime_definitions` 的哨兵/平台
-片段一并消费，输出完整可执行镜像字节。生产元数据/适配器生成、前端 arch 分派与
-`plan` 的 A64 分支尚未接通，`program::build` 目前只由后端测试驱动。
+片段一并消费，输出完整可执行镜像字节。生产前端把冻结 LIR、runtime catalog、类型宇宙与当前档位的可安装函数表传入同一路径。
+
+A64 预编译机器层只保存 world 装配所需的代码、逻辑重定位和函数级 metadata，不持久化选指与寄存器分配中间态。常量以 body 局部 `Data` 编号保存，安装时映射到本次常量池；四个 runtime 入口按当前 `RuntimeBindings` 重绑。`GcAlloc`/`RegionAlloc` 编入的稠密 TypeId 随 world 变化，因此这些 body 的机器层不录制，分析与 LIR 安装不受影响。目标、encoder、allocation、lowering、metadata 与 payload revision 不匹配直接失败。详细表契约见[内建函数表](monomorphization-cache.md#builtin-function-table)。
 
 `a64::runtime::Catalog` 复用 canonical `RuntimeGlueBindings` 的源码解析，不另建按函数名
 猜测的 runtime 表。`build_runtime` 校验 body 仍与同一冻结世界一致；CallTarget::Runtime

@@ -366,6 +366,7 @@ fn runtime_world_requires_real_compiled_callees_not_same_named_fragments() {
         .collect::<Vec<_>>();
     let bindings = runtime_vm::bindings();
     let request = |count| BuildRequest {
+        functions: None,
         bodies: &bodies[..count],
         entry: [1; 32],
         platform: Platform::Darwin,
@@ -388,6 +389,7 @@ fn runtime_world_requires_real_compiled_callees_not_same_named_fragments() {
     definitions.push(alias);
     let error = codegen::build_runtime(
         BuildRequest {
+            functions: None,
             bodies: &bodies[..1],
             entry: [1; 32],
             platform: Platform::Darwin,
@@ -418,6 +420,7 @@ fn frozen_catalog_rejects_body_drift_and_an_empty_request() {
     for bodies in [&[][..], &[changed][..]] {
         let result = codegen::build_runtime(
             crate::a64::world::BuildRequest {
+                functions: None,
                 bodies,
                 entry: [1; 32],
                 platform: crate::a64::foreign::Platform::Darwin,

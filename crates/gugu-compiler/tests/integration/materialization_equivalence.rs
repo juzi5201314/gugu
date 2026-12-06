@@ -22,6 +22,16 @@ fn windows_function_table_reproduces_materialization() {
     assert_functions(TargetName::X86_64Windows);
 }
 
+#[test]
+fn aarch64_linux_function_table_reproduces_materialization() {
+    assert_functions(TargetName::Aarch64Linux);
+}
+
+#[test]
+fn aarch64_macos_function_table_reproduces_materialization() {
+    assert_functions(TargetName::Aarch64Macos);
+}
+
 fn tables_only(artifact: &RuntimeArtifactV1) -> RuntimeArtifactV1 {
     let mut artifact = artifact.clone();
     let prebuilt = artifact.payload.prebuilt.as_mut().expect("嵌入基础表");

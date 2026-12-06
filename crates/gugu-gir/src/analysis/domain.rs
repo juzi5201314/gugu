@@ -2,6 +2,7 @@
 //!
 //! 热路径按 LocalId/ExprId 稠密下标用 `Vec` 存区间；关系只覆盖 IV、下标和长度。
 
+use super::relations::{RelationInsertion, RelationSet};
 use super::resolved::DerivedDirty;
 use crate::hir::{ExprId, LocalId};
 
@@ -253,13 +254,13 @@ pub struct AbstractState {
     pub local_version: Vec<u32>,
     pub heap_version: u32,
     pub foreign_version: u32,
-    /// 始终按 `Relation` 顺序排列且不重复，供汇合时做单遍归并求交。
-    pub relations: Vec<Relation>,
+    /// 固定关系共享只读表，状态只保存成员位图和动态关系；迭代仍按 `Relation` 严格有序。
+    pub relations: RelationSet,
     /// 本状态是否已包含当前 owner body 的固定关系集（`body.relations`）。
     ///
-    /// `sync_resolved` 每次调用都把该固定集并入状态，重复归并只是纯扫描；标记为真时
-    /// 可直接跳过。只有会收缩关系集的操作（`bump_local`、`bump_heap`，或与未同步状态
-    /// 求交）才复位标记，重复同步可直接跳过关系归并。
+    /// `sync_resolved` 在标记为假时补齐固定成员位图。只有会收缩关系集的操作
+    /// （`bump_local`、`bump_heap`，或与未同步状态求交）才复位标记；
+    /// 标记为真时直接跳过重复填充。
     pub relations_synced: bool,
     /// 上次派生后变化的 local/表达式；值与长度共用依赖键，批量写入使全部派生失效。
     /// 该信息只调度重算，不属于抽象事实，不参与收敛判断。
@@ -282,7 +283,7 @@ impl AbstractState {
             local_version: vec![0; locals],
             heap_version: 0,
             foreign_version: 0,
-            relations: Vec::new(),
+            relations: RelationSet::default(),
             relations_synced: false,
             derived_dirty: DerivedDirty::All,
             effects: EffectFacts::default(),
@@ -318,18 +319,22 @@ impl AbstractState {
         if !self.reachable {
             return;
         }
-        let slot = match key {
-            ValueKey::Local(id) => &mut self.local_range[id.index()],
-            ValueKey::Expr(id) => &mut self.expr_range[id.index()],
-            ValueKey::LocalLen(id) => &mut self.local_len[id.index()],
-            ValueKey::ExprLen(id) => &mut self.expr_len[id.index()],
-        };
+        let slot = self.range_slot(key);
         if *slot == interval {
             return;
         }
         *slot = interval;
         // 区间实际发生变化时才令已派生的表达式区间失效。
         self.derived_dirty.mark(key);
+    }
+
+    fn range_slot(&mut self, key: ValueKey) -> &mut Interval {
+        match key {
+            ValueKey::Local(id) => &mut self.local_range[id.index()],
+            ValueKey::Expr(id) => &mut self.expr_range[id.index()],
+            ValueKey::LocalLen(id) => &mut self.local_len[id.index()],
+            ValueKey::ExprLen(id) => &mut self.expr_len[id.index()],
+        }
     }
 
     /// 返回 `sync_resolved` 的派生结果是否仍与当前状态一致。
@@ -347,7 +352,7 @@ impl AbstractState {
         std::mem::replace(&mut self.derived_dirty, DerivedDirty::clean())
     }
 
-    /// 复用已有 `Vec` 缓冲复制状态，避免固定点每块每轮重复分配/释放 8 块堆内存。
+    /// 复用已有缓冲复制区间与可变关系；固定关系表只共享引用，不逐条复制。
     pub fn copy_from(&mut self, other: &Self) {
         self.reachable = other.reachable;
         self.local_range.clone_from(&other.local_range);
@@ -359,7 +364,7 @@ impl AbstractState {
         self.local_version.clone_from(&other.local_version);
         self.heap_version = other.heap_version;
         self.foreign_version = other.foreign_version;
-        self.relations.clone_from(&other.relations);
+        self.relations.copy_from(&other.relations);
         self.relations_synced = other.relations_synced;
         self.derived_dirty.clone_from(&other.derived_dirty);
         self.effects = other.effects;
@@ -404,12 +409,39 @@ impl AbstractState {
             self.copy_from(other);
             return true;
         }
-        let mut changed = false;
-        changed |= join_intervals(&mut self.local_range, &other.local_range);
-        changed |= join_intervals(&mut self.expr_range, &other.expr_range);
-        changed |= join_intervals(&mut self.local_len, &other.local_len);
-        changed |= join_intervals(&mut self.expr_len, &other.expr_len);
+        let mut changed = self.merge_ranges(other, Interval::join);
         changed |= self.join_facts(other);
+        changed
+    }
+
+    fn merge_ranges(
+        &mut self,
+        other: &Self,
+        mut merge: impl FnMut(Interval, Interval) -> Interval,
+    ) -> bool {
+        let mut changed = false;
+        for (slots, incoming, local) in [
+            (&mut self.local_range, &other.local_range, true),
+            (&mut self.expr_range, &other.expr_range, false),
+            (&mut self.local_len, &other.local_len, true),
+            (&mut self.expr_len, &other.expr_len, false),
+        ] {
+            debug_assert_eq!(slots.len(), incoming.len());
+            for (index, (slot, &next)) in slots.iter_mut().zip(incoming).enumerate() {
+                let merged = merge(*slot, next);
+                if merged != *slot {
+                    *slot = merged;
+                    changed = true;
+                    // HIR 表下标适配 u32；值与长度共享同一派生依赖键。
+                    let index = u32::try_from(index).expect("HIR 抽象槽编号适配 u32");
+                    self.derived_dirty.mark(if local {
+                        ValueKey::Local(LocalId(index))
+                    } else {
+                        ValueKey::Expr(ExprId(index))
+                    });
+                }
+            }
+        }
         changed
     }
 
@@ -437,10 +469,9 @@ impl AbstractState {
             self.foreign_version = other.foreign_version;
             changed = true;
         }
-        changed |= intersect_relations(&mut self.relations, &other.relations);
+        changed |= self.relations.intersect(&other.relations);
         // 求交只保留双方共有的关系：两边都覆盖 body 关系集时结果仍覆盖，否则必须复位。
         self.relations_synced &= other.relations_synced;
-        self.derived_dirty = DerivedDirty::All;
         let before_effects = self.effects;
         self.effects.join(other.effects);
         changed |= self.effects != before_effects;
@@ -463,11 +494,14 @@ impl AbstractState {
             self.copy_from(other);
             return true;
         }
-        let mut changed = false;
-        changed |= widen_intervals(&mut self.local_range, &other.local_range, widened_bound);
-        changed |= widen_intervals(&mut self.expr_range, &other.expr_range, widened_bound);
-        changed |= widen_intervals(&mut self.local_len, &other.local_len, widened_bound);
-        changed |= widen_intervals(&mut self.expr_len, &other.expr_len, widened_bound);
+        let mut changed = self.merge_ranges(other, |slot, next| {
+            let widened = slot.widen(next);
+            if widened != slot && !slot.is_empty() && !next.is_empty() && widened != slot.join(next)
+            {
+                *widened_bound = true;
+            }
+            widened
+        });
         changed |= self.join_facts(other);
         changed
     }
@@ -515,108 +549,54 @@ impl AbstractState {
         if !self.reachable {
             return;
         }
-        match self.relations.binary_search(&relation) {
-            Ok(_) => {}
-            Err(index) => self.relations.insert(index, relation),
-        }
-    }
-
-    /// 输入已排序且不重复；先计缺项，再从尾部就地归并，避免逐项二分与搬移。
-    pub fn relate_sorted(&mut self, additions: &[Relation]) {
-        if !self.reachable || additions.is_empty() {
-            return;
-        }
-        debug_assert!(additions.windows(2).all(|pair| pair[0] < pair[1]));
-        if self.relations.is_empty() {
-            // 入口和堆失效后没有旧关系，直接复制固定集，省去缺项计数、填充与归并。
-            self.relations.extend_from_slice(additions);
-            return;
-        }
-        let mut original = 0;
-        let mut missing = 0;
-        for relation in additions {
-            while original < self.relations.len() && self.relations[original] < *relation {
-                original += 1;
-            }
-            missing += usize::from(
-                original == self.relations.len() || self.relations[original] != *relation,
-            );
-        }
-        if missing == 0 {
-            return;
-        }
-        original = self.relations.len();
-        let mut added = additions.len();
-        let mut write = original + missing;
-        self.relations.resize(write, additions[0]);
-        while added != 0 {
-            let relation = additions[added - 1];
-            write -= 1;
-            if original != 0 && self.relations[original - 1] > relation {
-                original -= 1;
-                self.relations[write] = self.relations[original];
-            } else {
-                if original != 0 && self.relations[original - 1] == relation {
-                    original -= 1;
-                }
-                added -= 1;
-                self.relations[write] = relation;
-            }
-        }
-        debug_assert_eq!(write, original);
+        self.relations.insert(relation);
     }
 }
 
-fn join_intervals(slots: &mut [Interval], other: &[Interval]) -> bool {
-    let mut changed = false;
-    for (slot, &next) in slots.iter_mut().zip(other) {
-        let joined = slot.join(next);
-        if joined != *slot {
-            *slot = joined;
-            changed = true;
-        }
-    }
-    changed
+/// 分支约束只修改区间、添加关系或撤销可达性；按实际写入量保存旧值，
+/// 不为每条 successor 复制整个 owner 的事实数组。缓冲随分析轮次复用。
+#[derive(Default)]
+pub(super) struct BranchUndo {
+    ranges: Vec<(ValueKey, Interval)>,
+    relations: Vec<RelationInsertion>,
 }
 
-fn widen_intervals(slots: &mut [Interval], other: &[Interval], widened_bound: &mut bool) -> bool {
-    let mut changed = false;
-    for (slot, &next) in slots.iter_mut().zip(other) {
-        let widened = slot.widen(next);
-        if widened != *slot {
-            if !slot.is_empty() && !next.is_empty() && widened != slot.join(next) {
-                *widened_bound = true;
-            }
-            *slot = widened;
-            changed = true;
+impl BranchUndo {
+    pub fn with(
+        &mut self,
+        state: &mut AbstractState,
+        apply: impl FnOnce(&mut Self, &mut AbstractState),
+    ) {
+        debug_assert!(self.ranges.is_empty() && self.relations.is_empty());
+        let reachable = state.reachable;
+        // 生产分支入口已经 sync_resolved，可达态的脏键为空；仍保留已有键以完整恢复调用态。
+        let dirty = state.derived_dirty.clone();
+        apply(self, state);
+        // 同一槽可能被多条等式先后收窄，必须逆序撤销；关系插入的位置同理。
+        for (key, old) in self.ranges.drain(..).rev() {
+            *state.range_slot(key) = old;
         }
+        for insertion in self.relations.drain(..).rev() {
+            state.relations.undo(insertion);
+        }
+        state.reachable = reachable;
+        state.derived_dirty = dirty;
     }
-    changed
-}
 
-/// 两边均按 `Relation` 序排列且不重复；就地把 `left` 收缩为与 `right` 的有序交集，
-/// 返回是否删除过元素。
-///
-/// 单遍双指针归并：右指针单调推进，比较次数 O(n+m) 且顺序访存，替代逐元素
-/// `binary_search` 的 O(n·log m)；汇合求交是整个抽象解释最热的操作。
-fn intersect_relations(left: &mut Vec<Relation>, right: &[Relation]) -> bool {
-    debug_assert!(left.is_sorted());
-    debug_assert!(right.is_sorted());
-    let mut write = 0;
-    let mut other = 0;
-    for read in 0..left.len() {
-        let relation = left[read];
-        while other < right.len() && right[other] < relation {
-            other += 1;
-        }
-        if other < right.len() && right[other] == relation {
-            left[write] = relation;
-            write += 1;
+    pub fn set_range(&mut self, state: &mut AbstractState, key: ValueKey, interval: Interval) {
+        if state.reachable && state.range(key) != interval {
+            self.ranges.push((key, state.range(key)));
+            state.set_range(key, interval);
         }
     }
-    let removed = left.len() - write;
-    left.truncate(write);
-    removed != 0
+
+    pub fn relate(&mut self, state: &mut AbstractState, relation: Relation) {
+        if state.reachable
+            && let Some(insertion) = state.relations.insert(relation)
+        {
+            self.relations.push(insertion);
+        }
+    }
 }
 
 fn join_versions(slots: &mut [u32], other: &[u32]) -> bool {
@@ -666,9 +646,78 @@ mod tests {
         state.join(&other);
         assert!(!state.derived_ready(), "汇合必须复位标记");
 
+        state.set_range(ValueKey::Local(LocalId(0)), Interval::point(1));
         state.mark_derived();
         state.widen(&other);
-        assert!(!state.derived_ready(), "widen 必须复位标记");
+        assert!(!state.derived_ready(), "widen 改变区间后必须复位标记");
+    }
+
+    #[test]
+    fn unchanged_ranges_preserve_derived_facts_across_merges() {
+        for widen in [false, true] {
+            let mut state = AbstractState::entry(1, 1, 1);
+            let relation = Relation::new(ValueKey::Local(LocalId(0)), ValueKey::Expr(ExprId(0)), 0);
+            state.relate(relation);
+            state.relations_synced = true;
+            state.mark_derived();
+            let mut other = state.clone();
+            other.effects.panic = true;
+            other.relations.clear();
+            other.relations_synced = false;
+            assert!(if widen {
+                state.widen(&other)
+            } else {
+                state.join(&other)
+            });
+            assert!(state.derived_ready(), "关系与效果变化不影响派生区间");
+            assert!(!state.relations_synced, "关系同步独立失效");
+            assert!(state.relations.iter().next().is_none());
+            assert!(state.effects.panic);
+            assert!(!if widen {
+                state.widen(&other)
+            } else {
+                state.join(&other)
+            });
+            assert!(state.derived_ready(), "无变化的合并保持派生区间有效");
+        }
+    }
+
+    #[test]
+    fn branch_undo_restores_all_ranges_relations_and_pending_keys() {
+        let keys = [
+            ValueKey::Local(LocalId(0)),
+            ValueKey::Expr(ExprId(0)),
+            ValueKey::LocalLen(LocalId(0)),
+            ValueKey::ExprLen(ExprId(0)),
+        ];
+        let mut state = AbstractState::entry(1, 1, 1);
+        for key in keys {
+            state.set_range(key, Interval { lo: 1, hi: 9 });
+        }
+        let existing = Relation::new(keys[0], keys[1], 0);
+        state.relate(existing);
+        state.relations_synced = true;
+        state.mark_derived();
+        state.set_range(keys[2], Interval { lo: 2, hi: 9 });
+        let before = state.clone();
+        let mut undo = BranchUndo::default();
+        for value in [3, 5] {
+            undo.with(&mut state, |undo, state| {
+                assert_eq!(*state, before, "相邻分支必须从同一状态开始");
+                for key in keys {
+                    undo.set_range(state, key, Interval { lo: 2, hi: 8 });
+                    undo.set_range(state, key, Interval::point(value));
+                    assert_eq!(state.range(key), Interval::point(value));
+                }
+                for offset in [2, -1, 1] {
+                    undo.relate(state, Relation::new(keys[0], keys[1], offset));
+                }
+                undo.relate(state, existing);
+                assert_eq!(state.relations.iter().count(), 4);
+                state.reachable = false;
+            });
+            assert_eq!(state, before, "撤销必须恢复事实和原有脏键");
+        }
     }
 
     #[test]
@@ -699,8 +748,8 @@ mod tests {
         state.expr_len[0] = Interval { lo: 7, hi: 10 };
         let retained = Relation::new(ValueKey::Local(LocalId(0)), ValueKey::Expr(ExprId(0)), 0);
         let removed = Relation::new(ValueKey::Local(LocalId(0)), ValueKey::Expr(ExprId(0)), 1);
-        state.relations = vec![retained, removed];
-        state.relations.sort_unstable();
+        state.relate(retained);
+        state.relate(removed);
         state.relations_synced = true;
         state.mark_derived();
 
@@ -714,7 +763,7 @@ mod tests {
         other.local_version[0] = 2;
         other.heap_version = 3;
         other.foreign_version = 4;
-        other.relations.push(retained);
+        other.relate(retained);
         other.relations_synced = false;
         other.effects.panic = true;
 
@@ -730,7 +779,7 @@ mod tests {
         assert_eq!(state.local_version[0], 2);
         assert_eq!(state.heap_version, 3);
         assert_eq!(state.foreign_version, 4);
-        assert_eq!(state.relations, [retained]);
+        assert_eq!(state.relations.iter().collect::<Vec<_>>(), [retained]);
         assert!(!state.relations_synced);
         assert!(!state.derived_ready());
         assert!(state.effects.panic);
@@ -741,7 +790,7 @@ mod tests {
     }
 
     #[test]
-    fn sorted_union_matches_individual_relations_for_all_small_sets() {
+    fn fixed_sync_matches_individual_relations_for_all_small_sets() {
         let relations = [
             Relation::new(ValueKey::Local(LocalId(0)), ValueKey::Expr(ExprId(0)), -1),
             Relation::new(ValueKey::Local(LocalId(0)), ValueKey::Expr(ExprId(0)), 0),
@@ -754,12 +803,6 @@ mod tests {
         ];
         for left in 0_u8..16 {
             for right in 0_u8..16 {
-                let mut state = AbstractState::entry(1, 1, 0);
-                for (index, &relation) in relations.iter().enumerate() {
-                    if left & (1 << index) != 0 {
-                        state.relate(relation);
-                    }
-                }
                 let additions: Vec<_> = relations
                     .iter()
                     .enumerate()
@@ -767,20 +810,29 @@ mod tests {
                         (right & (1 << index) != 0).then_some(relation)
                     })
                     .collect();
+                let mut state = AbstractState::entry(1, 1, 0);
+                state.relations = RelationSet::new(additions.clone().into());
+                for (index, &relation) in relations.iter().enumerate() {
+                    if left & (1 << index) != 0 {
+                        state.relate(relation);
+                    }
+                }
                 let mut expected = state.clone();
                 for &relation in &additions {
                     expected.relate(relation);
                 }
-                state.relate_sorted(&additions);
+                state.relations.sync_fixed();
                 assert_eq!(state, expected, "集合 {left:b} 与 {right:b}");
-                state.relate_sorted(&additions);
+                state.relations.sync_fixed();
                 assert_eq!(state, expected, "重复并集必须幂等");
             }
         }
         let mut unreachable = AbstractState::bottom(1, 1);
-        unreachable.relate_sorted(&relations);
+        for relation in relations {
+            unreachable.relate(relation);
+        }
         assert!(
-            unreachable.relations.is_empty(),
+            unreachable.relations.iter().next().is_none(),
             "不可达状态不得获得关系事实"
         );
     }

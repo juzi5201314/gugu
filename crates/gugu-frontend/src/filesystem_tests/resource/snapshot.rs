@@ -61,7 +61,6 @@ fn windows_aligned_reservation_contracts() {
 
 #[test]
 fn native_reservations_round_lengths_and_account_a64_boot_pages() {
-    // A64 artifact 尚未录制函数表，须从同目标的物化前端表生成一次真实 LIR。
     let output = Compiler::shared()
         .for_interpreter(RUNTIME_ENTRIES)
         .compile_to_lir(CompileRequest::single_file(

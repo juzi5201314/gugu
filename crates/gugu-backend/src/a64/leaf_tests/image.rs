@@ -28,6 +28,7 @@ fn build(
     imports: &[NativeImport],
 ) -> Result<World, Error> {
     codegen::build(BuildRequest {
+        functions: None,
         bodies,
         entry: [1; 32],
         platform: Platform::Darwin,
@@ -321,6 +322,7 @@ fn linux_caller_can_feed_the_same_owned_graph_to_the_existing_elf_writer() {
     symbol(&mut f, Symbol::Data(0));
     f.ret(&[]);
     let world = codegen::build(BuildRequest {
+        functions: None,
         bodies: &[f.body],
         entry: [1; 32],
         platform: Platform::Linux,

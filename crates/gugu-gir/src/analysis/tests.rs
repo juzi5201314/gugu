@@ -1,6 +1,6 @@
 //! AbstractAnalysis 单测：证明状态、策略敏感性与摘要保守性。
 
-use crate::analysis::{AnalysisPolicyV1, ProofStatus, WORLD_SCHEMA_VERSION};
+use crate::analysis::{AnalysisPolicyV1, FunctionSummary, ProofStatus, WORLD_SCHEMA_VERSION};
 
 mod resolved;
 
@@ -116,19 +116,24 @@ fn scalar_leaf_fast_path_matches_generic_and_rejects_effects() {
     let output = compile(
         &[(
             "main.gg",
-            "#[used] fn pure(x: int) int { x + 1 }\n#[used] fn call(x: int) int { pure(x) }\n#[used] fn spin() { loop {} }\nfn main() {}",
+            "#[used] fn pure(x: int) int { x + 1 }\n#[used] fn call(x: int) int { pure(x) }\n#[used] fn spin() { loop {} }\n#[used] fn checked() int { let d = 2\n _ = 8 / d\n d = 0\n _ = 8 / d\n 7 }\nfn main() {}",
         )],
         &queries,
     );
     let module = output.hir.module();
     let passing = PassingTable::new(module);
     let callees = |_| None;
-    for name in ["pure", "call", "spin"] {
+    for name in ["pure", "call", "spin", "checked"] {
         let (index, owner) = module
             .owners
             .iter()
             .enumerate()
-            .find(|(_, owner)| module.definitions[owner.definition.index()].name == name)
+            .find(|(_, owner)| {
+                let source = owner.expressions[owner.body.index()].location.source;
+                module.definitions[owner.definition.index()].name == name
+                    && module.sources[usize::try_from(source).expect("source 下标")].path
+                        == "main.gg"
+            })
             .expect("测试入口必须形成 HIR owner");
         let index = u32::try_from(index).expect("owner 编号适配 u32");
         let body = interpret::body_of(module, &output.gir, index);
@@ -171,6 +176,74 @@ fn scalar_leaf_fast_path_matches_generic_and_rejects_effects() {
             assert_eq!(
                 interpret::analyze_owner(module, owner, body, index, policy, &callees, &passing),
                 interpret::analyze_generic(module, owner, body, index, policy, &callees, &passing)
+            );
+        } else if name == "checked" {
+            assert_eq!(
+                generic
+                    .proofs
+                    .iter()
+                    .map(|(_, _, status)| *status)
+                    .collect::<Vec<_>>(),
+                [ProofStatus::Proved, ProofStatus::Disproved],
+                "证明必须使用检查所在程序点的事实"
+            );
+            assert_eq!(
+                (generic.summary.return_lo, generic.summary.return_hi),
+                (Some(7), Some(7))
+            );
+            assert!(generic.summary.may_panic);
+            let mut allocated = body.clone();
+            let statement = allocated
+                .statements
+                .iter_mut()
+                .rev()
+                .find(|statement| matches!(statement.kind, StatementKind::Assign(_, _)))
+                .expect("末个检查后的返回值赋值");
+            let StatementKind::Assign(_, value) = &mut statement.kind else {
+                unreachable!()
+            };
+            *value = Rvalue::AllocObject {
+                ty: body.signature.result,
+                operands: Vec::new(),
+            };
+            let with_effect = interpret::analyze_generic(
+                module,
+                owner,
+                &allocated,
+                index,
+                AnalysisPolicyV1::default(),
+                &callees,
+                &passing,
+            );
+            assert_eq!(with_effect.proofs, generic.proofs);
+            assert!(
+                with_effect.summary.may_allocate,
+                "末个检查后的效果仍须计入摘要"
+            );
+            let exhausted = interpret::analyze_generic(
+                module,
+                owner,
+                body,
+                index,
+                AnalysisPolicyV1 {
+                    max_block_iterations: 0,
+                    ..AnalysisPolicyV1::default()
+                },
+                &callees,
+                &passing,
+            );
+            assert!(exhausted.budget_exhausted);
+            assert_eq!(exhausted.summary, FunctionSummary::conservative());
+            assert_eq!(
+                exhausted.proofs.len(),
+                generic.proofs.len(),
+                "不可达检查仍记录未知证明"
+            );
+            assert!(
+                exhausted
+                    .proofs
+                    .iter()
+                    .any(|(_, _, status)| *status == ProofStatus::Unknown)
             );
         } else {
             assert!(fast.is_none(), "{name} 不得进入叶路径");

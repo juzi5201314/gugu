@@ -44,14 +44,6 @@ fn resolved(owner: &Owner) -> impl Iterator<Item = (ExprId, LocalId)> + '_ {
         })
 }
 
-fn entry(owner: &Owner) -> AbstractState {
-    AbstractState::entry(
-        owner.locals.len(),
-        owner.expressions.len(),
-        owner.parameters.len(),
-    )
-}
-
 /// 每次从 HIR 全扫描、重算类型边界，不依赖待测索引或缓存失效标记。
 fn full_scan(module: &Module, owner: &Owner, state: &mut AbstractState) {
     if !state.reachable {
@@ -95,13 +87,13 @@ fn unknown_resolved_range_is_independent_of_previous_states() {
                 && owner.expression_types[expr.index()] == owner.locals[local.index()].ty
         })
         .expect("读取参数的 resolved 表达式");
-    let mut first = entry(owner);
+    let mut first = indexed.entry_state(owner);
     sync_resolved(&indexed, &mut first);
 
-    let mut narrow = entry(owner);
+    let mut narrow = indexed.entry_state(owner);
     narrow.set_range(ValueKey::Local(local), Interval::point(7));
     sync_resolved(&indexed, &mut narrow);
-    let mut later = entry(owner);
+    let mut later = indexed.entry_state(owner);
     sync_resolved(&indexed, &mut later);
 
     assert_eq!(
@@ -155,7 +147,7 @@ fn resolved_writes_match_full_scan_for_each_value_kind() {
         }),
         "真实擦除必须保留 resolved local 身份并改变表达式类型"
     );
-    let mut state = entry(owner);
+    let mut state = indexed.entry_state(owner);
     assert_sync(module, owner, &indexed, &mut state);
     for interval in [
         Interval::EMPTY,
@@ -193,7 +185,7 @@ fn resolved_writes_match_full_scan_for_each_value_kind() {
     let (owner, body) = owner_body(&output, "main");
     assert_eq!(resolved(owner).count(), 0);
     let indexed = IndexedBody::new(module, body, owner);
-    assert_sync(module, owner, &indexed, &mut entry(owner));
+    assert_sync(module, owner, &indexed, &mut indexed.entry_state(owner));
 }
 
 #[test]
@@ -203,7 +195,7 @@ fn resolved_state_transitions_match_full_scan() {
     let (owner, body) = owner_body(&output, "probe");
     let indexed = IndexedBody::new(module, body, owner);
     let (expr, local) = resolved(owner).next().expect("参数引用");
-    let mut left = entry(owner);
+    let mut left = indexed.entry_state(owner);
     assert_sync(module, owner, &indexed, &mut left);
     left.set_range(ValueKey::Local(local), Interval::point(1));
     left.set_range(ValueKey::LocalLen(local), Interval::point(4));

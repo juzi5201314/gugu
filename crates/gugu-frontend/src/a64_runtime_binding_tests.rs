@@ -36,6 +36,7 @@ fn a64_catalog_uses_canonical_frozen_runtime_definitions_not_names_or_aliases() 
     changed.name.push('!');
     let error = backend::a64::codegen::build_runtime(
         backend::a64::codegen::BuildRequest {
+            functions: None,
             bodies: &[changed],
             entry: function.instance,
             platform: backend::a64::foreign::Platform::Linux,

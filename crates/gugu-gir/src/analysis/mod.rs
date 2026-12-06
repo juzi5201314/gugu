@@ -10,6 +10,7 @@ mod interpret;
 pub mod policy;
 mod prove;
 pub mod query;
+mod relations;
 mod resolved;
 pub mod solver;
 mod transfer;

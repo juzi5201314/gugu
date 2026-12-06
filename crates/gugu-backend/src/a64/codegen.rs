@@ -22,6 +22,70 @@ pub struct LeafFragment {
     pub metadata: Option<super::metadata::Metadata>,
 }
 
+/// world 装配所需的最终机器片段；不保留选指与分配的中间状态。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ImageFragment {
+    pub symbol: String,
+    pub bytes: Vec<u8>,
+    pub relocations: Vec<layout::Relocation>,
+    pub metadata: super::metadata::Metadata,
+}
+
+impl ImageFragment {
+    pub(crate) fn from_leaf(fragment: LeafFragment) -> Result<Self, Error> {
+        Ok(Self {
+            symbol: fragment.symbol,
+            bytes: fragment.bytes,
+            relocations: fragment.relocations,
+            metadata: fragment
+                .metadata
+                .ok_or_else(|| super::error("A64 函数缺少元数据"))?,
+        })
+    }
+
+    /// 外部编码的片段须校验代码、重定位和 metadata；现算构造已在各阶段完成验证。
+    pub(crate) fn verify(&self, body: &Body) -> Result<(), Error> {
+        if self.symbol != super::abi::symbol(&body.instance)
+            || self.bytes.is_empty()
+            || !self.bytes.len().is_multiple_of(4)
+        {
+            return Err(super::error("A64 片段身份或代码对齐无效"));
+        }
+        let maps = crate::runtime::stackmap_codec::decode_tables(&self.metadata.stackmaps)
+            .map_err(|error| super::error(&error.to_string()))?;
+        if maps.functions.len() != 1
+            || maps.functions[0].code_rva != 0
+            || maps.functions[0].code_size as usize != self.bytes.len()
+        {
+            return Err(super::error("A64 片段 metadata 与代码范围不符"));
+        }
+        crate::runtime::stack::a64::FrameMetadata::load(
+            &self.metadata.stackmaps,
+            &self.metadata.unwind,
+            0,
+        )
+        .map_err(|error| super::error(&error.to_string()))?;
+        for site in &self.relocations {
+            let offset =
+                usize::try_from(site.offset).map_err(|_| super::error("A64 片段重定位偏移溢出"))?;
+            let word = self
+                .bytes
+                .get(offset..)
+                .and_then(|tail| tail.get(..4))
+                .filter(|_| offset.is_multiple_of(4))
+                .ok_or_else(|| super::error("A64 片段重定位越界或未对齐"))?;
+            // 用零距离验证指令与重定位种类；实际地址仍由 world 链接器求解。
+            super::relocation::patch(
+                u32::from_le_bytes(word.try_into().expect("四字节指令")),
+                site.relocation.kind,
+                0,
+                0,
+            )?;
+        }
+        Ok(())
+    }
+}
+
 pub fn compile_leaf(body: &Body) -> Result<LeafFragment, Error> {
     compile_with_registers(body, &abi::A64Registers)
 }

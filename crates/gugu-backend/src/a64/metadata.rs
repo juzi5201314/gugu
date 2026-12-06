@@ -19,7 +19,7 @@ use crate::{
     },
 };
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Metadata {
     pub stackmaps: Vec<u8>,
     pub unwind: Vec<u8>,

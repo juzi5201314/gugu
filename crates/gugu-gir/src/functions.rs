@@ -83,7 +83,7 @@ impl InstalledFunctions {
 
 /// 构建期录制：从 canonical 程序的已完成 world 取内建实例的各层结果，按 key 升序。
 ///
-/// `builtin` 是内建编号前缀的定义数；`lower` 按实例 digest 给出下层的录制字节 `(LIR, x64)`。入选
+/// `builtin` 是内建编号前缀的定义数；`lower` 按实例 digest 给出下层的录制字节 `(LIR, x64, A64)`。入选
 /// 条件与安装端相同（单实例 owner、callee 闭合），另排除观察到预算耗尽的 owner（安装端组装的
 /// SCC 预算位恒为假）、没有具体 body 的实例，以及读取类型宇宙稠密编号的实例
 /// （[`reads_type_numbering`]）。
@@ -93,7 +93,7 @@ pub fn record(
     gir: &GirWorldV1,
     world: &AnalysisWorldV1,
     builtin: usize,
-    lower: impl Fn(&[u8; 32]) -> Result<(Vec<u8>, Vec<u8>), Diagnostic>,
+    lower: impl Fn(&[u8; 32]) -> Result<(Vec<u8>, Vec<u8>, Vec<u8>), Diagnostic>,
 ) -> Result<Vec<RuntimeFunctionArtifactV1>, Diagnostic> {
     let mut concrete: Vec<([u8; 32], &ConcreteBody)> = gir
         .concrete
@@ -126,7 +126,7 @@ pub fn record(
             let digest = digest_of(mono_key);
             let analysis = analysis::encode_shard(world, owner, mono_key)
                 .ok_or_else(|| invariant("录制的内建实例不在分析 world 中".to_owned()))?;
-            let (lir, x64) = lower(&digest)?;
+            let (lir, x64, a64) = lower(&digest)?;
             let mut artifact = RuntimeFunctionArtifactV1 {
                 optimization_goal: gir.optimization_goal,
                 stable_mono_key: digest_hex(&digest),
@@ -134,6 +134,7 @@ pub fn record(
                 analysis: analysis.into(),
                 lir: lir.into(),
                 x64: x64.into(),
+                a64: a64.into(),
             };
             artifact.fingerprint = artifact.content_fingerprint();
             Ok(artifact)

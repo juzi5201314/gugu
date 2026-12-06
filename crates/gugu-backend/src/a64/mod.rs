@@ -20,6 +20,7 @@ pub mod frame;
 pub mod glue;
 pub mod image;
 pub mod inst;
+pub mod installed;
 pub mod layout;
 mod locals;
 mod lower;

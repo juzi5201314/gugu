@@ -7,6 +7,8 @@
 //! 后端只消费已验证 LIR 形成内存 image plan；机器代码生成由后续后端阶段实现。
 
 #[cfg(test)]
+mod a64_precompiled_tests;
+#[cfg(test)]
 mod a64_runtime_binding_tests;
 mod backend;
 mod dependency_sources;
@@ -1586,6 +1588,9 @@ fn build_machine_codegen(
         identifier: "gugu",
         universe: Some(universe),
         imports: &native_link.imports,
+        functions: Some(
+            backend::a64::installed::Functions::new(lir, installed, prebuilt).map_err(a64_error)?,
+        ),
     })
     .map_err(a64_error)?;
     Ok(MachineCodegen::A64(Box::new(A64Codegen { program, glues })))

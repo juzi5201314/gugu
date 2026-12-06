@@ -27,7 +27,7 @@ placement 在实例闭合后才形成，源引用/取址可能在后续落 Local
 
 早期隐含需求标记为 `RuntimeCandidate`，只保证 GIR/LIR 派生所需候选存在。优化后的 LIR 与目标机器片段的实际重定位共同建立执行图，从入口、初始化、用户 `#[used]`、导出以及启动哨兵求固定点；取址、vtable shim、cleanup 与间接调用适配器同样形成边。裁剪同步更新 LIR body、已安装实例、指纹与 GIR concrete 集合，GC 元数据随后派生；冻结类型宇宙保持原编号。
 
-artifact schema 5、prebuilt schema 8 将函数表按 `(OptimizationGoal, stable_mono_key)` 排序，构建时分别录制 speed 与 size 的完整候选表。`RuntimeResources::with_runtime_roots` 保留 runtime 的标记入口及其依赖，供构建期录制与进程内解释共用。解释器在用户程序调用链外直接执行的入口由 `with_runtime_entries` 显式声明源路径与函数名；根收集验证目标具有函数体且属于 runtime 源，以 `Used` 根进入同一个依赖闭包，函数取址继续生成原有适配器。入口不存在或属于用户源时编译失败。根保留选择与非空额外入口列表参与单态化缓存身份；普通用户编译和函数录制的额外入口默认为空，保持原有缓存身份与需求收集行为。当前会话只选择本档切片，优化目标进入 GIR/LIR 策略、机器码与 action 缓存身份。提前录制候选不意味着最终镜像保留全部函数；执行闭包仍由目标程序决定。size 重写调用后失效受影响的预编译机器片段，禁止复用指向旧函数的重定位。
+artifact schema 6、prebuilt schema 9 将函数表按 `(OptimizationGoal, stable_mono_key)` 排序，构建时分别录制 speed 与 size 的完整候选表。x64 与 A64 都录制分析、LIR 和对应架构的机器片段；A64 安装时重绑函数局部常量及 runtime 入口，世界相关 TypeId 立即数仍在当前程序中派生。`RuntimeResources::with_runtime_roots` 保留 runtime 的标记入口及其依赖，供构建期录制与进程内解释共用。解释器在用户程序调用链外直接执行的入口由 `with_runtime_entries` 显式声明源路径与函数名；根收集验证目标具有函数体且属于 runtime 源，以 `Used` 根进入同一个依赖闭包，函数取址继续生成原有适配器。入口不存在或属于用户源时编译失败。根保留选择与非空额外入口列表参与单态化缓存身份；普通用户编译和函数录制的额外入口默认为空，保持原有缓存身份与需求收集行为。当前会话只选择本档切片，优化目标进入 GIR/LIR 策略、机器码与 action 缓存身份。提前录制候选不意味着最终镜像保留全部函数；执行闭包仍由目标程序决定。size 重写调用后失效受影响的预编译机器片段，禁止复用指向旧函数的重定位。
 
 可选服务沿用 `network_service` 登记机制：文件系统首次建池时安装 poll/pending/shutdown 与文件关闭回调，计时器首次发布等待前安装事件服务，信号首次建立控制记录前安装事件服务。槽由唯一 managed 调度执行流读写，native worker 只处理 raw 请求。调度顺序保持网络、文件、callback、pressure、timer、signal；退出先完成资源关闭再停止文件与网络服务。
 

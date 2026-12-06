@@ -12,8 +12,9 @@ slow-timeout = { period = "3s", terminate-after = 1, grace-period = "1s", on-tim
 global-timeout = "120s"
 
 # 数学、随机与类型擦除回归共享编译预算；a64 完整镜像回归独占调度槽，保持三秒单项上限。
+# A64 预编译保真回归逐字节对照完整现算产物，也独占调度槽，避免多套编译争用内存带宽。
 [[profile.default.overrides]]
-filter = 'test(/^filesystem_tests::memory::(arena_constructors_and_inferred_allocations_reach_a64_image|listener_async_capture_reaches_a64_image|file_managed_closures_reach_a64_image)$/) | test(/^filesystem_tests::math_trig::floating_math_reaches_(x64|a64)_image$/)'
+filter = 'test(/^filesystem_tests::memory::(arena_constructors_and_inferred_allocations_reach_a64_image|listener_async_capture_reaches_a64_image|file_managed_closures_reach_a64_image)$/) | test(/^filesystem_tests::math_trig::floating_math_reaches_(x64|a64)_image$/) | test(/^a64_precompiled_tests::/) | test(/^materialization_equivalence::aarch64_(linux|macos)_function_table_reproduces_materialization$/)'
 threads-required = "num-cpus"
 
 [[profile.default.overrides]]

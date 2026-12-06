@@ -55,6 +55,8 @@ pub struct BuildRequest<'a> {
     pub definitions: &'a [Definition],
     pub imports: &'a [NativeImport],
     pub universe: Option<&'a crate::late::universe::TypeUniverse>,
+    /// 与本次冻结 LIR 对应的内建函数安装分区。
+    pub functions: Option<super::installed::Functions<'a>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -86,6 +88,8 @@ pub struct World {
     /// `__gugutyp` 类型段内符号：名字 → 段内偏移插槽。type section 由整程序装配在
     /// `build` 之后追加（见 `program::assemble`），别名在那里注册进 `symbols`。
     pub type_symbols: Vec<(String, TypeSlot)>,
+    /// 直接安装机器片段、跳过选指与分配的函数数。
+    pub installed_functions: usize,
 }
 
 /// 类型段内的符号插槽：`Symbol::TypeDescriptor/TypeRecords/TypeNames` 的镜像符号都落在
@@ -398,22 +402,38 @@ fn build_with_catalog(
     bodies.sort_by_key(|body| body.instance);
     let mut metadata = BTreeMap::new();
     let mut requirements = vec![];
+    let mut installed_functions = 0;
     for body in bodies {
         if super::foreign_packet::platform(body)? != request.platform {
             return Err(fail("A64 world/LIR platform mismatch"));
         }
         let symbols = body_symbols(body, &pool, &mut definitions, request.imports)
             .map_err(|error| error.with_location(super::body_location(body)))?;
-        let fragment =
-            codegen::compile_image(body, request.bindings, &symbols, catalog, request.universe)
-                .map_err(|error| error.with_location(super::body_location(body)))?;
-        requirements.extend(symbols);
-        metadata.insert(
-            fragment.symbol.clone(),
+        let installed = request
+            .functions
+            .map(|functions| functions.decode(body, request.bindings, &symbols))
+            .transpose()
+            .map_err(|error| error.with_location(super::body_location(body)))?
+            .flatten();
+        let fragment = if let Some(fragment) = installed {
             fragment
-                .metadata
-                .ok_or_else(|| fail("A64 function metadata missing"))?,
-        );
+                .verify(body)
+                .map_err(|error| error.with_location(super::body_location(body)))?;
+            installed_functions += 1;
+            fragment
+        } else {
+            // 现算编码器已验证指令，metadata::build 已联合校验 maps/CFA；不要重复解码。
+            codegen::ImageFragment::from_leaf(codegen::compile_image(
+                body,
+                request.bindings,
+                &symbols,
+                catalog,
+                request.universe,
+            )?)
+            .map_err(|error| error.with_location(super::body_location(body)))?
+        };
+        requirements.extend(symbols);
+        metadata.insert(fragment.symbol.clone(), fragment.metadata);
         insert(
             &mut definitions,
             Definition {
@@ -427,6 +447,7 @@ fn build_with_catalog(
         )?;
     }
     let mut world = assemble(request.platform, definitions, metadata, request.imports)?;
+    world.installed_functions = installed_functions;
     if let Some(catalog) = catalog {
         for (name, body) in catalog.bindings() {
             let source = super::abi::symbol(&body.instance);
@@ -544,6 +565,7 @@ fn assemble(
         unwind: start,
         code: start,
         type_symbols: vec![],
+        installed_functions: 0,
     };
     for definition in definitions.into_values() {
         world.append(definition)?;

@@ -72,6 +72,8 @@ pub struct ProgramRequest<'a> {
     pub universe: Option<&'a TypeUniverse>,
     /// 用户声明的 C 导入（`extern "C"` 直调/bridge 目标）；与 runtime imports 合并去重。
     pub imports: &'a [crate::NativeImport],
+    /// 当前优化目标与 LIR 对应的内建机器片段。
+    pub functions: Option<super::installed::Functions<'a>>,
 }
 
 /// 装配产物：world 留给上层消费（`plan` 需要节图与符号），image 是可执行字节。
@@ -148,6 +150,7 @@ fn assemble(request: &ProgramRequest<'_>) -> Result<World, Error> {
             definitions: &definitions,
             imports: &imports,
             universe: request.universe,
+            functions: request.functions,
         },
         request.catalog,
     )?;

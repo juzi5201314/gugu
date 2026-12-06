@@ -1,6 +1,6 @@
 //! 指令与终结符的抽象状态转移、assume 与长度/别名失效。
 
-use super::domain::{AbstractState, Interval, Relation, ValueKey};
+use super::domain::{AbstractState, BranchUndo, Interval, Relation, ValueKey};
 use super::types::FunctionSummary;
 use crate::ast::{BinOp, UnOp};
 use crate::hir::{self, CallTarget, ExprId, ExprKind, LocalId, Module, Owner, Res, Type};
@@ -46,7 +46,13 @@ pub fn compare_interval(op: BinOp, lhs: Interval, rhs: Interval) -> Interval {
     }
 }
 
-pub fn assume(state: &mut AbstractState, cond: ExprId, value: bool, owner: &Owner) {
+pub fn assume(
+    state: &mut AbstractState,
+    undo: &mut BranchUndo,
+    cond: ExprId,
+    value: bool,
+    owner: &Owner,
+) {
     if !state.reachable {
         return;
     }
@@ -66,11 +72,18 @@ pub fn assume(state: &mut AbstractState, cond: ExprId, value: bool, owner: &Owne
         ..
     } = &owner.expressions[cond.index()].kind
     {
-        assume_compare(state, *operation, *left, *right, value);
+        assume_compare(state, undo, *operation, *left, *right, value);
     }
 }
 
-fn assume_compare(state: &mut AbstractState, op: BinOp, left: ExprId, right: ExprId, truth: bool) {
+fn assume_compare(
+    state: &mut AbstractState,
+    undo: &mut BranchUndo,
+    op: BinOp,
+    left: ExprId,
+    right: ExprId,
+    truth: bool,
+) {
     let op = if truth { op } else { negate(op) };
     let mut lhs = state.range(ValueKey::Expr(left));
     let mut rhs = state.range(ValueKey::Expr(right));
@@ -78,23 +91,21 @@ fn assume_compare(state: &mut AbstractState, op: BinOp, left: ExprId, right: Exp
         BinOp::Lt => {
             lhs.hi = lhs.hi.min(rhs.hi.saturating_sub(1));
             rhs.lo = rhs.lo.max(lhs.lo.saturating_add(1));
-            state.relate(Relation::new(
-                ValueKey::Expr(left),
-                ValueKey::Expr(right),
-                -1,
-            ));
+            undo.relate(
+                state,
+                Relation::new(ValueKey::Expr(left), ValueKey::Expr(right), -1),
+            );
         }
         BinOp::Le => {
             lhs.hi = lhs.hi.min(rhs.hi);
             rhs.lo = rhs.lo.max(lhs.lo);
-            state.relate(Relation::new(
-                ValueKey::Expr(left),
-                ValueKey::Expr(right),
-                0,
-            ));
+            undo.relate(
+                state,
+                Relation::new(ValueKey::Expr(left), ValueKey::Expr(right), 0),
+            );
         }
-        BinOp::Gt => assume_compare(state, BinOp::Lt, right, left, true),
-        BinOp::Ge => assume_compare(state, BinOp::Le, right, left, true),
+        BinOp::Gt => assume_compare(state, undo, BinOp::Lt, right, left, true),
+        BinOp::Ge => assume_compare(state, undo, BinOp::Le, right, left, true),
         BinOp::Eq => {
             let meet = lhs.meet(rhs);
             lhs = meet;
@@ -102,10 +113,10 @@ fn assume_compare(state: &mut AbstractState, op: BinOp, left: ExprId, right: Exp
         }
         _ => return,
     }
-    state.set_range(ValueKey::Expr(left), lhs);
-    state.set_range(ValueKey::Expr(right), rhs);
-    propagate_len(state, left, lhs);
-    propagate_len(state, right, rhs);
+    undo.set_range(state, ValueKey::Expr(left), lhs);
+    undo.set_range(state, ValueKey::Expr(right), rhs);
+    meet_related(state, undo, ValueKey::Expr(left), lhs);
+    meet_related(state, undo, ValueKey::Expr(right), rhs);
 }
 
 fn negate(op: BinOp) -> BinOp {
@@ -118,27 +129,6 @@ fn negate(op: BinOp) -> BinOp {
         BinOp::Ne => BinOp::Eq,
         other => other,
     }
-}
-
-fn propagate_len(state: &mut AbstractState, expr: ExprId, interval: Interval) {
-    // 循环只写区间字段；把 relations 借出来避免整表克隆。
-    let relations = std::mem::take(&mut state.relations);
-    for relation in &relations {
-        if relation.offset() != 0 {
-            continue;
-        }
-        if relation.left() == ValueKey::Expr(expr).packed() {
-            let other = ValueKey::unpack(relation.right());
-            let current = state.range(other);
-            state.set_range(other, current.meet(interval));
-        }
-        if relation.right() == ValueKey::Expr(expr).packed() {
-            let other = ValueKey::unpack(relation.left());
-            let current = state.range(other);
-            state.set_range(other, current.meet(interval));
-        }
-    }
-    state.relations = relations;
 }
 
 fn apply_len(
@@ -196,8 +186,13 @@ pub fn apply_site(
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "分支收窄需要状态、撤销日志、比较操作以及两侧的键和区间"
+)]
 pub fn refine_compare(
     state: &mut AbstractState,
+    undo: &mut BranchUndo,
     op: BinOp,
     left: Option<ValueKey>,
     left_range: Interval,
@@ -218,11 +213,29 @@ pub fn refine_compare(
             rhs.lo = rhs.lo.max(lhs.lo);
         }
         BinOp::Gt => {
-            refine_compare(state, BinOp::Lt, right, right_range, left, left_range, true);
+            refine_compare(
+                state,
+                undo,
+                BinOp::Lt,
+                right,
+                right_range,
+                left,
+                left_range,
+                true,
+            );
             return;
         }
         BinOp::Ge => {
-            refine_compare(state, BinOp::Le, right, right_range, left, left_range, true);
+            refine_compare(
+                state,
+                undo,
+                BinOp::Le,
+                right,
+                right_range,
+                left,
+                left_range,
+                true,
+            );
             return;
         }
         BinOp::Eq => {
@@ -233,31 +246,36 @@ pub fn refine_compare(
         _ => return,
     }
     if let Some(key) = left {
-        state.set_range(key, lhs);
-        meet_related(state, key, lhs);
+        undo.set_range(state, key, lhs);
+        meet_related(state, undo, key, lhs);
     }
     if let Some(key) = right {
-        state.set_range(key, rhs);
-        meet_related(state, key, rhs);
+        undo.set_range(state, key, rhs);
+        meet_related(state, undo, key, rhs);
     }
 }
 
-fn meet_related(state: &mut AbstractState, key: ValueKey, interval: Interval) {
-    // 循环只写区间字段；把 relations 借出来避免整表克隆。
+fn meet_related(
+    state: &mut AbstractState,
+    undo: &mut BranchUndo,
+    key: ValueKey,
+    interval: Interval,
+) {
+    // 循环只写区间字段；临时取出关系集合，在不复制事实的情况下保持有序遍历。
     let relations = std::mem::take(&mut state.relations);
-    for relation in &relations {
+    for relation in relations.iter() {
         if relation.offset() != 0 {
             continue;
         }
         if relation.left() == key.packed() {
             let other = ValueKey::unpack(relation.right());
             let current = state.range(other);
-            state.set_range(other, current.meet(interval));
+            undo.set_range(state, other, current.meet(interval));
         }
         if relation.right() == key.packed() {
             let other = ValueKey::unpack(relation.left());
             let current = state.range(other);
-            state.set_range(other, current.meet(interval));
+            undo.set_range(state, other, current.meet(interval));
         }
     }
     state.relations = relations;
@@ -504,4 +522,49 @@ pub fn integer_bounds(module: &Module, ty: hir::TypeId) -> Option<Interval> {
             hi: (1i128 << bits) - 1,
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn branch_refinement_restores_siblings_and_preserves_equalities() {
+        let left = ValueKey::Local(LocalId(0));
+        let right = ValueKey::Local(LocalId(1));
+        let related = ValueKey::Expr(ExprId(0));
+        let mut state = AbstractState::entry(2, 1, 2);
+        state.set_range(left, Interval { lo: 0, hi: 10 });
+        state.set_range(right, Interval { lo: 4, hi: 6 });
+        state.set_range(related, Interval { lo: 0, hi: 10 });
+        state.relate(Relation::new(left, related, 0));
+        state.mark_derived();
+        let before = state.clone();
+        let mut undo = BranchUndo::default();
+        for (op, truth, expected) in [
+            (BinOp::Lt, true, Interval { lo: 0, hi: 5 }),
+            (BinOp::Le, true, Interval { lo: 0, hi: 6 }),
+            (BinOp::Gt, true, Interval { lo: 5, hi: 10 }),
+            (BinOp::Ge, true, Interval { lo: 4, hi: 10 }),
+            (BinOp::Eq, true, Interval { lo: 4, hi: 6 }),
+            (BinOp::Ne, false, Interval { lo: 4, hi: 6 }),
+            (BinOp::Eq, false, Interval { lo: 0, hi: 10 }),
+        ] {
+            undo.with(&mut state, |undo, state| {
+                refine_compare(
+                    state,
+                    undo,
+                    op,
+                    Some(left),
+                    state.range(left),
+                    Some(right),
+                    state.range(right),
+                    truth,
+                );
+                assert_eq!(state.range(left), expected, "{op:?} 分支收窄");
+                assert_eq!(state.range(related), expected, "等式传递必须保留");
+            });
+            assert_eq!(state, before, "{op:?} 分支不能污染下一个分支");
+        }
+    }
 }

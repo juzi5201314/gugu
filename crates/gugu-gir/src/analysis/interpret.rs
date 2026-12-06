@@ -1,6 +1,6 @@
 //! 在 generic GIR CFG 上做前向固定点，循环 header 使用 widening，收敛后再 narrowing。
 
-use super::domain::{AbstractState, Interval, ValueKey};
+use super::domain::{AbstractState, BranchUndo, Interval, ValueKey};
 use super::policy::AnalysisPolicyV1;
 use super::transfer;
 use super::transfer_gir::{self, CompareFact, IndexedBody};
@@ -45,14 +45,11 @@ pub(super) fn analyze_generic(
 ) -> BodyResult {
     let indexed = IndexedBody::new(module, body, owner);
     let body = &indexed;
-    let locals = owner.locals.len();
-    let exprs = owner.expressions.len();
-    let params = owner.parameters.len();
     // 不可达状态不读事实数组；首次 join/widen 从真实入边复制完整状态。
     let mut inbound: Vec<AbstractState> = (0..body.blocks.len())
         .map(|_| AbstractState::bottom(0, 0))
         .collect();
-    inbound[body.entry.index()] = AbstractState::entry(locals, exprs, params);
+    inbound[body.entry.index()] = body.entry_state(owner);
     seed_param_lens(module, owner, &mut inbound[body.entry.index()]);
     let mut budget_exhausted = false;
     let mut widened = false;
@@ -81,12 +78,16 @@ pub(super) fn analyze_generic(
             callees,
         );
     }
-    let proofs = collect_proofs(module, owner, owner_index, body, &inbound, passing, callees);
-    let mut summary = if budget_exhausted {
-        FunctionSummary::conservative()
-    } else {
-        summarize(module, owner, body, &inbound, passing, callees)
-    };
+    let (proofs, mut summary) = finish_analysis(
+        module,
+        owner,
+        owner_index,
+        body,
+        inbound,
+        passing,
+        callees,
+        budget_exhausted,
+    );
     if !budget_exhausted && proofs.iter().any(|fact| fact.status != ProofStatus::Proved) {
         summary.may_panic = true;
     }
@@ -156,11 +157,7 @@ pub(super) fn analyze_linear_leaf(
         return None;
     }
     let indexed = IndexedBody::new(module, body, owner);
-    let mut state = AbstractState::entry(
-        owner.locals.len(),
-        owner.expressions.len(),
-        owner.parameters.len(),
-    );
+    let mut state = indexed.entry_state(owner);
     seed_param_lens(module, owner, &mut state);
     let mut proofs = Vec::new();
     let mut compare = None;
@@ -250,7 +247,7 @@ fn iterate(
     let mut dirty = vec![false; body.blocks.len()];
     dirty[body.entry.index()] = true;
     let mut state = AbstractState::bottom(0, 0);
-    let mut branch = AbstractState::bottom(0, 0);
+    let mut branch = BranchUndo::default();
     for _ in 0..rounds {
         let mut changed = false;
         for index in 0..body.blocks.len() {
@@ -302,7 +299,7 @@ fn narrow(
     let entry = inbound[body.entry.index()].clone();
     let mut next = vec![AbstractState::bottom(0, 0); body.blocks.len()];
     let mut state = AbstractState::bottom(0, 0);
-    let mut branch = AbstractState::bottom(0, 0);
+    let mut branch = BranchUndo::default();
     for _ in 0..rounds {
         for slot in &mut next {
             slot.reset_unreachable();
@@ -383,7 +380,7 @@ fn propagate(
     inbound: &mut [AbstractState],
     id: BlockId,
     state: &mut AbstractState,
-    branch: &mut AbstractState,
+    branch: &mut BranchUndo,
     compare: Option<&CompareFact>,
     callees: &dyn Fn(CallSite) -> Option<FunctionSummary>,
     narrowing: bool,
@@ -431,33 +428,47 @@ fn join_into(
     }
 }
 
-fn collect_proofs(
+#[expect(
+    clippy::too_many_arguments,
+    reason = "最终重放同时收集带 owner 编号的证明和摘要，并保留预算耗尽路径"
+)]
+fn finish_analysis(
     module: &Module,
     owner: &Owner,
     owner_index: u32,
     body: &IndexedBody<'_>,
-    inbound: &[AbstractState],
+    inbound: Vec<AbstractState>,
     passing: &PassingTable,
     callees: &dyn Fn(CallSite) -> Option<FunctionSummary>,
-) -> Vec<ProofFact> {
+    budget_exhausted: bool,
+) -> (Vec<ProofFact>, FunctionSummary) {
     use super::prove;
     let mut proofs = Vec::new();
-    let mut state = AbstractState::bottom(0, 0);
-    for (index, block) in body.blocks.iter().enumerate() {
-        let statements =
+    let mut summary = FunctionSummary::default();
+    let mut returns = Interval::EMPTY;
+    let mut relation = None;
+    let mut saw_return = false;
+    debug_assert_eq!(body.blocks.len(), inbound.len());
+    // 固定点已完成，后续不再读取块入口；直接消费各块状态，避免最终重放逐块复制。
+    for (index, (block, mut state)) in body.blocks.iter().zip(inbound).enumerate() {
+        let reachable_inbound = state.reachable;
+        let mut statements =
             &body.statements[block.statements.start as usize..block.statements.end as usize];
-        let Some(last_check) = statements.iter().rposition(|statement| {
-            matches!(
-                statement.kind,
-                StatementKind::Assign(_, Rvalue::CheckedOp { .. })
-            )
-        }) else {
-            continue;
-        };
-        state.copy_from(&inbound[index]);
+        if budget_exhausted {
+            let Some(last_check) = statements.iter().rposition(|statement| {
+                matches!(
+                    statement.kind,
+                    StatementKind::Assign(_, Rvalue::CheckedOp { .. })
+                )
+            }) else {
+                continue;
+            };
+            // 耗尽时不生成精确摘要，末个检查后的转移也不能影响本块证明。
+            statements = &statements[..=last_check];
+        }
         let mut compare = None;
-        // inbound 已由不动点求得；末个检查后的转移不能影响本块任何证明。
-        for statement in &statements[..=last_check] {
+        // 同一次重放先观察检查所在程序点，再执行转移，块尾用于摘要。
+        for statement in statements {
             if let StatementKind::Assign(_, Rvalue::CheckedOp { check, .. }) = &statement.kind {
                 transfer_gir::sync_resolved(body, &mut state);
                 let check = &owner.checks[usize::try_from(*check).expect("检查编号适配宿主")];
@@ -484,39 +495,11 @@ fn collect_proofs(
                 &mut compare,
             );
         }
-    }
-    proofs
-}
-
-fn summarize(
-    module: &Module,
-    owner: &Owner,
-    body: &IndexedBody<'_>,
-    inbound: &[AbstractState],
-    passing: &PassingTable,
-    callees: &dyn Fn(CallSite) -> Option<FunctionSummary>,
-) -> FunctionSummary {
-    let mut summary = FunctionSummary::default();
-    let mut returns = Interval::EMPTY;
-    let mut relation = None;
-    let mut saw_return = false;
-    let mut state = AbstractState::bottom(0, 0);
-    for (index, inbound_state) in inbound.iter().enumerate() {
-        if !inbound_state.reachable && index != body.entry.index() {
+        if budget_exhausted || (!reachable_inbound && index != body.entry.index()) {
             continue;
         }
-        state.copy_from(inbound_state);
-        let _ = execute_block(
-            module,
-            owner,
-            body,
-            BlockId(index as u32),
-            &mut state,
-            passing,
-            callees,
-        );
         absorb_effects(&mut summary, &state);
-        if matches!(body.blocks[index].terminator, Terminator::Return) {
+        if matches!(block.terminator, Terminator::Return) {
             transfer_gir::sync_resolved(body, &mut state);
             returns = returns.join(state.range(ValueKey::Expr(owner.body)));
             let next = return_relation(owner, &state, owner.body);
@@ -527,6 +510,9 @@ fn summarize(
             }
             saw_return = true;
         }
+    }
+    if budget_exhausted {
+        return (proofs, FunctionSummary::conservative());
     }
     if !owner.foreign_calls.is_empty() || !owner.assembly.is_empty() {
         summary.alias_foreign = true;
@@ -540,7 +526,7 @@ fn summarize(
     }
     summary.return_relations.extend(relation);
     super::access::summarize(module, owner, callees, &mut summary);
-    summary
+    (proofs, summary)
 }
 
 fn return_relation(

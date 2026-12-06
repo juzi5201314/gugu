@@ -5,6 +5,10 @@ use crate::hash::hash_domain;
 
 pub const ENCODER_SCHEMA: u32 = 1;
 pub const ENCODER_REVISION: u32 = 6;
+/// 函数预编译分别冻结选指、寄存器分配与元数据规则。
+pub const LOWERING_REVISION: u32 = 1;
+pub const ALLOCATION_REVISION: u32 = 1;
+pub const METADATA_REVISION: u32 = 1;
 
 pub fn catalog() -> &'static [Form] {
     FORMS

@@ -10,12 +10,13 @@ use std::fmt;
 /// runtime artifact 容器魔数。
 pub const ARTIFACT_MAGIC: [u8; 8] = *b"GUGURT01";
 /// runtime artifact schema。
-pub const ARTIFACT_SCHEMA: u32 = 5;
+pub const ARTIFACT_SCHEMA: u32 = 6;
 
 /// 内建块物化表的 schema：表集或表内布局变化时递增。
 /// 5：函数表项追加 poll 之后的 LIR body 层。
 /// 6：函数表项追加 absorb 之前的 x64 片段层。
-pub const PREBUILT_SCHEMA: u32 = 8;
+/// 9：函数表项追加装配之前的 A64 片段层。
+pub const PREBUILT_SCHEMA: u32 = 9;
 /// payload 的域隔离标签。
 pub const ARTIFACT_DOMAIN: &str = "gugu-runtime-artifact-v1";
 /// GBC payload 编码版本。
@@ -176,6 +177,8 @@ pub struct RuntimeFunctionArtifactV1 {
     pub lir: Bytes,
     /// 该实例 absorb 之前的 x64 片段规范编码；空表示该实例的片段依赖本 world，不录制。
     pub x64: Bytes,
+    /// 该实例装配之前的 A64 片段规范编码；常量与运行时入口保留符号重定位。
+    pub a64: Bytes,
 }
 
 impl RuntimeFunctionArtifactV1 {
@@ -184,7 +187,7 @@ impl RuntimeFunctionArtifactV1 {
         let mut hash = blake3::Hasher::new_derive_key("gugu-builtin-function-v1");
         hash.update(self.optimization_goal.name().as_bytes());
         hash.update(self.stable_mono_key.as_bytes());
-        for layer in [&self.analysis, &self.lir, &self.x64] {
+        for layer in [&self.analysis, &self.lir, &self.x64, &self.a64] {
             hash.update(&(layer.len() as u64).to_le_bytes());
             hash.update(layer);
         }
@@ -869,6 +872,7 @@ fn encode_payload(payload: &RuntimeArtifactPayloadV1) -> Result<Vec<u8>, Runtime
             encoder.bytes(&function.analysis)?;
             encoder.bytes(&function.lir)?;
             encoder.bytes(&function.x64)?;
+            encoder.bytes(&function.a64)?;
         }
     }
     Ok(encoder.finish())
@@ -1001,6 +1005,7 @@ fn decode_prebuilt(
             analysis: decoder.bytes()?,
             lir: decoder.bytes()?,
             x64: decoder.bytes()?,
+            a64: decoder.bytes()?,
         });
     }
     Ok(RuntimePrebuiltV1 {
@@ -1241,6 +1246,7 @@ mod tests {
             analysis: Bytes::from_static(&[1]),
             lir: Bytes::from_static(&[2]),
             x64: Bytes::from_static(&[4]),
+            a64: Bytes::new(),
         }
     }
 
@@ -1301,6 +1307,17 @@ mod tests {
                     .all(|function| function.optimization_goal == goal)
             );
         }
+    }
+
+    #[test]
+    fn a64_function_payload_round_trips_and_changes_content_identity() {
+        let mut prebuilt = sample_prebuilt();
+        let before = prebuilt.functions[0].content_fingerprint();
+        prebuilt.functions[0].a64 = Bytes::from_static(&[5, 6]);
+        assert_ne!(before, prebuilt.functions[0].content_fingerprint());
+        let artifact = with_prebuilt(prebuilt);
+        let decoded = RuntimeArtifactV1::decode(artifact.encode().unwrap().into()).unwrap();
+        assert_eq!(decoded, artifact);
     }
 
     #[test]

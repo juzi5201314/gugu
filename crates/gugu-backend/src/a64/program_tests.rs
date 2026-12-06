@@ -236,6 +236,7 @@ fn fixture(target: &str, foreign: bool) -> (&'static [Body], runtime::Catalog<'s
 fn darwin_program_image_links_the_full_startup_contract() {
     let (bodies, catalog) = fixture("aarch64-macos", true);
     let program = program::build(&program::ProgramRequest {
+        functions: None,
         bodies,
         entry: ENTRY,
         platform: foreign::Platform::Darwin,
@@ -297,6 +298,7 @@ fn darwin_program_image_links_the_full_startup_contract() {
 fn linux_program_image_links_the_full_startup_contract() {
     let (bodies, catalog) = fixture("aarch64-linux", true);
     let program = program::build(&program::ProgramRequest {
+        functions: None,
         bodies,
         entry: ENTRY,
         platform: foreign::Platform::Linux,
@@ -396,6 +398,7 @@ fn linux_program_image_links_the_full_startup_contract() {
 fn linux_program_without_imports_relocates_static_pie() {
     let (bodies, catalog) = fixture("aarch64-linux", false);
     let program = program::build(&program::ProgramRequest {
+        functions: None,
         bodies,
         entry: ENTRY,
         platform: foreign::Platform::Linux,
@@ -433,6 +436,7 @@ fn linux_function_imports_relocate_user_slots_and_preserve_libraries() {
         crate::NativeImport::function("libc.so.6", "getaddrinfo"),
     ];
     let program = program::build(&program::ProgramRequest {
+        functions: None,
         bodies,
         entry: ENTRY,
         platform: foreign::Platform::Linux,
@@ -476,6 +480,7 @@ fn linux_function_imports_relocate_user_slots_and_preserve_libraries() {
 fn linux_program_rejects_library_only_imports() {
     let (bodies, catalog) = fixture("aarch64-linux", false);
     let error = program::build(&program::ProgramRequest {
+        functions: None,
         bodies,
         entry: ENTRY,
         platform: foreign::Platform::Linux,

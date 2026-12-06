@@ -1,6 +1,7 @@
 //! GIR 语句与终结符上的抽象状态转移。
 
-use super::domain::{AbstractState, AliasClass, Interval, Relation, ValueKey};
+use super::domain::{AbstractState, AliasClass, BranchUndo, Interval, Relation, ValueKey};
+use super::relations::RelationSet;
 use super::resolved::ResolvedExpressions;
 use super::transfer;
 use super::types::FunctionSummary;
@@ -12,6 +13,7 @@ use crate::gir::body::{
 use crate::gir::passing::PassingTable;
 use crate::hir::{self, ExprId, Module, Owner};
 use crate::mono::instantiate::CallSite;
+use std::sync::Arc;
 
 #[derive(Clone, Debug)]
 pub struct CompareFact {
@@ -28,7 +30,7 @@ pub struct IndexedBody<'a> {
     offsets: Vec<usize>,
     expressions: Vec<ExprId>,
     resolved: ResolvedExpressions,
-    relations: Vec<Relation>,
+    relations: Arc<[Relation]>,
 }
 
 impl<'a> IndexedBody<'a> {
@@ -67,8 +69,18 @@ impl<'a> IndexedBody<'a> {
             offsets,
             expressions,
             resolved,
-            relations,
+            relations: relations.into(),
         }
+    }
+
+    pub fn entry_state(&self, owner: &Owner) -> AbstractState {
+        let mut state = AbstractState::entry(
+            owner.locals.len(),
+            owner.expressions.len(),
+            owner.parameters.len(),
+        );
+        state.relations = RelationSet::new(Arc::clone(&self.relations));
+        state
     }
 
     fn expressions(&self, local: LocalId) -> &[ExprId] {
@@ -125,14 +137,14 @@ pub fn execute_statement(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "边展开需要上下文、当前状态、分支复写缓冲与边回调"
+    reason = "边展开需要上下文、当前状态、分支撤销日志与边回调"
 )]
 pub fn for_each_successor(
     module: &Module,
     owner: &Owner,
     body: &IndexedBody<'_>,
     state: &mut AbstractState,
-    branch_scratch: &mut AbstractState,
+    branch: &mut BranchUndo,
     terminator: &Terminator,
     compare: Option<&CompareFact>,
     callees: &dyn Fn(CallSite) -> Option<FunctionSummary>,
@@ -147,17 +159,20 @@ pub fn for_each_successor(
             otherwise,
         } => {
             for &(imm, block) in targets {
-                branch_scratch.copy_from(state);
-                assume_switch(body, owner, branch_scratch, value, Some(imm), compare);
-                on_edge(block, branch_scratch);
+                branch.with(state, |undo, state| {
+                    assume_switch(body, owner, state, undo, value, Some(imm), compare);
+                    on_edge(block, state);
+                });
             }
             let fallback = match targets.as_slice() {
                 [(1, _)] => Some(0),
                 [(0, _)] => Some(1),
                 _ => None,
             };
-            assume_switch(body, owner, state, value, fallback, compare);
-            on_edge(*otherwise, state);
+            branch.with(state, |undo, state| {
+                assume_switch(body, owner, state, undo, value, fallback, compare);
+                on_edge(*otherwise, state);
+            });
         }
         Terminator::Call {
             site,
@@ -451,7 +466,8 @@ pub fn sync_resolved(body: &IndexedBody<'_>, state: &mut AbstractState) {
         body.resolved.sync(state);
     }
     if !state.relations_synced {
-        state.relate_sorted(&body.relations);
+        debug_assert!(state.relations.is_bound_to(&body.relations));
+        state.relations.sync_fixed();
         state.relations_synced = true;
     }
 }
@@ -531,6 +547,7 @@ fn assume_switch(
     body: &IndexedBody<'_>,
     owner: &Owner,
     state: &mut AbstractState,
+    undo: &mut BranchUndo,
     value: &Operand,
     taken: Option<u128>,
     compare: Option<&CompareFact>,
@@ -539,8 +556,8 @@ fn assume_switch(
         && let hir::ExprKind::Binary { .. } = owner.expressions[expr.index()].kind
     {
         match taken {
-            Some(1) => transfer::assume(state, expr, true, owner),
-            Some(0) => transfer::assume(state, expr, false, owner),
+            Some(1) => transfer::assume(state, undo, expr, true, owner),
+            Some(0) => transfer::assume(state, undo, expr, false, owner),
             _ => {}
         }
         return;
@@ -549,16 +566,23 @@ fn assume_switch(
         && operand_local(value) == Some(fact.local)
     {
         let truth = imm != 0;
-        assume_fact(body, state, fact, truth);
+        assume_fact(body, state, undo, fact, truth);
     }
     refine_switch_range(body, state, value, taken);
 }
 
-fn assume_fact(body: &IndexedBody<'_>, state: &mut AbstractState, fact: &CompareFact, truth: bool) {
+fn assume_fact(
+    body: &IndexedBody<'_>,
+    state: &mut AbstractState,
+    undo: &mut BranchUndo,
+    fact: &CompareFact,
+    truth: bool,
+) {
     let left = operand_key(body, &fact.left);
     let right = operand_key(body, &fact.right);
     transfer::refine_compare(
         state,
+        undo,
         compare_bin(fact.op),
         left,
         operand_range(body, state, &fact.left),
