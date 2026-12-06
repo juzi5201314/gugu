@@ -321,12 +321,12 @@ pub fn analyze(body: &Body, selected: &SelectedFunction) -> Result<LiveInfo, All
             })
             .collect(),
         values: values
-            .iter()
+            .iter_mut()
             .map(|value| crate::regalloc::live::Interval {
                 start: value.start,
                 end: value.end,
-                uses: value.uses.clone(),
-                definitions: value.definitions.clone(),
+                uses: std::mem::take(&mut value.uses),
+                definitions: std::mem::take(&mut value.definitions),
                 segments: Vec::new(),
                 rematerializable: value.rematerializable,
                 weight: value.weight,
@@ -340,6 +340,7 @@ pub fn analyze(body: &Body, selected: &SelectedFunction) -> Result<LiveInfo, All
         value.weight = interval.weight;
         value.segments = interval.segments;
         value.uses = interval.uses;
+        value.definitions = interval.definitions;
     }
     anchor_coverage(body, &site_slots, &mut values)?;
     Ok(LiveInfo {

@@ -1,6 +1,10 @@
 //! CFG 不动点、带空洞的活跃区间与循环加权使用成本。
 use super::Error;
 
+mod loops;
+#[cfg(test)]
+mod tests;
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Interval {
     pub start: u32,
@@ -56,73 +60,131 @@ pub fn analyze(mut program: Program) -> Result<Vec<Interval>, Error> {
         value.uses.sort_unstable();
         value.definitions.sort_unstable();
     }
-    let (uses, defs) = block_events(&bounds, &program.values);
-    let liveness = liveness(&program.successors, &uses, &defs);
-    intervals(&bounds, &mut program.values, &liveness);
-    let depths = loop_depths(&program.predecessors, program.entry);
+    let events = block_events(&program.points, &bounds, &program.values);
+    let liveness = liveness(&program.successors, &program.predecessors, &events);
+    intervals(&bounds, &mut program.values, &events, &liveness);
+    let depths = loops::depths(&program.successors, &program.predecessors, program.entry);
     weights(&program.points, &depths, &mut program.values);
     Ok(program.values)
 }
 
 pub struct Liveness {
-    live_in: Vec<Vec<u64>>,
-    live_out: Vec<Vec<u64>>,
+    live_in: BitRows,
+    live_out: BitRows,
 }
 
-/// 入口 use 只记录块内首次定义前的读取；同一点位的全部读早于全部写。
-fn block_events(bounds: &[BlockBounds], values: &[Interval]) -> (Vec<Vec<u64>>, Vec<Vec<u64>>) {
-    let words = values.len().div_ceil(64);
-    let mut uses = vec![vec![0; words]; bounds.len()];
-    let mut defs = uses.clone();
-    for (block, bound) in bounds.iter().enumerate() {
-        for (index, value) in values.iter().enumerate() {
-            let first = |events: &[u32]| {
-                events
-                    .get(events.partition_point(|slot| *slot < bound.first_use))
-                    .copied()
-                    .filter(|slot| *slot <= bound.last_def)
-            };
-            let definition = first(&value.definitions);
-            if definition.is_some() {
-                defs[block][index / 64] |= 1 << (index % 64);
-            }
-            if first(&value.uses)
-                .is_some_and(|use_slot| definition.is_none_or(|def_slot| use_slot < def_slot))
-            {
-                uses[block][index / 64] |= 1 << (index % 64);
-            }
+/// 块、值编号均稠密；连续位图避免每块分配，末字未使用的高位始终为零。
+struct BitRows {
+    words: usize,
+    bits: Vec<u64>,
+}
+
+impl BitRows {
+    fn new(blocks: usize, values: usize) -> Self {
+        let words = values.div_ceil(64);
+        Self {
+            words,
+            bits: vec![0; blocks * words],
         }
     }
-    (uses, defs)
+
+    fn row(&self, block: usize) -> &[u64] {
+        &self.bits[block * self.words..(block + 1) * self.words]
+    }
+
+    fn row_mut(&mut self, block: usize) -> &mut [u64] {
+        &mut self.bits[block * self.words..(block + 1) * self.words]
+    }
 }
 
-fn liveness(successors: &[Vec<usize>], uses: &[Vec<u64>], defs: &[Vec<u64>]) -> Liveness {
-    let words = uses.first().map_or(0, Vec::len);
-    let mut live_in = vec![vec![0_u64; words]; successors.len()];
-    let mut live_out = vec![vec![0_u64; words]; successors.len()];
-    loop {
-        let mut changed = false;
-        for (index, succs) in successors.iter().enumerate() {
-            let mut out = vec![0_u64; words];
-            for succ in succs {
-                union_into(&mut out, &live_in[*succ]);
+struct LocalRange {
+    value: usize,
+    start: u32,
+    end: u32,
+}
+
+struct BlockEvents {
+    uses: BitRows,
+    defs: BitRows,
+    ranges: Vec<Vec<LocalRange>>,
+}
+
+/// 已排序的事件按连续块点位分组；每个事件只扫描一次，局部区段按值编号递增。
+fn block_events(points: &[BlockPoint], bounds: &[BlockBounds], values: &[Interval]) -> BlockEvents {
+    let mut events = BlockEvents {
+        uses: BitRows::new(bounds.len(), values.len()),
+        defs: BitRows::new(bounds.len(), values.len()),
+        ranges: (0..bounds.len()).map(|_| Vec::new()).collect(),
+    };
+    for (index, value) in values.iter().enumerate() {
+        let (mut reads, mut writes) = (value.uses.as_slice(), value.definitions.as_slice());
+        while !reads.is_empty() || !writes.is_empty() {
+            let first_use = reads.first().copied().unwrap_or(u32::MAX);
+            let first_def = writes.first().copied().unwrap_or(u32::MAX);
+            let start = first_use.min(first_def);
+            let block = points[(start / 2) as usize].block as usize;
+            let last = bounds[block].last_def;
+            debug_assert!(start >= bounds[block].first_use);
+            let read_count = reads.iter().take_while(|&&slot| slot <= last).count();
+            let write_count = writes.iter().take_while(|&&slot| slot <= last).count();
+            let end = reads[..read_count]
+                .last()
+                .into_iter()
+                .chain(writes[..write_count].last())
+                .copied()
+                .max()
+                .unwrap();
+            if first_use < first_def {
+                events.uses.row_mut(block)[index / 64] |= 1 << (index % 64);
             }
-            let mut entry = out.clone();
-            for (word, def) in defs[index].iter().enumerate() {
-                entry[word] &= !def;
-                entry[word] |= uses[index][word];
+            if write_count != 0 {
+                events.defs.row_mut(block)[index / 64] |= 1 << (index % 64);
             }
-            if out != live_out[index] {
-                live_out[index] = out;
-                changed = true;
-            }
-            if entry != live_in[index] {
-                live_in[index] = entry;
-                changed = true;
-            }
+            events.ranges[block].push(LocalRange {
+                value: index,
+                start,
+                end,
+            });
+            reads = &reads[read_count..];
+            writes = &writes[write_count..];
         }
-        if !changed {
-            break;
+    }
+    events
+}
+
+fn liveness(
+    successors: &[Vec<usize>],
+    predecessors: &[Vec<usize>],
+    events: &BlockEvents,
+) -> Liveness {
+    let blocks = successors.len();
+    let words = events.uses.words;
+    let mut live_in = BitRows::new(blocks, words * 64);
+    let mut live_out = BitRows::new(blocks, words * 64);
+    // 稠密块编号直接作队列标记；每块至多待处理一次，工作栈容量不超过块数。
+    let mut pending: Vec<_> = (0..blocks).collect();
+    let mut queued = vec![true; blocks];
+    let mut out = vec![0; words];
+    while let Some(block) = pending.pop() {
+        queued[block] = false;
+        out.fill(0);
+        for &next in &successors[block] {
+            union_into(&mut out, live_in.row(next));
+        }
+        live_out.row_mut(block).copy_from_slice(&out);
+        let mut changed = false;
+        for (word, slot) in live_in.row_mut(block).iter_mut().enumerate() {
+            let entry = (out[word] & !events.defs.row(block)[word]) | events.uses.row(block)[word];
+            changed |= *slot != entry;
+            *slot = entry;
+        }
+        if changed {
+            for &previous in &predecessors[block] {
+                if !std::mem::replace(&mut queued[previous], true) {
+                    pending.push(previous);
+                }
+            }
+            debug_assert!(pending.len() <= blocks);
         }
     }
     Liveness { live_in, live_out }
@@ -135,49 +197,56 @@ fn union_into(dst: &mut [u64], src: &[u64]) {
 }
 
 /// 区间构造：触碰点加上 `live_in`/`live_out` 的全部块边界。
-fn intervals(bounds: &[BlockBounds], values: &mut [Interval], liveness: &Liveness) {
-    for (index, value) in values.iter_mut().enumerate() {
-        if !value.is_live() {
+fn intervals(
+    bounds: &[BlockBounds],
+    values: &mut [Interval],
+    events: &BlockEvents,
+    liveness: &Liveness,
+) {
+    for value in values.iter_mut().filter(|value| value.is_live()) {
+        value.segments.clear();
+    }
+    for (block, bound) in bounds.iter().enumerate() {
+        if bound.first_use > bound.last_def {
             continue;
         }
-        value.segments.clear();
-        for (bound, (live_in, live_out)) in bounds
-            .iter()
-            .zip(liveness.live_in.iter().zip(&liveness.live_out))
-        {
-            if bound.first_use > bound.last_def {
-                continue;
-            }
-            let mut start = u32::MAX;
-            let mut end = 0;
-            for touches in [&value.uses, &value.definitions] {
-                let first = touches.partition_point(|slot| *slot < bound.first_use);
-                let stop = touches.partition_point(|slot| *slot <= bound.last_def);
-                if first < stop {
-                    start = start.min(touches[first]);
-                    end = end.max(touches[stop - 1]);
+        let mut locals = events.ranges[block].iter().peekable();
+        let live_in = liveness.live_in.row(block);
+        let live_out = liveness.live_out.row(block);
+        for word in 0..live_in.len() {
+            let mut members = live_in[word]
+                | live_out[word]
+                | events.uses.row(block)[word]
+                | events.defs.row(block)[word];
+            while members != 0 {
+                let bit = members.trailing_zeros() as usize;
+                members &= members - 1;
+                let index = word * 64 + bit;
+                debug_assert!(index < values.len(), "位图末字高位必须保持为零");
+                let (mut start, mut end) =
+                    if locals.peek().is_some_and(|local| local.value == index) {
+                        let local = locals.next().unwrap();
+                        (local.start, local.end)
+                    } else {
+                        (u32::MAX, 0)
+                    };
+                if live_in[word] & (1 << bit) != 0 {
+                    start = bound.first_use;
+                }
+                if live_out[word] & (1 << bit) != 0 {
+                    end = bound.last_def;
+                }
+                if start <= end && values[index].is_live() {
+                    values[index].segments.push((start, end));
                 }
             }
-            if bit(live_in, index) {
-                start = bound.first_use;
-            }
-            if bit(live_out, index) {
-                end = bound.last_def;
-            }
-            if start <= end {
-                value.segments.push((start, end));
-            }
         }
+    }
+    for value in values.iter_mut().filter(|value| value.is_live()) {
         value.segments.sort_unstable();
         value.start = value.segments.first().map_or(u32::MAX, |range| range.0);
         value.end = value.segments.last().map_or(0, |range| range.1);
     }
-}
-
-/// 位图取位。
-fn bit(bits: &[u64], index: usize) -> bool {
-    bits.get(index / 64)
-        .is_some_and(|word| word & (1_u64 << (index % 64)) != 0)
 }
 
 /// 布局序块的 slot 边界：`live_in`/`live_out` 与点的 slot 区间的换算。
@@ -195,8 +264,12 @@ fn block_bounds(points: &[BlockPoint], blocks: usize) -> Vec<BlockBounds> {
         };
         blocks
     ];
-    for point in points {
+    for (index, point) in points.iter().enumerate() {
+        // 机器点位连续编号；同一块只占一个连续布局区间，块编号无需按布局排序。
+        debug_assert_eq!(point.use_slot as usize, index * 2);
+        debug_assert_eq!(point.def_slot as usize, index * 2 + 1);
         let bound = &mut bounds[point.block as usize];
+        debug_assert!(bound.first_use == u32::MAX || bound.last_def + 1 == point.use_slot);
         bound.first_use = bound.first_use.min(point.use_slot);
         bound.last_def = bound.last_def.max(point.def_slot);
     }
@@ -238,95 +311,4 @@ fn weights(points: &[BlockPoint], depths: &[u32], values: &mut [Interval]) {
 /// 循环深度因子：`min(10^d, 1_000_000)`。
 pub fn loop_factor(depth: u32) -> u64 {
     10_u64.checked_pow(depth).unwrap_or(u64::MAX).min(1_000_000)
-}
-
-fn loop_depths(predecessors: &[Vec<usize>], entry: usize) -> Vec<u32> {
-    let count = predecessors.len();
-    let words = count.div_ceil(64);
-    let mut dominators: Vec<Vec<u64>> = (0..count)
-        .map(|block| {
-            let mut bits = vec![u64::MAX; words];
-            if block == entry {
-                bits = vec![0; words];
-                bits[entry / 64] |= 1_u64 << (entry % 64);
-            }
-            bits
-        })
-        .collect();
-    loop {
-        let mut changed = false;
-        for block in 0..count {
-            if block == entry {
-                continue;
-            }
-            let mut bits = vec![u64::MAX; words];
-            for pred in &predecessors[block] {
-                for (word, value) in bits.iter_mut().zip(&dominators[*pred]) {
-                    *word &= *value;
-                }
-            }
-            bits[block / 64] |= 1_u64 << (block % 64);
-            if bits != dominators[block] {
-                dominators[block] = bits;
-                changed = true;
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
-    let mut depth = vec![0_u32; count];
-    for block in 0..count {
-        for pred in &predecessors[block] {
-            if !bit(&dominators[*pred], block) {
-                continue;
-            }
-            // 回边 pred → block：沿前驱回溯到 block 收集循环体。
-            let mut members = vec![*pred];
-            let mut seen = vec![false; count];
-            seen[*pred] = true;
-            let mut cursor = 0;
-            while cursor < members.len() {
-                let member = members[cursor];
-                cursor += 1;
-                for next in &predecessors[member] {
-                    if *next == block || seen[*next] || !bit(&dominators[*next], block) {
-                        continue;
-                    }
-                    seen[*next] = true;
-                    members.push(*next);
-                }
-            }
-            for member in members {
-                depth[member] = depth[member].saturating_add(1);
-            }
-        }
-    }
-    conservative_cycles(predecessors, &mut depth);
-    depth
-}
-
-/// 不可归约环兜底：位于环上、自然环未覆盖的块深度至少为 1。
-fn conservative_cycles(predecessors: &[Vec<usize>], depth: &mut [u32]) {
-    for block in 0..predecessors.len() {
-        if depth[block] > 0 {
-            continue;
-        }
-        let mut seen = vec![false; predecessors.len()];
-        let mut stack: Vec<usize> = predecessors[block].clone();
-        let mut in_cycle = false;
-        while let Some(node) = stack.pop() {
-            if node == block {
-                in_cycle = true;
-                break;
-            }
-            if std::mem::replace(&mut seen[node], true) {
-                continue;
-            }
-            stack.extend(predecessors[node].iter().copied());
-        }
-        if in_cycle {
-            depth[block] = 1;
-        }
-    }
 }

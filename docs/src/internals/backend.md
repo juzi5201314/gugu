@@ -251,6 +251,10 @@ liveness 按 CFG fixed point 求得，block 参数与 edge copy 在 predecessor 
 
 spill weight 使用 `u64` 饱和累加：普通 use 1，含 fixed-register 或 Call/Bridge 点位的 use 4，紧跟在同 block 内 Call/Bridge 点之后的 use 再乘 2，loop depth `d` 乘 `min(10^d, 1_000_000)`（支配树回边识别自然循环，非可归约环退回 SCC 计数并按深度 1 处理）。定义是 `IConst`/`FConst`/`SymbolAddr`/`StackAddr` 的值为 rematerializable，weight 为 0；当它本来会被溢出时改为"无位置"：定义站点整段丢弃，每个使用处按原 lowering 重新物化一次。
 
+活跃性计算以稠密值编号作为位图位置，块的 use、def、live-in、live-out 各存入连续机器字数组。机器点位按布局连续编号，点位 `i` 的读写 slot 固定为 `2*i` 与 `2*i+1`，同一块的点位连续；这些内部不变量由调试断言核对。use/def 事件直接经 slot 归属到块，只汇总实际触碰的值，避免逐块扫描所有值并重复二分。活跃区段枚举真实局部事件和块入口/出口置位成员，按 slot 排序保留空洞；空块只传递活跃性，不产生区段。
+
+反向数据流使用前驱工作栈：只有 live-in 改变时才重新调度前驱，位图缓冲在整次分析中复用。循环加权通过立即支配树及 DFS 区间判断支配关系，不保存二次规模的支配位图；自然环遍历复用访问标记，一次全图 SCC 找出未被自然环覆盖的环成员。入口不可达块保留原有支配全集与权重行为，重复 CFG 边的计数也保持不变。x64 适配器把事件数组移交共享分析并取回，避免再次复制每个值的 use/def 数组；A64 消费同一份算法。
+
 ### 分配规则
 
 GPR 和 XMM 独立分配。可用 GPR 池是 `rax, rcx, rdx, rbx, rsi, rdi, r8, r9, r10, rbp, r12, r13`——`rsp`、`r14`、`r15` 与内部 ABI 保留的 scratch `r11` 不参与；XMM 池是 `xmm0..xmm15`。值跨 Call/Bridge 点位活跃时优先 `rbp, r12, r13`（callee-saved，被调者会保存），其余情况按上表顺序；`pointer_spill` 点位上，根类要求必须落栈的值（managed heap 指针、stack 指针）拥有稳定 spill home。安全点之间可局部提升，但进入安全点前须写回，恢复后从 collector 已更新的槽重新读取；`PollResume` 同样遵守该规则。逻辑根锚定覆盖完整需求范围，不能因机器活跃空洞提前复用根槽。调用点另记录 outgoing 区里的指针字（值编号、根类、相对 outgoing 区起点的偏移），寄存器参数仍留给 `MorestackEntry`。
