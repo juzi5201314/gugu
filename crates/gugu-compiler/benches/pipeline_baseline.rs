@@ -4,7 +4,7 @@
 //! std/runtime 派生占绝对多数）、以及一个真正 import 了 `std.collections`/`std.io` 的
 //! 小程序。每轮都新建 `Compiler`，仅共享生产路径允许跨会话复用的内建数据。
 //!
-//! 不进默认测试套件；`cargo bench --profile test --bench pipeline_baseline` 手工验收。
+//! 不进默认测试套件；`cargo bench -p gugu-compiler --features test-support --profile test --bench pipeline_baseline` 手工验收。
 //! `GUGU_PIPELINE_CASE` 可选 `pipeline-floor`、`minimal-main`、`std-collections-io`，
 //! 单选后在新进程运行，首轮包含进程级惰性初始化，后续轮次测量热共享基底的新会话。
 //! `GUGU_PIPELINE_REPEATS` 控制轮次；默认 2。分配采样单独用 heaptrack，避免污染正常计时。

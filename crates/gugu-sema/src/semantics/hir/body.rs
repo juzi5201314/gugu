@@ -11,7 +11,50 @@ struct Facts<'m> {
     body: &'m CheckedBody,
     bindings: BTreeMap<(&'m str, hir::Location), Vec<usize>>,
     dispatch_order: Vec<usize>,
+    plan_order: Vec<PlanIndexEntry>,
 }
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum PlanKind {
+    EmbedLiteral,
+    SourceLiteral,
+    MemoryOperation,
+    RuntimeOperation,
+    PlatformOperation,
+    RuntimeMachineOperation,
+    Reflection,
+    ForeignCall,
+    Assembly,
+    Pattern,
+    Adjustment,
+    Formatting,
+}
+
+#[derive(Clone, Copy)]
+struct PlanIndexEntry {
+    key: u32,
+    kind: PlanKind,
+    index: usize,
+}
+
+fn append_plan_index<T>(
+    output: &mut Vec<PlanIndexEntry>,
+    kind: PlanKind,
+    plans: &[T],
+    key: impl Fn(&T) -> u32,
+) {
+    output.extend(
+        plans
+            .iter()
+            .enumerate()
+            .map(|(index, plan)| PlanIndexEntry {
+                key: key(plan),
+                kind,
+                index,
+            }),
+    );
+}
+
 impl<'m> Facts<'m> {
     fn new(body: &'m CheckedBody) -> Self {
         let mut bindings: BTreeMap<_, Vec<_>> = BTreeMap::new();
@@ -23,12 +66,97 @@ impl<'m> Facts<'m> {
         }
         let mut dispatch_order: Vec<_> = (0..body.dispatches.len()).collect();
         dispatch_order.sort_by_key(|&index| body.dispatches[index].expression.0);
+        let mut plan_order = Vec::new();
+        append_plan_index(
+            &mut plan_order,
+            PlanKind::EmbedLiteral,
+            &body.embed_literals,
+            |plan| plan.expression.0,
+        );
+        append_plan_index(
+            &mut plan_order,
+            PlanKind::SourceLiteral,
+            &body.source_literals,
+            |plan| plan.expression.0,
+        );
+        append_plan_index(
+            &mut plan_order,
+            PlanKind::MemoryOperation,
+            &body.memory_operations,
+            |plan| plan.expression.0,
+        );
+        append_plan_index(
+            &mut plan_order,
+            PlanKind::RuntimeOperation,
+            &body.runtime_operations,
+            |plan| plan.expression.0,
+        );
+        append_plan_index(
+            &mut plan_order,
+            PlanKind::PlatformOperation,
+            &body.platform_operations,
+            |plan| plan.expression.0,
+        );
+        append_plan_index(
+            &mut plan_order,
+            PlanKind::RuntimeMachineOperation,
+            &body.runtime_machine_operations,
+            |plan| plan.expression.0,
+        );
+        append_plan_index(
+            &mut plan_order,
+            PlanKind::Reflection,
+            &body.reflections,
+            |plan| plan.expression.0,
+        );
+        append_plan_index(
+            &mut plan_order,
+            PlanKind::ForeignCall,
+            &body.foreign_calls,
+            |plan| plan.expression.0,
+        );
+        append_plan_index(
+            &mut plan_order,
+            PlanKind::Assembly,
+            &body.assembly,
+            |plan| plan.expression.0,
+        );
+        append_plan_index(&mut plan_order, PlanKind::Pattern, &body.patterns, |plan| {
+            plan.pattern.0
+        });
+        append_plan_index(
+            &mut plan_order,
+            PlanKind::Adjustment,
+            &body.adjustments,
+            |plan| plan.expression.0,
+        );
+        append_plan_index(
+            &mut plan_order,
+            PlanKind::Formatting,
+            &body.formatting,
+            |plan| plan.part,
+        );
+        plan_order.sort_unstable_by_key(|entry| (entry.key, entry.kind, entry.index));
         Self {
             body,
             bindings,
             dispatch_order,
+            plan_order,
         }
     }
+
+    fn plan<'a, T>(&self, plans: &'a [T], kind: PlanKind, key: u32) -> Option<&'a T> {
+        let position = self
+            .plan_order
+            .partition_point(|entry| (entry.key, entry.kind) < (key, kind));
+        let entry = self.plan_order.get(position)?;
+        if entry.key == key && entry.kind == kind {
+            Some(&plans[entry.index])
+        } else {
+            None
+        }
+    }
+
     fn ty(&self, expression: ast::ExprId) -> Option<&'m Ty> {
         self.body
             .expressions

@@ -126,12 +126,16 @@ SourceSnapshot {
     content: immutable byte buffer,
     content_hash: BLAKE3-256,
     line_starts: sorted u32 byte offsets,
+    ascii_lines: one bit per line,
+    column_checkpoints: sparse byte-offset / Unicode-scalar-column pairs,
 }
 ```
 
 单个源码文件不得达到或超过 4 GiB。源码必须先通过 UTF-8 与词法换行规则验证；`line_starts[0]` 固定为 0，之后只记录规范化识别出的行首。诊断的行列从原始字节快照计算，不能依赖宿主换行转换。
 
-`Span` 为 `{ file: SourceFileId, start: u32, end: u32, expansion: ExpansionId }`，使用半开字节区间。原始源码的 `ExpansionId` 为 0；源码宏生成节点使用非零展开记录，不伪造为调用点原始 span。内建 lowering 生成节点仍使用父节点 span 和非零的内建 lowering 原因编号。
+`ascii_lines` 与 `column_checkpoints` 是从不可变源码派生的会话内索引，不参与源码身份与持久编码。ASCII 行通过字节差直接得到 Unicode 标量列号；非 ASCII 行按不超过 32 个标量间隔保存检查点，从最近检查点扫描到查询偏移。CRLF 中间的字节边界仍属于前一行，查询时至多额外扫描 CR。每个非 ASCII 行的行首都有检查点，检查点偏移严格递增。
+
+`Span` 的持久位置身份为 `{ file: SourceFileId, start: u32, end: u32, expansion: ExpansionId }`，使用半开字节区间。进程内完整 span 另持有共享的逻辑路径句柄，克隆 span 不复制路径分配；canonical Span 序列化仍保持原 `PathBuf` 形状。原始源码的 `ExpansionId` 为 0；源码宏生成节点使用非零展开记录，不伪造为调用点原始 span。内建 lowering 生成节点仍使用父节点 span 和非零的内建 lowering 原因编号。
 
 内建解析表保留固定源码前缀内的 AST、token、符号和展开编号；首次解码验证 arena 引用范围与无环结构，安装时按相同路径和内容摘要恢复生成源码。解析表中的 Span 只编码文件号、起止字节和展开号四个 `u32`，不重复保存路径及行列；解码后的未绑定位置不分配路径。安装时 `SourceMap::restore_span` 验证文件、展开及 UTF-8 边界，再从已验证源码重建路径、行列和会话绑定。追加的探针与用户源码继续使用正常解析路径，其编号不得进入这份共享解析前缀；其它诊断和缓存的 Span 编码保持原有契约。
 

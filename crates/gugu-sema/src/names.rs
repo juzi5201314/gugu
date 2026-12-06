@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 mod model;
 mod prelude;
@@ -914,6 +914,12 @@ fn resolve_imports(
     reexports: &BTreeMap<(ModuleId, String), Vec<Binding>>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Vec<ResolvedImport> {
+    let mut module_paths = HashMap::with_capacity(modules.len());
+    for (index, module) in modules.iter().enumerate() {
+        module_paths
+            .entry(module.path.as_str())
+            .or_insert(ModuleId(index as u32));
+    }
     let mut exports = BTreeMap::<(ModuleId, String), Vec<usize>>::new();
     for (index, import) in pending.iter().enumerate() {
         if import.public {
@@ -934,6 +940,7 @@ fn resolve_imports(
             &exports,
             reexports,
             modules,
+            &module_paths,
             &mut state,
             &mut cache,
         ) {
@@ -988,6 +995,7 @@ fn resolve_import(
     exports: &BTreeMap<(ModuleId, String), Vec<usize>>,
     reexports: &BTreeMap<(ModuleId, String), Vec<Binding>>,
     modules: &[ParsedModule],
+    module_paths: &HashMap<&str, ModuleId>,
     state: &mut [u8],
     cache: &mut [Option<Vec<Binding>>],
 ) -> Result<Vec<Binding>, Diagnostic> {
@@ -1039,6 +1047,7 @@ fn resolve_import(
             exports,
             reexports,
             modules,
+            module_paths,
             state,
             cache,
         )?,
@@ -1063,6 +1072,7 @@ fn resolve_local_item(
     exports: &BTreeMap<(ModuleId, String), Vec<usize>>,
     reexports: &BTreeMap<(ModuleId, String), Vec<Binding>>,
     modules: &[ParsedModule],
+    module_paths: &HashMap<&str, ModuleId>,
     state: &mut [u8],
     cache: &mut [Option<Vec<Binding>>],
 ) -> Result<Vec<Binding>, Diagnostic> {
@@ -1093,6 +1103,7 @@ fn resolve_local_item(
                 exports,
                 reexports,
                 modules,
+                module_paths,
                 state,
                 cache,
             )?);
@@ -1104,14 +1115,10 @@ fn resolve_local_item(
         } else {
             format!("{}.{}", modules[target_module.index()].path, name)
         };
-        if let Some((index, _)) = modules
-            .iter()
-            .enumerate()
-            .find(|(_, module)| module.path == child_path)
-        {
+        if let Some(&module) = module_paths.get(child_path.as_str()) {
             bindings.push(Binding {
                 namespace: Namespace::Module,
-                target: BindingTarget::Module(ModuleId(index as u32)),
+                target: BindingTarget::Module(module),
             });
         }
     }

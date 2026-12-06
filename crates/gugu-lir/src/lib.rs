@@ -755,7 +755,7 @@ pub fn build(
     let mut bodies = Vec::with_capacity(gir.concrete.len());
     // 索引按 LIR 输入建一次：逐 body 线性扫描实例表与具体 body 会把 lowering 放大成
     // O(body × 实例) 次 mono 摘要计算与 O(body × 语句) 次闭包创建点扫描。
-    let index = build::LirIndex::new(mono, &gir.concrete);
+    let index = build::LirIndex::new(hir.module(), mono, gir, compression);
     let mut installed_instances = Vec::new();
     for concrete in &gir.concrete {
         // 函数表安装的 body 已是 poll 之后的形态，不经 BuildLir 与逐 body pass。

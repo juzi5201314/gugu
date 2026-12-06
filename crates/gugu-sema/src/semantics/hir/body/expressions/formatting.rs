@@ -57,10 +57,11 @@ impl BodyBuilder<'_, '_, '_, '_> {
                     statements.push(statement);
                     let plan = self
                         .facts
-                        .body
-                        .formatting
-                        .iter()
-                        .find(|plan| plan.part == parts.start + offset as u32)
+                        .plan(
+                            &self.facts.body.formatting,
+                            super::super::PlanKind::Formatting,
+                            parts.start + offset as u32,
+                        )
                         .ok_or_else(|| self.error("插值缺少已解析格式计划"))?
                         .clone();
                     let (call, definition) = self.format_begin("__formatter_spec", &span)?;

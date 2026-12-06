@@ -6,7 +6,7 @@ use super::super::{
     names::{NameResolution, ResolvedTarget},
 };
 use crate::{Diagnostic, DiagnosticCode};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 mod attributes;
 mod const_generics;
 mod derive;
@@ -42,6 +42,23 @@ pub struct Model<'a> {
     pub embed: Option<super::comptime::embed::EmbedHost>,
     // 模块/FnDecl 编号稠密；匿名闭包没有具名 ItemId，不参与函数地址的初始化依赖。
     function_items: Vec<Vec<Option<ItemId>>>,
+    local_items_by_name: Vec<HashMap<&'a str, Vec<ItemId>>>,
+    imports_by_alias: Vec<HashMap<&'a str, Vec<usize>>>,
+    module_path_index: HashMap<&'a str, usize>,
+    builtin_module_path_index: HashMap<&'a str, usize>,
+    items_by_span: Vec<
+        HashMap<
+            (
+                crate::SourceFileId,
+                crate::source::SourceTableId,
+                crate::ExpansionId,
+                u32,
+                u32,
+            ),
+            ItemId,
+        >,
+    >,
+    name_fingerprint: [u8; 32],
 }
 impl<'a> Model<'a> {
     pub fn atomic_value<'t>(&self, ty: &'t Ty) -> Option<&'t Ty> {
@@ -88,36 +105,7 @@ impl<'a> Model<'a> {
     }
 
     pub fn name_fingerprint(&self) -> [u8; 32] {
-        let mut hash = blake3::Hasher::new_derive_key("gugu-semantic-names-v1");
-        for definition in &self.names.definitions {
-            hash.update(&definition.stable_key);
-        }
-        for import in &self.names.imports {
-            hash.update(
-                &u64::try_from(import.module.index())
-                    .expect("模块编号")
-                    .to_le_bytes(),
-            );
-            hash.update(&(import.alias.len() as u64).to_le_bytes());
-            hash.update(import.alias.as_bytes());
-            hash.update(
-                format!(
-                    "{:?}:{:?}:{}",
-                    import.namespace, import.target, import.public
-                )
-                .as_bytes(),
-            );
-        }
-        for module in self.modules {
-            hash.update(&(module.path.len() as u64).to_le_bytes());
-            hash.update(module.path.as_bytes());
-            hash.update(&(module.derived_impls.len() as u64).to_le_bytes());
-            for (implementation, declaration) in &module.derived_impls {
-                hash.update(&implementation.0.to_le_bytes());
-                hash.update(&declaration.0.to_le_bytes());
-            }
-        }
-        *hash.finalize().as_bytes()
+        self.name_fingerprint
     }
     pub fn describe(&self, ty: &Ty) -> String {
         let list = |types: &[Ty]| {
@@ -222,6 +210,45 @@ impl<'a> Model<'a> {
         names: &'a NameResolution,
         runtime_paths: &std::collections::BTreeSet<String>,
     ) -> Result<Self, Vec<Diagnostic>> {
+        let name_fingerprint = semantic_name_fingerprint(names, modules);
+        let mut local_items_by_name = Vec::with_capacity(modules.len());
+        let mut imports_by_alias = (0..modules.len())
+            .map(|_| HashMap::<&str, Vec<usize>>::new())
+            .collect::<Vec<_>>();
+        let mut module_path_index = HashMap::with_capacity(modules.len());
+        let mut builtin_module_path_index = HashMap::new();
+        let mut items_by_span = Vec::with_capacity(modules.len());
+        for (module_index, module) in modules.iter().enumerate() {
+            module_path_index
+                .entry(module.path.as_str())
+                .or_insert(module_index);
+            if module.builtin {
+                builtin_module_path_index
+                    .entry(module.path.as_str())
+                    .or_insert(module_index);
+            }
+            let mut local_items = HashMap::<&str, Vec<ItemId>>::new();
+            let mut span_items = HashMap::new();
+            for (item_index, item) in module.arena.items.iter().enumerate() {
+                if let Some(name) = item.name {
+                    local_items
+                        .entry(module.tokens.intern.get_str(name))
+                        .or_default()
+                        .push(ItemId(item_index as u32));
+                }
+                span_items
+                    .entry(span_key(&item.span))
+                    .or_insert(ItemId(item_index as u32));
+            }
+            local_items_by_name.push(local_items);
+            items_by_span.push(span_items);
+        }
+        for (import_index, import) in names.imports.iter().enumerate() {
+            imports_by_alias[import.module.index()]
+                .entry(import.alias.as_str())
+                .or_default()
+                .push(import_index);
+        }
         let key = |path: &str| path.strip_suffix(".gg").unwrap_or(path).replace('/', ".");
         let runtime_modules: std::collections::BTreeSet<_> =
             runtime_paths.iter().map(|path| key(path)).collect();
@@ -241,6 +268,12 @@ impl<'a> Model<'a> {
             opaques: super::opaque::Opaques::default(),
             foreign: super::foreign::Foreign::default(),
             embed: None,
+            local_items_by_name,
+            imports_by_alias,
+            module_path_index,
+            builtin_module_path_index,
+            items_by_span,
+            name_fingerprint,
             function_items: modules
                 .iter()
                 .map(|module| {
@@ -455,58 +488,56 @@ impl<'a> Model<'a> {
             return Err(self.error(module, "空名称路径"));
         };
         if path.len() == 1 {
-            for (i, item) in self.modules[module].arena.items.iter().enumerate() {
-                if self.modules[module]
-                    .configured
-                    .item_active(ItemId(i as u32))
-                    && (matches!(item.kind, ItemKind::Trait { .. })
-                        || self
-                            .traits
-                            .owners
-                            .get(module)
-                            .and_then(|owners| owners.get(i))
-                            .copied()
-                            .flatten()
-                            .is_none())
-                    && item.name.is_some_and(|s| self.name(module, s) == *first)
-                {
-                    return Ok(DefRef {
-                        module,
-                        item: ItemId(i as u32),
-                    });
-                }
-            }
-        }
-        for import in &self.names.imports {
-            if import.module.index() != module || import.alias != *first {
-                continue;
-            }
-            match import.target {
-                ResolvedTarget::Module(target) if path.len() > 1 => {
-                    let def = self.resolve(target.index(), &path[1..])?;
-                    if self.modules[def.module].arena.items[def.item.0 as usize].visibility
-                        != Visibility::Pub
-                    {
-                        return Err(self.error(module, "不能访问私有声明"));
-                    }
-                    return Ok(def);
-                }
-                ResolvedTarget::Def(id) if path.len() == 1 => {
-                    let d = &self.names.definitions[id.index()];
-                    if let Some((i, _)) = self.modules[d.module.index()]
-                        .arena
-                        .items
-                        .iter()
-                        .enumerate()
-                        .find(|(_, item)| &item.span == self.names.definition_span(id.index()))
+            if let Some(items) = self.local_items_by_name[module].get(first) {
+                for item_id in items {
+                    let i = item_id.0 as usize;
+                    let item = &self.modules[module].arena.items[i];
+                    if self.modules[module].configured.item_active(*item_id)
+                        && (matches!(item.kind, ItemKind::Trait { .. })
+                            || self
+                                .traits
+                                .owners
+                                .get(module)
+                                .and_then(|owners| owners.get(i))
+                                .copied()
+                                .flatten()
+                                .is_none())
+                        && item.name.is_some_and(|s| self.name(module, s) == *first)
                     {
                         return Ok(DefRef {
-                            module: d.module.index(),
-                            item: ItemId(i as u32),
+                            module,
+                            item: *item_id,
                         });
                     }
                 }
-                _ => {}
+            }
+        }
+        if let Some(imports) = self.imports_by_alias[module].get(first) {
+            for &import_index in imports {
+                let import = &self.names.imports[import_index];
+                match import.target {
+                    ResolvedTarget::Module(target) if path.len() > 1 => {
+                        let def = self.resolve(target.index(), &path[1..])?;
+                        if self.modules[def.module].arena.items[def.item.0 as usize].visibility
+                            != Visibility::Pub
+                        {
+                            return Err(self.error(module, "不能访问私有声明"));
+                        }
+                        return Ok(def);
+                    }
+                    ResolvedTarget::Def(id) if path.len() == 1 => {
+                        let d = &self.names.definitions[id.index()];
+                        if let Some(&item) = self.items_by_span[d.module.index()]
+                            .get(&span_key(self.names.definition_span(id.index())))
+                        {
+                            return Ok(DefRef {
+                                module: d.module.index(),
+                                item,
+                            });
+                        }
+                    }
+                    _ => {}
+                }
             }
         }
         if *first == "std" && path.len() > 2 {
@@ -1129,4 +1160,55 @@ impl<'a> Model<'a> {
             _ => Err(self.error(module, "构造器名称不唯一，必须使用类型限定")),
         }
     }
+}
+
+fn semantic_name_fingerprint(names: &NameResolution, modules: &[ParsedModule]) -> [u8; 32] {
+    let mut hash = blake3::Hasher::new_derive_key("gugu-semantic-names-v1");
+    for definition in &names.definitions {
+        hash.update(&definition.stable_key);
+    }
+    for import in &names.imports {
+        hash.update(
+            &u64::try_from(import.module.index())
+                .expect("模块编号")
+                .to_le_bytes(),
+        );
+        hash.update(&(import.alias.len() as u64).to_le_bytes());
+        hash.update(import.alias.as_bytes());
+        hash.update(
+            format!(
+                "{:?}:{:?}:{}",
+                import.namespace, import.target, import.public
+            )
+            .as_bytes(),
+        );
+    }
+    for module in modules {
+        hash.update(&(module.path.len() as u64).to_le_bytes());
+        hash.update(module.path.as_bytes());
+        hash.update(&(module.derived_impls.len() as u64).to_le_bytes());
+        for (implementation, declaration) in &module.derived_impls {
+            hash.update(&implementation.0.to_le_bytes());
+            hash.update(&declaration.0.to_le_bytes());
+        }
+    }
+    *hash.finalize().as_bytes()
+}
+
+fn span_key(
+    span: &crate::Span,
+) -> (
+    crate::SourceFileId,
+    crate::source::SourceTableId,
+    crate::ExpansionId,
+    u32,
+    u32,
+) {
+    (
+        span.file(),
+        span.table(),
+        span.expansion(),
+        span.start(),
+        span.end(),
+    )
 }

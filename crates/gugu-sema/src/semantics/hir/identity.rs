@@ -6,7 +6,7 @@ use super::super::{
 use crate::{Diagnostic, DiagnosticCode, SourceMap, Span};
 use crate::{ast, hir, names};
 use gugu_base::shared_table::SharedTable;
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Origin {
@@ -72,6 +72,23 @@ pub(super) fn collect(
     sources: &SourceMap,
     prefix: Option<&crate::sema_prefix::SemaPrefix>,
 ) -> Result<(SharedTable<hir::Definition>, Identities, usize), Diagnostic> {
+    let mut item_by_span = HashMap::new();
+    for (module, parsed) in model.modules.iter().enumerate() {
+        for (index, item) in parsed.arena.items.iter().enumerate() {
+            let key = (
+                module,
+                item.span.file(),
+                item.span.table(),
+                item.span.expansion(),
+                item.span.start(),
+                item.span.end(),
+            );
+            let entry = item_by_span.entry(key).or_insert((index, None));
+            if parsed.configured.item_active(ast::ItemId(index as u32)) {
+                entry.1 = Some(index);
+            }
+        }
+    }
     let mut candidates: Vec<_> = names
         .definitions
         .iter()
@@ -81,11 +98,16 @@ pub(super) fn collect(
             Candidate {
                 origin: Origin::Named(index),
                 module: definition.module.index(),
-                track_caller: model.modules[definition.module.index()]
-                    .arena
-                    .items
-                    .iter()
-                    .find(|item| &item.span == span)
+                track_caller: item_by_span
+                    .get(&(
+                        definition.module.index(),
+                        span.file(),
+                        span.table(),
+                        span.expansion(),
+                        span.start(),
+                        span.end(),
+                    ))
+                    .map(|&(item, _)| &model.modules[definition.module.index()].arena.items[item])
                     .is_some_and(|item| {
                         model.has_attribute(
                             definition.module.index(),
@@ -113,23 +135,6 @@ pub(super) fn collect(
         .map(|module| vec![None; module.arena.items.len()])
         .collect::<Vec<_>>();
     let mut named_items = vec![None; names.definitions.len()];
-    let mut item_by_span = BTreeMap::new();
-    for (module, parsed) in model.modules.iter().enumerate() {
-        for (index, item) in parsed.arena.items.iter().enumerate() {
-            if parsed.configured.item_active(ast::ItemId(index as u32)) {
-                item_by_span.insert(
-                    (
-                        module,
-                        item.span.file(),
-                        item.span.expansion(),
-                        item.span.start(),
-                        item.span.end(),
-                    ),
-                    index,
-                );
-            }
-        }
-    }
     for (index, candidate) in candidates.iter().enumerate() {
         if matches!(
             candidate.kind,
@@ -138,20 +143,21 @@ pub(super) fn collect(
             continue;
         }
         let span = candidate.span.as_ref().expect("源码声明有位置");
-        if let Some(&item) = item_by_span.get(&(
+        if let Some((_, Some(item))) = item_by_span.get(&(
             candidate.module,
             span.file(),
+            span.table(),
             span.expansion(),
             span.start(),
             span.end(),
         )) {
-            items[candidate.module][item] = Some(index);
+            items[candidate.module][*item] = Some(index);
             named_items[index] = Some(DefRef {
                 module: candidate.module,
-                item: ast::ItemId(item as u32),
+                item: ast::ItemId(*item as u32),
             });
             if let ast::ItemKind::Function(function) =
-                model.modules[candidate.module].arena.items[item].kind
+                model.modules[candidate.module].arena.items[*item].kind
             {
                 functions[candidate.module][function.0 as usize] = Some(index);
             }

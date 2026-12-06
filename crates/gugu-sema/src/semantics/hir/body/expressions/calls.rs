@@ -98,26 +98,22 @@ impl BodyBuilder<'_, '_, '_, '_> {
                     .expr_active(argument)
             })
             .collect();
-        if let Some(embed_literal) = self
-            .facts
-            .body
-            .embed_literals
-            .iter()
-            .find(|entry| entry.expression == callee)
-        {
+        if let Some(embed_literal) = self.facts.plan(
+            &self.facts.body.embed_literals,
+            super::super::PlanKind::EmbedLiteral,
+            callee.0,
+        ) {
             self.expression_map[callee.0 as usize] = Some(id);
             return Ok((
                 hir::ExprKind::Literal(hir::Literal::Bytes(embed_literal.bytes.clone())),
                 0,
             ));
         }
-        if let Some(source_literal) = self
-            .facts
-            .body
-            .source_literals
-            .iter()
-            .find(|entry| entry.expression == callee)
-        {
+        if let Some(source_literal) = self.facts.plan(
+            &self.facts.body.source_literals,
+            super::super::PlanKind::SourceLiteral,
+            callee.0,
+        ) {
             self.expression_map[callee.0 as usize] = Some(id);
             let literal = match source_literal.kind {
                 crate::semantics::output::SourceField::File => {
@@ -135,13 +131,11 @@ impl BodyBuilder<'_, '_, '_, '_> {
             };
             return Ok((hir::ExprKind::Literal(literal), 0));
         }
-        if let Some(operation) = self
-            .facts
-            .body
-            .memory_operations
-            .iter()
-            .find(|operation| operation.expression == callee)
-        {
+        if let Some(operation) = self.facts.plan(
+            &self.facts.body.memory_operations,
+            super::super::PlanKind::MemoryOperation,
+            callee.0,
+        ) {
             let mut values = Vec::new();
             if matches!(
                 operation.kind,
@@ -172,13 +166,11 @@ impl BodyBuilder<'_, '_, '_, '_> {
                 effects,
             ));
         }
-        if let Some(operation) = self
-            .facts
-            .body
-            .runtime_operations
-            .iter()
-            .find(|operation| operation.expression == callee)
-        {
+        if let Some(operation) = self.facts.plan(
+            &self.facts.body.runtime_operations,
+            super::super::PlanKind::RuntimeOperation,
+            callee.0,
+        ) {
             let destination = self.expression(operation.arguments[0])?;
             let value = self.expression(operation.arguments[1])?;
             let types = vec![self.type_id(&operation.ty)?];
@@ -193,13 +185,11 @@ impl BodyBuilder<'_, '_, '_, '_> {
                 hir::Effects::WRITE,
             ));
         }
-        if let Some(operation) = self
-            .facts
-            .body
-            .platform_operations
-            .iter()
-            .find(|operation| operation.expression == callee)
-        {
+        if let Some(operation) = self.facts.plan(
+            &self.facts.body.platform_operations,
+            super::super::PlanKind::PlatformOperation,
+            callee.0,
+        ) {
             // 平台原语的实参已经由 checker 定型；这里只按顺序降级，保持求值顺序。
             let mut arguments = Vec::with_capacity(operation.arguments.len());
             for &argument in &operation.arguments {
@@ -217,13 +207,11 @@ impl BodyBuilder<'_, '_, '_, '_> {
                 platform_effects(operation.kind),
             ));
         }
-        if let Some(operation) = self
-            .facts
-            .body
-            .runtime_machine_operations
-            .iter()
-            .find(|operation| operation.expression == callee)
-        {
+        if let Some(operation) = self.facts.plan(
+            &self.facts.body.runtime_machine_operations,
+            super::super::PlanKind::RuntimeMachineOperation,
+            callee.0,
+        ) {
             // runtime 机器原语的实参已经由 checker 定型；这里只按顺序降级，保持求值顺序。
             let mut arguments = Vec::with_capacity(operation.arguments.len());
             for &argument in &operation.arguments {
@@ -241,13 +229,11 @@ impl BodyBuilder<'_, '_, '_, '_> {
                 runtime_machine_effects(operation.kind),
             ));
         }
-        if let Some(reflection) = self
-            .facts
-            .body
-            .reflections
-            .iter()
-            .find(|reflection| reflection.expression == callee)
-        {
+        if let Some(reflection) = self.facts.plan(
+            &self.facts.body.reflections,
+            super::super::PlanKind::Reflection,
+            callee.0,
+        ) {
             let (operation, ty) = match &reflection.kind {
                 ReflectionKind::Is(ty) => (hir::Builtin::Is, Some(ty)),
                 ReflectionKind::Downcast(ty) => (hir::Builtin::Downcast, Some(ty)),
@@ -542,10 +528,11 @@ impl BodyBuilder<'_, '_, '_, '_> {
     ) -> Result<hir::ExprKind, Diagnostic> {
         let plan = self
             .facts
-            .body
-            .assembly
-            .iter()
-            .find(|plan| plan.expression == source)
+            .plan(
+                &self.facts.body.assembly,
+                super::super::PlanKind::Assembly,
+                source.0,
+            )
             .ok_or_else(|| self.error("汇编缺少已检查计划"))?;
         let mut operands = Vec::with_capacity(plan.operands.len());
         for operand in &plan.operands {

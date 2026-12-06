@@ -26,6 +26,7 @@ use crate::{gir, hir, mono};
 use gir::body::{GirBody, SourceInfo};
 use gir::concrete::{ConcreteBody, TypeKind, TypeLayout};
 use mono::collect::InstanceSummaryV1;
+use std::cell::OnceCell;
 use std::ops::Range;
 
 /// 逐 body 查询用的 LIR 输入索引：按 LIR 输入建一次，`lower` 的每个 body 复用。
@@ -38,11 +39,35 @@ pub struct LirIndex {
     instances: Vec<([u8; 32], u32)>,
     /// 按 `hir::DefId` 下标索引的闭包创建点 `(具体实例下标, 语句下标)`；保持输入顺序。
     closure_sites: Vec<Vec<(u32, u32)>>,
+    /// 按 HIR definition 下标映射 owner 与 generic GIR body，保留旧线性查询的首次命中。
+    owners: Vec<Option<usize>>,
+    generic_bodies: Vec<Option<usize>>,
+    /// 按 `(DefId, HIR LocalId)` 排序；每个 generic 源 local 的首个 body/local 位置。
+    generic_capture_slots: Vec<(u32, u32, u32, u32)>,
+    /// 每个 HIR owner 的具体实例数量，用于校验 capture slot 覆盖完整。
+    concrete_instance_counts: Vec<u32>,
+    /// 按 `(DefId, HIR LocalId, concrete body)` 排序；每个实例中首个对应 local。
+    concrete_capture_slots: Vec<(u32, u32, u32, u32)>,
+    /// 环境表示只依赖这次 LIR build 的冻结 world 与 compression profile。
+    environment_observations: Vec<OnceCell<EnvironmentObservation>>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct EnvironmentObservation {
+    placement: Option<gir::placement::PlacementKind>,
+    compressible: bool,
+    conflicting_placements: bool,
 }
 
 impl LirIndex {
-    /// 扫描 mono 实例表与全部具体 GIR body 建立索引。
-    pub fn new(mono: &mono::MonoWorldV1, concrete: &[ConcreteBody]) -> Self {
+    /// 扫描 HIR、GIR 与 mono 表一次，建立所有跨 body 的稠密查找索引。
+    pub fn new(
+        module: &hir::Module,
+        mono: &mono::MonoWorldV1,
+        world: &gir::GirWorldV1,
+        compression: crate::runtime::CompressionPolicyV1,
+    ) -> Self {
+        let concrete = &world.concrete;
         let mut instances: Vec<([u8; 32], u32)> = mono
             .instances
             .iter()
@@ -79,9 +104,91 @@ impl LirIndex {
                 ));
             }
         }
+        let mut owners = vec![None; module.definitions.len()];
+        for (owner_index, owner) in module.owners.iter().enumerate() {
+            owners[owner.definition.index()].get_or_insert(owner_index);
+        }
+        let mut generic_bodies = Vec::new();
+        let mut generic_capture_slots = Vec::new();
+        let mut concrete_instance_counts = Vec::new();
+        let mut concrete_capture_slots = Vec::new();
+        if compression.enabled {
+            generic_bodies.resize(module.definitions.len(), None);
+            concrete_instance_counts.resize(module.definitions.len(), 0_u32);
+            let mut capture_sources: Vec<_> = module
+                .owners
+                .iter()
+                .flat_map(|owner| {
+                    owner
+                        .captures
+                        .iter()
+                        .map(move |capture| (capture.owner.0, capture.source.0))
+                })
+                .collect();
+            capture_sources.sort_unstable();
+            capture_sources.dedup();
+            for (body_index, body) in world.bodies.iter().enumerate() {
+                generic_bodies[body.owner.index()].get_or_insert(body_index);
+                for (local_index, local) in body.locals.iter().enumerate() {
+                    let Some(local_id) = local.hir_local else {
+                        continue;
+                    };
+                    if capture_sources
+                        .binary_search(&(body.owner.0, local_id.0))
+                        .is_err()
+                    {
+                        continue;
+                    }
+                    generic_capture_slots.push((
+                        body.owner.0,
+                        local_id.0,
+                        u32::try_from(body_index).expect("generic body 数量适配 u32"),
+                        u32::try_from(local_index).expect("generic local 数量适配 u32"),
+                    ));
+                }
+            }
+            generic_capture_slots
+                .sort_unstable_by_key(|entry| (entry.0, entry.1, entry.2, entry.3));
+            generic_capture_slots.dedup_by_key(|entry| (entry.0, entry.1));
+
+            for (concrete_index, concrete_body) in concrete.iter().enumerate() {
+                let owner = concrete_body.body.owner.index();
+                let concrete_index = u32::try_from(concrete_index).expect("具体实例数量适配 u32");
+                concrete_instance_counts[owner] += 1;
+                for (local_index, local) in concrete_body.body.locals.iter().enumerate() {
+                    let Some(local_id) = local.hir_local else {
+                        continue;
+                    };
+                    if capture_sources
+                        .binary_search(&(concrete_body.body.owner.0, local_id.0))
+                        .is_err()
+                    {
+                        continue;
+                    }
+                    concrete_capture_slots.push((
+                        concrete_body.body.owner.0,
+                        local_id.0,
+                        concrete_index,
+                        u32::try_from(local_index).expect("具体 local 数量适配 u32"),
+                    ));
+                }
+            }
+            concrete_capture_slots
+                .sort_unstable_by_key(|entry| (entry.0, entry.1, entry.2, entry.3));
+            concrete_capture_slots.dedup_by_key(|entry| (entry.0, entry.1, entry.2));
+        }
+        let environment_observations = std::iter::repeat_with(OnceCell::new)
+            .take(module.definitions.len())
+            .collect();
         Self {
             instances,
             closure_sites,
+            owners,
+            generic_bodies,
+            generic_capture_slots,
+            concrete_instance_counts,
+            concrete_capture_slots,
+            environment_observations,
         }
     }
 
@@ -100,6 +207,165 @@ impl LirIndex {
             .get(definition.index())
             .map_or(&[], Vec::as_slice)
     }
+
+    fn owner(&self, definition: hir::DefId) -> Option<usize> {
+        self.owners.get(definition.index()).copied().flatten()
+    }
+
+    fn generic_body(&self, definition: hir::DefId) -> Option<usize> {
+        self.generic_bodies
+            .get(definition.index())
+            .copied()
+            .flatten()
+    }
+
+    fn generic_capture_slot(
+        &self,
+        owner: hir::DefId,
+        source: hir::LocalId,
+    ) -> Option<(usize, usize)> {
+        let key = (owner.0, source.0);
+        let index = self
+            .generic_capture_slots
+            .binary_search_by_key(&key, |entry| (entry.0, entry.1))
+            .ok()?;
+        let entry = self.generic_capture_slots[index];
+        Some((entry.2 as usize, entry.3 as usize))
+    }
+
+    fn concrete_capture_slots(
+        &self,
+        owner: hir::DefId,
+        source: hir::LocalId,
+    ) -> &[(u32, u32, u32, u32)] {
+        let key = (owner.0, source.0);
+        let start = self
+            .concrete_capture_slots
+            .partition_point(|entry| (entry.0, entry.1) < key);
+        let end = self
+            .concrete_capture_slots
+            .partition_point(|entry| (entry.0, entry.1) <= key);
+        &self.concrete_capture_slots[start..end]
+    }
+
+    fn concrete_instance_count(&self, owner: hir::DefId) -> Option<u32> {
+        self.concrete_instance_counts.get(owner.index()).copied()
+    }
+
+    fn environment_observation(
+        &self,
+        definition: hir::DefId,
+        module: &hir::Module,
+        world: &gir::GirWorldV1,
+        compression: crate::runtime::CompressionPolicyV1,
+    ) -> Result<(Option<gir::placement::PlacementKind>, bool), Diagnostic> {
+        let Some(cache) = self.environment_observations.get(definition.index()) else {
+            return Ok((None, false));
+        };
+        let observation = cache.get_or_init(|| {
+            compute_environment_observation(self, module, world, definition, compression)
+        });
+        if observation.conflicting_placements {
+            return Err(invalid("同一闭包本体不能同时由 shared 与 local 环境实例化"));
+        }
+        Ok((observation.placement, observation.compressible))
+    }
+}
+
+fn compute_environment_observation(
+    index: &LirIndex,
+    module: &hir::Module,
+    world: &gir::GirWorldV1,
+    definition: hir::DefId,
+    compression: crate::runtime::CompressionPolicyV1,
+) -> EnvironmentObservation {
+    let Some(owner_index) = index.owner(definition) else {
+        return EnvironmentObservation::default();
+    };
+    let owner = &module.owners[owner_index];
+    let mut observation = None;
+    let environment_bytes = owner.captures.len() as u64 * 8;
+    let mut compressible = compression.enabled
+        && !owner.captures.is_empty()
+        && crate::runtime::local_heap::OBJECT_HEADER_BYTES
+            + environment_bytes
+            + u64::from(crate::runtime::local_heap_schema::HEAP_GRANULE_BYTES)
+            - 1
+            <= u64::from(crate::runtime::gc_metadata_contract::GC_BLOCK_BYTES);
+    if compressible && !index.closure_sites(definition).is_empty() {
+        compressible = capture_cells_compressible(index, world, owner);
+    }
+    let mut conflicting_placements = false;
+    for &(concrete_index, statement) in index.closure_sites(definition) {
+        let concrete = &world.concrete[concrete_index as usize];
+        let kind = placement_kind(&world.placement.allocs, concrete.generic_body, statement);
+        if observation.is_some_and(|previous| previous != kind) {
+            conflicting_placements = true;
+            break;
+        }
+        observation = Some(kind);
+        compressible &= kind == gir::placement::PlacementKind::LocalHeap;
+    }
+    EnvironmentObservation {
+        placement: observation,
+        compressible,
+        conflicting_placements,
+    }
+}
+
+fn capture_cells_compressible(
+    index: &LirIndex,
+    world: &gir::GirWorldV1,
+    owner: &hir::Owner,
+) -> bool {
+    let block_bytes = u64::from(crate::runtime::gc_metadata_contract::GC_BLOCK_BYTES);
+    owner.captures.iter().all(|capture| {
+        let Some(generic_body) = index.generic_body(capture.owner) else {
+            return false;
+        };
+        let Some((body, local)) = index.generic_capture_slot(capture.owner, capture.source) else {
+            return false;
+        };
+        if body != generic_body {
+            return false;
+        }
+        let generic_body = u32::try_from(generic_body).expect("generic body 下标适配 u32");
+        let generic_local = u32::try_from(local).expect("generic local 下标适配 u32");
+        let placement = gir::placement::record_of(
+            &world.placement,
+            generic_body,
+            gir::body::LocalId(generic_local),
+        )
+        .map_or(gir::placement::PlacementKind::LocalHeap, |record| {
+            record.kind
+        });
+        if !matches!(
+            placement,
+            gir::placement::PlacementKind::Stack | gir::placement::PlacementKind::LocalHeap
+        ) {
+            return false;
+        }
+        let concrete_slots = index.concrete_capture_slots(capture.owner, capture.source);
+        let Some(concrete_instance_count) = index.concrete_instance_count(capture.owner) else {
+            return false;
+        };
+        concrete_slots.len() == concrete_instance_count as usize
+            && concrete_slots.iter().all(|entry| {
+                let concrete = &world.concrete[entry.2 as usize];
+                let ty = concrete.body.locals[entry.3 as usize].ty.0 as usize;
+                let Some(layout) = concrete.types.get(ty).and_then(|ty| ty.layout) else {
+                    return false;
+                };
+                layout.align <= 256
+                    && crate::runtime::local_heap::OBJECT_HEADER_BYTES
+                        + layout
+                            .align
+                            .max(crate::runtime::local_heap_schema::HEAP_GRANULE_BYTES.into())
+                        - 1
+                        + layout.size
+                        <= block_bytes
+            })
+    })
 }
 
 /// 按 `(body, statement)` 在有序分配表里点查放置车道；未登记按 `LocalHeap`。
@@ -239,10 +505,9 @@ pub fn lower(
         .instance(&concrete.instance)
         .map(|position| &mono.instances[position])
         .ok_or_else(|| invalid("LIR 输入不在闭合实例图中"))?;
-    let owner = module
-        .owners
-        .iter()
-        .find(|owner| owner.definition == concrete.body.owner)
+    let owner = index
+        .owner(concrete.body.owner)
+        .map(|owner| &module.owners[owner])
         .ok_or_else(|| invalid("具体 GIR 缺少冻结 owner"))?;
     let source = concrete.body.blocks[concrete.body.entry.index()]
         .source
@@ -504,114 +769,8 @@ impl Builder<'_> {
         &self,
         definition: hir::DefId,
     ) -> Result<(Option<gir::placement::PlacementKind>, bool), Diagnostic> {
-        let Some(owner) = self
-            .module
-            .owners
-            .iter()
-            .find(|owner| owner.definition == definition)
-        else {
-            return Ok((None, false));
-        };
-        let mut observed: Option<gir::placement::PlacementKind> = None;
-        let mut compressible = self.cage_enabled() && !owner.captures.is_empty();
-        // 环境对象自身 footprint 超过 block 时 runtime 写 LOCAL_DIRECT | LARGE_OBJECT；
-        // header 与字段表示必须同源，因此这样的环境整个定义退回 full-pointer 槽。
-        let environment_bytes = u64::try_from(owner.captures.len()).expect("捕获数量适配 u64") * 8;
-        compressible &= crate::runtime::local_heap::OBJECT_HEADER_BYTES
-            + environment_bytes
-            + u64::from(crate::runtime::local_heap_schema::HEAP_GRANULE_BYTES)
-            - 1
-            <= u64::from(crate::runtime::gc_metadata_contract::GC_BLOCK_BYTES);
-        for &(concrete_index, statement) in self.index.closure_sites(definition) {
-            let concrete = &self.world.concrete
-                [usize::try_from(concrete_index).expect("具体实例下标适配宿主")];
-            let kind = placement_kind(
-                &self.world.placement.allocs,
-                concrete.generic_body,
-                statement,
-            );
-            if let Some(observed) = observed
-                && observed != kind
-            {
-                return Err(invalid("同一闭包本体不能同时由 shared 与 local 环境实例化"));
-            }
-            observed = Some(kind);
-            compressible &= kind == gir::placement::PlacementKind::LocalHeap;
-            compressible &= self.capture_cells_compressible(owner);
-        }
-        Ok((observed, compressible))
-    }
-
-    /// 检查闭包定义的全部捕获源 cell 是否能驻留 cage。
-    ///
-    /// capture 槽保存被捕获变量的 cell 地址；cell 落在 pinned、shared 车道或 footprint
-    /// 超过单个 block（large slow path）时压缩字无法表达该地址。泛型实例之间 cell 布局
-    /// 可以不同，因此每个拥有源槽的实例都要可压缩。
-    fn capture_cells_compressible(&self, owner: &hir::Owner) -> bool {
-        let block_bytes = u64::from(crate::runtime::gc_metadata_contract::GC_BLOCK_BYTES);
-        owner.captures.iter().all(|capture| {
-            // 源槽由 capture.owner 的 body 分配 cell；placement 记录按 generic body 索引。
-            let generic_index = self
-                .world
-                .bodies
-                .iter()
-                .position(|body| body.owner == capture.owner);
-            let placement_ok = generic_index.is_some_and(|index| {
-                let Some(local) = self.world.bodies[index]
-                    .locals
-                    .iter()
-                    .position(|local| local.hir_local == Some(capture.source))
-                else {
-                    return false;
-                };
-                let placement = self
-                    .world
-                    .placement
-                    .records
-                    .iter()
-                    .find(|record| {
-                        record.body == u32::try_from(index).expect("body 下标适配 u32")
-                            && record.local == u32::try_from(local).expect("local 编号")
-                    })
-                    .map_or(gir::placement::PlacementKind::LocalHeap, |record| {
-                        record.kind
-                    });
-                matches!(
-                    placement,
-                    gir::placement::PlacementKind::Stack | gir::placement::PlacementKind::LocalHeap
-                )
-            });
-            if !placement_ok {
-                return false;
-            }
-            // footprint 按 concrete 实例的布局核对：同一源槽在不同实例里可以尺寸不同。
-            self.world
-                .concrete
-                .iter()
-                .filter(|instance| instance.body.owner == capture.owner)
-                .all(|instance| {
-                    let Some(local) = instance
-                        .body
-                        .locals
-                        .iter()
-                        .position(|local| local.hir_local == Some(capture.source))
-                    else {
-                        return false;
-                    };
-                    let ty = instance.body.locals[local].ty.0 as usize;
-                    let Some(layout) = instance.types.get(ty).and_then(|ty| ty.layout) else {
-                        return false;
-                    };
-                    layout.align <= 256
-                        && crate::runtime::local_heap::OBJECT_HEADER_BYTES
-                            + layout
-                                .align
-                                .max(crate::runtime::local_heap_schema::HEAP_GRANULE_BYTES.into())
-                            - 1
-                            + layout.size
-                            <= block_bytes
-                })
-        })
+        self.index
+            .environment_observation(definition, self.module, self.world, self.compression)
     }
 
     pub(super) fn cage_enabled(&self) -> bool {
@@ -802,14 +961,19 @@ impl Builder<'_> {
             }
             let terminator = &self.gir.blocks[block.index()].terminator;
             if let gir::body::Terminator::Call { site, normal, .. } = terminator
-                && self.concrete.calls.iter().any(|call| {
-                    call.site == *site
-                        && call.target.is_none()
-                        && matches!(
-                            call.protocol,
-                            Some(gir::concrete::Protocol::Eq | gir::concrete::Protocol::Cmp)
-                        )
-                })
+                && self
+                    .concrete
+                    .calls
+                    .binary_search_by_key(site, |call| call.site)
+                    .ok()
+                    .is_some_and(|index| {
+                        let call = &self.concrete.calls[index];
+                        call.target.is_none()
+                            && matches!(
+                                call.protocol,
+                                Some(gir::concrete::Protocol::Eq | gir::concrete::Protocol::Cmp)
+                            )
+                    })
             {
                 work.push(*normal);
             } else {

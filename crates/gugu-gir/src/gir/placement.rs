@@ -242,6 +242,10 @@ fn compute(
         analysis.owner_exhausted(u32::try_from(body_index).expect("owner 下标适配 u32"))
     };
     let table = PassingTable::new(module);
+    let mut has_environment = vec![None; module.definitions.len()];
+    for owner in &module.owners {
+        has_environment[owner.definition.index()].get_or_insert(!owner.captures.is_empty());
+    }
     let mut records = Vec::new();
     let mut allocs = Vec::new();
     let mut regions = Vec::new();
@@ -263,10 +267,10 @@ fn compute(
             });
         }
         let decisions = region_decisions(
-            module,
             body_index as u32,
             body,
             &table,
+            &has_environment,
             &flags,
             &edges,
             body_unknown,
@@ -343,25 +347,24 @@ fn escaping_slot(published: bool, foreign: bool, unknown: bool) -> (PlacementKin
 ///
 /// 无捕获槽的函数项引用同样不产生环境分配——LIR 的 `capture_environment` 直接返回空指针，
 /// 因此这里不能为它建立分配点，否则会出现没有 `RegionAlloc` 的 publish。
-fn is_alloc(module: &hir::Module, rvalue: &Rvalue) -> bool {
+fn is_alloc(has_environment: &[Option<bool>], rvalue: &Rvalue) -> bool {
     match rvalue {
         Rvalue::AllocObject { .. } | Rvalue::AllocArray { .. } => true,
-        Rvalue::FunctionValue(candidate) => has_environment(module, candidate.definition),
+        Rvalue::FunctionValue(candidate) => has_environment
+            .get(candidate.definition.index())
+            .copied()
+            .flatten()
+            .unwrap_or(false),
         Rvalue::Aggregate {
             kind: AggregateKind::Closure(definition) | AggregateKind::Coroutine(definition),
             ..
-        } => has_environment(module, *definition),
+        } => has_environment
+            .get(definition.index())
+            .copied()
+            .flatten()
+            .unwrap_or(false),
         _ => false,
     }
-}
-
-/// 该定义是否真的持有环境存储。
-fn has_environment(module: &hir::Module, definition: hir::DefId) -> bool {
-    module
-        .owners
-        .iter()
-        .find(|owner| owner.definition == definition)
-        .is_some_and(|owner| !owner.captures.is_empty())
 }
 
 fn place_alloc(
@@ -990,23 +993,29 @@ fn reachable_blocks(body: &GirBody) -> Vec<bool> {
     reason = "region 判定需要 body、分类表、导出位与传播图共同参与"
 )]
 fn region_decisions(
-    module: &hir::Module,
     body_index: u32,
     body: &GirBody,
     table: &PassingTable,
+    has_environment: &[Option<bool>],
     flags: &[u8],
     edges: &[(u32, u32, bool)],
     body_unknown: bool,
     allocs: &mut Vec<AllocPlacement>,
 ) -> RegionDecisions {
     // 无任何受管分配点的 body 不会产生 AllocPlacement 或 RegionPlan，跳过 RegionFacts 支配树与边界分析。
-    let has_alloc = body.statements.iter().any(|statement| {
-        matches!(
-            &statement.kind,
-            StatementKind::Assign(_, rvalue) if is_alloc(module, rvalue)
-        )
-    });
-    if !has_alloc {
+    let alloc_sites: Vec<_> = body
+        .statements
+        .iter()
+        .enumerate()
+        .filter_map(|(index, statement)| {
+            matches!(
+                &statement.kind,
+                StatementKind::Assign(_, rvalue) if is_alloc(has_environment, rvalue)
+            )
+            .then_some(index)
+        })
+        .collect();
+    if alloc_sites.is_empty() {
         return RegionDecisions { plans: Vec::new() };
     }
     let mut site_region = vec![None; body.statements.len()];
@@ -1014,13 +1023,11 @@ fn region_decisions(
     let facts = RegionFacts::analyze(body);
     if facts.exits.is_empty() {
         // 无 region 出口：仍为分配点建立记录，但全部回退到 LocalHeap/SharedHeap。
-        for (index, statement) in body.statements.iter().enumerate() {
-            let StatementKind::Assign(place, rvalue) = &statement.kind else {
-                continue;
+        for &index in &alloc_sites {
+            let statement = &body.statements[index];
+            let StatementKind::Assign(place, _) = &statement.kind else {
+                unreachable!("分配站点索引必须指向赋值语句");
             };
-            if !is_alloc(module, rvalue) {
-                continue;
-            }
             let class = table.class(place_ty(body, *place));
             let export = flags.get(place.local.index()).copied().unwrap_or(0) | class_export(class);
             let (kind, proof) = place_alloc(class, export, body_unknown);
@@ -1048,13 +1055,11 @@ fn region_decisions(
     let adjacency = adjacency(body.locals.len(), edges);
     let words = body.locals.len().div_ceil(64).max(1);
     let mut per_segment: Vec<Vec<(u32, u32, u32)>> = vec![Vec::new(); facts.exits.len()];
-    for (index, statement) in body.statements.iter().enumerate() {
-        let StatementKind::Assign(place, rvalue) = &statement.kind else {
-            continue;
+    for &index in &alloc_sites {
+        let statement = &body.statements[index];
+        let StatementKind::Assign(place, _) = &statement.kind else {
+            unreachable!("分配站点索引必须指向赋值语句");
         };
-        if !is_alloc(module, rvalue) {
-            continue;
-        }
         let block = facts.statement_block[index];
         let Some(segment) = facts.segment[block as usize] else {
             continue;
@@ -1144,13 +1149,11 @@ fn region_decisions(
         });
     }
     // 收集所有分配点记录（TurnRegion 以外的分配在此处写入，TurnRegion 站点已写入 site_region）。
-    for (index, statement) in body.statements.iter().enumerate() {
-        let StatementKind::Assign(place, rvalue) = &statement.kind else {
-            continue;
+    for &index in &alloc_sites {
+        let statement = &body.statements[index];
+        let StatementKind::Assign(place, _) = &statement.kind else {
+            unreachable!("分配站点索引必须指向赋值语句");
         };
-        if !is_alloc(module, rvalue) {
-            continue;
-        }
         let class = table.class(place_ty(body, *place));
         let export = flags.get(place.local.index()).copied().unwrap_or(0) | class_export(class);
         let (kind, proof) = place_alloc(class, export, body_unknown);
@@ -1159,10 +1162,9 @@ fn region_decisions(
         // 整区 reset」与「移交下一个 owner」两种生命周期。
         let export = match region {
             Some(region) => {
-                let transfer = plans
-                    .iter()
-                    .find(|plan| plan.body == body_index && plan.region == region)
-                    .is_some_and(|plan| plan.exits.iter().any(|exit| exit.transfer));
+                let plan = &plans[region as usize];
+                debug_assert_eq!(plan.body, body_index);
+                let transfer = plan.exits.iter().any(|exit| exit.transfer);
                 if transfer {
                     export | ExportFlags::TRANSFER
                 } else {

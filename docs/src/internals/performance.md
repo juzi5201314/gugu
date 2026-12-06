@@ -70,6 +70,10 @@ Heaptrack 采集使用 `--record-only`，离线分析显式调用 `heaptrack_pri
   的输入身份单独重建，不能在追加时展平整表。
   首次加载 HIR 时，`Validated::decode_shared` 在完整解码与结构验证后直接从原规范字节
   计算指纹并共享各表，省去整张 HIR 的重新编码；入口不接受可与字节混搭的外部 Module。
+- 语义模型按模块用哈希索引本地名称、导入别名、源码位置和模块路径，并在模型创建时固定
+  名称指纹；名称解析和 HIR identity 收集保留旧扫描的首次命中顺序。HIR lowering 将检查计划按
+  表类与表达式编号排序索引，调用、模式、格式化、汇编、foreign call 和 adjustment 点查由
+  全表扫描改为二分查找。
 - 单态化上下文按稠密 `DefId` 索引首次 capture 的类型参数；闭包按 `DefId` 索引 GIR body，
   避免每个可达实例线性扫描 body 表。runtime glue 源定义按登记表槽位惰性索引，缺失也只
   记忆化到当前不可变 world，不跨编译复用。
@@ -94,11 +98,18 @@ Heaptrack 采集使用 `--record-only`，离线分析显式调用 `heaptrack_pri
   不因此改变。`canonical::hash_domain` / `hash_derive_key` 复用线程局部编码缓冲，
   `QueryResult::new` 改用流式 BLAKE3 摘要，消除大型 payload 的二次分配与拷贝。
 - `SourceSnapshot` 以 `Arc` 共享只读文本、行首表与摘要，内建源码快照克隆降为 O(1)；
-  `TypeCheck` query 改用规范二进制编码并跳过未命中路径的二次反序列化。
+  ASCII 行列号直接由字节偏移计算，非 ASCII 行以稀疏 Unicode 列检查点限制回扫长度，
+  span 克隆共享逻辑路径分配且持久编码形状不变。`TypeCheck` query 改用规范二进制编码并
+  跳过未命中路径的二次反序列化。
 - `GirBody` 与 `LIR::Body` 指纹按 world 缓存并复用物化解码阶段的结构校验，避免
   `placement`、`verify_world` 与 `x64::codegen` 重复序列化整表函数体；
   `gir::pass::cow` 对无 `CowSnapshot` 函数早退并用稠密 `Vec` 替代 `BTreeMap`；
-  `gir::placement::region_decisions` 对无受管分配的函数跳过 `RegionFacts` 支配与边界分析。
+  `gir::placement::region_decisions` 对无受管分配的函数跳过 `RegionFacts` 支配与边界分析，
+  并缓存每个 body 的分配点与 definition 环境存在性。late 分析按 definition 和 call site
+  建稠密/有序索引，无直接 late seed 时跳过不产生变化的传播固定点。
+- `LirIndex` 按 definition、HIR local 和具体 body 建 capture cell 槽位索引，闭包环境的
+  placement 与压缩可行性在单个 LIR build 内按定义记忆化；具体调用 site 使用已排序表二分
+  查找，避免每个闭包创建点重复遍历 owner、body、local 和调用表。
 - 过程内抽象分析固定点在块与轮次间复用 `AbstractState` 与分支暂存缓冲，采用回调式
   边展开消除每块/每边克隆与 `Vec` 分配；`sync_resolved` 预计算固定类型边界，按发生变化的
   local/表达式增量派生；同一 local 的依赖连续存放，避免整表扫描与共享动态区间缓存；
@@ -167,7 +178,8 @@ Rust 重新编译，也不将插桩耗时混进正常延迟。
 六轮进程的高水位。共享基底只在进程内复用，首次解码与会话绑定工作仍然存在。
 
 复现时分别设置 `GUGU_PIPELINE_CASE=minimal-main` 或 `GUGU_PIPELINE_CASE=std-collections-io`、
-`GUGU_PIPELINE_REPEATS=6`，运行 `cargo bench -p gugu-compiler --profile test --bench pipeline_baseline`；
+`GUGU_PIPELINE_REPEATS=6`，运行
+`cargo bench -p gugu-compiler --features test-support --profile test --bench pipeline_baseline`；
 内存测量用 `/usr/bin/time` 包住已构建的 bench 二进制，不把 Cargo/Rust 编译计入。
 
 ### 构建、热路径与测试聚合实测记录
@@ -292,6 +304,24 @@ Linux/macOS 文件镜像、Windows 网络镜像及 Linux 进程镜像；没有�
 711 项通过、31 项单项超时、1 项被全局截止终止，725 项未执行，原有 66 项跳过。
 本轮未出现断言失败，超时集中于完整镜像生成、物化表重录和 A64 产物等价检查；
 默认全量门禁仍未通过，不能用上述串行诊断或热会话收益替代其验收。
+
+### 前端索引与源码位置实测
+
+2026-12-07 在同一宿主机使用 O3 `test` profile 的 `pipeline_baseline` 对比本轮工作树与
+先前预构建的前端版本。每个用例将两侧进程固定到 CPU 1 并交替运行各五次，每进程编译
+两个新会话，首轮统计进程冷启动，第二轮统计进程内共享前缀命中；表中为五个样本的中位数。基线二进制
+SHA-256 为 `108784bff725a108ede86cdd5e7214c8df0c0f5ff759ee6b52668ca3b167e681`，构建日志未记录
+Git SHA；该二进制对应此前前端优化后的工作树。
+
+| 用例 | 冷启动前 → 后（µs） | 降低 | 热会话前 → 后（µs） | 降低 |
+| --- | ---: | ---: | ---: | ---: |
+| `minimal-main`（13 B） | 685979 → 640741 | 6.6% | 400141 → 366998 | 8.3% |
+| `std-collections-io`（273 B） | 696125 → 652331 | 6.3% | 413263 → 377253 | 8.7% |
+
+两用例的 LIR 指纹和镜像大小均与基线一致。`std-collections-io` 主要覆盖导入解析、
+集合类型和泛型，入口仍为空 `main`，不能据此推算大型项目收益。运行命令为
+`cargo bench -p gugu-compiler --features test-support --profile test --bench pipeline_baseline`；
+历史基线的精确 Git revision 无法从二进制元数据复原。
 
 ### 寄存器活跃性算法实测
 

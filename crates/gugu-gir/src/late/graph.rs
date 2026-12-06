@@ -12,20 +12,37 @@ pub(super) struct Program<'a> {
     pub module: &'a hir::Module,
     pub world: &'a MonoWorldV1,
     pub owners: Vec<Option<usize>>,
+    constant_instances: Vec<Option<usize>>,
     pub late: Vec<Vec<bool>>,
 }
 
 impl<'a> Program<'a> {
     pub fn new(module: &'a hir::Module, world: &'a MonoWorldV1) -> Self {
-        let owners: Vec<_> = world
-            .instances
-            .iter()
-            .map(|instance| {
-                module.owners.iter().position(|owner| {
-                    module.definitions[owner.definition.index()].key == instance.mono_key[..32]
-                })
-            })
-            .collect();
+        let mut owner_by_definition = vec![None; module.definitions.len()];
+        for (index, owner) in module.owners.iter().enumerate() {
+            owner_by_definition[owner.definition.index()].get_or_insert(index);
+        }
+        let mut owners = Vec::with_capacity(world.instances.len());
+        let mut constant_instances = vec![None; module.definitions.len()];
+        for (instance_index, instance) in world.instances.iter().enumerate() {
+            let definition = instance.definition as usize;
+            let matches_definition =
+                module
+                    .definitions
+                    .get(definition)
+                    .is_some_and(|hir_definition| {
+                        instance.mono_key.get(..32) == Some(hir_definition.key.as_slice())
+                    });
+            debug_assert!(matches_definition, "MonoKey 与实例定义编号必须一致");
+            owners.push(
+                matches_definition
+                    .then(|| owner_by_definition[definition])
+                    .flatten(),
+            );
+            if matches_definition {
+                constant_instances[definition].get_or_insert(instance_index);
+            }
+        }
         let late = owners
             .iter()
             .map(|owner| {
@@ -38,6 +55,7 @@ impl<'a> Program<'a> {
             module,
             world,
             owners,
+            constant_instances,
             late,
         };
         program.propagate();
@@ -62,8 +80,9 @@ impl<'a> Program<'a> {
     pub fn callee(&self, instance: usize, expression: ExprId) -> Option<usize> {
         let targets = &self.world.instances[instance].call_targets;
         targets
-            .iter()
-            .find(|(site, _)| *site == CallSite::Expression(expression.0))
+            .binary_search_by_key(&CallSite::Expression(expression.0), |(site, _)| *site)
+            .ok()
+            .map(|index| &targets[index])
             .and_then(|(_, key)| {
                 self.world
                     .instances
@@ -73,11 +92,7 @@ impl<'a> Program<'a> {
     }
 
     pub fn constant(&self, definition: hir::DefId) -> Option<usize> {
-        let key = self.module.definitions[definition.index()].key;
-        self.world
-            .instances
-            .iter()
-            .position(|instance| instance.mono_key[..32] == key)
+        self.constant_instances[definition.index()]
     }
 
     pub fn dependencies(&self, instance: usize, expr: ExprId) -> Vec<(usize, ExprId)> {
@@ -112,6 +127,36 @@ impl<'a> Program<'a> {
     }
 
     fn propagate(&mut self) {
+        let mut has_seed = false;
+        for instance in 0..self.owners.len() {
+            let Ok(owner) = self.owner(instance) else {
+                continue;
+            };
+            for (index, expression) in owner.expressions.iter().enumerate() {
+                let direct = match &expression.kind {
+                    ExprKind::Intrinsic {
+                        operation: hir::Builtin::TypeIdCount | hir::Builtin::TypeAsInt,
+                        ..
+                    } => true,
+                    ExprKind::Binary {
+                        operation: BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge,
+                        left,
+                        ..
+                    } => {
+                        self.module.types[owner.expression_types[left.index()].index()]
+                            == hir::Type::TypeId
+                    }
+                    _ => false,
+                };
+                if direct {
+                    self.late[instance][index] = true;
+                    has_seed = true;
+                }
+            }
+        }
+        if !has_seed {
+            return;
+        }
         loop {
             let mut changed = false;
             for instance in 0..self.owners.len() {
@@ -145,23 +190,11 @@ impl<'a> Program<'a> {
                     if self.late[instance][index] {
                         continue;
                     }
-                    let direct = match &expression.kind {
-                        ExprKind::Intrinsic {
-                            operation: hir::Builtin::TypeIdCount | hir::Builtin::TypeAsInt,
-                            ..
-                        } => true,
-                        ExprKind::Binary {
-                            operation: BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge,
-                            left,
-                            ..
-                        } => {
-                            self.module.types[owner.expression_types[left.index()].index()]
-                                == hir::Type::TypeId
-                        }
-                        ExprKind::Resolved(hir::Res::Local(local)) => locals[local.index()],
-                        _ => false,
-                    };
-                    if direct
+                    let local_is_late = matches!(
+                        expression.kind,
+                        ExprKind::Resolved(hir::Res::Local(local)) if locals[local.index()]
+                    );
+                    if local_is_late
                         || self
                             .dependencies(instance, ExprId(index as u32))
                             .iter()

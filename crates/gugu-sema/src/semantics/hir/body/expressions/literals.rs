@@ -77,10 +77,11 @@ impl BodyBuilder<'_, '_, '_, '_> {
                     let index = parts.start + checked_id(offset)?;
                     let plan = self
                         .facts
-                        .body
-                        .formatting
-                        .iter()
-                        .find(|plan| plan.part == index)
+                        .plan(
+                            &self.facts.body.formatting,
+                            super::super::PlanKind::Formatting,
+                            index,
+                        )
                         .ok_or_else(|| self.error("插值缺少已解析格式计划"))?;
                     let format = plan
                         .spec

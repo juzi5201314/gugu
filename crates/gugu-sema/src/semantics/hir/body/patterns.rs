@@ -19,10 +19,11 @@ impl BodyBuilder<'_, '_, '_, '_> {
     ) -> Result<hir::PatternId, Diagnostic> {
         let plan = self
             .facts
-            .body
-            .patterns
-            .iter()
-            .find(|plan| plan.pattern == pattern)
+            .plan(
+                &self.facts.body.patterns,
+                super::PlanKind::Pattern,
+                pattern.0,
+            )
             .ok_or_else(|| self.error("模式缺少已检查绑定计划"))?;
         for slot in plan.bound_slots.clone() {
             self.local(slot)?;

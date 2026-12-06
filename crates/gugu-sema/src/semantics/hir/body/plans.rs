@@ -240,13 +240,11 @@ impl BodyBuilder<'_, '_, '_, '_> {
                 self.output.variadic_calls.push(variadic);
             }
         }
-        if let Some(plan) = self
-            .facts
-            .body
-            .foreign_calls
-            .iter()
-            .find(|plan| plan.expression == source)
-        {
+        if let Some(plan) = self.facts.plan(
+            &self.facts.body.foreign_calls,
+            super::PlanKind::ForeignCall,
+            source.0,
+        ) {
             self.output.foreign_calls.push(hir::ForeignCall {
                 expression: call,
                 effect: plan.effect,

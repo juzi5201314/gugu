@@ -38,9 +38,9 @@ impl Model<'_> {
             ));
         }
         let target = self
-            .modules
-            .iter()
-            .position(|candidate| candidate.builtin && candidate.path == module_path)
+            .builtin_module_path_index
+            .get(module_path.as_str())
+            .copied()
             .ok_or_else(|| self.error(module, format!("未解析名称 `{}`", path.join("."))))?;
         let name = path[path.len() - 1];
         self.resolve_exported(module, target, name)
@@ -60,11 +60,7 @@ impl Model<'_> {
             Some((namespace, _)) => format!("{namespace}.{}", prefix[1..].join(".")),
             None => package.module_path(&prefix.join(".")),
         };
-        let Some(target) = self
-            .modules
-            .iter()
-            .position(|candidate| candidate.path == target)
-        else {
+        let Some(target) = self.module_path_index.get(target.as_str()).copied() else {
             return Ok(None);
         };
         self.resolve_exported(module, target, path[path.len() - 1])
@@ -80,9 +76,13 @@ impl Model<'_> {
         let definition = self.resolve(target, &[name])?;
         let item = &self.modules[definition.module].arena.items[definition.item.0 as usize];
         let exported = definition.module == target
-            || self.names.imports.iter().any(|import| {
-                import.module.index() == target && import.alias == name && import.public
-            });
+            || self.imports_by_alias[target]
+                .get(name)
+                .is_some_and(|imports| {
+                    imports
+                        .iter()
+                        .any(|&index| self.names.imports[index].public)
+                });
         if item.visibility != Visibility::Pub || !exported {
             return Err(self.error(module, "不能访问私有声明"));
         }

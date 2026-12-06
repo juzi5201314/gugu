@@ -56,10 +56,11 @@ impl BodyBuilder<'_, '_, '_, '_> {
         }
         let ty = self
             .facts
-            .body
-            .adjustments
-            .iter()
-            .find(|adjustment| adjustment.expression == source)
+            .plan(
+                &self.facts.body.adjustments,
+                super::PlanKind::Adjustment,
+                source.0,
+            )
             .map_or_else(|| self.ty(source), |adjustment| Ok(&adjustment.source))?;
         let id = self.reserve(ty)?;
         self.expression_map[source.0 as usize] = Some(id);

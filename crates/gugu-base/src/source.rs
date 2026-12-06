@@ -2,7 +2,7 @@ use std::{
     cmp::Ordering,
     fmt,
     path::{Component, Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
 
 /// 单个源码文件允许的最大字节数（不含终止符）。
@@ -199,11 +199,21 @@ pub struct LineColumn {
 #[derive(Debug, Eq, PartialEq)]
 struct SourceSnapshotData {
     logical_path: String,
-    path: PathBuf,
+    path: Arc<PathBuf>,
     content: String,
     content_hash: [u8; 32],
     line_starts: Vec<u32>,
+    ascii_lines: Vec<u64>,
+    column_checkpoints: Vec<ColumnCheckpoint>,
 }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct ColumnCheckpoint {
+    offset: u32,
+    column: u32,
+}
+
+const COLUMN_CHECKPOINT_INTERVAL: usize = 32;
 
 /// 固定一次编译可见的 UTF-8 源码字节和逻辑路径。
 ///
@@ -231,14 +241,16 @@ impl SourceSnapshot {
             path: logical_path.clone(),
             offset: checked_u32(error.valid_up_to()),
         })?;
-        let line_starts = build_line_starts(bytes);
+        let (line_starts, ascii_lines, column_checkpoints) = build_line_index(bytes);
         Ok(Self {
             data: Arc::new(SourceSnapshotData {
-                path: PathBuf::from(&logical_path),
+                path: Arc::new(PathBuf::from(&logical_path)),
                 logical_path,
                 content: content.to_owned(),
                 content_hash: *blake3::hash(bytes).as_bytes(),
                 line_starts,
+                ascii_lines,
+                column_checkpoints,
             }),
         })
     }
@@ -255,7 +267,7 @@ impl SourceSnapshot {
 
     /// 返回逻辑路径的 `Path` 视图。
     pub fn path(&self) -> &Path {
-        &self.data.path
+        self.data.path.as_path()
     }
 
     /// 返回不可变源码文本。
@@ -295,8 +307,8 @@ impl SourceSnapshot {
             .partition_point(|&start| start as usize <= offset)
             - 1;
         let line_start = self.data.line_starts[line] as usize;
-        // 列号按该行的 Unicode 标量计：字节偏移必须先落在字符边界，
-        // 再统计行首到偏移之间的标量个数（自增列偏移不使用偏移差值）。
+        // ASCII 行的字节数就是 Unicode 标量数。非 ASCII 长行使用稀疏检查点，
+        // 避免每次从行首重复扫描整段前缀。
         if offset != line_start && !content.is_char_boundary(offset) {
             return Err(SpanError::OutOfBounds {
                 path: self.data.logical_path.clone(),
@@ -305,7 +317,22 @@ impl SourceSnapshot {
                 length: checked_u32(content.len()),
             });
         }
-        let column = content[line_start..offset].chars().count();
+        let line_is_ascii = self.data.ascii_lines[line / 64] & (1 << (line % 64)) != 0;
+        let column = if line_is_ascii {
+            offset - line_start
+        } else {
+            let checkpoint_index = self
+                .data
+                .column_checkpoints
+                .partition_point(|checkpoint| checkpoint.offset as usize <= offset)
+                - 1;
+            let checkpoint = self.data.column_checkpoints[checkpoint_index];
+            debug_assert!(checkpoint.offset as usize >= line_start);
+            let scanned_columns = content[checkpoint.offset as usize..offset].chars().count();
+            // CRLF 中间的边界仍属于前一行，并额外计入 CR。
+            debug_assert!(scanned_columns <= COLUMN_CHECKPOINT_INTERVAL + 1);
+            checkpoint.column as usize + scanned_columns
+        };
         Ok(LineColumn {
             line: checked_u32(line + 1),
             column: checked_u32(column + 1),
@@ -378,12 +405,18 @@ pub struct Span {
     file: SourceFileId,
     #[serde(skip)]
     table: SourceTableId,
-    path: PathBuf,
+    #[serde(with = "arc_path_serde")]
+    path: Arc<PathBuf>,
     start: u32,
     end: u32,
     expansion: ExpansionId,
     line: u32,
     column: u32,
+}
+
+fn empty_path() -> Arc<PathBuf> {
+    static EMPTY_PATH: OnceLock<Arc<PathBuf>> = OnceLock::new();
+    Arc::clone(EMPTY_PATH.get_or_init(|| Arc::new(PathBuf::new())))
 }
 
 impl Span {
@@ -398,7 +431,7 @@ impl Span {
         Self {
             file,
             table: SourceTableId::UNBOUND,
-            path: PathBuf::new(),
+            path: empty_path(),
             start,
             end,
             expansion,
@@ -438,7 +471,7 @@ impl Span {
         Ok(Self {
             file,
             table,
-            path: snapshot.data.path.clone(),
+            path: Arc::clone(&snapshot.data.path),
             start: checked_u32(start),
             end: checked_u32(end),
             expansion,
@@ -451,7 +484,7 @@ impl Span {
         Self {
             file: SourceFileId::new(0),
             table: SourceTableId::UNBOUND,
-            path: path.to_path_buf(),
+            path: Arc::new(path.to_path_buf()),
             start: checked_u32(start),
             end: checked_u32(end),
             expansion: ExpansionId::ROOT,
@@ -472,7 +505,7 @@ impl Span {
 
     /// 返回该范围所属的逻辑源码路径。
     pub fn path(&self) -> &Path {
-        &self.path
+        self.path.as_path()
     }
 
     /// 返回半开字节范围的起点。
@@ -869,27 +902,73 @@ pub fn normalize_logical_path(path: &Path) -> Result<String, SourceError> {
     }
     Ok(components.join("/"))
 }
-fn build_line_starts(bytes: &[u8]) -> Vec<u32> {
+fn build_line_index(bytes: &[u8]) -> (Vec<u32>, Vec<u64>, Vec<ColumnCheckpoint>) {
     let mut starts = Vec::with_capacity(bytes.len().min(128));
+    let mut ascii_lines = Vec::new();
+    let mut column_checkpoints = Vec::new();
     starts.push(0);
-    let mut offset = 0;
-    while offset < bytes.len() {
-        match bytes[offset] {
-            b'\r' => {
-                offset += 1;
-                if bytes.get(offset) == Some(&b'\n') {
-                    offset += 1;
-                }
-                starts.push(checked_u32(offset));
-            }
-            b'\n' => {
-                offset += 1;
-                starts.push(checked_u32(offset));
-            }
-            _ => offset += 1,
+    let mut line_start = 0;
+    loop {
+        let mut line_end = line_start;
+        while line_end < bytes.len() && !matches!(bytes[line_end], b'\r' | b'\n') {
+            line_end += 1;
         }
+
+        let line_index = starts.len() - 1;
+        if line_index % 64 == 0 {
+            ascii_lines.push(0);
+        }
+        let ascii = bytes[line_start..line_end].is_ascii();
+        if ascii {
+            ascii_lines[line_index / 64] |= 1 << (line_index % 64);
+        } else {
+            column_checkpoints.push(ColumnCheckpoint {
+                offset: checked_u32(line_start),
+                column: 0,
+            });
+            for (column, (offset, _)) in std::str::from_utf8(&bytes[line_start..line_end])
+                .expect("快照创建前已校验 UTF-8")
+                .char_indices()
+                .enumerate()
+            {
+                if column != 0 && column % COLUMN_CHECKPOINT_INTERVAL == 0 {
+                    column_checkpoints.push(ColumnCheckpoint {
+                        offset: checked_u32(line_start + offset),
+                        column: checked_u32(column),
+                    });
+                }
+            }
+        }
+
+        if line_end == bytes.len() {
+            break;
+        }
+        line_start = line_end + 1;
+        if bytes[line_end] == b'\r' && bytes.get(line_start) == Some(&b'\n') {
+            line_start += 1;
+        }
+        starts.push(checked_u32(line_start));
     }
-    starts
+    (starts, ascii_lines, column_checkpoints)
+}
+
+mod arc_path_serde {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use std::{path::PathBuf, sync::Arc};
+
+    pub(super) fn serialize<S>(path: &Arc<PathBuf>, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        path.as_ref().serialize(serializer)
+    }
+
+    pub(super) fn deserialize<'de, D>(deserializer: D) -> Result<Arc<PathBuf>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        PathBuf::deserialize(deserializer).map(Arc::new)
+    }
 }
 
 fn expansion_input_order(left: &ExpansionInput, right: &ExpansionInput) -> Ordering {
@@ -1014,6 +1093,63 @@ mod tests {
         assert!(source.line_column(2).is_err());
         // 字节 3 是第二个中字的起点，列号 2。
         assert_eq!(source.line_column(3), Ok(LineColumn { line: 1, column: 2 }));
+    }
+
+    #[test]
+    fn line_column_uses_sparse_checkpoints_for_long_unicode_lines() {
+        let unicode_line = "中".repeat(96);
+        let source = snapshot("src/main.gg", &format!("{unicode_line}\r\nplain\n"));
+        for column in [0, 1, 31, 32, 33, 63, 64, 95, 96] {
+            assert_eq!(
+                source.line_column(column * 3),
+                Ok(LineColumn {
+                    line: 1,
+                    column: checked_u32(column + 1),
+                })
+            );
+        }
+        assert_eq!(
+            source.line_column(96 * 3),
+            Ok(LineColumn {
+                line: 1,
+                column: 97
+            })
+        );
+        assert_eq!(
+            source.line_column(96 * 3 + 2),
+            Ok(LineColumn { line: 2, column: 1 })
+        );
+        assert_eq!(
+            source.line_column(96 * 3 + 2 + 5),
+            Ok(LineColumn { line: 2, column: 6 })
+        );
+        assert_eq!(
+            source.line_column(source.content().len()),
+            Ok(LineColumn { line: 3, column: 1 })
+        );
+
+        let checkpoint_boundary = snapshot("src/crlf.gg", &format!("{}\r\n", "中".repeat(32)));
+        assert_eq!(
+            checkpoint_boundary.line_column(32 * 3 + 1),
+            Ok(LineColumn {
+                line: 1,
+                column: 34
+            })
+        );
+    }
+
+    #[test]
+    fn spans_share_snapshot_paths_without_changing_serde_shape() {
+        let source = snapshot("src/main.gg", "fn main() {}\n");
+        let first = source.span(SourceFileId::new(0), 0, 2).unwrap();
+        let second = source.span(SourceFileId::new(0), 3, 7).unwrap();
+        assert!(Arc::ptr_eq(&first.path, &second.path));
+
+        let encoded = crate::canonical::to_vec(&first).expect("span canonical encoding");
+        let decoded: Span =
+            crate::canonical::from_slice(&encoded).expect("span canonical decoding");
+        assert_eq!(decoded.path(), Path::new("src/main.gg"));
+        assert_eq!((decoded.start(), decoded.end()), (0, 2));
     }
 
     #[test]
