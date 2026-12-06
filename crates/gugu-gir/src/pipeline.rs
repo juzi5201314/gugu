@@ -25,6 +25,8 @@ pub struct DerivedWorld {
     /// 本 world 从内建函数表安装的实例；强制现算或函数表为空时为空集。
     pub installed: crate::functions::InstalledFunctions,
     pub mono: super::mono::MonoWorldV1,
+    /// 纯内建物化时录制的单态化记录；用户编译不导出共享缓存。
+    pub mono_instances: Vec<super::mono::builtin::BuiltinInstance>,
     pub gir: super::gir::GirWorldV1,
     pub gir_stats: super::gir::pass::GirPassStats,
 }
@@ -68,7 +70,22 @@ pub fn derive(
     );
     context.retain_runtime_roots = retain_runtime_roots;
     context.runtime_entries = runtime_entries;
+    let recorded = super::mono::builtin::BuiltinMonoCache::default();
+    let recording = prefix.is_none() && model.modules.iter().all(|module| module.builtin);
+    if let Some(prefix) = prefix {
+        context.install_builtin(prefix.sema(), prefix.mono_cache());
+    } else if recording {
+        context.record_builtin(&recorded);
+    }
     let mut mono_world = super::mono::close(&context, queries, &gir)?;
+    if recording {
+        super::mono::builtin::record_all_roots(&mut context, queries, &gir)?;
+    }
+    let mono_instances = if recording {
+        recorded.records()
+    } else {
+        Vec::new()
+    };
     crate::contract::coroutine_layout::verify_a64_source(&context).map_err(|error| vec![error])?;
     // 内建 link 未被裁剪时，契约记录类型目录直取物化表：七个 layout verifier 仍随后逐字段
     // 校验它，加载即校验的规矩不变。
@@ -119,6 +136,7 @@ pub fn derive(
         analysis: analysis_world,
         installed,
         mono: mono_world,
+        mono_instances,
         gir,
         gir_stats,
     })

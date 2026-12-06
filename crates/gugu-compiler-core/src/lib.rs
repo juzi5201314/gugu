@@ -10,13 +10,14 @@ use std::fmt;
 /// runtime artifact 容器魔数。
 pub const ARTIFACT_MAGIC: [u8; 8] = *b"GUGURT01";
 /// runtime artifact schema。
-pub const ARTIFACT_SCHEMA: u32 = 6;
+pub const ARTIFACT_SCHEMA: u32 = 7;
 
 /// 内建块物化表的 schema：表集或表内布局变化时递增。
 /// 5：函数表项追加 poll 之后的 LIR body 层。
 /// 6：函数表项追加 absorb 之前的 x64 片段层。
 /// 9：函数表项追加装配之前的 A64 片段层。
-pub const PREBUILT_SCHEMA: u32 = 9;
+/// 10：展开后解析表替代源码宏重放表，并保存内建单态化实例。
+pub const PREBUILT_SCHEMA: u32 = 10;
 /// payload 的域隔离标签。
 pub const ARTIFACT_DOMAIN: &str = "gugu-runtime-artifact-v1";
 /// GBC payload 编码版本。
@@ -273,8 +274,10 @@ pub struct RuntimePrebuiltV1 {
     pub revisions: Vec<(String, u32)>,
     /// 内建模块的逻辑路径，按 artifact 规范顺序。
     pub module_order: Vec<String>,
-    /// canonical(按顺序记录的内建源码宏展开片段)。
-    pub expansions: Bytes,
+    /// canonical(内建源码的解析前缀)。
+    pub parsed: Bytes,
+    /// canonical(可跨用户世界安装的内建单态化实例)。
+    pub mono: Bytes,
     /// canonical(NameResolution 内建片段)。
     pub names: Bytes,
     /// canonical(Identities 内建片段)。
@@ -827,7 +830,8 @@ fn encode_payload(payload: &RuntimeArtifactPayloadV1) -> Result<Vec<u8>, Runtime
         for path in &prebuilt.module_order {
             encoder.string(path)?;
         }
-        encoder.bytes(&prebuilt.expansions)?;
+        encoder.bytes(&prebuilt.parsed)?;
+        encoder.bytes(&prebuilt.mono)?;
         encoder.bytes(&prebuilt.names)?;
         encoder.bytes(&prebuilt.identities)?;
         encoder.bytes(&prebuilt.checked)?;
@@ -944,7 +948,8 @@ fn decode_prebuilt(
     for _ in 0..module_count {
         module_order.push(decoder.string()?);
     }
-    let expansions = decoder.bytes()?;
+    let parsed = decoder.bytes()?;
+    let mono = decoder.bytes()?;
     let names = decoder.bytes()?;
     let identities = decoder.bytes()?;
     let checked = decoder.bytes()?;
@@ -1012,7 +1017,8 @@ fn decode_prebuilt(
         schema,
         revisions,
         module_order,
-        expansions,
+        parsed,
+        mono,
         names,
         identities,
         checked,
@@ -1209,7 +1215,8 @@ mod tests {
             schema: PREBUILT_SCHEMA,
             revisions: vec![("gir.body".to_owned(), 6), ("hir.module".to_owned(), 2)],
             module_order: vec!["runtime/core.gg".to_owned(), "std/prelude.gg".to_owned()],
-            expansions: Bytes::from_static(&[8]),
+            parsed: Bytes::from_static(&[10]),
+            mono: Bytes::from_static(&[11]),
             names: Bytes::from_static(&[1, 2, 3]),
             identities: Bytes::new(),
             checked: Bytes::new(),

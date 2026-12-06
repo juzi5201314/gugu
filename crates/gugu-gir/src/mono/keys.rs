@@ -173,6 +173,8 @@ pub struct MonoContext<'a> {
     pub(super) capture_parameters: Vec<Option<&'a [String]>>,
     /// 与固定 GLUE_DEFS 登记次序一一对应；命中和缺失都只在当前不可变 world 内求值一次。
     pub(crate) glue_definitions: Vec<std::cell::OnceCell<Option<hir::DefId>>>,
+    /// 已验证内建编号前缀的实例派生；存在前缀外 impl 时保持当前 world 独立计算。
+    pub(super) builtin: Option<super::builtin::InstalledBuiltin<'a>>,
 }
 
 impl<'a> MonoContext<'a> {
@@ -270,6 +272,7 @@ impl<'a> MonoContext<'a> {
             glue_definitions: (0..crate::runtime::GLUE_DEFS.len())
                 .map(|_| std::cell::OnceCell::new())
                 .collect(),
+            builtin: None,
         }
     }
 

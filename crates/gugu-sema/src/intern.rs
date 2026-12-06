@@ -5,8 +5,16 @@ use std::hash::{Hash, Hasher};
 ///
 /// 标识符文本是稀疏键，不能用稠密下标当查找键；`Symbol` 本身是插入序稠密
 /// `u32`，供 token payload 与后续 AST 点查。
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(
+    Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize,
+)]
 pub struct Symbol(u32);
+
+impl Symbol {
+    pub fn index(self) -> usize {
+        self.0 as usize
+    }
+}
 
 /// 连续字节池 + 哈希点查的 intern 表。
 ///
@@ -21,6 +29,14 @@ pub struct SymbolInterner {
 }
 
 impl SymbolInterner {
+    pub fn len(&self) -> usize {
+        self.spans.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.spans.is_empty()
+    }
+
     pub fn intern(&mut self, bytes: &[u8]) -> Symbol {
         let text = std::str::from_utf8(bytes).expect("intern 只保存 UTF-8");
         let hash = hash_bytes(bytes);
@@ -75,6 +91,48 @@ impl SymbolInterner {
 
     fn bytes_at(&self, index: u32) -> &[u8] {
         self.text_at(index).as_bytes()
+    }
+}
+
+impl serde::Serialize for SymbolInterner {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        // 哈希表只服务点查；持久身份按 Symbol 插入顺序编码，避免随机桶序进入 artifact。
+        serde::Serialize::serialize(&(&self.text, &self.spans), serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for SymbolInterner {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let (text, spans) =
+            <(String, Vec<(u32, u32)>) as serde::Deserialize>::deserialize(deserializer)?;
+        let mut interner = Self {
+            text,
+            spans,
+            by_hash: HashMap::new(),
+        };
+        let mut expected = 0;
+        for index in 0..interner.spans.len() {
+            let (start, len) = interner.spans[index];
+            let end = start
+                .checked_add(len)
+                .ok_or_else(|| serde::de::Error::custom("符号区间溢出"))?;
+            let value = interner
+                .text
+                .get(start as usize..end as usize)
+                .filter(|_| start == expected)
+                .ok_or_else(|| serde::de::Error::custom("符号区间不是连续 UTF-8 文本"))?;
+            let hash = hash_bytes(value.as_bytes());
+            if interner.lookup_hashed(value.as_bytes(), hash).is_some() {
+                return Err(serde::de::Error::custom("符号表含重复文本"));
+            }
+            let index = u32::try_from(index).map_err(serde::de::Error::custom)?;
+            interner.by_hash.entry(hash).or_default().push(index);
+            expected = end;
+        }
+        if expected as usize != interner.text.len() {
+            return Err(serde::de::Error::custom("符号表含未引用文本"));
+        }
+        Ok(interner)
     }
 }
 

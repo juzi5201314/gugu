@@ -143,7 +143,7 @@ fn gc_probe_installs_like_a_fresh_derivation() {
     });
 }
 
-/// 物化块不参与派生：内建 owner 从不进入 `BuildGenericGir`，内建实例的分析摘要全部从函数表安装。
+/// 物化块不参与派生：内建实例不进入 `InstantiateGir`，owner 不进入 `BuildGenericGir`，分析摘要从函数表安装。
 ///
 /// 这条断言把「内建块已安装」从输出等价性提升到工作量的可观测事实：内建块占 owner 表绝大多数
 /// 条目，若其中任何一个被重新降级，`Complete` 的 GIR cell 数量会立刻跳到数百。canonical 程序与
@@ -206,6 +206,24 @@ fn materialized_block_skips_builtin_derivation() {
     )
     .unwrap();
     let counts = engine.completed_by_kind();
+    let user_instances = output
+        .mono
+        .instances
+        .iter()
+        .filter(|instance| {
+            let definition = &output.hir.module().definitions[instance.definition as usize];
+            !output.modules[definition.module as usize].builtin
+        })
+        .count();
+    assert_eq!(user_instances, 1, "canonical 程序只含无显式返回类型的 main");
+    assert_eq!(
+        counts
+            .get(&crate::QueryKind::InstantiateGir)
+            .copied()
+            .unwrap_or(0),
+        user_instances,
+        "内建实例必须直接安装物化单态化记录，只有用户入口可以现算"
+    );
     assert_eq!(
         counts
             .get(&crate::QueryKind::BuildLir)

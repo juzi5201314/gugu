@@ -25,6 +25,7 @@ pub mod lex;
 pub mod modules;
 pub mod names;
 pub mod parse;
+pub mod parsed_prefix;
 pub mod sema_prefix;
 pub mod semantics;
 pub mod string;

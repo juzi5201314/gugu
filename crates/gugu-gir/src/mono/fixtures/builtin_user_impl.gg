@@ -1,0 +1,2 @@
+struct User {}
+impl User { fn value(self: &Self) int = 1 }

@@ -162,6 +162,11 @@ impl DecodedSemaPrefix {
     pub fn hir(&self) -> &crate::hir::Validated {
         &self.hir
     }
+
+    /// 已验证的内建定义与 owner 身份，供上层安装单态化记录。
+    pub fn identities(&self) -> &Identities {
+        &self.identities
+    }
 }
 
 impl SemaPrefix {
@@ -372,7 +377,8 @@ pub fn installed_tables_digest(prebuilt: &RuntimePrebuiltV1) -> [u8; 32] {
         hash.update(&block.owners.len.to_le_bytes());
     }
     for table in [
-        &prebuilt.expansions[..],
+        &prebuilt.parsed[..],
+        &prebuilt.mono[..],
         &prebuilt.names[..],
         &prebuilt.identities[..],
         &prebuilt.hir[..],

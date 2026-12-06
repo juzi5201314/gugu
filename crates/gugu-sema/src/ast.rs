@@ -10,9 +10,14 @@ use crate::source::{SourceFileId, Span};
 use super::intern::Symbol;
 use super::token::checked_u32;
 
+pub(crate) mod span_encoding;
+mod validation;
+
 /// 一个源文件内的语法节点身份。`local` 是 arena 分配序，不是指针。
 /// 前缀 unary/paren 在相同起点时父节点先于子节点；中缀与后缀 wrap 在子节点之后分配父节点。
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(
+    Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize,
+)]
 pub struct AstNodeId {
     pub file: SourceFileId,
     pub local: u32,
@@ -26,18 +31,20 @@ pub struct ExprId(pub u32);
 pub struct StmtId(pub u32);
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PatId(pub u32);
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TyId(pub u32);
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PathId(pub u32);
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FnId(pub u32);
 
 /// 同一 arena 向量上的半开范围。
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(bound = "")]
 pub struct AstRange<T> {
     pub start: u32,
     pub len: u32,
+    #[serde(skip)]
     pub _marker: PhantomData<fn() -> T>,
 }
 
@@ -77,7 +84,7 @@ pub enum Visibility {
     Pub,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum AttrKind {
     Outer { token_open: u32, token_close: u32 },
     Inner { token_open: u32, token_close: u32 },
@@ -85,57 +92,63 @@ pub enum AttrKind {
     InnerDoc { start: u32, end: u32 },
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Attribute {
     pub id: AstNodeId,
+    #[serde(with = "span_encoding")]
     pub span: Span,
     pub kind: AttrKind,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PathSegment {
     pub name: Symbol,
+    #[serde(with = "span_encoding")]
     pub span: Span,
     pub colon: bool,
     pub args: AstRange<GenericArg>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Path {
     pub id: AstNodeId,
+    #[serde(with = "span_encoding")]
     pub span: Span,
     pub segments: AstRange<PathSegment>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum GenericArg {
     Type(TyId),
     Expr(ExprId),
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum GenericParamKind {
     Type {
         name: Symbol,
+        #[serde(with = "span_encoding")]
         name_span: Span,
         bounds: AstRange<Bound>,
         pack: bool,
     },
     Comptime {
         name: Symbol,
+        #[serde(with = "span_encoding")]
         name_span: Span,
         ty: TyId,
     },
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct GenericParam {
     pub id: AstNodeId,
+    #[serde(with = "span_encoding")]
     pub span: Span,
     pub kind: GenericParamKind,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum BoundKind {
     Path(PathId),
     Fn {
@@ -144,39 +157,44 @@ pub enum BoundKind {
     },
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Bound {
     pub id: AstNodeId,
+    #[serde(with = "span_encoding")]
     pub span: Span,
     pub kind: BoundKind,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Param {
     pub attributes: AstRange<Attribute>,
     pub id: AstNodeId,
+    #[serde(with = "span_encoding")]
     pub span: Span,
     pub comptime: bool,
     pub variadic: bool,
     pub variadic_name: Option<Symbol>,
+    #[serde(with = "span_encoding::optional")]
     pub variadic_name_span: Option<Span>,
     pub pat: Option<PatId>,
     pub ty: Option<TyId>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum FnBody {
     Block(ExprId),
     Eq(ExprId),
     None,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FnDecl {
     pub id: AstNodeId,
+    #[serde(with = "span_encoding")]
     pub span: Span,
     pub unsafety: bool,
     pub name: Option<Symbol>,
+    #[serde(with = "span_encoding::optional")]
     pub name_span: Option<Span>,
     pub generics: AstRange<GenericParam>,
     pub params: AstRange<Param>,
@@ -186,42 +204,46 @@ pub struct FnDecl {
     pub extern_import: bool,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Field {
     pub id: AstNodeId,
+    #[serde(with = "span_encoding")]
     pub span: Span,
     pub attributes: AstRange<Attribute>,
     pub visibility: Visibility,
     pub name: Option<Symbol>,
+    #[serde(with = "span_encoding::optional")]
     pub name_span: Option<Span>,
     pub ty: TyId,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum VariantKind {
     Unit,
     Tuple(AstRange<Field>),
     Struct(AstRange<Field>),
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Variant {
     pub id: AstNodeId,
+    #[serde(with = "span_encoding")]
     pub span: Span,
     pub attributes: AstRange<Attribute>,
     pub name: Symbol,
+    #[serde(with = "span_encoding")]
     pub name_span: Span,
     pub kind: VariantKind,
     pub discriminant: Option<ExprId>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum StructBody {
     Newtype(Field),
     Record(AstRange<Field>),
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum UseTreeKind {
     Path {
         path: PathId,
@@ -233,15 +255,16 @@ pub enum UseTreeKind {
     },
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct UseItem {
     pub attributes: AstRange<Attribute>,
     pub name: Symbol,
     pub alias: Option<Symbol>,
+    #[serde(with = "span_encoding")]
     pub span: Span,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ItemKind {
     Use(UseTreeKind),
     Function(FnId),
@@ -295,13 +318,15 @@ pub enum ItemKind {
     Error,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Item {
     pub id: AstNodeId,
+    #[serde(with = "span_encoding")]
     pub span: Span,
     pub attributes: AstRange<Attribute>,
     pub visibility: Visibility,
     pub name: Option<Symbol>,
+    #[serde(with = "span_encoding::optional")]
     pub name_span: Option<Span>,
     pub kind: ItemKind,
 }
@@ -352,7 +377,7 @@ pub enum AssignOp {
     Shr,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum LitKind {
     Int { radix: u8, limbs: AstRange<u32> },
     Float { digits: Symbol, exp10: i32 },
@@ -365,7 +390,7 @@ pub enum LitKind {
     RawString { text: Symbol },
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum IndexKind {
     Expr(ExprId),
     Range {
@@ -374,25 +399,27 @@ pub enum IndexKind {
     },
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FieldExpr {
     pub attributes: AstRange<Attribute>,
     pub name: Symbol,
+    #[serde(with = "span_encoding")]
     pub span: Span,
     pub value: Option<ExprId>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MatchArm {
     pub attributes: AstRange<Attribute>,
     pub id: AstNodeId,
+    #[serde(with = "span_encoding")]
     pub span: Span,
     pub pat: PatId,
     pub guard: Option<ExprId>,
     pub body: ExprId,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum SelectArmKind {
     Send {
         chan: ExprId,
@@ -415,15 +442,16 @@ pub enum SelectArmKind {
     Error,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SelectArm {
     pub attributes: AstRange<Attribute>,
     pub id: AstNodeId,
+    #[serde(with = "span_encoding")]
     pub span: Span,
     pub kind: SelectArmKind,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum AsmOperandKind {
     In { reg: Symbol, expr: ExprId },
     Out { reg: Symbol, place: ExprId },
@@ -431,26 +459,29 @@ pub enum AsmOperandKind {
     Clobber { regs: AstRange<Symbol> },
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AsmOperand {
+    #[serde(with = "span_encoding")]
     pub span: Span,
     pub kind: AsmOperandKind,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum FStringPart {
     Text {
         text: Symbol,
+        #[serde(with = "span_encoding")]
         span: Span,
     },
     Interp {
+        #[serde(with = "span_encoding")]
         span: Span,
         expr: ExprId,
         spec: Option<Symbol>,
     },
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum IntrinsicKind {
     SizeOf,
     AlignOf,
@@ -460,7 +491,7 @@ pub enum IntrinsicKind {
     Chan,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ExprKind {
     Path(PathId),
     Literal(LitKind),
@@ -565,15 +596,16 @@ pub enum ExprKind {
     Error,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Expr {
     pub id: AstNodeId,
+    #[serde(with = "span_encoding")]
     pub span: Span,
     pub attributes: AstRange<Attribute>,
     pub kind: ExprKind,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum StmtKind {
     Static {
         name: Symbol,
@@ -605,15 +637,16 @@ pub enum StmtKind {
     },
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Stmt {
     pub attributes: AstRange<Attribute>,
     pub id: AstNodeId,
+    #[serde(with = "span_encoding")]
     pub span: Span,
     pub kind: StmtKind,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum PatKind {
     Wildcard,
     Ident(Symbol),
@@ -642,6 +675,7 @@ pub enum PatKind {
     Or(AstRange<PatId>),
     At {
         name: Symbol,
+        #[serde(with = "span_encoding")]
         name_span: Span,
         pat: PatId,
     },
@@ -651,27 +685,30 @@ pub enum PatKind {
     Error,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RestPat {
     pub name: Option<Symbol>,
+    #[serde(with = "span_encoding")]
     pub span: Span,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FieldPat {
     pub name: Symbol,
+    #[serde(with = "span_encoding")]
     pub span: Span,
     pub pat: Option<PatId>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Pat {
     pub id: AstNodeId,
+    #[serde(with = "span_encoding")]
     pub span: Span,
     pub kind: PatKind,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum TyKind {
     Never,
     Infer,
@@ -697,23 +734,25 @@ pub enum TyKind {
     Error,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Ty {
     pub id: AstNodeId,
+    #[serde(with = "span_encoding")]
     pub span: Span,
     pub kind: TyKind,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AstFile {
     pub source: SourceFileId,
     pub inner_attributes: AstRange<Attribute>,
     pub items: AstRange<ItemId>,
+    #[serde(with = "span_encoding")]
     pub eof_span: Span,
 }
 
 /// 一个源文件的全部 AST 表。子项用连续范围，点查用稠密下标。
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct AstArena {
     pub items: Vec<Item>,
     pub exprs: Vec<Expr>,

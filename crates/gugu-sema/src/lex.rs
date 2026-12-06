@@ -84,7 +84,6 @@ impl<'a> Lexer<'a> {
             }
             self.scan_token();
         }
-        self.skip_trivia();
         self.push(TokenKind::Eof, self.pos, self.pos, None);
     }
 

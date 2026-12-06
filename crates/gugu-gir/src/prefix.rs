@@ -34,7 +34,8 @@ struct PrefixCacheKey {
 
 struct DecodedBuiltinPrefix {
     sema: Arc<crate::sema_prefix::DecodedSemaPrefix>,
-    expansions: Arc<[crate::expand::RecordedFragment]>,
+    parsed: gugu_sema::parsed_prefix::DecodedParsedPrefix,
+    mono: crate::mono::builtin::BuiltinMonoCache,
     record_types: Vec<crate::gir::concrete::RecordTypes>,
     gir_bodies: gugu_base::SharedTable<crate::gir::GirBody>,
     gir_body_fingerprints: Arc<[[u8; 32]]>,
@@ -63,7 +64,8 @@ fn same_allocation(left: &RuntimePrebuiltV1, right: &RuntimePrebuiltV1) -> bool 
         && left.module_order == right.module_order
         && left.fingerprints == right.fingerprints
         && left.blocks == right.blocks
-        && same_bytes(&left.expansions, &right.expansions)
+        && same_bytes(&left.parsed, &right.parsed)
+        && same_bytes(&left.mono, &right.mono)
         && same_bytes(&left.names, &right.names)
         && same_bytes(&left.identities, &right.identities)
         && same_bytes(&left.hir, &right.hir)
@@ -153,15 +155,16 @@ pub struct BuiltinPrefix<'a> {
 }
 
 impl<'a> BuiltinPrefix<'a> {
-    /// 在重绑 Span 前读取已验证的展开片段；复用同一物化表解码缓存。
-    pub(crate) fn expansions(
+    /// 安装已解析、配置并展开的内建模块；生成源码先恢复，Span 再绑定当前会话。
+    pub(crate) fn parsed(
         prebuilt: Option<&RuntimePrebuiltV1>,
         target: &str,
-    ) -> Result<Arc<[crate::expand::RecordedFragment]>, Vec<Diagnostic>> {
+        sources: &mut crate::SourceMap,
+    ) -> Result<(Vec<crate::ParsedModule>, crate::expand::ExpansionInputs), Vec<Diagnostic>> {
         let prebuilt = prebuilt.ok_or_else(|| invalid("runtime artifact 缺少内建块物化表"))?;
-        Ok(Arc::clone(
-            &load_base(prefix_cache(), prebuilt, target)?.expansions,
-        ))
+        load_base(prefix_cache(), prebuilt, target)?
+            .parsed
+            .install(sources)
     }
 
     /// 解码并校验内建块前缀。
@@ -196,6 +199,11 @@ impl<'a> BuiltinPrefix<'a> {
         &self.sema
     }
 
+    /// 已验证且仅引用内建前缀的单态化实例，跨用户源码复用。
+    pub fn mono_cache(&self) -> &crate::mono::builtin::BuiltinMonoCache {
+        &self.data.mono
+    }
+
     /// 内建 owner 的 generic GIR body；下标与 HIR `owners` 一一对应。
     pub fn gir_body(&self, index: usize) -> Option<&crate::gir::GirBody> {
         self.data.gir_bodies.get(index)
@@ -227,9 +235,22 @@ fn decode_base(
     content_identity: [u8; 32],
 ) -> Result<DecodedBuiltinPrefix, Vec<Diagnostic>> {
     let sema = crate::sema_prefix::DecodedSemaPrefix::decode(prebuilt, content_identity)?;
-    let expansions: Vec<crate::expand::RecordedFragment> =
-        decode_table(prebuilt, "source.expansions", &prebuilt.expansions)?;
+    let declared = declared_content_digest(prebuilt, "source.parsed")
+        .ok_or_else(|| invalid("内建块物化表缺少 source.parsed 表指纹"))?;
+    if table_fingerprint("source.parsed", &[&prebuilt.parsed]).1 != declared {
+        return Err(invalid("内建块物化表的 source.parsed 表内容摘要不符"));
+    }
+    let parsed = gugu_sema::parsed_prefix::DecodedParsedPrefix::decode(
+        &prebuilt.parsed,
+        &prebuilt.module_order,
+    )?;
     let record_types = decode_table(prebuilt, RECORD_TYPES_TABLE, &prebuilt.record_types)?;
+    let records = decode_table(prebuilt, "mono.instances", &prebuilt.mono)?;
+    let mono = crate::mono::builtin::BuiltinMonoCache::from_records(
+        records,
+        sema.hir().module(),
+        sema.identities(),
+    )?;
     // GIR body 逐条编码，表摘要按「空表头 + 全部 body」一组计算，与构建期一致。
     let mut slices: Vec<&[u8]> = prebuilt.gir_bodies.iter().map(AsRef::as_ref).collect();
     slices.insert(0, &[]);
@@ -267,7 +288,8 @@ fn decode_base(
     gir_bodies.share();
     Ok(DecodedBuiltinPrefix {
         sema,
-        expansions: Arc::from(expansions),
+        parsed,
+        mono,
         record_types,
         gir_bodies,
         gir_body_fingerprints: Arc::from(fingerprints),
@@ -402,38 +424,12 @@ mod cache_tests {
         source_map
             .prepend_builtin_prefix(builtins)
             .expect("artifact 与用户源码路径不冲突");
-        let cfg = crate::cfg::CfgContext::target_only(TargetName::X86_64Linux);
-        let paths = source_map
-            .snapshots()
-            .iter()
-            .map(|source| source.logical_path().to_owned())
-            .collect();
-        let mut modules = crate::parse_modules(&source_map, "", &cfg, &paths).unwrap();
-        modules.sort_by(|left, right| left.path.cmp(&right.path));
-        let prebuilt = resources.prebuilt().unwrap();
-        let replay: Vec<crate::expand::RecordedFragment> =
-            crate::sema_prefix::decode_table(prebuilt, "source.expansions", &prebuilt.expansions)
-                .unwrap();
-        let queries = crate::QueryEngine::new();
-        crate::expand_modules(
-            &mut modules,
+        BuiltinPrefix::parsed(
+            resources.prebuilt(),
+            resources.target_name(),
             &mut source_map,
-            &cfg,
-            &queries,
-            crate::BUILTIN_PACKAGE_IDENTITY,
-            &Default::default(),
-            None,
-            None,
-            0,
-            Some(&replay),
         )
         .unwrap();
-        assert!(
-            !queries
-                .completed_by_kind()
-                .contains_key(&crate::query::QueryKind::ExpandSourceMacro),
-            "内建宏重放不能重新执行脚本"
-        );
         for source in user_sources {
             source_map.push_snapshot(source).unwrap();
         }
@@ -554,9 +550,13 @@ mod cache_tests {
         changed_bytes.names = bytes::Bytes::from_static(b"damaged names table");
         assert!(load_base(&registry, &changed_bytes, target).is_err());
 
-        let mut changed_expansions = original.clone();
-        changed_expansions.expansions = bytes::Bytes::from_static(b"damaged expansion table");
-        assert!(load_base(&registry, &changed_expansions, target).is_err());
+        let mut changed_parsed = original.clone();
+        changed_parsed.parsed = bytes::Bytes::from_static(b"damaged parsed table");
+        assert!(load_base(&registry, &changed_parsed, target).is_err());
+
+        let mut changed_mono = original.clone();
+        changed_mono.mono = bytes::Bytes::from_static(b"damaged mono table");
+        assert!(load_base(&registry, &changed_mono, target).is_err());
     }
 
     #[test]

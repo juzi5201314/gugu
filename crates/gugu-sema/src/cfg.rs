@@ -146,7 +146,7 @@ impl CfgContext {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ConfiguredAst {
     module_active: bool,
     items: Vec<bool>,
@@ -162,6 +162,23 @@ pub struct ConfiguredAst {
 }
 
 impl ConfiguredAst {
+    pub(crate) fn validate_lengths(&self, arena: &AstArena) -> bool {
+        [
+            (self.items.len(), arena.items.len()),
+            (self.fields.len(), arena.fields.len()),
+            (self.variants.len(), arena.variants.len()),
+            (self.use_items.len(), arena.use_items.len()),
+            (self.field_exprs.len(), arena.field_exprs.len()),
+            (self.match_arms.len(), arena.match_arms.len()),
+            (self.select_arms.len(), arena.select_arms.len()),
+            (self.params.len(), arena.params.len()),
+            (self.stmts.len(), arena.stmts.len()),
+            (self.exprs.len(), arena.exprs.len()),
+        ]
+        .into_iter()
+        .all(|(configured, nodes)| configured == nodes)
+    }
+
     pub fn module_active(&self) -> bool {
         self.module_active
     }

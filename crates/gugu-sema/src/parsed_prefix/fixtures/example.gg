@@ -1,0 +1,2 @@
+#[cfg(os = "linux")]
+pub fn value(x: int) int { x + 1 }

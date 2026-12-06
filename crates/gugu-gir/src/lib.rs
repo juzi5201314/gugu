@@ -372,30 +372,32 @@ fn check_sources(
         )]);
     }
     let user_sources = source_map.take_unexpanded_snapshots();
-    let (builtin_paths, _) = install_builtin_sources(source_map, resources, "")?;
-    let builtin_cfg = cfg::CfgContext::target_only(cfg.target());
-    let mut modules = parse_modules(source_map, "", &builtin_cfg, &builtin_paths)?;
-    modules.sort_by(|left, right| left.path.cmp(&right.path));
-    let replay = match mode {
-        PrefixMode::Install => Some(prefix::BuiltinPrefix::expansions(
+    let (_builtin_paths, _) = install_builtin_sources(source_map, resources, "")?;
+    let (mut modules, mut expansion_inputs) = match mode {
+        PrefixMode::Install => prefix::BuiltinPrefix::parsed(
             resources.prebuilt(),
             resources.target_name(),
-        )?),
+            source_map,
+        )?,
         #[cfg(all(any(test, feature = "test-support"), feature = "slow-tests"))]
-        PrefixMode::Derive => None,
+        PrefixMode::Derive => {
+            let builtin_cfg = cfg::CfgContext::target_only(cfg.target());
+            let mut modules = parse_modules(source_map, "", &builtin_cfg, &_builtin_paths)?;
+            modules.sort_by(|left, right| left.path.cmp(&right.path));
+            let inputs = expand_modules(
+                &mut modules,
+                source_map,
+                &builtin_cfg,
+                queries,
+                BUILTIN_PACKAGE_IDENTITY,
+                &BTreeSet::new(),
+                None,
+                None,
+                0,
+            )?;
+            (modules, inputs)
+        }
     };
-    let mut expansion_inputs = expand_modules(
-        &mut modules,
-        source_map,
-        &builtin_cfg,
-        queries,
-        BUILTIN_PACKAGE_IDENTITY,
-        &BTreeSet::new(),
-        None,
-        None,
-        0,
-        replay.as_deref(),
-    )?;
     let materialized_sources = source_map.snapshots().len();
     let materialized_modules = modules.len();
     let installed = cached_builtin_sources(resources, is_probe_builtin_source(entry))?;
@@ -474,7 +476,6 @@ fn check_sources(
         prefix.as_ref().map(prefix::BuiltinPrefix::sema),
         embed,
         materialized_modules,
-        None,
     )?;
     expansion_inputs.budget.extend(suffix_inputs.budget);
     expansion_inputs.macros.extend(suffix_inputs.macros);
@@ -618,7 +619,6 @@ fn expand_modules(
     prefix: Option<&sema_prefix::SemaPrefix>,
     embed: Option<&gugu_sema::semantics::comptime::embed::EmbedHost>,
     first_module: usize,
-    replay: Option<&[expand::RecordedFragment]>,
 ) -> Result<expand::ExpansionInputs, Vec<Diagnostic>> {
     expand::run(
         modules,
@@ -630,7 +630,6 @@ fn expand_modules(
         prefix,
         embed,
         first_module,
-        replay,
     )
     .map_err(|errors| expand::reanchor_errors(errors, source_map))
 }
@@ -725,7 +724,8 @@ fn derive_world(
 /// 因此这里的每个下标在用户编译中仍然有效。
 pub struct BuiltinDerivation {
     pub module_order: Vec<String>,
-    pub expansions: Vec<u8>,
+    pub parsed: Vec<u8>,
+    pub mono: Vec<u8>,
     pub names: Vec<u8>,
     pub identities: Vec<u8>,
     pub checked: Vec<u8>,
@@ -767,9 +767,9 @@ pub fn derive_builtin(
         None,
         None,
         0,
-        None,
     )?;
     let module_order = modules.iter().map(|module| module.path.clone()).collect();
+    let parsed = gugu_sema::parsed_prefix::record(&modules, source_map, &expansions)?;
     let (names, derived) = derive_world(
         &modules,
         source_map,
@@ -787,7 +787,8 @@ pub fn derive_builtin(
     )?;
     Ok(BuiltinDerivation {
         module_order,
-        expansions: encode_table(&expansions.fragments)?,
+        parsed,
+        mono: encode_table(&derived.mono_instances)?,
         names: encode_table(&names)?,
         identities: encode_table(&derived.identities)?,
         checked: encode_table(&derived.checked)?,

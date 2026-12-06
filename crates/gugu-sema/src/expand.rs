@@ -43,21 +43,12 @@ const DEFAULT_FUEL_LIMIT: u64 = 10_000_000;
 const DEFAULT_HEAP_LIMIT: u64 = 16 * 1024 * 1024;
 
 /// 前端 action 消费的宏输入与预算摘要。
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct ExpansionInputs {
     /// 有效预算的规范编码。
     pub budget: Vec<u8>,
     /// 生成文本摘要，key 为生成快照逻辑路径。
     pub macros: BTreeMap<String, [u8; 32]>,
-    /// 按展开顺序保存片段，供内建 artifact 重放同一拼接路径。
-    pub fragments: Vec<RecordedFragment>,
-}
-
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub struct RecordedFragment {
-    call: Span,
-    slot: SourceSlot,
-    text: String,
 }
 
 /// 六项独立预算的运行账本。
@@ -179,7 +170,6 @@ pub fn run(
     prefix: Option<&crate::sema_prefix::SemaPrefix>,
     embed: Option<&semantics::comptime::embed::EmbedHost>,
     first_module: usize,
-    replay: Option<&[RecordedFragment]>,
 ) -> Result<ExpansionInputs, Vec<Diagnostic>> {
     let mut budget = ExpansionBudget::default();
     let mut token_files: Vec<_> = modules.iter().map(TokenFileTable::new).collect();
@@ -213,33 +203,7 @@ pub fn run(
             break;
         }
         round += 1;
-        let fragments = if let Some(replay) = replay {
-            let start = inputs.fragments.len();
-            let recorded = replay
-                .get(start..start + calls.len())
-                .ok_or_else(|| crate::sema_prefix::invalid("内建宏展开片段数量不足"))?;
-            calls
-                .iter()
-                .zip(recorded)
-                .map(|(call, fragment)| {
-                    if fragment.call.file() != call.call.file()
-                        || fragment.call.start() != call.call.start()
-                        || fragment.call.end() != call.call.end()
-                        || fragment.call.expansion() != call.call.expansion()
-                        || fragment.slot != call.slot
-                    {
-                        return Err(crate::sema_prefix::invalid(
-                            "内建宏展开片段与调用位置不一致",
-                        ));
-                    }
-                    charge_expansion(&mut budget, &token_files, sources, modules, call)?;
-                    Ok(Fragment {
-                        slot: fragment.slot,
-                        text: fragment.text.clone(),
-                    })
-                })
-                .collect::<Result<Vec<_>, _>>()?
-        } else {
+        let fragments = {
             // 冻结输入，在同一语义模型上求值本轮全部宏脚本。
             let names =
                 names::analyze_with_prefix(package_identity, external_packages, modules, prefix)?;
@@ -275,11 +239,6 @@ pub fn run(
         };
         // 阶段 B：注册展开并拼接生成片段。
         for (call, fragment) in calls.into_iter().zip(fragments) {
-            inputs.fragments.push(RecordedFragment {
-                call: call.call.clone(),
-                slot: fragment.slot,
-                text: fragment.text.clone(),
-            });
             splice_one(
                 modules,
                 sources,
@@ -293,9 +252,6 @@ pub fn run(
                 cfg,
             )?;
         }
-    }
-    if replay.is_some_and(|replay| replay.len() != inputs.fragments.len()) {
-        return Err(crate::sema_prefix::invalid("内建宏展开片段未全部消费"));
     }
     inputs.budget = encode_budget(modules, &token_files, sources, &budget);
     Ok(inputs)

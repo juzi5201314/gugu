@@ -5,6 +5,7 @@
 //! 分配。闭合在 `LowerHir` 冻结后运行，替换与 impl 选择复用语义层的
 //! `substitute`/`select_impl`，不建立第二套 trait 选择。
 
+pub mod builtin;
 pub mod collect;
 pub mod instantiate;
 pub mod keys;

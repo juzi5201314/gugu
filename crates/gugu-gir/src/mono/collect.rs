@@ -15,6 +15,7 @@ use crate::Diagnostic;
 use crate::hash::hash_domain;
 use crate::query::QueryEngine;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// `MonoWorldV1` schema。
@@ -222,8 +223,14 @@ impl<'a, 'b> Driver<'a, 'b> {
                 .queued
                 .remove(&digest)
                 .ok_or_else(|| vec![missing_entry()])?;
-            let record =
-                instantiate::instantiate(self.context, self.interner, self.queries, &entry)?;
+            let cached = super::builtin::load(self.context, self.interner, &entry)
+                .map_err(|error| vec![error])?;
+            let record = match &cached {
+                Some(cached) => cached.record(),
+                None => {
+                    instantiate::instantiate(self.context, self.interner, self.queries, &entry)?
+                }
+            };
             let arguments: Vec<_> = entry.bindings.values().cloned().collect();
             let link = AncestryLink {
                 definition: entry.key.definition,
@@ -255,26 +262,40 @@ impl<'a, 'b> Driver<'a, 'b> {
                             .collect::<Vec<_>>()
                     })?;
             }
-            if let Some(body_index) = self.body_indices[entry.definition.index()] {
-                let body = &gir.bodies[body_index];
-                for glue in crate::contract::demand::referenced(self.context, body, &entry.bindings)
-                {
-                    if let Some(definition) =
-                        crate::contract::demand::definition(self.context, glue)
-                    {
-                        let entry = instantiate::root_entry(
+            let glue = match &cached {
+                Some(cached) => Cow::Borrowed(cached.glue()),
+                None => Cow::Owned(self.body_indices[entry.definition.index()].map_or_else(
+                    Vec::new,
+                    |index| {
+                        crate::contract::demand::referenced(
                             self.context,
-                            self.interner,
-                            definition,
-                            BTreeMap::new(),
+                            &gir.bodies[index],
+                            &entry.bindings,
                         )
-                        .map_err(|error| vec![error])?;
-                        self.enqueue_root(&RootSeed {
-                            key: entry.key.clone(),
-                            entry,
-                            category: RootCategoryV1::RuntimeCandidate,
-                        })?;
-                    }
+                        .into_iter()
+                        .map(str::to_owned)
+                        .collect()
+                    },
+                )),
+            };
+            if cached.is_none() {
+                super::builtin::store(self.context, &entry, &record, &glue)
+                    .map_err(|error| vec![error])?;
+            }
+            for glue in glue.iter() {
+                if let Some(definition) = crate::contract::demand::definition(self.context, glue) {
+                    let entry = instantiate::root_entry(
+                        self.context,
+                        self.interner,
+                        definition,
+                        BTreeMap::new(),
+                    )
+                    .map_err(|error| vec![error])?;
+                    self.enqueue_root(&RootSeed {
+                        key: entry.key.clone(),
+                        entry,
+                        category: RootCategoryV1::RuntimeCandidate,
+                    })?;
                 }
             }
             if self.done.len() >= u32::MAX as usize {

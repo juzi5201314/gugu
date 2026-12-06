@@ -133,6 +133,8 @@ SourceSnapshot {
 
 `Span` 为 `{ file: SourceFileId, start: u32, end: u32, expansion: ExpansionId }`，使用半开字节区间。原始源码的 `ExpansionId` 为 0；源码宏生成节点使用非零展开记录，不伪造为调用点原始 span。内建 lowering 生成节点仍使用父节点 span 和非零的内建 lowering 原因编号。
 
+内建解析表保留固定源码前缀内的 AST、token、符号和展开编号；首次解码验证 arena 引用范围与无环结构，安装时按相同路径和内容摘要恢复生成源码。解析表中的 Span 只编码文件号、起止字节和展开号四个 `u32`，不重复保存路径及行列；解码后的未绑定位置不分配路径。安装时 `SourceMap::restore_span` 验证文件、展开及 UTF-8 边界，再从已验证源码重建路径、行列和会话绑定。追加的探针与用户源码继续使用正常解析路径，其编号不得进入这份共享解析前缀；其它诊断和缓存的 Span 编码保持原有契约。
+
 源码宏的每次成功展开登记一个不可变 `ExpansionRecord`：
 
 ```text
@@ -149,7 +151,7 @@ ExpansionRecord {
 
 `ExpansionId` 在一次 action 内按外层调用位置、展开轮次和生成片段顺序确定分配；它不是持久语义身份，不能进入稳定定义键、`MonoKey` 或规范常量值。生成节点的路径解析上下文由语言规范的 source slot 规则决定，不能用 `ExpansionId` 的数值偶然消歧。
 
-lexer 输出一个连续 `TokenBuffer`。每个 token 保存 `kind`、半开字节区间和可选 `Symbol`；空白、换行、行注释（`//` / `///` / `//!`）和可嵌套块注释作为 trivia 连续保存在每个 token 的前导范围里。AST 不复制注释正文。格式化器读取同一 `TokenBuffer` 与 AST，因此注释、raw 字符串和字面量原始拼写不会在解析阶段丢失。
+lexer 输出一个连续 `TokenBuffer`。每个 token 保存 `kind`、半开字节区间和可选 `Symbol`；空白、换行、行注释（`//` / `///` / `//!`）和可嵌套块注释作为 trivia 连续保存在每个 token 的前导范围里。文件末尾的空白和注释归属 EOF token，全部 trivia 恰好覆盖一次，生成片段沿用同一规则。AST 不复制注释正文。格式化器读取同一 `TokenBuffer` 与 AST，因此注释、raw 字符串和字面量原始拼写不会在解析阶段丢失。
 
 `.` 后接数字、以及整数后的孤立 `.`，都拆成 `Dot` 与 `Int`，不形成 `Float`。行末能否结束语句由记号的 `continues_line` 谓词（二元运算符、`(`、`[`、`{`、`,`、`.`、`::`、`..`、`:`、`=`、`=>`、`?`）加上 parser 的括号深度共同决定；词法器把换行保留为 trivia，不插入 `terminator`。`#[]` / `#![]` 内部是扁平记号；词法器校验闭集属性名与 `repr`/`derive`/lint/`ffi`/`cfg` 记号形状，不求值 feature 或自定义 cfg。
 

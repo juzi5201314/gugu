@@ -387,6 +387,26 @@ pub struct Span {
 }
 
 impl Span {
+    /// 从持久位置建立未绑定占位值，不分配路径；使用前必须经 `SourceMap::restore_span`
+    /// 校验文件、范围与展开编号，并从已核对身份的源码表恢复路径和行列。
+    pub fn from_persistent(
+        file: SourceFileId,
+        start: u32,
+        end: u32,
+        expansion: ExpansionId,
+    ) -> Self {
+        Self {
+            file,
+            table: SourceTableId::UNBOUND,
+            path: PathBuf::new(),
+            start,
+            end,
+            expansion,
+            line: 0,
+            column: 0,
+        }
+    }
+
     fn from_snapshot(
         file: SourceFileId,
         table: SourceTableId,
@@ -708,6 +728,16 @@ impl SourceMap {
         Span::from_snapshot(file, self.table, snapshot, start, end, expansion)
     }
 
+    /// 校验持久位置并重建完整 Span；调用方须先核对源码表的路径与内容身份。
+    pub fn restore_span(&self, span: &Span) -> Result<Span, SpanError> {
+        self.span(
+            span.file,
+            span.start as usize,
+            span.end as usize,
+            span.expansion,
+        )
+    }
+
     /// 注册一个成功的源码宏展开。
     pub fn register_expansion(
         &mut self,
@@ -892,6 +922,41 @@ mod tests {
 
     fn snapshot(path: &str, source: &str) -> SourceSnapshot {
         SourceSnapshot::from_str(Path::new(path), source).expect("snapshot builds")
+    }
+
+    #[test]
+    fn persistent_positions_restore_from_current_source_map() {
+        let original = SourceMap::new(vec![snapshot("std/a.gg", "中\nvalue")]).unwrap();
+        let file = SourceFileId::new(0);
+        let span = original.span(file, 4, 9, ExpansionId::ROOT).unwrap();
+        let mut current = SourceMap::new(vec![snapshot("main.gg", "fn main() {}")]).unwrap();
+        current.take_unexpanded_snapshots();
+        current
+            .push_snapshot(original.snapshots()[0].clone())
+            .unwrap();
+        assert_ne!(span.table(), current.table());
+        let position = Span::from_persistent(file, span.start(), span.end(), span.expansion());
+        assert!(position.path().as_os_str().is_empty());
+        assert_eq!((position.line(), position.column()), (0, 0));
+        let rebound = current.restore_span(&position).unwrap();
+        assert_eq!(rebound.table(), current.table());
+        assert_eq!(
+            rebound,
+            current.span(file, 4, 9, ExpansionId::ROOT).unwrap()
+        );
+
+        for invalid in 0..5 {
+            let mut position = position.clone();
+            match invalid {
+                0 => position.start = 1,
+                1 => position.end = 10,
+                2 => position.start = 10,
+                3 => position.file = SourceFileId::new(1),
+                _ => position.expansion = ExpansionId::new(1),
+            }
+            assert!(current.restore_span(&position).is_err());
+            assert_eq!(position.table(), SourceTableId::UNBOUND);
+        }
     }
 
     #[test]

@@ -3,7 +3,7 @@ use crate::source::SourceFileId;
 use super::intern::{Symbol, SymbolInterner};
 
 /// 词法记号种类。空白、换行与注释不在此枚举中，见 [`TriviaKind`]。
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum TokenKind {
     Ident,
     Int,
@@ -167,7 +167,7 @@ impl TokenKind {
 }
 
 /// Trivia 种类：空白、换行与注释连续保存在 token 之前的范围里。
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum TriviaKind {
     Whitespace,
     Newline,
@@ -178,7 +178,7 @@ pub enum TriviaKind {
 }
 
 /// 一个带半开字节区间的 trivia。
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Trivia {
     pub kind: TriviaKind,
     pub start: u32,
@@ -189,7 +189,7 @@ pub struct Trivia {
 ///
 /// AoS：parser 顺序扫描 kind/区间；payload 只在 ident 与字面量上使用。
 /// `trivia_start`/`trivia_len` 指向同一 [`TokenBuffer`] 的 trivia 切片。
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Token {
     pub kind: TokenKind,
     pub start: u32,
@@ -206,7 +206,7 @@ impl Token {
 }
 
 /// 一个源文件的 token 与 trivia 连续缓冲。
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct TokenBuffer {
     pub file: Option<SourceFileId>,
     pub tokens: Vec<Token>,

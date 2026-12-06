@@ -1,0 +1,2 @@
+pub fn tail() int = 4
+// 片段末尾注释

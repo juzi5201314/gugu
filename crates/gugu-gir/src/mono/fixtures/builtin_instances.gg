@@ -1,0 +1,2 @@
+fn identity[T](value: T) T = value
+fn retained() () { _ = identity(7); _ = identity(true) }
