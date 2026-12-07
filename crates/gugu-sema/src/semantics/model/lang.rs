@@ -538,11 +538,10 @@ impl Model<'_> {
             return Some(path.join("."));
         }
         let first = path.first()?;
-        for import in &self.names.imports {
-            if import.module.index() != module
-                || import.alias != *first
-                || exported && !import.public
-            {
+        let imports = self.imports_by_alias[module].get(first)?;
+        for &import_index in imports {
+            let import = &self.names.imports[import_index];
+            if exported && !import.public {
                 continue;
             }
             match &import.target {

@@ -12,7 +12,16 @@ enum Position {
 
 impl Layouts<'_, '_> {
     pub(super) fn validate_abi(&mut self, target: TargetName) -> Result<(), Diagnostic> {
-        for (module, parsed) in self.model.modules.iter().enumerate() {
+        self.validate_abi_range(target, 0..self.model.modules.len())
+    }
+
+    pub(super) fn validate_abi_range(
+        &mut self,
+        target: TargetName,
+        modules: std::ops::Range<usize>,
+    ) -> Result<(), Diagnostic> {
+        for module in modules {
+            let parsed = &self.model.modules[module];
             for (index, item) in parsed.arena.items.iter().enumerate() {
                 if !parsed.configured.item_active(ItemId(index as u32)) {
                     continue;
@@ -100,7 +109,11 @@ impl Layouts<'_, '_> {
                 if layout.size == 0 {
                     return Ok(false);
                 }
-                let variants = self.model.variants(ty).expect("名义类型已形成");
+                let variants = if nominal.params.is_empty() {
+                    std::borrow::Cow::Borrowed(nominal.variants.as_slice())
+                } else {
+                    std::borrow::Cow::Owned(self.model.variants(ty).expect("名义类型已形成"))
+                };
                 if nominal.is_enum {
                     if variants.iter().any(|variant| !variant.fields.is_empty()) {
                         return Ok(false);

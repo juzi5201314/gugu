@@ -6,7 +6,8 @@ use super::super::{
     names::{NameResolution, ResolvedTarget},
 };
 use crate::{Diagnostic, DiagnosticCode};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt::Write as _;
 mod attributes;
 mod const_generics;
 mod derive;
@@ -27,11 +28,36 @@ pub use substitution::substitute;
 mod paths;
 #[cfg(test)]
 mod tests;
+/// 携带泛型、APIT 或 comptime 参数的函数跨度，按模块内 FnId 逆序紧致存储。
+#[derive(Clone, Copy)]
+pub(super) struct ParamFnSpan {
+    pub(super) file: crate::SourceFileId,
+    pub(super) expansion: crate::ExpansionId,
+    pub(super) start: u32,
+    pub(super) end: u32,
+    pub(super) function: u32,
+}
+
+type SpanKey = (
+    crate::SourceFileId,
+    crate::source::SourceTableId,
+    crate::ExpansionId,
+    u32,
+    u32,
+);
+
 pub struct Model<'a> {
     pub modules: &'a [ParsedModule],
     /// 由 `RuntimeResources` 以 `Runtime` 角色注入的模块下标；GC 控制原语的授权依据。
     pub runtime_sources: std::collections::BTreeSet<usize>,
     pub nominal: Vec<Nominal>,
+    nominal_by_def: HashMap<DefRef, usize>,
+    /// 非泛型枚举的变体名 → `(nominal 下标, variant 下标)`，加速 `constructor` 无限定查找。
+    non_generic_enum_variants: HashMap<String, Vec<(usize, usize)>>,
+    hasher_nominal: Option<usize>,
+    formatter_nominal: Option<usize>,
+    std_text_module: Option<usize>,
+    std_math_module: Option<usize>,
     pub traits: super::traits::Traits,
     pub(super) opaques: super::opaque::Opaques,
     pub(super) foreign: super::foreign::Foreign,
@@ -42,22 +68,15 @@ pub struct Model<'a> {
     pub embed: Option<super::comptime::embed::EmbedHost>,
     // 模块/FnDecl 编号稠密；匿名闭包没有具名 ItemId，不参与函数地址的初始化依赖。
     function_items: Vec<Vec<Option<ItemId>>>,
+    /// 每个模块内实际可能向 `parameters_at` 贡献绑定的函数列表（按 `FnId` 逆序）。
+    param_fns: Vec<Vec<ParamFnSpan>>,
+    /// 每个模块中所有 comptime 泛型参数与 comptime 值形参的名字集合。
+    comptime_param_names: Vec<HashSet<&'a str>>,
     local_items_by_name: Vec<HashMap<&'a str, Vec<ItemId>>>,
     imports_by_alias: Vec<HashMap<&'a str, Vec<usize>>>,
     module_path_index: HashMap<&'a str, usize>,
     builtin_module_path_index: HashMap<&'a str, usize>,
-    items_by_span: Vec<
-        HashMap<
-            (
-                crate::SourceFileId,
-                crate::source::SourceTableId,
-                crate::ExpansionId,
-                u32,
-                u32,
-            ),
-            ItemId,
-        >,
-    >,
+    items_by_span: Vec<HashMap<SpanKey, ItemId>>,
     name_fingerprint: [u8; 32],
 }
 impl<'a> Model<'a> {
@@ -83,25 +102,23 @@ impl<'a> Model<'a> {
     }
 
     pub(super) fn hasher_type(&self) -> Ty {
-        self.nominal
-            .iter()
-            .position(|nominal| {
-                nominal.name == "Hasher"
-                    && self.modules[nominal.definition.module].builtin
-                    && self.modules[nominal.definition.module].path == "std.hash"
-            })
+        self.hasher_nominal
             .map_or(Ty::Error, |index| Ty::Named(index, Vec::new()))
     }
 
     pub(super) fn formatter_type(&self) -> Ty {
-        self.nominal
-            .iter()
-            .position(|nominal| {
-                nominal.name == "Formatter"
-                    && self.modules[nominal.definition.module].builtin
-                    && self.modules[nominal.definition.module].path == "std.fmt"
-            })
+        self.formatter_nominal
             .map_or(Ty::Formatter, |index| Ty::Named(index, Vec::new()))
+    }
+
+    #[inline]
+    pub(super) fn nominal_index(&self, def: DefRef) -> Option<usize> {
+        self.nominal_by_def.get(&def).copied()
+    }
+
+    #[inline]
+    pub(super) fn param_fns(&self, module: usize) -> &[ParamFnSpan] {
+        &self.param_fns[module]
     }
 
     pub fn name_fingerprint(&self) -> [u8; 32] {
@@ -216,7 +233,7 @@ impl<'a> Model<'a> {
             .map(|_| HashMap::<&str, Vec<usize>>::new())
             .collect::<Vec<_>>();
         let mut module_path_index = HashMap::with_capacity(modules.len());
-        let mut builtin_module_path_index = HashMap::new();
+        let mut builtin_module_path_index = HashMap::with_capacity(modules.len());
         let mut items_by_span = Vec::with_capacity(modules.len());
         for (module_index, module) in modules.iter().enumerate() {
             module_path_index
@@ -227,8 +244,9 @@ impl<'a> Model<'a> {
                     .entry(module.path.as_str())
                     .or_insert(module_index);
             }
-            let mut local_items = HashMap::<&str, Vec<ItemId>>::new();
-            let mut span_items = HashMap::new();
+            let item_len = module.arena.items.len();
+            let mut local_items = HashMap::<&str, Vec<ItemId>>::with_capacity(item_len);
+            let mut span_items = HashMap::with_capacity(item_len);
             for (item_index, item) in module.arena.items.iter().enumerate() {
                 if let Some(name) = item.name {
                     local_items
@@ -262,12 +280,39 @@ impl<'a> Model<'a> {
             modules,
             runtime_sources,
             nominal: Vec::new(),
+            nominal_by_def: HashMap::new(),
+            non_generic_enum_variants: HashMap::new(),
+            hasher_nominal: None,
+            formatter_nominal: None,
+            std_text_module: builtin_module_path_index.get("std.text").copied(),
+            std_math_module: builtin_module_path_index.get("std.math").copied(),
             names,
             eval_profile: super::comptime::eval::EvalProfile::default(),
             traits: super::traits::Traits::default(),
             opaques: super::opaque::Opaques::default(),
             foreign: super::foreign::Foreign::default(),
             embed: None,
+            param_fns: vec![Vec::new(); modules.len()],
+            comptime_param_names: modules
+                .iter()
+                .map(|module| {
+                    let mut names = HashSet::new();
+                    for parameter in &module.arena.generic_params {
+                        if let GenericParamKind::Comptime { name, .. } = parameter.kind {
+                            names.insert(module.tokens.intern.get_str(name));
+                        }
+                    }
+                    for parameter in &module.arena.params {
+                        if parameter.comptime
+                            && let Some(pat) = parameter.pat
+                            && let PatKind::Ident(symbol) = module.arena.pats[pat.0 as usize].kind
+                        {
+                            names.insert(module.tokens.intern.get_str(symbol));
+                        }
+                    }
+                    names
+                })
+                .collect(),
             local_items_by_name,
             imports_by_alias,
             module_path_index,
@@ -316,13 +361,29 @@ impl<'a> Model<'a> {
                 let repr = model
                     .representation(definition)
                     .map_err(|error| vec![error])?;
+                let nominal_name = item
+                    .name
+                    .map(|s| model.name(module, s).to_owned())
+                    .unwrap_or_default();
+                let nominal_id = model.nominal.len();
+                if m.builtin {
+                    if nominal_name == "Hasher"
+                        && m.path == "std.hash"
+                        && model.hasher_nominal.is_none()
+                    {
+                        model.hasher_nominal = Some(nominal_id);
+                    } else if nominal_name == "Formatter"
+                        && m.path == "std.fmt"
+                        && model.formatter_nominal.is_none()
+                    {
+                        model.formatter_nominal = Some(nominal_id);
+                    }
+                }
+                model.nominal_by_def.insert(definition, nominal_id);
                 model.nominal.push(Nominal {
                     definition,
                     repr,
-                    name: item
-                        .name
-                        .map(|s| model.name(module, s).to_owned())
-                        .unwrap_or_default(),
+                    name: nominal_name,
                     params,
                     variants: Vec::new(),
                     discriminants: Vec::new(),
@@ -332,6 +393,31 @@ impl<'a> Model<'a> {
         }
         model.collect_foreign()?;
         model.collect_opaques().map_err(|error| vec![error])?;
+        for (module, parsed) in modules.iter().enumerate() {
+            let arena = &parsed.arena;
+            let list = &mut model.param_fns[module];
+            for (index, function) in arena.fns.iter().enumerate().rev() {
+                let has_params = function.generics.len != 0
+                    || model.opaques.apits_by_owner.contains_key(&CallableId {
+                        module,
+                        function: index as u32,
+                    })
+                    || function
+                        .params
+                        .as_slice(&arena.params)
+                        .iter()
+                        .any(|parameter| parameter.comptime);
+                if has_params {
+                    list.push(ParamFnSpan {
+                        file: function.span.file(),
+                        expansion: function.span.expansion(),
+                        start: function.span.start(),
+                        end: function.span.end(),
+                        function: index as u32,
+                    });
+                }
+            }
+        }
         model.collect_traits().map_err(|error| vec![error])?;
         model
             .validate_opaque_bounds()
@@ -423,6 +509,15 @@ impl<'a> Model<'a> {
                 _ => unreachable!(),
             };
             model.nominal[index].variants = variants.map_err(|e| vec![e])?;
+            if model.nominal[index].is_enum && model.nominal[index].params.is_empty() {
+                for (variant_index, variant) in model.nominal[index].variants.iter().enumerate() {
+                    model
+                        .non_generic_enum_variants
+                        .entry(variant.name.clone())
+                        .or_default()
+                        .push((index, variant_index));
+                }
+            }
         }
         model.collect_discriminants().map_err(|error| vec![error])?;
         for (module, parsed) in modules.iter().enumerate() {
@@ -487,28 +582,28 @@ impl<'a> Model<'a> {
         let Some(first) = path.first() else {
             return Err(self.error(module, "空名称路径"));
         };
-        if path.len() == 1 {
-            if let Some(items) = self.local_items_by_name[module].get(first) {
-                for item_id in items {
-                    let i = item_id.0 as usize;
-                    let item = &self.modules[module].arena.items[i];
-                    if self.modules[module].configured.item_active(*item_id)
-                        && (matches!(item.kind, ItemKind::Trait { .. })
-                            || self
-                                .traits
-                                .owners
-                                .get(module)
-                                .and_then(|owners| owners.get(i))
-                                .copied()
-                                .flatten()
-                                .is_none())
-                        && item.name.is_some_and(|s| self.name(module, s) == *first)
-                    {
-                        return Ok(DefRef {
-                            module,
-                            item: *item_id,
-                        });
-                    }
+        if path.len() == 1
+            && let Some(items) = self.local_items_by_name[module].get(first)
+        {
+            for item_id in items {
+                let i = item_id.0 as usize;
+                let item = &self.modules[module].arena.items[i];
+                if self.modules[module].configured.item_active(*item_id)
+                    && (matches!(item.kind, ItemKind::Trait { .. })
+                        || self
+                            .traits
+                            .owners
+                            .get(module)
+                            .and_then(|owners| owners.get(i))
+                            .copied()
+                            .flatten()
+                            .is_none())
+                    && item.name.is_some_and(|s| self.name(module, s) == *first)
+                {
+                    return Ok(DefRef {
+                        module,
+                        item: *item_id,
+                    });
                 }
             }
         }
@@ -569,17 +664,24 @@ impl<'a> Model<'a> {
     pub(super) fn parameters_at(&self, module: usize, span: &crate::Span) -> BTreeMap<String, Ty> {
         let arena = &self.modules[module].arena;
         let mut params = self.associated_scope(module, span);
-        // parser 先分配内层 FnDecl，逆序遍历使内层同名参数覆盖外层。
-        let owners = arena
-            .fns
-            .iter()
-            .enumerate()
-            .rev()
-            .filter(|(_, function)| function.span.contains(span));
-        for (index, owner) in owners {
+        let file = span.file();
+        let expansion = span.expansion();
+        let start = span.start();
+        let end = span.end();
+        // `param_fns` 已按 FnId 逆序排列，使内层同名参数覆盖外层。
+        for entry in &self.param_fns[module] {
+            if entry.file != file
+                || entry.expansion != expansion
+                || entry.start > start
+                || entry.end < end
+            {
+                continue;
+            }
+            let index = entry.function as usize;
+            let owner = &arena.fns[index];
             for id in self.apits(CallableId {
                 module,
-                function: index as u32,
+                function: entry.function,
             }) {
                 let name = Self::apit_name(id);
                 params.insert(name.clone(), Ty::Param(name));
@@ -588,11 +690,13 @@ impl<'a> Model<'a> {
                 let (name, ty) = self.generic_binding(module, &param.kind);
                 params.insert(name, ty);
             }
-            for (_, name, identity) in self.value_const_parameters(CallableId {
-                module,
-                function: index as u32,
-            }) {
-                params.insert(name, Ty::Const(ArrayLength::Param(identity)));
+            if !self.comptime_param_names[module].is_empty() {
+                for (_, name, identity) in self.value_const_parameters(CallableId {
+                    module,
+                    function: entry.function,
+                }) {
+                    params.insert(name, Ty::Const(ArrayLength::Param(identity)));
+                }
             }
         }
         params
@@ -600,7 +704,10 @@ impl<'a> Model<'a> {
 
     pub fn callable_context(&self, id: CallableId) -> BTreeMap<String, Ty> {
         let function = &self.modules[id.module].arena.fns[id.function as usize];
-        let mut context = self.parameters_at(id.module, &function.span);
+        Self::callable_context_from(self.parameters_at(id.module, &function.span))
+    }
+
+    fn callable_context_from(mut context: BTreeMap<String, Ty>) -> BTreeMap<String, Ty> {
         // 关联类型路径是由 Self 推导的查找缓存，不构成独立实例参数。
         context.retain(|name, _| !name.starts_with("Self::"));
         context
@@ -724,26 +831,30 @@ impl<'a> Model<'a> {
             ),
             TyKind::Path(path) => {
                 let parts = self.path(module, path);
-                if let Some(ty) = params.get(&parts.join("::")) {
-                    if matches!(ty, Ty::Const(_)) {
-                        return Err(self.error_at(span, "comptime 泛型参数不是类型"));
+                if !params.is_empty() {
+                    let matched = if parts.len() == 1 {
+                        params.get(parts[0])
+                    } else {
+                        params.get(&parts.join("::"))
+                    };
+                    if let Some(ty) = matched {
+                        if matches!(ty, Ty::Const(_)) {
+                            return Err(self.error_at(span, "comptime 泛型参数不是类型"));
+                        }
+                        return Ok(ty.clone());
                     }
-                    return Ok(ty.clone());
                 }
                 if let Some(ty) = self.projected_type(module, path, params, stack)? {
                     return Ok(ty);
                 }
-                if parts.len() == 1 {
-                    if let Some(t) = params.get(parts[0]) {
-                        return Ok(t.clone());
-                    }
-                    if let Some(t) = Ty::primitive(parts[0]) {
-                        return Ok(if t == Ty::Formatter {
-                            self.formatter_type()
-                        } else {
-                            t
-                        });
-                    }
+                if parts.len() == 1
+                    && let Some(t) = Ty::primitive(parts[0])
+                {
+                    return Ok(if t == Ty::Formatter {
+                        self.formatter_type()
+                    } else {
+                        t
+                    });
                 }
                 let args: Vec<_> = a.paths[path.0 as usize]
                     .segments
@@ -781,12 +892,8 @@ impl<'a> Model<'a> {
                     )
                 })?;
                 self.check_generic_kinds(def, &args, span)?;
-                if let Some((i, n)) = self
-                    .nominal
-                    .iter()
-                    .enumerate()
-                    .find(|(_, n)| n.definition == def)
-                {
+                if let Some(&i) = self.nominal_by_def.get(&def) {
+                    let n = &self.nominal[i];
                     if args.len() != n.params.len() {
                         return Err(self.error_at(span, "泛型实参数量不符"));
                     }
@@ -887,48 +994,8 @@ impl<'a> Model<'a> {
         match m.arena.items[def.item.0 as usize].kind {
             ItemKind::Function(id) => {
                 let f = &m.arena.fns[id.0 as usize];
-                let ps = f
-                    .params
-                    .as_slice(&m.arena.params)
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, _)| m.configured.param_active(f.params.start as usize + i))
-                    .map(|(_, p)| {
-                        if let Some(ty) = p.ty {
-                            self.form(def.module, ty)
-                        } else if self.is_receiver(def.module, p) {
-                            self.parameters_at(def.module, &f.span)
-                                .get("Self")
-                                .cloned()
-                                .ok_or_else(|| self.error_at(&p.span, "self 只能用于关联方法"))
-                        } else {
-                            Err(self.error_at(&p.span, "形参类型尚未推断"))
-                        }
-                    })
-                    .collect::<Result<_, _>>()?;
-                let arguments = self
-                    .callable_context(CallableId {
-                        module: def.module,
-                        function: id.0,
-                    })
-                    .into_values()
-                    .collect();
-                Ok(Ty::Callable(
-                    CallableId {
-                        module: def.module,
-                        function: id.0,
-                    },
-                    arguments,
-                    Box::new(Ty::Function(
-                        ps,
-                        Box::new(
-                            f.return_ty
-                                .map(|ty| self.form(def.module, ty))
-                                .transpose()?
-                                .unwrap_or(Ty::Unit),
-                        ),
-                    )),
-                ))
+                let fn_params = self.parameters_at(def.module, &f.span);
+                self.function_value_type(def.module, id, &fn_params)
             }
             ItemKind::Static { ty, .. } | ItemKind::Const { ty: Some(ty), .. } => {
                 self.form(def.module, ty)
@@ -939,6 +1006,57 @@ impl<'a> Model<'a> {
             _ => Err(self.error_at(span, "声明不是值")),
         }
     }
+
+    /// 复用已计算的函数作用域参数表形成函数值类型，避免对每个形参和返回类型重复扫描外围作用域。
+    pub(super) fn function_value_type(
+        &self,
+        module: usize,
+        id: FnId,
+        fn_params: &BTreeMap<String, Ty>,
+    ) -> Result<Ty, Diagnostic> {
+        let m = &self.modules[module];
+        let f = &m.arena.fns[id.0 as usize];
+        let form_ty = |ty: TyId| {
+            if f.span.contains(&m.arena.tys[ty.0 as usize].span) {
+                self.form_inner(module, ty, fn_params, &mut Vec::new())
+            } else {
+                self.form(module, ty)
+            }
+        };
+        let ps = f
+            .params
+            .as_slice(&m.arena.params)
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| m.configured.param_active(f.params.start as usize + i))
+            .map(|(_, p)| {
+                if let Some(ty) = p.ty {
+                    form_ty(ty)
+                } else if self.is_receiver(module, p) {
+                    fn_params
+                        .get("Self")
+                        .cloned()
+                        .ok_or_else(|| self.error_at(&p.span, "self 只能用于关联方法"))
+                } else {
+                    Err(self.error_at(&p.span, "形参类型尚未推断"))
+                }
+            })
+            .collect::<Result<_, _>>()?;
+        let arguments = Self::callable_context_from(fn_params.clone())
+            .into_values()
+            .collect();
+        Ok(Ty::Callable(
+            CallableId {
+                module,
+                function: id.0,
+            },
+            arguments,
+            Box::new(Ty::Function(
+                ps,
+                Box::new(f.return_ty.map(form_ty).transpose()?.unwrap_or(Ty::Unit)),
+            )),
+        ))
+    }
     pub fn variants(&self, ty: &Ty) -> Option<Vec<Constructor>> {
         let field = |t: Ty| FieldInfo {
             name: "0".into(),
@@ -948,6 +1066,9 @@ impl<'a> Model<'a> {
         match ty.strip_refs() {
             Ty::Named(i, args) => {
                 let n = &self.nominal[*i];
+                if n.params.is_empty() {
+                    return Some(n.variants.clone());
+                }
                 let bindings = n.params.iter().cloned().zip(args.iter().cloned()).collect();
                 Some(
                     n.variants
@@ -1051,25 +1172,24 @@ impl<'a> Model<'a> {
             .iter()
             .enumerate()
             .find(|(_, field)| field.name == name)?;
-        let bindings = nominal
-            .params
-            .iter()
-            .cloned()
-            .zip(arguments.iter().cloned())
-            .collect();
-        Some((index, substitute(&field.ty, &bindings), field.public))
+        let ty = if nominal.params.is_empty() {
+            field.ty.clone()
+        } else {
+            let bindings = nominal
+                .params
+                .iter()
+                .cloned()
+                .zip(arguments.iter().cloned())
+                .collect();
+            substitute(&field.ty, &bindings)
+        };
+        Some((index, ty, field.public))
     }
     pub fn def_module(&self, ty: &Ty) -> Option<usize> {
         match ty.strip_refs() {
             Ty::Named(i, _) => Some(self.nominal[*i].definition.module),
-            Ty::String => self
-                .modules
-                .iter()
-                .position(|module| module.builtin && module.path == "std.text"),
-            Ty::Int { .. } | Ty::Float(_) => self
-                .modules
-                .iter()
-                .position(|module| module.builtin && module.path == "std.math"),
+            Ty::String => self.std_text_module,
+            Ty::Int { .. } | Ty::Float(_) => self.std_math_module,
             _ => None,
         }
     }
@@ -1133,25 +1253,41 @@ impl<'a> Model<'a> {
                 return Ok(Some((ty, variant)));
             }
         }
-        for (index, nominal) in self.nominal.iter().enumerate() {
-            let visible = if nominal.is_enum {
-                qualified == Some(nominal.definition)
-                    || path.len() == 1
-                        && (nominal.definition.module == module
-                            || self.resolve(module, &[nominal.name.as_str()]).ok()
-                                == Some(nominal.definition))
-            } else {
-                whole == Some(nominal.definition)
-            };
-            if !visible || !nominal.params.is_empty() {
-                continue;
-            }
-            if let Some(variant) = nominal
-                .variants
-                .iter()
-                .find(|v| v.name == *name || !nominal.is_enum)
+        if let Some(def) = whole
+            && let Some(&index) = self.nominal_by_def.get(&def)
+        {
+            let nominal = &self.nominal[index];
+            if !nominal.is_enum
+                && nominal.params.is_empty()
+                && let Some(variant) = nominal.variants.first()
             {
                 candidates.push((Ty::Named(index, Vec::new()), variant.clone()));
+            }
+        }
+        if let Some(def) = qualified
+            && let Some(&index) = self.nominal_by_def.get(&def)
+        {
+            let nominal = &self.nominal[index];
+            if nominal.is_enum
+                && nominal.params.is_empty()
+                && let Some(variant) = nominal.variants.iter().find(|v| v.name == *name)
+            {
+                candidates.push((Ty::Named(index, Vec::new()), variant.clone()));
+            }
+        } else if path.len() == 1
+            && let Some(entries) = self.non_generic_enum_variants.get(*name)
+        {
+            for &(index, variant_index) in entries {
+                let nominal = &self.nominal[index];
+                if nominal.definition.module == module
+                    || self.resolve(module, &[nominal.name.as_str()]).ok()
+                        == Some(nominal.definition)
+                {
+                    candidates.push((
+                        Ty::Named(index, Vec::new()),
+                        nominal.variants[variant_index].clone(),
+                    ));
+                }
             }
         }
         match candidates.len() {
@@ -1167,6 +1303,7 @@ fn semantic_name_fingerprint(names: &NameResolution, modules: &[ParsedModule]) -
     for definition in &names.definitions {
         hash.update(&definition.stable_key);
     }
+    let mut scratch = String::with_capacity(64);
     for import in &names.imports {
         hash.update(
             &u64::try_from(import.module.index())
@@ -1175,13 +1312,13 @@ fn semantic_name_fingerprint(names: &NameResolution, modules: &[ParsedModule]) -
         );
         hash.update(&(import.alias.len() as u64).to_le_bytes());
         hash.update(import.alias.as_bytes());
-        hash.update(
-            format!(
-                "{:?}:{:?}:{}",
-                import.namespace, import.target, import.public
-            )
-            .as_bytes(),
+        scratch.clear();
+        let _ = write!(
+            &mut scratch,
+            "{:?}:{:?}:{}",
+            import.namespace, import.target, import.public
         );
+        hash.update(scratch.as_bytes());
     }
     for module in modules {
         hash.update(&(module.path.len() as u64).to_le_bytes());

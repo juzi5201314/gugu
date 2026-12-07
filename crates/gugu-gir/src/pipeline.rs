@@ -77,7 +77,11 @@ pub fn derive(
     } else if recording {
         context.record_builtin(&recorded);
     }
-    let mut mono_world = super::mono::close(&context, queries, &gir)?;
+    let mut mono_world = if prefix.is_some() {
+        super::mono::close_without_contracts(&context, queries, &gir)?
+    } else {
+        super::mono::close(&context, queries, &gir)?
+    };
     if recording {
         super::mono::builtin::record_all_roots(&mut context, queries, &gir)?;
     }
@@ -111,7 +115,8 @@ pub fn derive(
         sources,
         (&installed, entries),
     )?;
-    let gir = super::gir::place_world(&hir, gir, &analysis_world, queries, sources)?;
+    let gir =
+        super::gir::place_world_with_prefix(&hir, gir, &analysis_world, queries, sources, prefix)?;
     let summaries = super::mono::summary::project(
         cfg.target(),
         &mono_world,
@@ -122,9 +127,35 @@ pub fn derive(
     mono_world.public_summaries = summaries;
     let mut gir = gir;
     gir.optimization_goal = optimization_goal;
-    gir.concrete = super::gir::concrete::build(&context, &gir, &mono_world)?;
-    // pass::run 已在全部变换完成后刷新 world 指纹，此处直接消费同一冻结结果。
-    let gir_stats = super::gir::pass::run(&mut gir, hir.module(), &analysis_world)?;
+    let concrete_cache = prefix.and_then(|prefix| {
+        (!entries.is_empty()).then(|| {
+            (
+                prefix.concrete_cache(optimization_goal, entries),
+                prefix.gir_bodies().len(),
+            )
+        })
+    });
+    let (concrete_bodies, cached_hits) = super::gir::concrete::build_for_pipeline_cached(
+        &context,
+        &gir,
+        &mono_world,
+        concrete_cache
+            .as_ref()
+            .map(|(cache, prefix_bodies)| (cache.as_ref(), &installed, *prefix_bodies)),
+    )?;
+    gir.concrete = concrete_bodies;
+    // pass::run_with_cache 已在全部变换完成后刷新 world 指纹，此处直接消费同一冻结结果。
+    let gir_stats = super::gir::pass::run_with_cache(
+        &mut gir,
+        hir.module(),
+        &analysis_world,
+        &cached_hits,
+        concrete_cache
+            .as_ref()
+            .map(|(cache, _)| (cache.as_ref(), &installed)),
+        &mono_world.late.results,
+        concrete_cache.as_ref().map_or(0, |(_, count)| *count),
+    )?;
     Ok(DerivedWorld {
         lints,
         checked,

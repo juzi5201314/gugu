@@ -48,14 +48,7 @@ fn verify_structure_with(
     regions::verify_lifecycle(body)?;
     provenance::verify(body, &graph)?;
     shared_access::verify(body)?;
-    let (ranges, uses) = super::uses::calculate(body);
-    if uses != body.uses
-        || body
-            .values
-            .iter()
-            .zip(ranges)
-            .any(|(value, range)| value.uses != range)
-    {
+    if !super::uses::verify_compact(body) {
         return Err(invalid("LIR 紧凑 use 链与实际操作数不一致"));
     }
     Ok(graph)
@@ -196,27 +189,23 @@ fn structure(body: &Body, module: &hir::Module) -> Result<(), Diagnostic> {
                 body.values[argument.index()].kind,
             )));
         }
-        let predecessors = &body.predecessors[range(&body.blocks[edge.to.index()].predecessors)];
-        if predecessors
-            .iter()
-            .filter(|candidate| candidate.index() == index)
-            .count()
-            != 1
-        {
-            return Err(invalid("前驱表不包含恰好一次实际边"));
-        }
         if edge.unwind && !body.blocks[edge.to.index()].cleanup {
             return Err(invalid("unwind 边没有进入 cleanup block"));
         }
     }
+    // 单遍统计每条边在目标块前驱表中的出现次数，O(E) 替代逐边线性扫描前驱列表。
+    let mut edge_pred_count = vec![0u32; body.edges.len()];
     for (block, data) in body.blocks.iter().enumerate() {
         for predecessor in &body.predecessors[range(&data.predecessors)] {
-            if predecessor.index() >= body.edges.len()
-                || body.edges[predecessor.index()].to.index() != block
-            {
+            let edge_index = predecessor.index();
+            if edge_index >= body.edges.len() || body.edges[edge_index].to.index() != block {
                 return Err(invalid("前驱表含有错误边"));
             }
+            edge_pred_count[edge_index] += 1;
         }
+    }
+    if edge_pred_count.iter().any(|&count| count != 1) {
+        return Err(invalid("前驱表不包含恰好一次实际边"));
     }
     for instruction in &body.instructions {
         if !valid_range(&instruction.arguments, body.operands.len())

@@ -26,6 +26,10 @@ impl TargetOracle for X64Oracle {
         lower::poll_cost(op)
     }
 
+    fn poll_cost_identity(&self) -> Option<&'static str> {
+        Some("x86_64")
+    }
+
     fn legalize(
         &self,
         op: &Op,

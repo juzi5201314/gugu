@@ -7,10 +7,22 @@ use super::{
     },
 };
 use crate::{Diagnostic, DiagnosticCode};
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::sync::Arc;
 mod borrow;
 mod concrete;
 mod foreign;
+
+/// 已通过完整布局/借用/ABI 校验的内建前缀布局快照，供后续同目标会话跳过十万次内建类型重算。
+pub(crate) struct PrefixLayoutCache {
+    prefix_modules: usize,
+    prefix_nominals: usize,
+    primitives_seen: u32,
+    named_complete: Vec<Option<Layout>>,
+    complete: HashMap<Ty, Layout>,
+    layouts: Vec<Layout>,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Layout {
@@ -27,62 +39,331 @@ enum AggregateKind {
 
 const DEFAULT_TAG: Layout = Layout { size: 1, align: 1 };
 
+/// 非递归、布局恒定的 24 种基础语义类型，用 24-bit 掩码记录出现集合（零哈希、零分配）。
+const PRIMITIVE_LAYOUTS: [Layout; 24] = [
+    Layout { size: 0, align: 1 },  // 0: Unit
+    Layout { size: 0, align: 1 },  // 1: Never
+    Layout { size: 1, align: 1 },  // 2: Bool
+    Layout { size: 4, align: 4 },  // 3: Char
+    Layout { size: 4, align: 4 },  // 4: TypeId
+    Layout { size: 8, align: 8 },  // 5: Formatter
+    Layout { size: 16, align: 8 }, // 6: String
+    Layout { size: 16, align: 8 }, // 7: Range
+    Layout { size: 0, align: 1 },  // 8: ChanClosed
+    Layout { size: 1, align: 1 },  // 9: TrySendErr
+    Layout { size: 1, align: 1 },  // 10: TryRecvErr
+    Layout { size: 8, align: 8 },  // 11: Panic
+    Layout { size: 1, align: 1 },  // 12: i8
+    Layout { size: 2, align: 2 },  // 13: i16
+    Layout { size: 4, align: 4 },  // 14: i32
+    Layout { size: 8, align: 8 },  // 15: i64
+    Layout {
+        size: 16,
+        align: 16,
+    }, // 16: i128
+    Layout { size: 1, align: 1 },  // 17: u8
+    Layout { size: 2, align: 2 },  // 18: u16
+    Layout { size: 4, align: 4 },  // 19: u32
+    Layout { size: 8, align: 8 },  // 20: u64
+    Layout {
+        size: 16,
+        align: 16,
+    }, // 21: u128
+    Layout { size: 4, align: 4 },  // 22: f32
+    Layout { size: 8, align: 8 },  // 23: f64
+];
+
+#[inline]
+fn primitive_slot(ty: &Ty) -> Option<u32> {
+    Some(match ty {
+        Ty::Unit => 0,
+        Ty::Never => 1,
+        Ty::Bool => 2,
+        Ty::Char => 3,
+        Ty::TypeId => 4,
+        Ty::Formatter => 5,
+        Ty::String => 6,
+        Ty::Range => 7,
+        Ty::ChanClosed => 8,
+        Ty::TrySendErr => 9,
+        Ty::TryRecvErr => 10,
+        Ty::Panic => 11,
+        Ty::Int {
+            signed: true,
+            bits: 8,
+        } => 12,
+        Ty::Int {
+            signed: true,
+            bits: 16,
+        } => 13,
+        Ty::Int {
+            signed: true,
+            bits: 32,
+        } => 14,
+        Ty::Int {
+            signed: true,
+            bits: 64,
+        } => 15,
+        Ty::Int {
+            signed: true,
+            bits: 128,
+        } => 16,
+        Ty::Int {
+            signed: false,
+            bits: 8,
+        } => 17,
+        Ty::Int {
+            signed: false,
+            bits: 16,
+        } => 18,
+        Ty::Int {
+            signed: false,
+            bits: 32,
+        } => 19,
+        Ty::Int {
+            signed: false,
+            bits: 64,
+        } => 20,
+        Ty::Int {
+            signed: false,
+            bits: 128,
+        } => 21,
+        Ty::Float(32) => 22,
+        Ty::Float(64) => 23,
+        _ => return None,
+    })
+}
+
 pub fn form_and_layout(
     model: &Model<'_>,
     semantics: &CheckedSemantics,
     target: crate::TargetName,
 ) -> Result<Vec<Layout>, Vec<Diagnostic>> {
+    form_and_layout_with_prefix(model, semantics, target, None)
+}
+
+pub(crate) fn form_and_layout_with_prefix(
+    model: &Model<'_>,
+    semantics: &CheckedSemantics,
+    target: crate::TargetName,
+    prefix: Option<&crate::sema_prefix::SemaPrefix>,
+) -> Result<Vec<Layout>, Vec<Diagnostic>> {
     model
         .validate_linkage(&semantics.linkage, target)
         .map_err(|error| vec![error])?;
-    let mut arena = Layouts::new(model, semantics);
+    if let Some(prefix) = prefix
+        && can_use_prefix_layouts(model, semantics, prefix)
+    {
+        return form_and_layout_prefix_path(model, semantics, target, prefix);
+    }
+    let mut arena = Layouts::new_collecting(model, semantics, None);
     for body in &semantics.bodies {
-        for ty in body
-            .slots
-            .iter()
-            .chain(body.expressions.iter().map(|(_, ty)| ty))
-        {
-            arena.layout(ty).map_err(|error| vec![error])?;
-        }
-        for operation in &body.memory_operations {
-            arena.check_memory(operation).map_err(|error| vec![error])?;
-        }
-        for plan in &body.assembly {
-            arena.check_assembly(plan).map_err(|error| vec![error])?;
-        }
-        for check in &body.borrow_checks {
-            arena.check_borrow(check).map_err(|error| {
-                vec![Diagnostic::error(
-                    error.code(),
-                    error.message(),
-                    Some(
-                        model.modules[body.definition.module].arena.exprs
-                            [check.expression.0 as usize]
-                            .span
-                            .clone(),
-                    ),
-                )]
-            })?;
-        }
-        arena
-            .check_native_body(body, target)
-            .map_err(|error| vec![error])?;
+        check_body_layouts(&mut arena, model, body, target)?;
     }
     for (index, nominal) in model.nominal.iter().enumerate() {
-        if !nominal.params.is_empty() {
-            continue;
-        }
-        arena
-            .layout(&Ty::Named(index, Vec::new()))
-            .map_err(|error| vec![error])?;
-        for variant in &nominal.variants {
-            for field in &variant.fields {
-                arena.layout(&field.ty).map_err(|error| vec![error])?;
-            }
-        }
+        check_nominal_layout(&mut arena, index, nominal)?;
     }
     arena.validate_abi(target).map_err(|error| vec![error])?;
-    Ok(arena.complete.into_values().collect())
+    Ok(finalize_layouts(&arena, None))
+}
+
+fn can_use_prefix_layouts(
+    model: &Model<'_>,
+    semantics: &CheckedSemantics,
+    prefix: &crate::sema_prefix::SemaPrefix,
+) -> bool {
+    let prefix_modules = prefix.identities().items.len();
+    if model.modules.len() < prefix_modules
+        || !semantics
+            .bodies
+            .shares_prefix_with(&prefix.checked().bodies)
+        || !model.modules[..prefix_modules]
+            .iter()
+            .all(|module| module.builtin && prefix.covers_module(&module.path))
+    {
+        return false;
+    }
+    // 确认内建隐藏类型解析未被会话改写。
+    let prefix_hidden = &prefix.checked().hidden_types;
+    semantics.hidden_types.len() >= prefix_hidden.len()
+        && semantics.hidden_types[..prefix_hidden.len()] == prefix_hidden[..]
+}
+
+fn form_and_layout_prefix_path(
+    model: &Model<'_>,
+    semantics: &CheckedSemantics,
+    target: crate::TargetName,
+    prefix: &crate::sema_prefix::SemaPrefix,
+) -> Result<Vec<Layout>, Vec<Diagnostic>> {
+    let prefix_modules = prefix.identities().items.len();
+    let prefix_nominals = model
+        .nominal
+        .iter()
+        .take_while(|nominal| nominal.definition.module < prefix_modules)
+        .count();
+    debug_assert!(
+        model.nominal[prefix_nominals..]
+            .iter()
+            .all(|nominal| nominal.definition.module >= prefix_modules)
+    );
+    if let Some(cached) = prefix.cached_layouts(target)
+        && cached.prefix_modules == prefix_modules
+        && cached.prefix_nominals == prefix_nominals
+    {
+        let mut arena = Layouts::new_collecting(model, semantics, Some(&cached));
+        for body in semantics.bodies.suffix() {
+            check_body_layouts(&mut arena, model, body, target)?;
+        }
+        for (offset, nominal) in model.nominal[prefix_nominals..].iter().enumerate() {
+            check_nominal_layout(&mut arena, prefix_nominals + offset, nominal)?;
+        }
+        arena
+            .validate_abi_range(target, prefix_modules..model.modules.len())
+            .map_err(|error| vec![error])?;
+        return Ok(finalize_layouts(&arena, Some(&cached)));
+    }
+    // 首次遇到该目标：先校验内建前缀并冻结快照，再继续校验后缀，保证两次结果完全一致。
+    let mut arena = Layouts::new_collecting(model, semantics, None);
+    for body in semantics.bodies.prefix() {
+        check_body_layouts(&mut arena, model, body, target)?;
+    }
+    for (index, nominal) in model.nominal[..prefix_nominals].iter().enumerate() {
+        check_nominal_layout(&mut arena, index, nominal)?;
+    }
+    arena
+        .validate_abi_range(target, 0..prefix_modules)
+        .map_err(|error| vec![error])?;
+    let snapshot = Arc::new(PrefixLayoutCache {
+        prefix_modules,
+        prefix_nominals,
+        primitives_seen: arena.primitives_seen,
+        named_complete: arena.named_complete[..prefix_nominals].to_vec(),
+        complete: arena.complete.clone(),
+        layouts: finalize_layouts(&arena, None),
+    });
+    prefix.store_layouts(target, snapshot);
+    for body in semantics.bodies.suffix() {
+        check_body_layouts(&mut arena, model, body, target)?;
+    }
+    for (offset, nominal) in model.nominal[prefix_nominals..].iter().enumerate() {
+        check_nominal_layout(&mut arena, prefix_nominals + offset, nominal)?;
+    }
+    arena
+        .validate_abi_range(target, prefix_modules..model.modules.len())
+        .map_err(|error| vec![error])?;
+    Ok(finalize_layouts(&arena, None))
+}
+
+fn check_body_layouts(
+    arena: &mut Layouts<'_, '_>,
+    model: &Model<'_>,
+    body: &super::semantics::CheckedBody,
+    target: crate::TargetName,
+) -> Result<(), Vec<Diagnostic>> {
+    for ty in body
+        .slots
+        .iter()
+        .chain(body.expressions.iter().map(|(_, ty)| ty))
+    {
+        arena.layout(ty).map_err(|error| vec![error])?;
+    }
+    for operation in &body.memory_operations {
+        arena.check_memory(operation).map_err(|error| vec![error])?;
+    }
+    for plan in &body.assembly {
+        arena.check_assembly(plan).map_err(|error| vec![error])?;
+    }
+    for check in &body.borrow_checks {
+        arena.check_borrow(check).map_err(|error| {
+            vec![Diagnostic::error(
+                error.code(),
+                error.message(),
+                Some(
+                    model.modules[body.definition.module].arena.exprs[check.expression.0 as usize]
+                        .span
+                        .clone(),
+                ),
+            )]
+        })?;
+    }
+    arena
+        .check_native_body(body, target)
+        .map_err(|error| vec![error])
+}
+
+fn check_nominal_layout(
+    arena: &mut Layouts<'_, '_>,
+    index: usize,
+    nominal: &super::semantics::model::Nominal,
+) -> Result<(), Vec<Diagnostic>> {
+    if !nominal.params.is_empty() {
+        return Ok(());
+    }
+    arena
+        .layout(&Ty::Named(index, Vec::new()))
+        .map_err(|error| vec![error])?;
+    for variant in &nominal.variants {
+        for field in &variant.fields {
+            arena.layout(&field.ty).map_err(|error| vec![error])?;
+        }
+    }
+    Ok(())
+}
+
+fn finalize_layouts(arena: &Layouts<'_, '_>, prefix: Option<&PrefixLayoutCache>) -> Vec<Layout> {
+    let mut layouts = match prefix {
+        Some(cached) => {
+            let new_prims = arena.primitives_seen & !cached.primitives_seen;
+            let mut out = Vec::with_capacity(
+                cached.layouts.len()
+                    + new_prims.count_ones() as usize
+                    + arena.named_complete.len()
+                    + arena.complete.len(),
+            );
+            out.extend_from_slice(&cached.layouts);
+            let mut bits = new_prims;
+            while bits != 0 {
+                let slot = bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                out.push(PRIMITIVE_LAYOUTS[slot]);
+            }
+            for (index, &slot) in arena.named_complete.iter().enumerate() {
+                if let Some(layout) = slot
+                    && cached
+                        .named_complete
+                        .get(index)
+                        .copied()
+                        .flatten()
+                        .is_none()
+                {
+                    out.push(layout);
+                }
+            }
+            out.extend(arena.complete.values().copied());
+            out
+        }
+        None => {
+            let named_count = arena
+                .named_complete
+                .iter()
+                .filter(|slot| slot.is_some())
+                .count();
+            let mut out = Vec::with_capacity(
+                arena.complete.len() + named_count + arena.primitives_seen.count_ones() as usize,
+            );
+            let mut bits = arena.primitives_seen;
+            while bits != 0 {
+                let slot = bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                out.push(PRIMITIVE_LAYOUTS[slot]);
+            }
+            out.extend(arena.named_complete.iter().flatten().copied());
+            out.extend(arena.complete.values().copied());
+            out
+        }
+    };
+    layouts.sort_unstable_by_key(|layout| (layout.size, layout.align));
+    layouts
 }
 
 impl<'m, 'a> Layouts<'m, 'a> {
@@ -91,7 +372,29 @@ impl<'m, 'a> Layouts<'m, 'a> {
             model,
             semantics,
             capturing: capturing_functions(model, semantics),
-            complete: BTreeMap::new(),
+            primitives_seen: 0,
+            named_complete: vec![None; model.nominal.len()],
+            complete: HashMap::new(),
+            prefix_cache: None,
+            track_non_recursive: false,
+            active: Vec::new(),
+        }
+    }
+
+    fn new_collecting(
+        model: &'m Model<'a>,
+        semantics: &'m CheckedSemantics,
+        prefix_cache: Option<&'m PrefixLayoutCache>,
+    ) -> Self {
+        Self {
+            model,
+            semantics,
+            capturing: capturing_functions(model, semantics),
+            primitives_seen: 0,
+            named_complete: vec![None; model.nominal.len()],
+            complete: HashMap::new(),
+            prefix_cache,
+            track_non_recursive: true,
             active: Vec::new(),
         }
     }
@@ -119,7 +422,14 @@ pub struct Layouts<'m, 'a> {
     model: &'m Model<'a>,
     semantics: &'m CheckedSemantics,
     capturing: Vec<Vec<bool>>,
-    complete: BTreeMap<Ty, Layout>,
+    // 固定 24 种基础语义类型的出现位掩码，避免 20 万+次基础类型布局查询落入 HashMap。
+    primitives_seen: u32,
+    // 非泛型名义类型按 nominal 稠密下标直查，省去 Ty::Named(idx, []) 哈希与克隆。
+    named_complete: Vec<Option<Layout>>,
+    complete: HashMap<Ty, Layout>,
+    prefix_cache: Option<&'m PrefixLayoutCache>,
+    /// `form_and_layout` 需要按不同 `Ty` 统计唯一布局表；下游点查场景（concrete/universe）跳过非递归类型入表。
+    track_non_recursive: bool,
     active: Vec<Ty>,
 }
 impl Layouts<'_, '_> {
@@ -163,8 +473,64 @@ impl Layouts<'_, '_> {
         Ok(())
     }
     pub fn layout(&mut self, ty: &Ty) -> Result<Option<Layout>, Diagnostic> {
-        if let Some(layout) = self.complete.get(ty) {
-            return Ok(Some(*layout));
+        if let Some(slot) = primitive_slot(ty) {
+            debug_assert!((slot as usize) < PRIMITIVE_LAYOUTS.len());
+            self.primitives_seen |= 1u32 << slot;
+            return Ok(Some(PRIMITIVE_LAYOUTS[slot as usize]));
+        }
+        match ty {
+            Ty::Param(_) | Ty::Projection(..) | Ty::Const(_) | Ty::Slice(_) => return Ok(None),
+            Ty::Error | Ty::Var(_) => return Err(invalid("布局类型尚未收敛")),
+            _ => {}
+        }
+        if let Ty::Named(index, args) = ty
+            && args.is_empty()
+        {
+            if let Some(layout) = self.named_complete[*index] {
+                return Ok(Some(layout));
+            }
+            if let Some(cached) = self.prefix_cache
+                && let Some(layout) = cached.named_complete.get(*index).copied().flatten()
+            {
+                self.named_complete[*index] = Some(layout);
+                return Ok(Some(layout));
+            }
+        }
+        // 非递归指针/函数/闭包类型不可能形成布局递归，免去 active 栈克隆与压弹；
+        // 下游查询模式不统计唯一表，直接零哈希返回。
+        let non_recursive = match ty {
+            Ty::Ptr(_) | Ty::Chan(_) | Ty::Join(_) => Some(Layout { size: 8, align: 8 }),
+            Ty::Ref(inner) => Some(if matches!(**inner, Ty::Slice(_)) {
+                Layout { size: 16, align: 8 }
+            } else {
+                Layout { size: 8, align: 8 }
+            }),
+            Ty::Function(..) | Ty::Dyn(_) => Some(Layout { size: 16, align: 8 }),
+            Ty::Callable(id, _, _) => Some(if !self.capturing[id.module][id.function as usize] {
+                Layout { size: 0, align: 1 }
+            } else {
+                Layout { size: 8, align: 8 }
+            }),
+            _ => None,
+        };
+        if let Some(layout) = non_recursive {
+            if self.track_non_recursive
+                && !self
+                    .prefix_cache
+                    .is_some_and(|cached| cached.complete.contains_key(ty))
+                && !self.complete.contains_key(ty)
+            {
+                self.complete.insert(ty.clone(), layout);
+            }
+            return Ok(Some(layout));
+        }
+        if let Some(&layout) = self.complete.get(ty) {
+            return Ok(Some(layout));
+        }
+        if let Some(cached) = self.prefix_cache
+            && let Some(&layout) = cached.complete.get(ty)
+        {
+            return Ok(Some(layout));
         }
         if self.active.contains(ty) {
             return Err(Diagnostic::error(
@@ -178,7 +544,13 @@ impl Layouts<'_, '_> {
         self.active.pop();
         let result = result?;
         if let Some(layout) = result {
-            self.complete.insert(ty.clone(), layout);
+            if let Ty::Named(index, args) = ty
+                && args.is_empty()
+            {
+                self.named_complete[*index] = Some(layout);
+            } else {
+                self.complete.insert(ty.clone(), layout);
+            }
         }
         Ok(result)
     }
@@ -268,7 +640,11 @@ impl Layouts<'_, '_> {
         let repr = nominal.repr;
         let item = &self.model.modules[nominal.definition.module].arena.items
             [nominal.definition.item.0 as usize];
-        let variants = self.model.variants(ty).expect("名义类型字段");
+        let variants = if nominal.params.is_empty() {
+            Cow::Borrowed(nominal.variants.as_slice())
+        } else {
+            Cow::Owned(self.model.variants(ty).expect("名义类型字段"))
+        };
         if repr.tag.is_some() && !nominal.is_enum {
             return Err(invalid("整数 repr 只允许用于枚举"));
         }
@@ -303,7 +679,7 @@ impl Layouts<'_, '_> {
             return Err(invalid("packed 不能用于枚举"));
         }
         let mut layout = Layout { size: 0, align: 1 };
-        for variant in &variants {
+        for variant in variants.iter() {
             let Some(payload) =
                 self.aggregate(variant.fields.iter().map(|field| &field.ty), kind)?
             else {

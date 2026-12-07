@@ -61,7 +61,11 @@ impl Layouts<'_, '_> {
                     ItemKind::Struct { .. } => AggregateKind::Ordered,
                     _ => return Err(invalid("引用投影要求结构体或 union 字段")),
                 };
-                let variants = self.model.variants(ty).expect("名义类型字段");
+                let variants = if nominal.params.is_empty() {
+                    std::borrow::Cow::Borrowed(nominal.variants.as_slice())
+                } else {
+                    std::borrow::Cow::Owned(self.model.variants(ty).expect("名义类型字段"))
+                };
                 self.field_offset(
                     variants[0].fields.iter().map(|field| &field.ty),
                     index,

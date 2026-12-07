@@ -41,6 +41,26 @@ use std::sync::Arc;
 /// LIR query 与 world 的 schema，与 body revision 同步。
 pub const SCHEMA: u32 = 39;
 
+/// 非语义进程内缓存句柄包装：不进入序列化，不参与 `World` 内容相等比较。
+#[derive(Clone, Default)]
+struct PartitionHandle(Option<Arc<installed::LirPartitionSlots>>);
+
+impl std::fmt::Debug for PartitionHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("PartitionHandle")
+            .field(&self.0.is_some())
+            .finish()
+    }
+}
+
+impl PartialEq for PartitionHandle {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for PartitionHandle {}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 struct World {
     schema: u32,
@@ -54,6 +74,15 @@ struct World {
     /// 与 `bodies` 同序的缓存内容指纹，供下游 codegen 复用，避免重复序列化整表 LIR body。
     #[serde(skip)]
     body_fingerprints: Vec<[u8; 32]>,
+    /// 若已完成全量 `verify::verify`，记录对应 `hir::Module` 的源码范围摘要，供 `stackmap_demands`
+    /// 免除对同一 `hir::Module` 的重复逐体结构校验。
+    #[serde(skip)]
+    verified_sources_sig: Option<[u8; 32]>,
+    /// 不可变内建函数表分区缓存句柄与逐 body 槽下标；修改 body 时必须同步置 `None`。
+    #[serde(skip)]
+    lir_partition: PartitionHandle,
+    #[serde(skip)]
+    installed_slots: Vec<Option<usize>>,
     fingerprint: [u8; 32],
 }
 
@@ -69,11 +98,19 @@ impl Validated {
         }
         let world = Arc::make_mut(&mut self.world);
         let changed = pass::sharing::functions(&mut world.bodies, protected);
+        let mut any_changed = false;
         for (index, changed) in changed.into_iter().enumerate() {
             if changed {
+                any_changed = true;
                 world.installed[index] = false;
+                if let Some(slot) = world.installed_slots.get_mut(index) {
+                    *slot = None;
+                }
                 world.body_fingerprints[index] = world.bodies[index].fingerprint();
             }
+        }
+        if any_changed {
+            world.verified_sources_sig = None;
         }
         world.fingerprint = world_fingerprint(world);
     }
@@ -107,8 +144,14 @@ impl Validated {
             index += 1;
             yes
         });
+        let mut index = 0;
+        world.installed_slots.retain(|_| {
+            let yes = retained[index];
+            index += 1;
+            yes
+        });
         world.fingerprint = world_fingerprint(world);
-        verify_world(world, mono)?;
+        verify_world_structure(world, mono)?;
         Ok(self)
     }
     pub fn optimization_goal(&self) -> gugu_base::OptimizationGoal {
@@ -142,6 +185,9 @@ impl Validated {
         let mut world = (*self.world).clone();
         world.installed = vec![false; bodies.len()];
         world.body_fingerprints = bodies.iter().map(body::Body::fingerprint).collect();
+        world.verified_sources_sig = None;
+        world.lir_partition = PartitionHandle(None);
+        world.installed_slots = vec![None; bodies.len()];
         world.bodies = bodies;
         Self {
             world: Arc::new(world),
@@ -607,49 +653,39 @@ impl Validated {
         crate::runtime::StackMapDemand,
         crate::runtime::CompressionDemand,
     ) {
-        let mut compression = crate::runtime::CompressionDemand {
-            decode_sites: 0,
-            compressed_root_slots: 0,
-        };
-        for world_body in &self.world.bodies {
-            for instruction in &world_body.instructions {
-                if matches!(instruction.op, body::Op::DecodeCompressedRef) {
-                    compression.decode_sites += 1;
+        let preverified = self.world.verified_sources_sig == Some(sources_sig(module));
+        match stackmap::derive_demands(
+            &self.world.bodies,
+            module,
+            preverified,
+            self.world.lir_partition.0.as_deref(),
+            &self.world.installed_slots,
+        ) {
+            Ok((demand, compressed_root_slots, decode_sites)) => (
+                demand,
+                crate::runtime::CompressionDemand {
+                    decode_sites,
+                    compressed_root_slots,
+                },
+            ),
+            Err(_) => {
+                let mut decode_sites = 0u32;
+                for world_body in &self.world.bodies {
+                    for instruction in &world_body.instructions {
+                        if matches!(instruction.op, body::Op::DecodeCompressedRef) {
+                            decode_sites += 1;
+                        }
+                    }
                 }
+                (
+                    crate::runtime::StackMapDemand::default(),
+                    crate::runtime::CompressionDemand {
+                        decode_sites,
+                        compressed_root_slots: 0,
+                    },
+                )
             }
         }
-        let mut demand = crate::runtime::StackMapDemand::default();
-        let Ok(world) = stackmap::derive(&self.world.bodies, module) else {
-            return (demand, compression);
-        };
-        demand.functions = world.functions.len() as u32;
-        demand.safepoints = world.safepoints.len() as u32;
-        demand.maps = world.map_count;
-        for safepoint in &world.safepoints {
-            match safepoint.kind {
-                stackmap::KIND_CALL_RETURN => demand.call_return += 1,
-                stackmap::KIND_POLL_RESUME => demand.poll_resume += 1,
-                stackmap::KIND_SUSPEND_RESUME => demand.suspend_resume += 1,
-                stackmap::KIND_FOREIGN_BRIDGE => demand.foreign_bridge += 1,
-                stackmap::KIND_MORESTACK_ENTRY => demand.morestack_entry += 1,
-                _ => {}
-            }
-            demand.root_words += safepoint.roots.words();
-        }
-        for function in &world.functions {
-            demand.alloc_sites += function.alloc_sites;
-            demand.barrier_sites += function.barrier_sites;
-            demand.functions_with_landing += u32::from(function.has_landing);
-        }
-        compression.compressed_root_slots = u32::try_from(
-            world
-                .safepoints
-                .iter()
-                .map(|point| point.roots.compressed.len())
-                .sum::<usize>(),
-        )
-        .expect("压缩根槽数适配 u32");
-        (demand, compression)
     }
     /// 世界内 `SafepointPoll` 数量。
     pub fn poll_count(&self) -> usize {
@@ -756,14 +792,20 @@ pub fn build(
     // 索引按 LIR 输入建一次：逐 body 线性扫描实例表与具体 body 会把 lowering 放大成
     // O(body × 实例) 次 mono 摘要计算与 O(body × 语句) 次闭包创建点扫描。
     let index = build::LirIndex::new(hir.module(), mono, gir, compression);
-    let mut installed_instances = Vec::new();
+    let lir_cache = installed::partition_cache(entries, &target);
+    let mut installed_fingerprints: Vec<([u8; 32], [u8; 32], usize)> = Vec::new();
     for concrete in &gir.concrete {
         // 函数表安装的 body 已是 poll 之后的形态，不经 BuildLir 与逐 body pass。
-        if let Some(body) =
-            installed::decode(installed_functions, entries, &concrete.instance, &target)
-                .map_err(|error| vec![error])?
+        if let Some((body, body_fingerprint, slot_index)) = installed::decode_cached(
+            installed_functions,
+            entries,
+            lir_cache.as_deref(),
+            &concrete.instance,
+            &target,
+        )
+        .map_err(|error| vec![error])?
         {
-            installed_instances.push(body.instance);
+            installed_fingerprints.push((body.instance, body_fingerprint, slot_index));
             bodies.push(body);
             continue;
         }
@@ -839,11 +881,16 @@ pub fn build(
     function_adapter::materialize(&mut bodies, hir.module()).map_err(|error| vec![error])?;
     vtable_shim::materialize(&mut bodies, hir.module(), mono).map_err(|error| vec![error])?;
     verify::scoped_callbacks::verify(&bodies).map_err(|error| vec![error])?;
-    installed_instances.sort_unstable();
-    let installed: Vec<bool> = bodies
+    installed_fingerprints.sort_unstable_by_key(|(instance, _, _)| *instance);
+    let installed_pos: Vec<Option<usize>> = bodies
         .iter()
-        .map(|body| installed_instances.binary_search(&body.instance).is_ok())
+        .map(|body| {
+            installed_fingerprints
+                .binary_search_by_key(&body.instance, |(instance, _, _)| *instance)
+                .ok()
+        })
         .collect();
+    let installed: Vec<bool> = installed_pos.iter().map(Option::is_some).collect();
     pass::optimize_world(
         &mut bodies,
         &installed,
@@ -852,10 +899,39 @@ pub fn build(
         oracle,
         goal,
     )?;
-    for body in &bodies {
+    let oracle_id = oracle.poll_cost_identity();
+    for (body, pos) in bodies.iter().zip(&installed_pos) {
+        if let Some(index) = *pos
+            && let Some(cache) = lir_cache.as_deref()
+            && installed::is_preverified(
+                cache,
+                installed_fingerprints[index].2,
+                hir.module(),
+                oracle_id,
+            )
+        {
+            continue;
+        }
         verify::verify(body, hir.module(), oracle).map_err(|error| vec![error])?;
+        if let Some(index) = *pos
+            && let Some(cache) = lir_cache.as_deref()
+            && let Some(id) = oracle_id
+        {
+            installed::mark_verified(cache, installed_fingerprints[index].2, id);
+        }
     }
-    let body_fingerprints: Vec<[u8; 32]> = bodies.iter().map(body::Body::fingerprint).collect();
+    let body_fingerprints: Vec<[u8; 32]> = bodies
+        .iter()
+        .zip(&installed_pos)
+        .map(|(body, pos)| match pos {
+            Some(index) => installed_fingerprints[*index].1,
+            None => body.fingerprint(),
+        })
+        .collect();
+    let installed_slots: Vec<Option<usize>> = installed_pos
+        .iter()
+        .map(|pos| pos.map(|index| installed_fingerprints[index].2))
+        .collect();
     let mut world = World {
         schema: SCHEMA,
         optimization_goal: goal,
@@ -865,13 +941,27 @@ pub fn build(
         exports,
         installed,
         body_fingerprints,
+        verified_sources_sig: Some(sources_sig(hir.module())),
+        lir_partition: PartitionHandle(lir_cache),
+        installed_slots,
         fingerprint: [0; 32],
     };
     world.fingerprint = world_fingerprint(&world);
-    verify_world(&world, mono).map_err(|error| vec![error])?;
+    verify_world_structure(&world, mono).map_err(|error| vec![error])?;
     Ok(Validated {
         world: Arc::new(world),
     })
+}
+
+/// 摘要 `hir::Module` 中 `verify_structure` 依赖的源码与展开边界，用于校验复用。
+fn sources_sig(module: &hir::Module) -> [u8; 32] {
+    let mut hash = blake3::Hasher::new_derive_key("gugu-lir-sources-sig-v1");
+    hash.update(&(module.expansions.len() as u64).to_le_bytes());
+    hash.update(&(module.sources.len() as u64).to_le_bytes());
+    for source in &module.sources {
+        hash.update(&source.length.to_le_bytes());
+    }
+    *hash.finalize().as_bytes()
 }
 
 fn world_fingerprint(world: &World) -> [u8; 32] {
@@ -886,10 +976,9 @@ fn world_fingerprint(world: &World) -> [u8; 32] {
     *hash.finalize().as_bytes()
 }
 
-fn verify_world(world: &World, mono: &mono::MonoWorldV1) -> Result<(), Diagnostic> {
+fn verify_world_structure(world: &World, mono: &mono::MonoWorldV1) -> Result<(), Diagnostic> {
     if world.schema != SCHEMA
         || world.body_fingerprints.len() != world.bodies.len()
-        || world.fingerprint != world_fingerprint(world)
         || !world
             .bodies
             .windows(2)

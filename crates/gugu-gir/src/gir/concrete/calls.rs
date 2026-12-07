@@ -11,7 +11,7 @@ pub(super) fn bind(
     world: &MonoWorldV1,
     digests: &[[u8; 32]],
     instance: &super::InstanceSummaryV1,
-    layouts: &mut layout::Builder<'_, '_>,
+    layouts: &mut layout::Builder<'_, '_, '_>,
 ) -> Result<Vec<ConcreteCall>, Diagnostic> {
     let mut calls = Vec::new();
     for block in &body.blocks {
@@ -55,10 +55,11 @@ pub(super) fn bind(
         } else if let Callee::Dispatch(dispatch) | Callee::Dynamic(dispatch) = callee {
             let owner = layouts
                 .context
-                .module
-                .owners
-                .iter()
-                .find(|owner| owner.definition == body.owner)
+                .owner_of
+                .get(body.owner.index())
+                .copied()
+                .flatten()
+                .map(|index| &layouts.context.module.owners[index])
                 .ok_or_else(|| invalid("具体调用没有 owner"))?;
             let dispatch = &owner.dispatches[index(*dispatch)];
             if dispatch.dynamic {

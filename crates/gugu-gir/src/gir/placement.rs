@@ -14,6 +14,84 @@ use crate::query::{QueryEngine, QueryKey, QueryKind};
 use crate::semantics::query::restore_errors;
 use crate::{Diagnostic, SourceMap};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+
+/// 已验证的内建前缀 placement 快照与预编码裸元素字节，供同前缀热编译跳过 3,500+ 内建 body 逃逸计算与重复序列化。
+pub(crate) struct PrefixPlacementCache {
+    body_count: usize,
+    records: Vec<PlacementRecord>,
+    allocs: Vec<AllocPlacement>,
+    regions: Vec<RegionPlan>,
+    records_raw: Vec<u8>,
+    allocs_raw: Vec<u8>,
+    regions_raw: Vec<u8>,
+}
+
+fn encode_elements_raw<T: Serialize>(items: &[T]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for item in items {
+        crate::canonical::encode_into(&mut out, item).expect("placement 条目编码");
+    }
+    out
+}
+
+/// 单遍生成 `PlacementWorldV1` 的规范字节与 `fingerprint`，消除 `fingerprint()` + `canonical::to_vec` 双遍序列化；
+/// 命中前缀缓存时直接拼接预编码前缀字节，只编码会话后缀新增条目。
+fn finalize_world_and_payload(
+    records: Vec<PlacementRecord>,
+    allocs: Vec<AllocPlacement>,
+    regions: Vec<RegionPlan>,
+    prefix_cache: Option<&PrefixPlacementCache>,
+) -> (PlacementWorldV1, Vec<u8>) {
+    let estimated = prefix_cache.map_or(
+        records.len() * 16 + allocs.len() * 24 + regions.len() * 32,
+        |c| c.records_raw.len() + c.allocs_raw.len() + c.regions_raw.len() + 4096,
+    );
+    let mut payload = Vec::with_capacity(4 + 24 + estimated + 32);
+    payload.extend_from_slice(&PLACEMENT_SCHEMA.to_le_bytes());
+    let body_start = payload.len();
+    match prefix_cache {
+        Some(cache) => {
+            debug_assert!(records.len() >= cache.records.len());
+            debug_assert!(allocs.len() >= cache.allocs.len());
+            debug_assert!(regions.len() >= cache.regions.len());
+            payload.extend_from_slice(&(records.len() as u64).to_le_bytes());
+            payload.extend_from_slice(&cache.records_raw);
+            for record in &records[cache.records.len()..] {
+                crate::canonical::encode_into(&mut payload, record).expect("placement 记录编码");
+            }
+            payload.extend_from_slice(&(allocs.len() as u64).to_le_bytes());
+            payload.extend_from_slice(&cache.allocs_raw);
+            for alloc in &allocs[cache.allocs.len()..] {
+                crate::canonical::encode_into(&mut payload, alloc).expect("placement 分配编码");
+            }
+            payload.extend_from_slice(&(regions.len() as u64).to_le_bytes());
+            payload.extend_from_slice(&cache.regions_raw);
+            for region in &regions[cache.regions.len()..] {
+                crate::canonical::encode_into(&mut payload, region).expect("placement region 编码");
+            }
+        }
+        None => {
+            crate::canonical::encode_into(&mut payload, &records).expect("placement 记录编码");
+            crate::canonical::encode_into(&mut payload, &allocs).expect("placement 分配编码");
+            crate::canonical::encode_into(&mut payload, &regions).expect("placement region 编码");
+        }
+    }
+    // GBC1 对 3-tuple `&(records, allocs, regions)` 会先写 `3u64` 长度前缀，结构体不写。
+    let mut hasher = blake3::Hasher::new_derive_key("gugu-placement-v1");
+    hasher.update(&3u64.to_le_bytes());
+    hasher.update(&payload[body_start..]);
+    let digest = *hasher.finalize().as_bytes();
+    crate::canonical::encode_into(&mut payload, &digest).expect("placement 指纹编码");
+    let world = PlacementWorldV1 {
+        schema: PLACEMENT_SCHEMA,
+        records,
+        allocs,
+        regions,
+        fingerprint: digest,
+    };
+    (world, payload)
+}
 
 pub const PLACEMENT_SCHEMA: u32 = 4;
 
@@ -110,11 +188,12 @@ impl PlacementWorldV1 {
         }
     }
 
-    /// 按 `(body, region)` 点查 region 计划。
+    /// 按 `(body, region)` 点查 region 计划；`regions` 按 `(body, region)` 规范升序。
     pub fn region(&self, body: u32, region: u32) -> Option<&RegionPlan> {
         self.regions
-            .iter()
-            .find(|plan| plan.body == body && plan.region == region)
+            .binary_search_by_key(&(body, region), |plan| (plan.body, plan.region))
+            .ok()
+            .map(|index| &self.regions[index])
     }
 
     pub fn counts(&self) -> PlacementCounts {
@@ -187,6 +266,17 @@ pub fn run(
     queries: &QueryEngine,
     sources: &SourceMap,
 ) -> Result<GirWorldV1, Vec<Diagnostic>> {
+    run_with_prefix(hir, world, analysis, queries, sources, None)
+}
+
+pub(crate) fn run_with_prefix(
+    hir: &hir::Validated,
+    world: GirWorldV1,
+    analysis: &AnalysisWorldV1,
+    queries: &QueryEngine,
+    sources: &SourceMap,
+    prefix: Option<&crate::prefix::BuiltinPrefix<'_>>,
+) -> Result<GirWorldV1, Vec<Diagnostic>> {
     let mut hash = blake3::Hasher::new_derive_key("gugu-escape-placement-v1");
     hash.update(&world.fingerprint);
     hash.update(&analysis.input_fingerprint);
@@ -215,8 +305,7 @@ pub fn run(
                 ),
                 analysis.input_fingerprint,
             );
-            let placement = compute(hir.module(), &world, analysis);
-            let payload = crate::canonical::to_vec(&placement).expect("placement schema 编码");
+            let (placement, payload) = compute_with_prefix(hir.module(), &world, analysis, prefix);
             fresh = Some(placement);
             Ok((payload, Vec::new()))
         })
@@ -233,25 +322,166 @@ pub fn run(
     Ok(attach(world, placement))
 }
 
-fn compute(
+fn can_use_prefix_placement(
     module: &hir::Module,
     world: &GirWorldV1,
     analysis: &AnalysisWorldV1,
-) -> PlacementWorldV1 {
-    let exhausted = |body_index: usize| {
-        analysis.owner_exhausted(u32::try_from(body_index).expect("owner 下标适配 u32"))
-    };
-    let table = PassingTable::new(module);
-    let mut has_environment = vec![None; module.definitions.len()];
-    for owner in &module.owners {
-        has_environment[owner.definition.index()].get_or_insert(!owner.captures.is_empty());
+    prefix: &crate::prefix::BuiltinPrefix<'_>,
+) -> bool {
+    let prefix_bodies = prefix.gir_bodies().len();
+    if world.bodies.len() < prefix_bodies
+        || !world.bodies.shares_prefix_with(prefix.gir_bodies())
+        || !module
+            .definitions
+            .shares_prefix_with(&prefix.sema().hir().module().definitions)
+    {
+        return false;
     }
-    let mut records = Vec::new();
+    // 任一前缀 body 预算耗尽都会影响其逃逸证明位，此时退回完整计算。
+    !(0..prefix_bodies).any(|body_index| {
+        analysis.owner_exhausted(u32::try_from(body_index).expect("owner 下标适配 u32"))
+    })
+}
+
+fn compute_with_prefix(
+    module: &hir::Module,
+    world: &GirWorldV1,
+    analysis: &AnalysisWorldV1,
+    prefix: Option<&crate::prefix::BuiltinPrefix<'_>>,
+) -> (PlacementWorldV1, Vec<u8>) {
+    if let Some(prefix) = prefix
+        && can_use_prefix_placement(module, world, analysis, prefix)
+    {
+        let prefix_bodies = prefix.gir_bodies().len();
+        let cached = prefix.placement_cache(|| {
+            let prefix_module = prefix.sema().hir().module();
+            let table = PassingTable::new(prefix_module);
+            let (has_environment, owner_by_def) = owner_tables(prefix_module);
+            let total_locals: usize = world.bodies.prefix().iter().map(|b| b.locals.len()).sum();
+            let mut records = Vec::with_capacity(total_locals);
+            let mut allocs = Vec::new();
+            let mut regions = Vec::new();
+            let mut edges = Vec::new();
+            let mut flags = Vec::new();
+            compute_body_range(
+                prefix_module,
+                world,
+                0..prefix_bodies,
+                &table,
+                &has_environment,
+                &owner_by_def,
+                |_| false,
+                &mut records,
+                &mut allocs,
+                &mut regions,
+                &mut edges,
+                &mut flags,
+            );
+            let records_raw = encode_elements_raw(&records);
+            let allocs_raw = encode_elements_raw(&allocs);
+            let regions_raw = encode_elements_raw(&regions);
+            Arc::new(PrefixPlacementCache {
+                body_count: prefix_bodies,
+                records,
+                allocs,
+                regions,
+                records_raw,
+                allocs_raw,
+                regions_raw,
+            })
+        });
+        if cached.body_count == prefix_bodies {
+            let suffix_locals: usize = world.bodies.suffix().iter().map(|b| b.locals.len()).sum();
+            let mut records = Vec::with_capacity(cached.records.len() + suffix_locals);
+            records.extend_from_slice(&cached.records);
+            let mut allocs = cached.allocs.clone();
+            let mut regions = cached.regions.clone();
+            if prefix_bodies < world.bodies.len() {
+                let table = PassingTable::new(module);
+                let (has_environment, owner_by_def) = owner_tables(module);
+                let mut edges = Vec::new();
+                let mut flags = Vec::new();
+                compute_body_range(
+                    module,
+                    world,
+                    prefix_bodies..world.bodies.len(),
+                    &table,
+                    &has_environment,
+                    &owner_by_def,
+                    |body_index| {
+                        analysis
+                            .owner_exhausted(u32::try_from(body_index).expect("owner 下标适配 u32"))
+                    },
+                    &mut records,
+                    &mut allocs,
+                    &mut regions,
+                    &mut edges,
+                    &mut flags,
+                );
+            }
+            return finalize_world_and_payload(records, allocs, regions, Some(&cached));
+        }
+    }
+    let table = PassingTable::new(module);
+    let (has_environment, owner_by_def) = owner_tables(module);
+    let total_locals: usize = world.bodies.iter().map(|b| b.locals.len()).sum();
+    let mut records = Vec::with_capacity(total_locals);
     let mut allocs = Vec::new();
     let mut regions = Vec::new();
-    for (body_index, body) in world.bodies.iter().enumerate() {
-        let mut edges = Vec::new();
-        let flags = escape(module, body, &table, &mut edges);
+    let mut edges = Vec::new();
+    let mut flags = Vec::new();
+    compute_body_range(
+        module,
+        world,
+        0..world.bodies.len(),
+        &table,
+        &has_environment,
+        &owner_by_def,
+        |body_index| {
+            analysis.owner_exhausted(u32::try_from(body_index).expect("owner 下标适配 u32"))
+        },
+        &mut records,
+        &mut allocs,
+        &mut regions,
+        &mut edges,
+        &mut flags,
+    );
+    finalize_world_and_payload(records, allocs, regions, None)
+}
+
+fn owner_tables(module: &hir::Module) -> (Vec<Option<bool>>, Vec<Option<u32>>) {
+    let mut has_environment = vec![None; module.definitions.len()];
+    let mut owner_by_def = vec![None; module.definitions.len()];
+    for (index, owner) in module.owners.iter().enumerate() {
+        let def = owner.definition.index();
+        has_environment[def].get_or_insert(!owner.captures.is_empty());
+        owner_by_def[def].get_or_insert(index as u32);
+    }
+    (has_environment, owner_by_def)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "按 body 区间批量计算 placement 共享工作缓冲与索引"
+)]
+fn compute_body_range(
+    module: &hir::Module,
+    world: &GirWorldV1,
+    range: std::ops::Range<usize>,
+    table: &PassingTable,
+    has_environment: &[Option<bool>],
+    owner_by_def: &[Option<u32>],
+    exhausted: impl Fn(usize) -> bool,
+    records: &mut Vec<PlacementRecord>,
+    allocs: &mut Vec<AllocPlacement>,
+    regions: &mut Vec<RegionPlan>,
+    edges: &mut Vec<(u32, u32, bool)>,
+    flags: &mut Vec<u8>,
+) {
+    for body_index in range {
+        let body = &world.bodies[body_index];
+        edges.clear();
+        escape(module, body, table, owner_by_def, flags, edges);
         let body_unknown =
             exhausted(body_index) || flags.iter().any(|flag| flag & ExportFlags::UNKNOWN != 0);
         for (local_index, local) in body.locals.iter().enumerate() {
@@ -269,26 +499,31 @@ fn compute(
         let decisions = region_decisions(
             body_index as u32,
             body,
-            &table,
-            &has_environment,
-            &flags,
-            &edges,
+            table,
+            has_environment,
+            flags,
+            edges,
             body_unknown,
-            &mut allocs,
+            allocs,
         );
         regions.extend(decisions.plans);
     }
-    records.sort_by_key(|record| (record.body, record.local));
-    allocs.sort_by_key(|alloc| (alloc.body, alloc.statement));
-    regions.sort_by_key(|plan| (plan.body, plan.region));
-    let digest = fingerprint(&records, &allocs, &regions);
-    PlacementWorldV1 {
-        schema: PLACEMENT_SCHEMA,
-        records,
-        allocs,
-        regions,
-        fingerprint: digest,
-    }
+    // 严格按 body_index 升序、体内部按 local/statement/region 升序产出，已天然有序。
+    debug_assert!(
+        records
+            .windows(2)
+            .all(|pair| (pair[0].body, pair[0].local) <= (pair[1].body, pair[1].local))
+    );
+    debug_assert!(
+        allocs
+            .windows(2)
+            .all(|pair| (pair[0].body, pair[0].statement) <= (pair[1].body, pair[1].statement))
+    );
+    debug_assert!(
+        regions
+            .windows(2)
+            .all(|pair| (pair[0].body, pair[0].region) <= (pair[1].body, pair[1].region))
+    );
 }
 
 fn class_export(class: PassingClass) -> u8 {
@@ -425,11 +660,14 @@ fn escape(
     module: &hir::Module,
     body: &GirBody,
     table: &PassingTable,
+    owner_by_def: &[Option<u32>],
+    flags: &mut Vec<u8>,
     edges: &mut Vec<(u32, u32, bool)>,
-) -> Vec<u8> {
-    let mut flags = vec![0u8; body.locals.len()];
-    seed(module, body, table, &mut flags, edges);
-    propagate(&mut flags, edges);
+) {
+    flags.clear();
+    flags.resize(body.locals.len(), 0);
+    seed(module, body, table, owner_by_def, flags, edges);
+    propagate(flags, edges);
     for (index, local) in body.locals.iter().enumerate() {
         if table.class(local.ty).has_resource() {
             flags[index] |= ExportFlags::RESOURCE;
@@ -438,13 +676,13 @@ fn escape(
             flags[index] |= ExportFlags::ALIAS;
         }
     }
-    flags
 }
 
 fn seed(
     module: &hir::Module,
     body: &GirBody,
     table: &PassingTable,
+    owner_by_def: &[Option<u32>],
     flags: &mut [u8],
     edges: &mut Vec<(u32, u32, bool)>,
 ) {
@@ -452,7 +690,16 @@ fn seed(
     for statement in &body.statements {
         match &statement.kind {
             StatementKind::Assign(dest, rvalue) => {
-                seed_assign(module, body, table, dest, rvalue, flags, edges);
+                seed_assign(
+                    module,
+                    body,
+                    table,
+                    owner_by_def,
+                    dest,
+                    rvalue,
+                    flags,
+                    edges,
+                );
             }
             StatementKind::GcWrite { value, .. } => mark_operand(flags, value, ExportFlags::ALIAS),
             StatementKind::ResourceAction { place, .. } => {
@@ -464,10 +711,15 @@ fn seed(
     seed_terminators(body, flags);
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "赋值逃逸种子需要模块、体、分类表、owner 索引与输出边表"
+)]
 fn seed_assign(
     module: &hir::Module,
     body: &GirBody,
     table: &PassingTable,
+    owner_by_def: &[Option<u32>],
     dest: &Place,
     rvalue: &Rvalue,
     flags: &mut [u8],
@@ -496,12 +748,12 @@ fn seed_assign(
         } => mark_place(flags, *dest, ExportFlags::PUBLISH | ExportFlags::ESCAPE),
         // 闭包值的环境持有被捕获槽的地址：捕获源槽因此按逃逸处理，不能选 TurnRegion。
         Rvalue::FunctionValue(candidate) => {
-            mark_captures(module, body, candidate.definition, flags);
+            mark_captures(module, body, owner_by_def, candidate.definition, flags);
         }
         Rvalue::Aggregate {
             kind: AggregateKind::Closure(definition) | AggregateKind::Coroutine(definition),
             ..
-        } => mark_captures(module, body, *definition, flags),
+        } => mark_captures(module, body, owner_by_def, *definition, flags),
         Rvalue::Aggregate { operands, .. } => {
             for operand in operands {
                 connect(body, table, dest, operand, false, edges);
@@ -515,14 +767,17 @@ fn seed_assign(
 ///
 /// 闭包环境持有被捕获槽的地址，而捕获关系不在本 body 的语句中，因此只能由 HIR owner 的捕获
 /// 表回查；这些局部必须按逃逸处理。
-fn mark_captures(module: &hir::Module, body: &GirBody, definition: hir::DefId, flags: &mut [u8]) {
-    let Some(owner) = module
-        .owners
-        .iter()
-        .find(|owner| owner.definition == definition)
-    else {
+fn mark_captures(
+    module: &hir::Module,
+    body: &GirBody,
+    owner_by_def: &[Option<u32>],
+    definition: hir::DefId,
+    flags: &mut [u8],
+) {
+    let Some(index) = owner_by_def.get(definition.index()).copied().flatten() else {
         return;
     };
+    let owner = &module.owners[index as usize];
     for capture in &owner.captures {
         if capture.owner != body.owner {
             continue;
@@ -706,44 +961,44 @@ pub fn verify(world: &PlacementWorldV1) -> Result<(), Diagnostic> {
 
 /// 校验 region 计划的内部一致性：编号稠密、站点归属一致、出口排序去重。
 fn verify_regions(world: &PlacementWorldV1) -> Result<(), Diagnostic> {
-    let mut bodies: Vec<u32> = world.regions.iter().map(|plan| plan.body).collect();
-    bodies.dedup();
-    for body in bodies {
-        let plans: Vec<&RegionPlan> = world
-            .regions
-            .iter()
-            .filter(|plan| plan.body == body)
-            .collect();
-        for (expected, plan) in plans.iter().enumerate() {
-            if plan.region as usize != expected {
-                return Err(super::gir_error("region 编号必须按 body 稠密"));
+    let mut declared_by_body: std::collections::HashMap<u32, u32> =
+        std::collections::HashMap::new();
+    let mut current_body: Option<u32> = None;
+    let mut expected_region = 0u32;
+    for plan in &world.regions {
+        match current_body {
+            Some(body) if body == plan.body => {}
+            Some(body) if body < plan.body => {
+                current_body = Some(plan.body);
+                expected_region = 0;
             }
-            if plan.allocations == 0 {
-                return Err(super::gir_error("region 必须至少有一个分配点"));
-            }
-            if plan.exits.is_empty() {
-                return Err(super::gir_error("region 必须有出口边界，否则无法结束 turn"));
-            }
-            if plan
-                .exits
-                .windows(2)
-                .any(|pair| pair[0].block >= pair[1].block)
-            {
-                return Err(super::gir_error("region 出口边界必须严格升序"));
+            Some(_) => return Err(super::gir_error("region 编号必须按 body 稠密")),
+            None => {
+                current_body = Some(plan.body);
+                expected_region = 0;
             }
         }
-        let sites = world
-            .allocs
-            .iter()
-            .filter(|alloc| alloc.body == body && alloc.kind == PlacementKind::TurnRegion)
-            .count() as u32;
-        let declared: u32 = plans.iter().map(|plan| plan.allocations).sum();
-        if sites != declared {
-            return Err(super::gir_error(
-                "TurnRegion 分配点数量与 region 计划不一致",
-            ));
+        if plan.region != expected_region {
+            return Err(super::gir_error("region 编号必须按 body 稠密"));
         }
+        expected_region += 1;
+        if plan.allocations == 0 {
+            return Err(super::gir_error("region 必须至少有一个分配点"));
+        }
+        if plan.exits.is_empty() {
+            return Err(super::gir_error("region 必须有出口边界，否则无法结束 turn"));
+        }
+        if plan
+            .exits
+            .windows(2)
+            .any(|pair| pair[0].block >= pair[1].block)
+        {
+            return Err(super::gir_error("region 出口边界必须严格升序"));
+        }
+        *declared_by_body.entry(plan.body).or_default() += plan.allocations;
     }
+    let mut actual_by_body: std::collections::HashMap<u32, u32> =
+        std::collections::HashMap::with_capacity(declared_by_body.len());
     for alloc in &world.allocs {
         if alloc.kind != PlacementKind::TurnRegion {
             if alloc.region.is_some() {
@@ -756,6 +1011,14 @@ fn verify_regions(world: &PlacementWorldV1) -> Result<(), Diagnostic> {
         };
         if world.region(alloc.body, region).is_none() {
             return Err(super::gir_error("TurnRegion 站点引用了不存在的 region"));
+        }
+        *actual_by_body.entry(alloc.body).or_default() += 1;
+    }
+    for (body, declared) in declared_by_body {
+        if actual_by_body.get(&body).copied().unwrap_or(0) != declared {
+            return Err(super::gir_error(
+                "TurnRegion 分配点数量与 region 计划不一致",
+            ));
         }
     }
     Ok(())
@@ -899,6 +1162,7 @@ impl RegionFacts {
                 dominators[entry * words + word] = 0;
             }
             dominators[entry * words + entry / 64] = 1 << (entry % 64);
+            let mut next = vec![0u64; words];
             let mut changed = true;
             while changed {
                 changed = false;
@@ -911,7 +1175,7 @@ impl RegionFacts {
                     if range.is_empty() {
                         continue;
                     }
-                    let mut next = vec![u64::MAX; words];
+                    next.fill(u64::MAX);
                     for predecessor in &body.predecessors[range] {
                         for word in 0..words {
                             next[word] &= dominators[predecessor.index() * words + word];
@@ -1337,5 +1601,110 @@ fn send_values_into(body: &GirBody, terminator: &Terminator, out: &mut [u64]) {
             }
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod encode_tests {
+    use super::*;
+
+    #[test]
+    fn finalize_world_and_payload_matches_canonical_to_vec_byte_for_byte() {
+        let prefix_records = vec![
+            PlacementRecord {
+                body: 0,
+                local: 0,
+                kind: PlacementKind::Stack,
+                proof: ProofStatus::Proved,
+                export: 0,
+            },
+            PlacementRecord {
+                body: 0,
+                local: 1,
+                kind: PlacementKind::LocalHeap,
+                proof: ProofStatus::Unknown,
+                export: ExportFlags::ESCAPE | ExportFlags::UNKNOWN,
+            },
+        ];
+        let prefix_allocs = vec![AllocPlacement {
+            body: 0,
+            statement: 2,
+            kind: PlacementKind::TurnRegion,
+            proof: ProofStatus::Proved,
+            export: ExportFlags::TRANSFER,
+            region: Some(0),
+        }];
+        let prefix_regions = vec![RegionPlan {
+            body: 0,
+            region: 0,
+            allocations: 1,
+            export: 0,
+            exits: vec![RegionExit {
+                block: 3,
+                transfer: true,
+            }],
+        }];
+        let cache = PrefixPlacementCache {
+            body_count: 1,
+            records_raw: encode_elements_raw(&prefix_records),
+            allocs_raw: encode_elements_raw(&prefix_allocs),
+            regions_raw: encode_elements_raw(&prefix_regions),
+            records: prefix_records.clone(),
+            allocs: prefix_allocs.clone(),
+            regions: prefix_regions.clone(),
+        };
+
+        let mut all_records = prefix_records;
+        all_records.push(PlacementRecord {
+            body: 1,
+            local: 0,
+            kind: PlacementKind::SharedHeap,
+            proof: ProofStatus::Proved,
+            export: ExportFlags::PUBLISH,
+        });
+        let mut all_allocs = prefix_allocs;
+        all_allocs.push(AllocPlacement {
+            body: 1,
+            statement: 0,
+            kind: PlacementKind::LocalHeap,
+            proof: ProofStatus::Proved,
+            export: ExportFlags::ESCAPE,
+            region: None,
+        });
+        let mut all_regions = prefix_regions;
+        all_regions.push(RegionPlan {
+            body: 1,
+            region: 0,
+            allocations: 1,
+            export: 0,
+            exits: vec![RegionExit {
+                block: 1,
+                transfer: false,
+            }],
+        });
+
+        let expected_digest = fingerprint(&all_records, &all_allocs, &all_regions);
+        let expected_world = PlacementWorldV1 {
+            schema: PLACEMENT_SCHEMA,
+            records: all_records.clone(),
+            allocs: all_allocs.clone(),
+            regions: all_regions.clone(),
+            fingerprint: expected_digest,
+        };
+        let expected_bytes = crate::canonical::to_vec(&expected_world).unwrap();
+
+        let (direct_world, direct_bytes) = finalize_world_and_payload(
+            all_records.clone(),
+            all_allocs.clone(),
+            all_regions.clone(),
+            None,
+        );
+        assert_eq!(direct_world, expected_world);
+        assert_eq!(direct_bytes, expected_bytes);
+
+        let (spliced_world, spliced_bytes) =
+            finalize_world_and_payload(all_records, all_allocs, all_regions, Some(&cache));
+        assert_eq!(spliced_world, expected_world);
+        assert_eq!(spliced_bytes, expected_bytes);
     }
 }

@@ -10,6 +10,7 @@ test-support = []
 
 [dependencies]
 blake3 = "1"
+bytes.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

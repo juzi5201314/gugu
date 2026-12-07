@@ -1,7 +1,46 @@
 //! GIR COW 与资源动作消除：基于局部活跃性删除无读取的复制与相邻租约对。
-use super::super::body::{BlockId, LocalId, ResourceActionKind, Rvalue, StatementKind};
+use super::super::body::{BlockId, GirBody, LocalId, ResourceActionKind, Rvalue, StatementKind};
 use super::{Editor, LocalSet, Outcome};
 use crate::Diagnostic;
+
+/// 只读预判：在不构造 `Editor` 的前提下检测非 cleanup 块中是否存在租约对或 `CowSnapshot`。
+pub(super) fn has_candidate(body: &GirBody) -> bool {
+    for (block_idx, block) in body.blocks.iter().enumerate() {
+        if block.cleanup {
+            continue;
+        }
+        let statements = body.block_statements(BlockId(block_idx as u32));
+        for (pos, statement) in statements.iter().enumerate() {
+            match &statement.kind {
+                StatementKind::Assign(place, Rvalue::CowSnapshot(source))
+                    if place.is_local() && place.local != source.local =>
+                {
+                    return true;
+                }
+                StatementKind::ResourceAction {
+                    action: ResourceActionKind::AcquireLease,
+                    place: acquire,
+                    ..
+                } if acquire.is_local() => {
+                    if let Some(next) = statements.get(pos + 1)
+                        && matches!(
+                            &next.kind,
+                            StatementKind::ResourceAction {
+                                action: ResourceActionKind::ReleaseLease,
+                                place: release,
+                                ..
+                            } if release.local == acquire.local
+                        )
+                    {
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    false
+}
 
 pub fn run(editor: &mut Editor) -> Result<Outcome, Diagnostic> {
     let mut changed = remove_lease_pairs(editor);
@@ -79,6 +118,7 @@ fn remove_dead_copies(editor: &mut Editor) -> Result<bool, Diagnostic> {
     let (generated_by_block, kill) = block_transfer(editor, &blocks, block_slots);
     let live_in = liveness(editor, &blocks, block_slots, &generated_by_block, &kill);
     let mut changed = false;
+    let mut reads = LocalSet::new();
     for block in blocks {
         if editor.block(block).expect("活跃 block").cleanup {
             // cleanup 序列由 `cleanup_sequences` verifier 逐条重建，不能删除动作。
@@ -87,28 +127,32 @@ fn remove_dead_copies(editor: &mut Editor) -> Result<bool, Diagnostic> {
         let indices: Vec<usize> = editor.block(block).expect("活跃 block").statements.clone();
         let mut live = live_out(editor, block, &live_in);
         for index in indices.into_iter().rev() {
-            let statement = editor.statement(index).clone();
-            let dead = match &statement.kind {
-                // `CowSnapshot` 的写入目标是 `Assign` 的 local，可安全按活跃性删除；
-                // `ValueAction::Copy` 同时承担初始化语义，删除会破坏初始化数据流。
-                StatementKind::Assign(place, Rvalue::CowSnapshot(source))
-                    if place.is_local() && place.local != source.local =>
-                {
-                    !live.contains(place.local)
+            let dead = {
+                let statement = editor.statement(index);
+                let is_dead = match &statement.kind {
+                    // `CowSnapshot` 的写入目标是 `Assign` 的 local，可安全按活跃性删除；
+                    // `ValueAction::Copy` 同时承担初始化语义，删除会破坏初始化数据流。
+                    StatementKind::Assign(place, Rvalue::CowSnapshot(source))
+                        if place.is_local() && place.local != source.local =>
+                    {
+                        !live.contains(place.local)
+                    }
+                    _ => false,
+                };
+                if !is_dead {
+                    if let Some(defined) = super::statement_defined(statement) {
+                        live.remove(defined);
+                    }
+                    reads.clear();
+                    super::statement_reads(statement, &mut reads);
+                    live.union_with(&reads);
                 }
-                _ => false,
+                is_dead
             };
             if dead {
                 editor.remove_statement(block, index);
                 changed = true;
-                continue;
             }
-            if let Some(defined) = super::statement_defined(&statement) {
-                live.remove(defined);
-            }
-            let mut reads = LocalSet::new();
-            super::statement_reads(&statement, &mut reads);
-            live.union_with(&reads);
         }
     }
     Ok(changed)

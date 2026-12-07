@@ -44,12 +44,18 @@ impl<'a> SourceTable<'a> {
         })
     }
 
-    pub(super) fn validate(&self) -> Result<(), RawModelError> {
+    pub(super) fn validate(
+        &self,
+        expected: Option<&[super::SourceRecord<'_>]>,
+    ) -> Result<(), RawModelError> {
         self.validate_paths()?;
         let data_len = self.bytes.len() - self.data_offset;
         if self.blocks == 0 {
             if self.records != 0 || self.functions != 0 || self.paths != 0 || data_len != 0 {
                 return Err(invalid("空源码表含多余目录或数据"));
+            }
+            if expected.is_some_and(|records| !records.is_empty()) {
+                return Err(invalid("紧凑源码记录往返不一致"));
             }
             return Ok(());
         }
@@ -64,7 +70,7 @@ impl<'a> SourceTable<'a> {
             }
             last_offset = Some(offset);
         }
-        self.validate_functions()
+        self.validate_functions(expected)
     }
 
     fn validate_paths(&self) -> Result<(), RawModelError> {
@@ -91,9 +97,14 @@ impl<'a> SourceTable<'a> {
         Ok(())
     }
 
-    fn validate_functions(&self) -> Result<(), RawModelError> {
+    fn validate_functions(
+        &self,
+        expected: Option<&[super::SourceRecord<'_>]>,
+    ) -> Result<(), RawModelError> {
         let (mut record_cursor, mut block_cursor) = (0_u32, 0_u32);
         let mut last_function = None;
+        let mut expected_cursor = 0usize;
+        let mut roundtrip_mismatch = false;
         for index in 0..self.functions {
             let function = self.function(index);
             if function.count == 0
@@ -111,17 +122,35 @@ impl<'a> SourceTable<'a> {
                 .checked_add(function.count.div_ceil(BLOCK_RECORDS))
                 .filter(|n| *n <= self.blocks)
                 .ok_or_else(|| invalid("源码块数量越界"))?;
-            self.validate_function(function, block_end)?;
+            self.validate_function(
+                function,
+                block_end,
+                expected,
+                &mut expected_cursor,
+                &mut roundtrip_mismatch,
+            )?;
             block_cursor = block_end;
             last_function = Some(function.id);
         }
         if record_cursor != self.records || block_cursor != self.blocks {
             return Err(invalid("源码函数目录未覆盖全部记录"));
         }
+        if let Some(expected) = expected
+            && (roundtrip_mismatch || expected_cursor != expected.len())
+        {
+            return Err(invalid("紧凑源码记录往返不一致"));
+        }
         Ok(())
     }
 
-    fn validate_function(&self, function: super::Function, end: u32) -> Result<(), RawModelError> {
+    fn validate_function(
+        &self,
+        function: super::Function,
+        end: u32,
+        expected: Option<&[super::SourceRecord<'_>]>,
+        expected_cursor: &mut usize,
+        roundtrip_mismatch: &mut bool,
+    ) -> Result<(), RawModelError> {
         let mut previous = None;
         let mut prefix_end = 0;
         for index in function.first_block..end {
@@ -134,6 +163,12 @@ impl<'a> SourceTable<'a> {
                     || previous.is_some_and(|order| order > record.order())
                 {
                     return Err(invalid("源码记录顺序或块起点不一致"));
+                }
+                if let Some(expected) = expected {
+                    if expected.get(*expected_cursor) != Some(&record) {
+                        *roundtrip_mismatch = true;
+                    }
+                    *expected_cursor += 1;
                 }
                 previous = Some(record.order());
                 first = false;

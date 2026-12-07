@@ -3,42 +3,67 @@ use super::{
 };
 use crate::semantics::Ty;
 use crate::types::Layouts;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
-pub(super) struct Builder<'a, 'm> {
-    pub(super) context: &'a MonoContext<'m>,
-    substitutions: &'a BTreeMap<String, Ty>,
+/// 跨具体 body 复用的布局与映射缓冲：整个 `concrete::build` 只构造一次 `Layouts` 并用代数戳清零 `bindings`。
+pub(super) struct LayoutArena<'a, 'm> {
     layouts: Layouts<'a, 'm>,
-    indices: BTreeMap<Ty, u32>,
-    types: Vec<Option<TypeLayout>>,
-    /// 引用目标先分配稠密编号，在外层值布局闭合后再展开。
-    deferred: Vec<(u32, Ty)>,
-    bindings: Vec<Option<u32>>,
+    /// `(generation, bound_id)`；按 `hir::TypeId` 稠密索引，切换 body 仅自增 `generation`。
+    bindings: Vec<(u32, u32)>,
+    generation: u32,
+    indices: HashMap<Ty, u32>,
 }
 
-impl<'a, 'm> Builder<'a, 'm> {
-    pub(super) fn new(
-        context: &'a MonoContext<'m>,
-        substitutions: &'a BTreeMap<String, Ty>,
-    ) -> Self {
+impl<'a, 'm> LayoutArena<'a, 'm> {
+    pub(super) fn new(context: &'a MonoContext<'m>) -> Self {
         Self {
-            context,
-            substitutions,
             layouts: Layouts::new(context.model, context.checked),
-            indices: BTreeMap::new(),
-            types: Vec::new(),
-            deferred: Vec::new(),
-            bindings: vec![None; context.module.types.len()],
+            bindings: vec![(0, 0); context.module.types.len()],
+            generation: 0,
+            indices: HashMap::new(),
         }
     }
 
+    pub(super) fn builder<'s>(
+        &'s mut self,
+        context: &'a MonoContext<'m>,
+        substitutions: &'s BTreeMap<String, Ty>,
+    ) -> Builder<'s, 'a, 'm> {
+        self.generation = self.generation.wrapping_add(1);
+        if self.generation == 0 {
+            self.bindings.fill((0, 0));
+            self.generation = 1;
+        }
+        self.indices.clear();
+        Builder {
+            context,
+            substitutions,
+            arena: self,
+            types: Vec::new(),
+            deferred: Vec::new(),
+        }
+    }
+}
+
+pub(super) struct Builder<'s, 'a, 'm> {
+    pub(super) context: &'a MonoContext<'m>,
+    substitutions: &'s BTreeMap<String, Ty>,
+    arena: &'s mut LayoutArena<'a, 'm>,
+    types: Vec<Option<TypeLayout>>,
+    /// 引用目标先分配稠密编号，在外层值布局闭合后再展开。
+    deferred: Vec<(u32, Ty)>,
+}
+
+impl<'s, 'a, 'm> Builder<'s, 'a, 'm> {
     pub(super) fn source(&mut self, source: hir::TypeId) -> Result<hir::TypeId, Diagnostic> {
-        if let Some(bound) = self.bindings[source.index()] {
+        let index = source.index();
+        let (generation, bound) = self.arena.bindings[index];
+        if generation == self.arena.generation {
             return Ok(hir::TypeId(bound));
         }
         let ty = self.context.type_at(source, self.substitutions)?;
         let bound = self.intern(&ty)?;
-        self.bindings[source.index()] = Some(bound);
+        self.arena.bindings[index] = (self.arena.generation, bound);
         Ok(hir::TypeId(bound))
     }
 
@@ -59,7 +84,7 @@ impl<'a, 'm> Builder<'a, 'm> {
 
     pub(super) fn intern(&mut self, ty: &Ty) -> Result<u32, Diagnostic> {
         let ty = crate::mono::universe::concrete(self.context, ty)?.into_owned();
-        if let Some(&index) = self.indices.get(&ty) {
+        if let Some(&index) = self.arena.indices.get(&ty) {
             if let Some(position) = self
                 .deferred
                 .iter()
@@ -71,7 +96,7 @@ impl<'a, 'm> Builder<'a, 'm> {
             return Ok(index);
         }
         let index = id(self.types.len());
-        self.indices.insert(ty.clone(), index);
+        self.arena.indices.insert(ty.clone(), index);
         self.types.push(None);
         self.fill(index, &ty)?;
         Ok(index)
@@ -79,11 +104,11 @@ impl<'a, 'm> Builder<'a, 'm> {
 
     fn referent(&mut self, ty: &Ty) -> Result<u32, Diagnostic> {
         let ty = crate::mono::universe::concrete(self.context, ty)?.into_owned();
-        if let Some(&index) = self.indices.get(&ty) {
+        if let Some(&index) = self.arena.indices.get(&ty) {
             return Ok(index);
         }
         let index = id(self.types.len());
-        self.indices.insert(ty.clone(), index);
+        self.arena.indices.insert(ty.clone(), index);
         self.types.push(None);
         self.deferred.push((index, ty));
         Ok(index)
@@ -93,7 +118,7 @@ impl<'a, 'm> Builder<'a, 'm> {
         if self.types[super::index(index)].is_some() {
             return Ok(());
         }
-        let layout = self.layouts.layout(ty)?;
+        let layout = self.arena.layouts.layout(ty)?;
         let key = self.context.type_key(ty)?;
         let (kind, passing) = self.kind(ty, layout)?;
         self.types[super::index(index)] = Some(TypeLayout {
@@ -215,7 +240,7 @@ impl<'a, 'm> Builder<'a, 'm> {
     }
 
     fn aggregate(&mut self, ty: &Ty) -> Result<(TypeKind, PassingClass), Diagnostic> {
-        let layout = self.layouts.aggregate_layout(ty)?;
+        let layout = self.arena.layouts.aggregate_layout(ty)?;
         let mut passing = PassingClass::BITS;
         let mut variants = Vec::with_capacity(layout.variants.len());
         for variant in layout.variants {

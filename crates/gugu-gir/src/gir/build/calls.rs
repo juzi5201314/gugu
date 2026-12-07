@@ -761,7 +761,7 @@ impl Builder<'_> {
             self.panic_string("panic")
         };
         let unwind = self.intern_plan(self.current_unwind(id), CleanupChain::Unwind)?;
-        let location = self.owner.expressions[id.index()].location.clone();
+        let location = self.owner.expressions[id.index()].location;
         self.terminate(Terminator::Panic {
             payload,
             location,

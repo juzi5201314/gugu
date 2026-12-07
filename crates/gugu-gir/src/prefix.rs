@@ -9,12 +9,14 @@
 //! 内建实例的函数表。
 
 use gugu_compiler_core::{RuntimeFunctionArtifactV1, RuntimePrebuiltV1};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::Diagnostic;
 use crate::prebuild::layer_revisions;
 use crate::sema_prefix::{
-    SemaPrefix, declared_content_digest, decode_table, invalid, table_fingerprint,
+    PrebuiltTableDigests, SemaPrefix, compute_prebuilt_digests, declared_content_digest,
+    decode_table, invalid, table_fingerprint, verify_digest,
 };
 
 /// 契约记录类型的层名：七个 runtime layout verifier 的校验对象。
@@ -32,6 +34,19 @@ struct PrefixCacheKey {
     content_identity: [u8; 32],
 }
 
+/// 按实例摘要索引的内建安装优化后具体体缓存，由不可变函数表分区与优化目标共同界定。
+pub(crate) type ConcreteBodyCache =
+    Mutex<HashMap<[u8; 32], Arc<crate::gir::pass::CachedConcreteEntry>>>;
+
+struct ConcretePartitionCache {
+    goal: gugu_base::OptimizationGoal,
+    /// 持有 `Bytes` 所有权以钉住底层缓冲地址，篡改表项必然未命中。
+    entries: Vec<RuntimeFunctionArtifactV1>,
+    bodies: Arc<ConcreteBodyCache>,
+}
+
+const CONCRETE_PARTITION_CACHE_CAPACITY: usize = 4;
+
 struct DecodedBuiltinPrefix {
     sema: Arc<crate::sema_prefix::DecodedSemaPrefix>,
     parsed: gugu_sema::parsed_prefix::DecodedParsedPrefix,
@@ -39,6 +54,8 @@ struct DecodedBuiltinPrefix {
     record_types: Vec<crate::gir::concrete::RecordTypes>,
     gir_bodies: gugu_base::SharedTable<crate::gir::GirBody>,
     gir_body_fingerprints: Arc<[[u8; 32]]>,
+    placement_cache: OnceLock<Arc<crate::gir::placement::PrefixPlacementCache>>,
+    concrete_cache: Mutex<Vec<ConcretePartitionCache>>,
 }
 
 type PrefixCell = OnceLock<Result<Arc<DecodedBuiltinPrefix>, Vec<Diagnostic>>>;
@@ -136,14 +153,17 @@ fn load_base(
     if prebuilt.revisions != layer_revisions() {
         return Err(invalid("内建块物化表的派生层 revision 与当前编译器不符"));
     }
-    let (cell, content_identity) = cached_cell(
-        registry,
-        prebuilt,
-        target,
-        crate::sema_prefix::installed_tables_digest,
-    );
-    cell.get_or_init(|| decode_base(prebuilt, content_identity).map(Arc::new))
-        .clone()
+    let mut computed_digests = None;
+    let (cell, content_identity) = cached_cell(registry, prebuilt, target, |prebuilt| {
+        let digests = compute_prebuilt_digests(prebuilt);
+        let identity = digests.identity;
+        computed_digests = Some(digests);
+        identity
+    });
+    cell.get_or_init(|| {
+        decode_base(prebuilt, content_identity, computed_digests.as_ref()).map(Arc::new)
+    })
+    .clone()
 }
 
 /// 已校验的内建块前缀：当前会话可直接安装的派生表。
@@ -228,36 +248,98 @@ impl<'a> BuiltinPrefix<'a> {
     pub fn functions(&self, goal: gugu_base::OptimizationGoal) -> &'a [RuntimeFunctionArtifactV1] {
         crate::runtime::function_partition(self.functions, goal)
     }
+
+    /// 惰性初始化并复用内建前缀的 placement 计划与预编码字节。
+    pub(crate) fn placement_cache(
+        &self,
+        init: impl FnOnce() -> Arc<crate::gir::placement::PrefixPlacementCache>,
+    ) -> Arc<crate::gir::placement::PrefixPlacementCache> {
+        Arc::clone(self.data.placement_cache.get_or_init(init))
+    }
+
+    /// 取得对应 `(OptimizationGoal, 函数表分区)` 的优化后内建具体体缓存。
+    pub(crate) fn concrete_cache(
+        &self,
+        goal: gugu_base::OptimizationGoal,
+        entries: &[RuntimeFunctionArtifactV1],
+    ) -> Arc<ConcreteBodyCache> {
+        let mut guard = self.data.concrete_cache.lock().expect("具体体缓存锁中毒");
+        if let Some(slot) = guard.iter().find(|slot| {
+            slot.goal == goal && crate::functions::same_function_partition(&slot.entries, entries)
+        }) {
+            return Arc::clone(&slot.bodies);
+        }
+        let bodies = Arc::new(Mutex::new(HashMap::new()));
+        if guard.len() == CONCRETE_PARTITION_CACHE_CAPACITY {
+            guard.remove(0);
+        }
+        guard.push(ConcretePartitionCache {
+            goal,
+            entries: entries.to_vec(),
+            bodies: Arc::clone(&bodies),
+        });
+        bodies
+    }
 }
 
 fn decode_base(
     prebuilt: &RuntimePrebuiltV1,
     content_identity: [u8; 32],
+    digests: Option<&PrebuiltTableDigests>,
 ) -> Result<DecodedBuiltinPrefix, Vec<Diagnostic>> {
-    let sema = crate::sema_prefix::DecodedSemaPrefix::decode(prebuilt, content_identity)?;
-    let declared = declared_content_digest(prebuilt, "source.parsed")
-        .ok_or_else(|| invalid("内建块物化表缺少 source.parsed 表指纹"))?;
-    if table_fingerprint("source.parsed", &[&prebuilt.parsed]).1 != declared {
-        return Err(invalid("内建块物化表的 source.parsed 表内容摘要不符"));
+    let sema = match digests {
+        Some(digests) => {
+            crate::sema_prefix::DecodedSemaPrefix::decode_with_digests(prebuilt, digests)?
+        }
+        None => crate::sema_prefix::DecodedSemaPrefix::decode(prebuilt, content_identity)?,
+    };
+    match digests {
+        Some(digests) => verify_digest(prebuilt, "source.parsed", digests.parsed)?,
+        None => {
+            let declared = declared_content_digest(prebuilt, "source.parsed")
+                .ok_or_else(|| invalid("内建块物化表缺少 source.parsed 表指纹"))?;
+            if table_fingerprint("source.parsed", &[&prebuilt.parsed]).1 != declared {
+                return Err(invalid("内建块物化表的 source.parsed 表内容摘要不符"));
+            }
+        }
     }
     let parsed = gugu_sema::parsed_prefix::DecodedParsedPrefix::decode(
         &prebuilt.parsed,
         &prebuilt.module_order,
     )?;
-    let record_types = decode_table(prebuilt, RECORD_TYPES_TABLE, &prebuilt.record_types)?;
-    let records = decode_table(prebuilt, "mono.instances", &prebuilt.mono)?;
+    let record_types = match digests {
+        Some(digests) => {
+            verify_digest(prebuilt, RECORD_TYPES_TABLE, digests.record_types)?;
+            crate::canonical::from_slice(&prebuilt.record_types)
+                .map_err(|_| invalid("内建块的 record.types 表不能解码"))?
+        }
+        None => decode_table(prebuilt, RECORD_TYPES_TABLE, &prebuilt.record_types)?,
+    };
+    let records = match digests {
+        Some(digests) => {
+            verify_digest(prebuilt, "mono.instances", digests.mono)?;
+            crate::canonical::from_slice(&prebuilt.mono)
+                .map_err(|_| invalid("内建块的 mono.instances 表不能解码"))?
+        }
+        None => decode_table(prebuilt, "mono.instances", &prebuilt.mono)?,
+    };
     let mono = crate::mono::builtin::BuiltinMonoCache::from_records(
         records,
         sema.hir().module(),
         sema.identities(),
     )?;
     // GIR body 逐条编码，表摘要按「空表头 + 全部 body」一组计算，与构建期一致。
-    let mut slices: Vec<&[u8]> = prebuilt.gir_bodies.iter().map(AsRef::as_ref).collect();
-    slices.insert(0, &[]);
-    let declared = declared_content_digest(prebuilt, GIR_BODIES_TABLE)
-        .ok_or_else(|| invalid("内建块物化表缺少 gir.bodies 表指纹"))?;
-    if table_fingerprint(GIR_BODIES_TABLE, &slices).1 != declared {
-        return Err(invalid("内建块物化表的 gir.bodies 表内容摘要不符"));
+    match digests {
+        Some(digests) => verify_digest(prebuilt, GIR_BODIES_TABLE, digests.gir_bodies)?,
+        None => {
+            let mut slices: Vec<&[u8]> = prebuilt.gir_bodies.iter().map(AsRef::as_ref).collect();
+            slices.insert(0, &[]);
+            let declared = declared_content_digest(prebuilt, GIR_BODIES_TABLE)
+                .ok_or_else(|| invalid("内建块物化表缺少 gir.bodies 表指纹"))?;
+            if table_fingerprint(GIR_BODIES_TABLE, &slices).1 != declared {
+                return Err(invalid("内建块物化表的 gir.bodies 表内容摘要不符"));
+            }
+        }
     }
     let hir_module = sema.hir().module();
     if prebuilt.gir_bodies.len() > hir_module.owners.len() {
@@ -293,6 +375,8 @@ fn decode_base(
         record_types,
         gir_bodies,
         gir_body_fingerprints: Arc::from(fingerprints),
+        placement_cache: OnceLock::new(),
+        concrete_cache: Mutex::new(Vec::new()),
     })
 }
 

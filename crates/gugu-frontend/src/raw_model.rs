@@ -48,12 +48,13 @@ pub(crate) fn derive(
     }
     let coroutine_demand = lir.coroutine_demand();
     let shared_heap_demand = lir.shared_heap_demand(max_object_bytes);
+    let placement_counts = frontend.gir.placement.counts();
     let demand = RawPlaneDemand {
         coroutine_sites: coroutine_demand.creation_sites,
         checked_entries: coroutine_demand.checked_entries,
         suspend_points: coroutine_demand.suspend_points,
-        resource_sites: frontend.gir.placement.counts().resource,
-        runtime_raw_sites: frontend.gir.placement.counts().runtime_raw,
+        resource_sites: placement_counts.resource,
+        runtime_raw_sites: placement_counts.runtime_raw,
         owners: 0,
         message_nodes: 0,
         turn_region: lir.turn_region_demand(),
@@ -79,7 +80,7 @@ pub(crate) fn derive(
     };
     let action_counts = frontend.gir.resource_action_counts();
     let resource_demand = RawResourceDemand {
-        resource_sites: frontend.gir.placement.counts().resource,
+        resource_sites: placement_counts.resource,
         acquire_sites: action_counts.0,
         release_sites: action_counts.1,
         transfer_sites: action_counts.2,

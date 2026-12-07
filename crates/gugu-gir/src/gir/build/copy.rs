@@ -61,7 +61,7 @@ impl Builder<'_> {
                 && self.module.definitions[self.owner.definition.index()].kind
                     != hir::DefinitionKind::Constant
             {
-                let location = self.blocks[self.current.index()].source.location.clone();
+                let location = self.blocks[self.current.index()].source.location;
                 self.large_copies.push(passing::site(location, size, ty));
             }
             if size == 0 {
@@ -313,7 +313,7 @@ impl Builder<'_> {
     }
 
     pub(super) fn passing(&self) -> &PassingTable {
-        &self.passing
+        self.passing
     }
 
     pub(super) fn pass_arg(&mut self, id: ExprId, local: LocalId) -> Operand {
@@ -386,7 +386,8 @@ mod tests {
             .iter()
             .find(|owner| module.definitions[owner.definition.index()].name == "clone_outer")
             .unwrap();
-        let mut builder = Builder::new(module, owner, &sources).unwrap();
+        let passing = PassingTable::new(module);
+        let mut builder = Builder::new(module, owner, &passing, &sources).unwrap();
         let local = |name: &str| {
             owner
                 .locals

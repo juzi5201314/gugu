@@ -114,7 +114,8 @@ pub fn record_types(
     let parameters = crate::contract::contract_view::source_parameters(context.module, definition)
         .map_err(|error| invalid(error.message()))?;
     let substitutions = BTreeMap::new();
-    let mut layouts = layout::Builder::new(context, &substitutions);
+    let mut arena = layout::LayoutArena::new(context);
+    let mut layouts = arena.builder(context, &substitutions);
     let parameters = parameters
         .iter()
         .map(|parameter| layouts.source(*parameter))
@@ -144,18 +145,18 @@ impl ConcreteBody {
         if self.fingerprint_valid {
             return self.fingerprint;
         }
-        crate::hash::hash_domain(
+        crate::canonical::hash_domain(
             "gugu-concrete-gir-v1",
-            &crate::canonical::to_vec(&(
+            &(
                 self.schema,
                 self.instance,
                 self.generic_body,
                 &self.body,
                 &self.types,
                 &self.calls,
-            ))
-            .expect("具体 GIR 编码"),
+            ),
         )
+        .expect("具体 GIR 编码")
     }
 
     pub fn verify(&self) -> Result<(), Diagnostic> {
@@ -173,7 +174,7 @@ impl ConcreteBody {
         self.verify_structure()
     }
 
-    fn verify_structure(&self) -> Result<(), Diagnostic> {
+    pub(super) fn verify_structure(&self) -> Result<(), Diagnostic> {
         if self.schema != SCHEMA || self.body.generic_params != 0 {
             return Err(invalid("具体 GIR 的 schema、实例替换或指纹不合法"));
         }
@@ -243,7 +244,45 @@ pub fn build(
     world: &super::GirWorldV1,
     mono: &MonoWorldV1,
 ) -> Result<Vec<ConcreteBody>, Vec<Diagnostic>> {
+    build_inner(context, world, mono, true, None).map(|(bodies, _)| bodies)
+}
+
+pub(crate) type BuiltConcreteBodies = (
+    Vec<ConcreteBody>,
+    Vec<Option<std::sync::Arc<super::pass::CachedConcreteEntry>>>,
+);
+
+/// 供 `pipeline::derive` 使用：复用已校验的内建安装实例优化后具体体，未命中项延后指纹至 `pass::run`。
+pub(crate) fn build_for_pipeline_cached(
+    context: &MonoContext<'_>,
+    world: &super::GirWorldV1,
+    mono: &MonoWorldV1,
+    cache: Option<(
+        &crate::prefix::ConcreteBodyCache,
+        &crate::functions::InstalledFunctions,
+        usize,
+    )>,
+) -> Result<BuiltConcreteBodies, Vec<Diagnostic>> {
+    build_inner(context, world, mono, false, cache)
+}
+
+fn build_inner(
+    context: &MonoContext<'_>,
+    world: &super::GirWorldV1,
+    mono: &MonoWorldV1,
+    compute_fingerprint: bool,
+    cache: Option<(
+        &crate::prefix::ConcreteBodyCache,
+        &crate::functions::InstalledFunctions,
+        usize,
+    )>,
+) -> Result<BuiltConcreteBodies, Vec<Diagnostic>> {
     let mut bodies = Vec::with_capacity(world.fragments.len());
+    let mut cached_hits = Vec::with_capacity(if cache.is_some() {
+        world.fragments.len()
+    } else {
+        0
+    });
     // 闭合实例按摘要排序，位置即 MonoId；只计算一次摘要，避免逐 fragment 重复哈希。
     let digests: Vec<_> = mono
         .instances
@@ -251,29 +290,80 @@ pub fn build(
         .map(|instance| crate::mono::digest_of(&instance.mono_key))
         .collect();
     debug_assert!(digests.windows(2).all(|pair| pair[0] < pair[1]));
-    for fragment in &world.fragments {
+    let mut arena: Option<layout::LayoutArena<'_, '_>> = None;
+    // 一次性持有缓存锁批量查表，避免逐 fragment 反复加解锁。
+    let snapshot: Option<Vec<Option<std::sync::Arc<super::pass::CachedConcreteEntry>>>> = cache
+        .map(|(body_cache, installed, prefix_bodies)| {
+            let guard = body_cache.lock().expect("内建具体体缓存锁中毒");
+            world
+                .fragments
+                .iter()
+                .map(|fragment| {
+                    if (fragment.body as usize) < prefix_bodies
+                        && installed.contains(&fragment.digest)
+                    {
+                        guard
+                            .get(&fragment.digest)
+                            .filter(|entry| entry.concrete.generic_body == fragment.body)
+                            .cloned()
+                    } else {
+                        None
+                    }
+                })
+                .collect()
+        });
+    for (frag_index, fragment) in world.fragments.iter().enumerate() {
+        if let Some(hit) = snapshot
+            .as_ref()
+            .and_then(|hits| hits[frag_index].as_ref())
+            .cloned()
+        {
+            bodies.push((*hit.concrete).clone());
+            cached_hits.push(Some(hit));
+            continue;
+        }
         let instance_index = digests
             .binary_search(&fragment.digest)
             .map_err(|_| vec![invalid("GIR fragment 不在闭合实例图中")])?;
         let instance = &mono.instances[instance_index];
-        let body = build_body(context, world, mono, &digests, instance, fragment.body).map_err(
-            |error| {
-                let location = &world.bodies[index(fragment.body)].source_scopes[0].location;
-                vec![error.with_span(location.span(context.sources))]
-            },
-        )?;
+        let arena = arena.get_or_insert_with(|| layout::LayoutArena::new(context));
+        let body = build_body(
+            context,
+            arena,
+            world,
+            mono,
+            &digests,
+            instance,
+            fragment.digest,
+            fragment.body,
+            compute_fingerprint,
+        )
+        .map_err(|error| {
+            let location = &world.bodies[index(fragment.body)].source_scopes[0].location;
+            vec![error.with_span(location.span(context.sources))]
+        })?;
         bodies.push(body);
+        if cache.is_some() {
+            cached_hits.push(None);
+        }
     }
-    Ok(bodies)
+    Ok((bodies, cached_hits))
 }
 
-fn build_body(
-    context: &MonoContext<'_>,
+#[expect(
+    clippy::too_many_arguments,
+    reason = "具体体构造共享布局缓冲与实例索引"
+)]
+fn build_body<'a, 'm>(
+    context: &'a MonoContext<'m>,
+    arena: &mut layout::LayoutArena<'a, 'm>,
     world: &super::GirWorldV1,
     mono: &MonoWorldV1,
     digests: &[[u8; 32]],
     instance: &InstanceSummaryV1,
+    instance_digest: [u8; 32],
     body_index: u32,
+    compute_fingerprint: bool,
 ) -> Result<ConcreteBody, Diagnostic> {
     if let Some(expanded) = crate::mono::packs::expand(
         context,
@@ -291,7 +381,8 @@ fn build_body(
         );
         let owner = &expanded.module.owners
             [nested.owner_of[instance.definition as usize].expect("pack owner")];
-        let mut body = super::build::lower(&expanded.module, owner, context.sources)?;
+        let passing = super::passing::PassingTable::new(&expanded.module);
+        let mut body = super::build::lower(&expanded.module, owner, &passing, context.sources)?;
         for statement in &mut body.statements {
             if let super::body::StatementKind::Assign(
                 _,
@@ -328,27 +419,48 @@ fn build_body(
                 }
             }
         }
-        return finish_body(&nested, mono, digests, instance, body_index, body);
+        let mut nested_arena = layout::LayoutArena::new(&nested);
+        return finish_body(
+            &nested,
+            &mut nested_arena,
+            mono,
+            digests,
+            instance,
+            instance_digest,
+            body_index,
+            body,
+            compute_fingerprint,
+        );
     }
     finish_body(
         context,
+        arena,
         mono,
         digests,
         instance,
+        instance_digest,
         body_index,
         world.bodies[index(body_index)].clone(),
+        compute_fingerprint,
     )
 }
 
-fn finish_body(
-    context: &MonoContext<'_>,
+#[expect(
+    clippy::too_many_arguments,
+    reason = "具体体收尾共享布局缓冲与实例索引"
+)]
+fn finish_body<'a, 'm>(
+    context: &'a MonoContext<'m>,
+    arena: &mut layout::LayoutArena<'a, 'm>,
     mono: &MonoWorldV1,
     digests: &[[u8; 32]],
     instance: &InstanceSummaryV1,
+    instance_digest: [u8; 32],
     body_index: u32,
     mut body: GirBody,
+    compute_fingerprint: bool,
 ) -> Result<ConcreteBody, Diagnostic> {
-    let mut layouts = layout::Builder::new(context, &instance.substitutions);
+    let mut layouts = arena.builder(context, &instance.substitutions);
     materialize::constants(context, mono, instance, &mut body)?;
     let calls = calls::bind(&body, mono, digests, instance, &mut layouts)?;
     materialize::types(context, &mut body, &calls, &mut layouts)?;
@@ -357,7 +469,7 @@ fn finish_body(
     let types = layouts.finish()?;
     let mut concrete = ConcreteBody {
         schema: SCHEMA,
-        instance: crate::mono::digest_of(&instance.mono_key),
+        instance: instance_digest,
         generic_body: body_index,
         body,
         types,
@@ -365,7 +477,11 @@ fn finish_body(
         fingerprint: [0; 32],
         fingerprint_valid: false,
     };
-    concrete.refresh_fingerprint()?;
+    if compute_fingerprint {
+        concrete.refresh_fingerprint()?;
+    } else {
+        concrete.verify_structure()?;
+    }
     Ok(concrete)
 }
 

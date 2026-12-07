@@ -129,6 +129,32 @@ Heaptrack 采集使用 `--record-only`，离线分析显式调用 `heaptrack_pri
   workspace 统一 `sha2 = "0.11"` 消除隐式双份编译；`gugu-compiler/build.rs` 以受限线程池
   并行物化五目标并通过 `hard_link` 复用构建产物；14 个 `gugu-compiler` 集成回归合并为单一
   `tests/integration/` 二进制并关闭无单测库目标的 `[lib] test`。
+- 前端全链路深度优化（基础层、ABI、语义/HIR、GIR/单态化与 LIR）：
+  - `gugu-runtime-abi`：`StrideDivision::verify` 改为 O(1) 区间解析判定替代 `0..=MAX` 全量枚举；
+    `stackmap_codec::encode_for` 消除 O(F²) 重叠扫描、O(F×S) 安全点计数、O(S×U) 去重线性查找与
+    `SafepointLayout` 整表克隆，合并校验与单遍 `map_record_into` 编码；`source_map::encode` 改用
+    相邻路径快跳 + 哈希表收集唯一路径，并在单遍 `BlockDecoder` 中完成结构校验与逐记录往返比对。
+  - `gugu-base`：`canonical` 为已知长度序列/结构体提供直接写入与零偏移回写，`MapEncoder` 改为
+    连续字节缓冲加区间排序；`SharedTable` 支持前缀共享判定与切片复用；`Span::rebind_table` 原地
+    重建表身份，内建源码前缀合并改用有序二分替代 `BTreeSet`。
+  - `gugu-sema`：`SymbolInterner` 改为 `Arc` 写时复制；`ast::validation` 为 `rebind_table` /
+    `rebind_spans` 提供无错专走路径；`DecodedParsedPrefix` 与 `DecodedSemaPrefix` 缓存一次性结构
+    验证、单遍 `compute_prebuilt_digests`、前缀布局缓存与前缀 `identity::collect_with_prefix`；
+    `hir::Validated::freeze_with_prefix` 对未改共享前缀直接拼接原始规范字节并仅校验新增尾部；
+    `validate_traits` 按 `(interface_id, SelfHead)` 分桶消除 O(I²) 重叠检查。
+  - `gugu-gir`：`CachedBuiltinInstance` 预计算摘要、callee 摘要、`InstanceSummaryV1` 及其规范字节，
+    `MonoWorldV1::graph_fingerprint` 流式复用已编码字节；`gir::verify` 使用零分配前驱与撤销栈；
+    `gir::pass` 新增只读候选快筛、位图 `trailing_zeros()`、O(B+E) `cfg::merge_blocks` 与带版本戳
+    常量传播；`PrefixPlacementCache` 与 `ConcreteBodyCache` 按不可变内建前缀跨会话复用 placement、
+    具体 GIR 体与全管线优化结果，并按单遍编码同时冻结 placement 指纹与 payload；`InstalledFunctions`
+    缓存八槽不可变函数表分区校验结果。
+  - `gugu-lir` 与 `gugu-frontend`：`LiveSet` 对 ≤128 槽/值采用双字内联零堆分配，`LiveValues` /
+    `LiveSlots` 改为按块序构造的扁平 CSR 与连续机器字矩阵（零逐块 `Vec` 重分配、零排序，省略
+    冗余 `incoming` 矩阵）；`uses::verify_compact` 单遍原地核对；`poll::body_flow_with` 为无环可达
+    CFG 提供线性 DAG 快路径；`installed::LirPartitionSlots` 按不可变分区缓存已解码 body、内容指纹、
+    标准 `TargetOracle::poll_cost_identity` 验证状态与懒计算 `BodyStackMapDemand`，在 body 修改或
+    裁剪时精确失效，使热编译 `gugu_lir::build` 与 `stackmap::derive_demands` 跳过重复反序列化、
+    校验与栈图分析。
 
 性能采样若需要完整遍历超时的基线，可在 `/tmp` 使用只延长截止时间的临时 nextest
 配置，保持测试集合、线程数和调度权重一致。它不修改仓库默认门禁，也不代替默认
@@ -349,6 +375,43 @@ SCC，避免逐块逐值二分、每轮位图分配和逐块找环。自然环�
 相关回归，461 项全部通过，执行耗时 69.204 秒，其中包括六项物化逐字节复现。
 默认全套门禁仍未通过，单用例收益与相关回归不能代替完整门禁；函数表物化的独立运行
 中位数也仍超过 3 秒。本次未修改任何超时时限或删减测试断言。
+
+### 前端全链路深度优化实测
+
+2026-12-07 以 `926ca46` 为基线，在同一宿主机上使用 O3 `dev` 配置的 `pipeline_baseline`
+与 `workload_gate` 二进制完成三轮前端全链路深度优化对比（仅修改前端与 ABI 层及内建
+`TargetOracle` 身份标识，不改动后端代码生成、镜像布局、容器 schema 或测试断言）。
+五目标内建制品（`runtime-x86_64-linux.gbc` SHA-256 `da78d4a44ec21d99b4a5f18d3a5772e34d288b777ea95a42c166f32d56f1eca4`
+及其余四平台）、LIR 指纹（`3a735d95eaafc4c9`、`e05f615a7a8b9c68`）与镜像大小
+（1015808 B / 1474560 B / 1527808 B）均与基线逐字节一致。
+
+| 指标（`std-collections-io` 273 B / `minimal-main` 13 B / `workload_gate`） | 基线 (`926ca46`) | 优化后（三轮合计） | 变化 |
+| --- | ---: | ---: | ---: |
+| `std-collections-io` 冷启动（首轮，µs） | 708300 | 516711–551324（中位 551324 / 最优 505181） | -22.2%（最优 -28.7%） |
+| `std-collections-io` 热会话（第 3 轮，µs） | 414700 | 143349（中位，最优 135079） | -65.4%（2.89×） |
+| `minimal-main` 冷启动（首轮，µs） | 638500 | 524660（中位，最优 500221） | -17.8%（最优 -21.7%） |
+| `minimal-main` 热会话（第 3 轮，µs） | 365800 | 142628（中位，最优 133388） | -61.0%（2.57×） |
+| `workload_gate` `x86_64-linux`（µs） | 1079900 | 859257（中位，最优 776769） | -20.4%（最优 -28.1%） |
+| `workload_gate` `x86_64-windows`（µs） | 1004100 | 835431（中位，最优 756383） | -16.8%（最优 -24.7%） |
+| Callgrind `compile_inner` 冷 1 轮（Ir） | 5,376M | 3,339M | -37.9% |
+| Callgrind `compile_inner` 2 轮合计（Ir） | 8,945M | 4,379M | -51.0% |
+| Callgrind `compile_inner` 热 1 轮（2r − 1r，Ir） | 3,569M | 1,040M（其中后端约 667M，纯前端由 ~2,906M 降至 ~373M） | -70.9%（前端 -87.2%） |
+| Heaptrack 2 轮总堆分配次数 | 4,631,789 | 1,801,647 | -61.1% |
+| Heaptrack 2 轮临时堆分配次数 | 1,085,848 | 196,674 | -81.9% |
+
+上述墙钟数字为同机五次独立进程样本中位数（`workload_gate` 为三次），不包含 Rust 构建；
+热会话峰值 RSS 约 453 MiB（Heaptrack 2 轮峰值堆 332.98 MB，包含进程内共享前缀与 LIR
+分区缓存）。复现使用 `GUGU_PIPELINE_CASE=std-collections-io` 或 `minimal-main`、
+`GUGU_PIPELINE_REPEATS=3` 运行已构建的 `pipeline_baseline`，以及直接运行 `workload_gate`。
+
+在仓库默认 `.config/nextest.toml`（3 秒单项 / 120 秒总截止）下以 `--no-fail-fast` 运行：
+120.112 秒截止时 856 项通过、0 项断言失败、仅 3 项单项超时（`linux_function_table`、
+`windows_function_table` 与 `resource_lifecycle_admission_and_directory_contracts`，
+较前次 31 项单项超时明显收敛）、4 项被全局截止中止，66 项原有跳过保持不变；默认全套门禁
+仍受重型全程序物化与 120 秒总量上限约束，不据此宣称默认门禁已全绿。使用 `/tmp` 仅放宽
+截止时间（保持相同测试集、并发线程与调度权重）完整遍历全部 14 个测试二进制：1479/1479 项
+全部通过（含原有 66 项跳过），零断言失败，总墙钟 127.632 秒（用户态 310.41 s + 内核态
+165.72 s，最大进程树 RSS 920460 KiB）。
 
 ### CI 执行与缓存
 

@@ -14,6 +14,10 @@ fn invalid(message: &str) -> Diagnostic {
 
 impl Module {
     pub fn verify(&self) -> Result<(), Diagnostic> {
+        self.verify_with_prefix(None)
+    }
+
+    pub(crate) fn verify_with_prefix(&self, prefix: Option<&Validated>) -> Result<(), Diagnostic> {
         // 源码表镜像 `SourceMap`：内建源单元占据文件 ID 前缀，用户源码按逻辑路径排序追加在后。
         // 顺序由 `SourceMap` 保证，HIR 这里只要求路径唯一——它是 `Location.source` 下标与逻辑
         // 路径之间的双射，也是缓存命中重绑定位置的前提。
@@ -26,28 +30,74 @@ impl Module {
         if paths.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err(invalid("源码路径不是唯一序列"));
         }
+        let trusted_prefix = prefix.filter(|prefix| {
+            let base = prefix.module();
+            self.sources.len() >= base.sources.len()
+                && self.sources[..base.sources.len()] == base.sources[..]
+                && self.expansions.len() >= base.expansions.len()
+                && self.expansions[..base.expansions.len()] == base.expansions[..]
+        });
+        let prefix_defs = trusted_prefix
+            .filter(|prefix| {
+                self.definitions
+                    .shares_prefix_with(&prefix.module().definitions)
+            })
+            .map_or(0, |prefix| prefix.module().definitions.len());
         // 定义表按「内建前缀（物化顺序）+ 用户追加」定序，不再是全局按键排序；键仍是跨块引用
         // 身份，因此这里校验键唯一性，owner 表仍必须按定义下标递增。
-        let mut keys: Vec<[u8; 32]> = self
-            .definitions
-            .iter()
-            .map(|definition| definition.key)
-            .collect();
-        keys.sort_unstable();
-        if keys.windows(2).any(|pair| pair[0] == pair[1])
+        let unique_keys = if let Some(layout) = trusted_prefix
+            .and_then(Validated::prebuilt_layout)
+            .filter(|_| prefix_defs > 0)
+        {
+            let mut suffix_keys: Vec<[u8; 32]> = self
+                .definitions
+                .suffix()
+                .iter()
+                .map(|definition| definition.key)
+                .collect();
+            suffix_keys.sort_unstable();
+            !suffix_keys.windows(2).any(|pair| pair[0] == pair[1])
+                && !suffix_keys
+                    .iter()
+                    .any(|key| layout.sorted_definition_keys.binary_search(key).is_ok())
+        } else {
+            let mut keys: Vec<[u8; 32]> = self
+                .definitions
+                .iter()
+                .map(|definition| definition.key)
+                .collect();
+            keys.sort_unstable();
+            !keys.windows(2).any(|pair| pair[0] == pair[1])
+        };
+        let modules_monotonic = if prefix_defs > 0 {
+            let boundary_ok = self
+                .definitions
+                .suffix()
+                .first()
+                .is_none_or(|first| self.definitions[prefix_defs - 1].module <= first.module);
+            boundary_ok
+                && self
+                    .definitions
+                    .suffix()
+                    .windows(2)
+                    .all(|pair| pair[0].module <= pair[1].module)
+        } else {
+            self.definitions
+                .iter()
+                .zip(self.definitions.iter().skip(1))
+                .all(|(left, right)| left.module <= right.module)
+        };
+        if !unique_keys
             || !self
                 .owners
                 .windows(2)
                 .all(|pair| pair[0].definition < pair[1].definition)
-            || !self
-                .definitions
-                .iter()
-                .zip(self.definitions.iter().skip(1))
-                .all(|(left, right)| left.module <= right.module)
+            || !modules_monotonic
         {
             return Err(invalid("定义及 owner 身份不是规范唯一序列"));
         }
-        for (index, expansion) in self.expansions.iter().enumerate() {
+        let expansion_start = trusted_prefix.map_or(0, |prefix| prefix.module().expansions.len());
+        for (index, expansion) in self.expansions.iter().enumerate().skip(expansion_start) {
             if expansion.parent as usize > index
                 || expansion.call.expansion != expansion.parent
                 || !self.location(&expansion.call)
@@ -61,7 +111,8 @@ impl Module {
             }
         }
         // 每个定义只有一个父节点，三色状态使归属校验为 O(定义数)，不逐节点重走整条祖先链。
-        for (index, definition) in self.definitions.iter().enumerate() {
+        for (offset, definition) in self.definitions.iter().skip(prefix_defs).enumerate() {
+            let index = prefix_defs + offset;
             if definition.parent.is_some_and(|parent| !self.definition(parent) || parent.index() == index)
                 || definition.location.as_ref().is_some_and(|location| !self.location(location))
                 || definition.signature.is_some_and(|ty| !self.ty(ty))
@@ -70,29 +121,77 @@ impl Module {
                 return Err(invalid("定义签名、位置或泛型约束越界"));
             }
         }
-        self.verify_parents()?;
-        for (index, ty) in self.types.iter().enumerate() {
+        self.verify_parents(prefix_defs)?;
+        let prefix_types = trusted_prefix
+            .filter(|prefix| {
+                prefix_defs > 0
+                    && self.types.shares_prefix_with(&prefix.module().types)
+                    && self
+                        .interfaces
+                        .shares_prefix_with(&prefix.module().interfaces)
+            })
+            .map_or(0, |prefix| prefix.module().types.len());
+        for (offset, ty) in self.types.iter().skip(prefix_types).enumerate() {
+            let index = prefix_types + offset;
             if !self.type_shape(ty, index) {
                 return Err(invalid("驻留类型包含未形成引用或子类型循环"));
             }
         }
-        self.verify_declarations()?;
-        for owner in &self.owners {
-            self.verify_owner(owner)?;
+        self.verify_declarations(trusted_prefix.filter(|_| prefix_defs > 0))?;
+        let prefix_owners = trusted_prefix
+            .filter(|prefix| {
+                let base = prefix.module();
+                prefix_defs > 0
+                    && prefix_types > 0
+                    && self.aggregates.shares_prefix_with(&base.aggregates)
+                    && self.owners.len() >= base.owners.len()
+                    && self.owners[..base.owners.len()]
+                        .iter()
+                        .zip(&base.owners)
+                        .all(|(current, previous)| current.shares_structure_with(previous))
+            })
+            .map_or(0, |prefix| prefix.module().owners.len());
+        if prefix_owners < self.owners.len() {
+            // DefId 稠密；按定义索引聚合表使 field_count/variant_fields 为 O(1)。
+            let mut aggregate_by_def = vec![u32::MAX; self.definitions.len()];
+            for (index, aggregate) in self.aggregates.iter().enumerate() {
+                if aggregate_by_def[aggregate.definition.index()] == u32::MAX {
+                    aggregate_by_def[aggregate.definition.index()] = index as u32;
+                }
+            }
+            for owner in &self.owners[prefix_owners..] {
+                self.verify_owner(owner, &aggregate_by_def)?;
+            }
         }
         if let Some(entry) = self.entry
             && (!self.definition(entry)
                 || self.definitions[entry.index()].kind != DefinitionKind::Function
-                || !self.owners.iter().any(|owner| owner.definition == entry))
+                || self
+                    .owners
+                    .binary_search_by_key(&entry, |owner| owner.definition)
+                    .is_err())
         {
             return Err(invalid("入口没有已验证函数 body"));
         }
-        for initialization in &self.initialization {
+        let init_start = trusted_prefix
+            .filter(|prefix| {
+                prefix_defs > 0
+                    && self
+                        .initialization
+                        .shares_prefix_with(&prefix.module().initialization)
+            })
+            .map_or(0, |prefix| prefix.module().initialization.len());
+        for initialization in self.initialization.iter().skip(init_start) {
             if !self.definition(initialization.definition) {
                 return Err(invalid("初始化顺序引用未知定义"));
             }
         }
-        for linkage in &self.linkage {
+        let link_start = trusted_prefix
+            .filter(|prefix| {
+                prefix_defs > 0 && self.linkage.shares_prefix_with(&prefix.module().linkage)
+            })
+            .map_or(0, |prefix| prefix.module().linkage.len());
+        for linkage in self.linkage.iter().skip(link_start) {
             if !self.definition(linkage.definition)
                 || linkage
                     .export_name
@@ -107,8 +206,15 @@ impl Module {
         Ok(())
     }
 
-    fn verify_declarations(&self) -> Result<(), Diagnostic> {
-        for aggregate in &self.aggregates {
+    fn verify_declarations(&self, prefix: Option<&Validated>) -> Result<(), Diagnostic> {
+        let agg_start = prefix
+            .filter(|prefix| {
+                self.aggregates
+                    .shares_prefix_with(&prefix.module().aggregates)
+                    && self.types.shares_prefix_with(&prefix.module().types)
+            })
+            .map_or(0, |prefix| prefix.module().aggregates.len());
+        for aggregate in self.aggregates.iter().skip(agg_start) {
             if !self.definition(aggregate.definition)
                 || !matches!(
                     self.definitions[aggregate.definition.index()].kind,
@@ -132,7 +238,14 @@ impl Module {
                 return Err(invalid("聚合判别值表与变体不一致"));
             }
         }
-        for interface in &self.interfaces {
+        let iface_start = prefix
+            .filter(|prefix| {
+                self.interfaces
+                    .shares_prefix_with(&prefix.module().interfaces)
+                    && self.types.shares_prefix_with(&prefix.module().types)
+            })
+            .map_or(0, |prefix| prefix.module().interfaces.len());
+        for interface in self.interfaces.iter().skip(iface_start) {
             if !self.definition(interface.definition)
                 || self.definitions[interface.definition.index()].kind != DefinitionKind::Trait
                 || !self.members(&interface.members)
@@ -140,7 +253,14 @@ impl Module {
                 return Err(invalid("接口成员表不完整"));
             }
         }
-        for implementation in &self.implementations {
+        let impl_start = prefix
+            .filter(|prefix| {
+                self.implementations
+                    .shares_prefix_with(&prefix.module().implementations)
+                    && self.types.shares_prefix_with(&prefix.module().types)
+            })
+            .map_or(0, |prefix| prefix.module().implementations.len());
+        for implementation in self.implementations.iter().skip(impl_start) {
             if !self.definition(implementation.definition)
                 || !self.ty(implementation.self_ty)
                 || implementation
@@ -152,7 +272,13 @@ impl Module {
                 return Err(invalid("实现头或关联成员不完整"));
             }
         }
-        for opaque in &self.opaques {
+        let opaque_start = prefix
+            .filter(|prefix| {
+                self.opaques.shares_prefix_with(&prefix.module().opaques)
+                    && self.types.shares_prefix_with(&prefix.module().types)
+            })
+            .map_or(0, |prefix| prefix.module().opaques.len());
+        for opaque in self.opaques.iter().skip(opaque_start) {
             if !self.definition(opaque.definition) || opaque.hidden.is_some_and(|ty| !self.ty(ty)) {
                 return Err(invalid("隐藏类型引用越界"));
             }
@@ -291,10 +417,12 @@ impl Module {
 }
 
 impl Module {
-    fn verify_parents(&self) -> Result<(), Diagnostic> {
+    fn verify_parents(&self, prefix_defs: usize) -> Result<(), Diagnostic> {
         let mut states = vec![0u8; self.definitions.len()];
+        // 前缀定义均已校验无环且只引用前缀内父节点，直接标为已完成。
+        states[..prefix_defs].fill(2);
         let mut trail = Vec::new();
-        for start in 0..states.len() {
+        for start in prefix_defs..states.len() {
             if states[start] == 2 {
                 continue;
             }

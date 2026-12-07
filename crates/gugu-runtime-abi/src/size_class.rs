@@ -114,7 +114,7 @@ impl RuntimeSizeClass {
 ///
 /// `reciprocal` 取 `ceil(2^64 / stride)`；对本文档规定的使用域（span 内偏移，最大
 /// `RAW_SLAB_PAGE_BYTES`，且 stride ≤ `u32::MAX`），当 `n * (reciprocal * stride - 2^64)
-/// < 2^64` 时 `index_of(n)` 与精确除法等价，`verify` 以穷举方式确认这一点。
+/// < 2^64` 时 `index_of(n)` 与精确除法等价，`verify` 以充要极值点校验确认这一点。
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct StrideDivision {
     reciprocal: u64,
@@ -147,24 +147,44 @@ impl StrideDivision {
         ((u128::from(offset) * u128::from(self.reciprocal)) >> self.shift) as u64
     }
 
-    /// 在使用域与边界样本上穷举校验常量与精确除余等价。
+    /// 在使用域 `[0, domain]` 与边界样本上以 O(1) 充要不等式校验常量与精确除余等价。
+    ///
+    /// 对任意 `offset = q * stride + rem`（`0 <= rem < stride`），要求
+    /// `q * 2^shift <= offset * reciprocal < (q + 1) * 2^shift`。
+    /// 因 `domain >= stride + 1`，下界在 `offset = stride` 处最紧（充要条件为
+    /// `stride * reciprocal >= 2^shift`）；在下界成立时，误差项
+    /// `q * (stride * reciprocal - 2^shift) + rem * reciprocal` 随 `q` 与 `rem`
+    /// 单调不减，因此在 `[0, domain]` 上的上界必在 `floor(domain / stride) * stride - 1`
+    /// 或 `domain` 两点之一取得。同时在 `u128` 域校验结果无高位截断，因而与逐点穷举完全等价。
     pub fn verify(&self, stride: u32) -> Result<(), RawInvariant> {
         let stride = u64::from(stride);
         if stride == 0 {
             return Err(RawInvariant::new("size class stride 不能为 0"));
         }
+        if self.shift >= 128 {
+            return Err(RawInvariant::new(format!(
+                "stride {stride} 的 reciprocal 移位 {} 超出 u128 范围",
+                self.shift
+            )));
+        }
+        let check_exact = |offset: u64, label: &str| -> Result<(), RawInvariant> {
+            let raw = (u128::from(offset) * u128::from(self.reciprocal)) >> self.shift;
+            let expected = offset / stride;
+            if raw != u128::from(expected) {
+                return Err(RawInvariant::new(format!(
+                    "stride {stride} 的 reciprocal 除法在{label} {offset} 偏离精确除法"
+                )));
+            }
+            debug_assert!(self.index_of(offset) == expected);
+            debug_assert!(expected * stride <= offset);
+            Ok(())
+        };
         let domain = RAW_SLAB_PAGE_BYTES.max(stride + 1);
-        for offset in 0..=domain {
-            if self.index_of(offset) != offset / stride {
-                return Err(RawInvariant::new(format!(
-                    "stride {stride} 的 reciprocal 除法在偏移 {offset} 偏离精确除法"
-                )));
-            }
-            if self.index_of(offset) * stride > offset {
-                return Err(RawInvariant::new(format!(
-                    "stride {stride} 的 reciprocal 除法在偏移 {offset} 越过 slot 边界"
-                )));
-            }
+        let max_quotient = domain / stride;
+        debug_assert!(max_quotient >= 1);
+        // 下界极值点（offset = stride）与上界两个极值点覆盖整个 [0, domain]。
+        for offset in [0, stride, max_quotient * stride - 1, domain] {
+            check_exact(offset, "偏移")?;
         }
         for sample in [
             0,
@@ -175,11 +195,7 @@ impl StrideDivision {
             u64::from(u32::MAX) - 1,
             u64::from(u32::MAX),
         ] {
-            if self.index_of(sample) != sample / stride {
-                return Err(RawInvariant::new(format!(
-                    "stride {stride} 的 reciprocal 除法在边界样本 {sample} 偏离精确除法"
-                )));
-            }
+            check_exact(sample, "边界样本")?;
         }
         Ok(())
     }
@@ -367,5 +383,95 @@ impl RuntimeSizeClassTable {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod division_tests {
+    use super::{RAW_SLAB_PAGE_BYTES, StrideDivision};
+
+    fn exhaustive_matches(division: StrideDivision, stride: u32) -> bool {
+        if stride == 0 || division.shift >= 128 {
+            return false;
+        }
+        let stride = u64::from(stride);
+        let domain = RAW_SLAB_PAGE_BYTES.max(stride + 1);
+        for offset in 0..=domain {
+            let raw = (u128::from(offset) * u128::from(division.reciprocal)) >> division.shift;
+            if raw != u128::from(offset / stride) {
+                return false;
+            }
+        }
+        for sample in [
+            0,
+            1,
+            stride - 1,
+            stride,
+            stride + 1,
+            u64::from(u32::MAX) - 1,
+            u64::from(u32::MAX),
+        ] {
+            let raw = (u128::from(sample) * u128::from(division.reciprocal)) >> division.shift;
+            if raw != u128::from(sample / stride) {
+                return false;
+            }
+        }
+        true
+    }
+
+    #[test]
+    fn analytic_division_verify_matches_exhaustive_oracle() {
+        for stride in [1_u32, 3, 7, 16, 24, 48, 64, 96, 128, 255, 1024, 4096] {
+            let valid = StrideDivision::new(stride);
+            assert_eq!(
+                valid.verify(stride).is_ok(),
+                exhaustive_matches(valid, stride),
+                "合法 stride={stride}"
+            );
+            if stride >= 2 {
+                assert!(valid.verify(stride).is_ok());
+            } else {
+                let identity = StrideDivision {
+                    reciprocal: 1,
+                    shift: 0,
+                };
+                assert!(identity.verify(1).is_ok());
+                assert!(exhaustive_matches(identity, 1));
+            }
+
+            for tampered in [
+                StrideDivision {
+                    reciprocal: valid.reciprocal.wrapping_sub(1),
+                    shift: valid.shift,
+                },
+                StrideDivision {
+                    reciprocal: valid.reciprocal.wrapping_add(1),
+                    shift: valid.shift,
+                },
+                StrideDivision {
+                    reciprocal: valid.reciprocal,
+                    shift: valid.shift - 1,
+                },
+                StrideDivision {
+                    reciprocal: valid.reciprocal,
+                    shift: valid.shift + 1,
+                },
+                StrideDivision {
+                    reciprocal: valid.reciprocal,
+                    shift: 128,
+                },
+                StrideDivision {
+                    reciprocal: 0,
+                    shift: 64,
+                },
+            ] {
+                assert_eq!(
+                    tampered.verify(stride).is_ok(),
+                    exhaustive_matches(tampered, stride),
+                    "篡改 stride={stride} division={tampered:?}"
+                );
+            }
+        }
+        assert!(StrideDivision::new(16).verify(0).is_err());
     }
 }

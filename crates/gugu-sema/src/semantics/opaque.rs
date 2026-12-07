@@ -3,7 +3,7 @@ use super::super::ast::{AstRange, Bound, BoundKind, FnBody, ItemKind, TyId, TyKi
 use super::model::{CallableId, DefRef, Model, Ty, substitute};
 use super::traits::{Obligation, TraitRef};
 use crate::{Diagnostic, DiagnosticCode, Span};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 mod collect;
 mod dynamic;
 
@@ -25,6 +25,8 @@ pub(super) struct Opaques {
     // TyId 在模块内稠密；表中只存紧凑的声明索引，完整记录仅为 impl Trait 分配。
     pub(super) by_type: Vec<Vec<Option<u32>>>,
     pub(super) definitions: Vec<Definition>,
+    /// 按所属可调用体索引的 APIT 编号，避免 `Model::apits` 全表扫描。
+    pub(super) apits_by_owner: HashMap<CallableId, Vec<u32>>,
 }
 #[derive(Clone)]
 pub(super) struct Bounds {
@@ -37,12 +39,10 @@ impl Model<'_> {
     }
     pub fn apits(&self, owner: CallableId) -> impl Iterator<Item = u32> + '_ {
         self.opaques
-            .definitions
-            .iter()
-            .enumerate()
-            .filter_map(move |(index, definition)| {
-                (definition.origin == Origin::Parameter(owner)).then_some(index as u32)
-            })
+            .apits_by_owner
+            .get(&owner)
+            .into_iter()
+            .flat_map(|ids| ids.iter().copied())
     }
     pub(super) fn validate_opaque_bounds(&self) -> Result<(), Diagnostic> {
         for (id, definition) in self.opaques.definitions.iter().enumerate() {

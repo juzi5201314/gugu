@@ -61,7 +61,11 @@ pub(super) fn check(
         match checker::check(model, sources, early, installed, cfg.target()) {
             Ok(mut output) => {
                 output.input_fingerprint = input_fingerprint;
-                let payload = crate::canonical::to_vec(&output).expect("语义 schema 编码");
+                let payload = installed
+                    .and_then(|prefix| prefix.encode_checked(&output))
+                    .unwrap_or_else(|| {
+                        crate::canonical::to_vec(&output).expect("语义 schema 编码")
+                    });
                 fresh = Some(output);
                 Ok((payload, Vec::new()))
             }

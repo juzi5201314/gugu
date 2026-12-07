@@ -15,7 +15,7 @@ fn instruction_failure_keeps_its_source_through_backend_contexts() {
     let value = fixture.constant(Type::I64, 1);
     fixture.ret(&[value]);
     let expression = location(16, 22);
-    fixture.body.instructions[0].source.location = expression.clone();
+    fixture.body.instructions[0].source.location = expression;
     fixture.body.instructions[0].arguments = 1..2;
     fixture.body.blocks[0].source.location = location(0, 24);
     let error = codegen::compile_leaf(&fixture.body).unwrap_err();
@@ -42,7 +42,7 @@ fn undefined_symbol_points_to_its_reference_and_preserves_exact_errors() {
     fixture.ret(&[]);
     let reference = location(20, 28);
     fixture.body.instructions[0].source.location = location(10, 11);
-    fixture.body.instructions[1].source.location = reference.clone();
+    fixture.body.instructions[1].source.location = reference;
     let bodies = [fixture.body];
     for platform in [
         crate::a64::foreign::Platform::Linux,
@@ -51,7 +51,7 @@ fn undefined_symbol_points_to_its_reference_and_preserves_exact_errors() {
         let error = Error::undefined_symbol(&platform.symbol("getpid"))
             .context("link")
             .locate_symbol(&bodies, platform);
-        assert_eq!(error.1, Some(reference.clone()));
+        assert_eq!(error.1, Some(reference));
         assert!(
             Error::undefined_symbol("unrelated")
                 .locate_symbol(&bodies, platform)

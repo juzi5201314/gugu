@@ -6,7 +6,11 @@ fn range(range: &Range<u32>, length: usize) -> bool {
 }
 
 impl Module {
-    pub(super) fn verify_owner(&self, owner: &Owner) -> Result<(), Diagnostic> {
+    pub(super) fn verify_owner(
+        &self,
+        owner: &Owner,
+        aggregate_by_def: &[u32],
+    ) -> Result<(), Diagnostic> {
         if !self.definition(owner.definition)
             || owner.body != ExprId(0)
             || owner.expressions.is_empty()
@@ -49,14 +53,14 @@ impl Module {
             match &expression.kind {
                 ExprKind::Field { base, index }
                     if self
-                        .field_count(owner.expression_types[base.index()])
+                        .field_count(owner.expression_types[base.index()], aggregate_by_def)
                         .is_none_or(|count| *index as usize >= count) =>
                 {
                     return Err(invalid("字段投影超出接收者类型的字段域"));
                 }
                 ExprKind::Construct { variant, fields } => {
                     let count = self
-                        .variant_fields(owner.expression_inputs[index], *variant)
+                        .variant_fields(owner.expression_inputs[index], *variant, aggregate_by_def)
                         .ok_or_else(|| invalid("构造操作引用未知变体"))?;
                     if owner.fields[fields.start as usize..fields.end as usize]
                         .iter()
@@ -294,8 +298,8 @@ impl Module {
                 self.definition(*definition)
                     && self
                         .owners
-                        .iter()
-                        .any(|child| child.definition == *definition)
+                        .binary_search_by_key(definition, |child| child.definition)
+                        .is_ok()
             }
             ExprKind::Call {
                 target,
@@ -460,8 +464,9 @@ impl Module {
                 || self.definitions[owner.definition.index()].parent != Some(capture.owner)
                 || self
                     .owners
-                    .iter()
-                    .find(|parent| parent.definition == capture.owner)
+                    .binary_search_by_key(&capture.owner, |parent| parent.definition)
+                    .ok()
+                    .map(|index| &self.owners[index])
                     .is_none_or(|parent| {
                         parent
                             .locals
@@ -561,32 +566,38 @@ impl Module {
 }
 
 impl Module {
-    fn field_count(&self, mut ty: TypeId) -> Option<usize> {
+    fn field_count(&self, mut ty: TypeId, aggregate_by_def: &[u32]) -> Option<usize> {
         while let Type::Ref(inner) = self.types[ty.index()] {
             ty = inner;
         }
         match &self.types[ty.index()] {
             Type::Tuple(fields) => Some(fields.len()),
             Type::Range => Some(2),
-            Type::Named { definition, .. } => self
-                .aggregates
-                .iter()
-                .find(|aggregate| aggregate.definition == *definition)?
-                .variants
-                .first()
-                .map(|variant| variant.fields.len()),
+            Type::Named { definition, .. } => {
+                let aggregate_index = *aggregate_by_def.get(definition.index())?;
+                if aggregate_index == u32::MAX {
+                    return None;
+                }
+                self.aggregates[aggregate_index as usize]
+                    .variants
+                    .first()
+                    .map(|variant| variant.fields.len())
+            }
             _ => None,
         }
     }
-    fn variant_fields(&self, ty: TypeId, variant: u32) -> Option<usize> {
+    fn variant_fields(&self, ty: TypeId, variant: u32, aggregate_by_def: &[u32]) -> Option<usize> {
         match &self.types[ty.index()] {
-            Type::Named { definition, .. } => self
-                .aggregates
-                .iter()
-                .find(|aggregate| aggregate.definition == *definition)?
-                .variants
-                .get(variant as usize)
-                .map(|variant| variant.fields.len()),
+            Type::Named { definition, .. } => {
+                let aggregate_index = *aggregate_by_def.get(definition.index())?;
+                if aggregate_index == u32::MAX {
+                    return None;
+                }
+                self.aggregates[aggregate_index as usize]
+                    .variants
+                    .get(variant as usize)
+                    .map(|variant| variant.fields.len())
+            }
             Type::Option(_) => match variant {
                 0 => Some(1),
                 1 => Some(0),

@@ -46,10 +46,66 @@ impl de::Error for Error {
 /// 将可序列化对象编码为稳定二进制。
 pub fn to_vec<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, Error> {
     let mut output = Vec::new();
-    value.serialize(Encoder {
-        output: &mut output,
-    })?;
+    encode_into(&mut output, value)?;
     Ok(output)
+}
+
+/// 将可序列化对象的规范二进制追加到现有缓冲尾部。
+#[inline]
+pub fn encode_into<T: Serialize + ?Sized>(output: &mut Vec<u8>, value: &T) -> Result<(), Error> {
+    value.serialize(Encoder { output })
+}
+
+/// 向缓冲尾部写入规范编码的 `u64` 序列长度前缀。
+#[inline]
+pub fn write_len(output: &mut Vec<u8>, length: usize) -> Result<(), Error> {
+    let length = u64::try_from(length).map_err(|_| Error::message("规范编码长度超过 u64"))?;
+    output.extend_from_slice(&length.to_le_bytes());
+    Ok(())
+}
+
+/// 顺序流式解码器：支持在单次解码中记录字段或序列元素的原始字节区间，
+/// 供不可变前缀表做逐字节零重编码拼接。
+pub struct Reader<'a> {
+    decoder: Decoder<'a>,
+    total: usize,
+}
+
+impl<'a> Reader<'a> {
+    #[inline]
+    pub fn new(bytes: &'a [u8]) -> Self {
+        Self {
+            decoder: Decoder { bytes },
+            total: bytes.len(),
+        }
+    }
+
+    /// 返回当前已消费字节数。
+    #[inline]
+    pub fn offset(&self) -> usize {
+        self.total - self.decoder.bytes.len()
+    }
+
+    /// 解码下一个规范编码值。
+    #[inline]
+    pub fn read<T: DeserializeOwned>(&mut self) -> Result<T, Error> {
+        T::deserialize(&mut self.decoder)
+    }
+
+    /// 读取一个序列的 `u64` 长度前缀。
+    #[inline]
+    pub fn read_seq_len(&mut self) -> Result<usize, Error> {
+        self.decoder.length()
+    }
+
+    /// 校验输入已被完整消费，拒绝尾随字节。
+    #[inline]
+    pub fn finish(self) -> Result<(), Error> {
+        if !self.decoder.bytes.is_empty() {
+            return Err(Error::message("规范编码含尾随字节"));
+        }
+        Ok(())
+    }
 }
 
 /// 复用线程局部编码缓冲将对象编码后交由哈希闭包消费，避免频繁分配/释放大型临时缓冲。
@@ -137,12 +193,12 @@ impl<'a> Serializer for Encoder<'a> {
     type Ok = ();
     type Error = Error;
     type SerializeSeq = Sequence<'a>;
-    type SerializeTuple = Sequence<'a>;
-    type SerializeTupleStruct = Sequence<'a>;
-    type SerializeTupleVariant = Sequence<'a>;
+    type SerializeTuple = KnownSequence<'a>;
+    type SerializeTupleStruct = KnownSequence<'a>;
+    type SerializeTupleVariant = KnownSequence<'a>;
     type SerializeMap = MapEncoder<'a>;
-    type SerializeStruct = Sequence<'a>;
-    type SerializeStructVariant = Sequence<'a>;
+    type SerializeStruct = StructSequence<'a>;
+    type SerializeStructVariant = StructSequence<'a>;
 
     #[inline]
     fn serialize_bool(self, value: bool) -> Result<(), Self::Error> {
@@ -270,20 +326,22 @@ impl<'a> Serializer for Encoder<'a> {
         self.child(value)
     }
     #[inline]
-    fn serialize_seq(self, _len: Option<usize>) -> Result<Self::SerializeSeq, Self::Error> {
-        Sequence::new(self.output, None, true)
+    fn serialize_seq(self, len: Option<usize>) -> Result<Self::SerializeSeq, Self::Error> {
+        Sequence::new(self.output, len)
     }
     #[inline]
     fn serialize_tuple(self, len: usize) -> Result<Self::SerializeTuple, Self::Error> {
-        Sequence::new(self.output, Some(len), true)
+        KnownSequence::new(self.output, len)
     }
+    #[inline]
     fn serialize_tuple_struct(
         self,
         _name: &'static str,
         len: usize,
     ) -> Result<Self::SerializeTupleStruct, Self::Error> {
-        Sequence::new(self.output, Some(len), true)
+        KnownSequence::new(self.output, len)
     }
+    #[inline]
     fn serialize_tuple_variant(
         mut self,
         _name: &'static str,
@@ -292,22 +350,26 @@ impl<'a> Serializer for Encoder<'a> {
         len: usize,
     ) -> Result<Self::SerializeTupleVariant, Self::Error> {
         self.variant(index);
-        Sequence::new(self.output, Some(len), true)
+        KnownSequence::new(self.output, len)
     }
     fn serialize_map(self, len: Option<usize>) -> Result<Self::SerializeMap, Self::Error> {
+        let capacity = len.unwrap_or(0);
         Ok(MapEncoder {
             output: self.output,
-            entries: Vec::with_capacity(len.unwrap_or(0)),
-            key: None,
+            scratch: Vec::with_capacity(capacity.saturating_mul(16)),
+            entries: Vec::with_capacity(capacity),
+            pending_key: None,
         })
     }
     #[inline]
     fn serialize_struct(
         self,
         _name: &'static str,
-        len: usize,
+        _len: usize,
     ) -> Result<Self::SerializeStruct, Self::Error> {
-        Sequence::new(self.output, Some(len), false)
+        Ok(StructSequence {
+            output: self.output,
+        })
     }
     #[inline]
     fn serialize_struct_variant(
@@ -315,39 +377,78 @@ impl<'a> Serializer for Encoder<'a> {
         _name: &'static str,
         index: u32,
         _variant: &'static str,
-        len: usize,
+        _len: usize,
     ) -> Result<Self::SerializeStructVariant, Self::Error> {
         self.variant(index);
-        Sequence::new(self.output, Some(len), false)
+        Ok(StructSequence {
+            output: self.output,
+        })
     }
     fn is_human_readable(&self) -> bool {
         false
     }
 }
 
-struct Sequence<'a> {
+/// 结构体与结构体变体的零开销顺序编码：不写长度前缀，省去逐字段计数与结束回填。
+struct StructSequence<'a> {
     output: &'a mut Vec<u8>,
-    expected: Option<usize>,
-    written: usize,
-    prefix: Option<usize>,
 }
-impl<'a> Sequence<'a> {
+
+impl SerializeStruct for StructSequence<'_> {
+    type Ok = ();
+    type Error = Error;
     #[inline]
-    fn new(
-        output: &'a mut Vec<u8>,
-        expected: Option<usize>,
-        with_prefix: bool,
-    ) -> Result<Self, Error> {
-        let prefix = with_prefix.then(|| {
-            let position = output.len();
-            output.extend_from_slice(&[0; 8]);
-            position
-        });
+    fn serialize_field<T: ?Sized + Serialize>(
+        &mut self,
+        _key: &'static str,
+        value: &T,
+    ) -> Result<(), Error> {
+        value.serialize(Encoder {
+            output: self.output,
+        })
+    }
+    #[inline]
+    fn end(self) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+impl SerializeStructVariant for StructSequence<'_> {
+    type Ok = ();
+    type Error = Error;
+    #[inline]
+    fn serialize_field<T: ?Sized + Serialize>(
+        &mut self,
+        _key: &'static str,
+        value: &T,
+    ) -> Result<(), Error> {
+        value.serialize(Encoder {
+            output: self.output,
+        })
+    }
+    #[inline]
+    fn end(self) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+/// 固定长度元组编码：构造时直接写入长度前缀，无需结束时回填输出切片。
+struct KnownSequence<'a> {
+    output: &'a mut Vec<u8>,
+    expected: usize,
+    written: usize,
+}
+
+impl<'a> KnownSequence<'a> {
+    #[inline]
+    fn new(output: &'a mut Vec<u8>, expected: usize) -> Result<Self, Error> {
+        let length =
+            u64::try_from(expected).map_err(|_| Error::message("规范编码序列长度超过 u64"))?;
+        output.extend_from_slice(&length.to_le_bytes());
         Ok(Self {
             output,
             expected,
             written: 0,
-            prefix,
         })
     }
     #[inline]
@@ -360,16 +461,90 @@ impl<'a> Sequence<'a> {
     }
     #[inline]
     fn finish(self) -> Result<(), Error> {
-        if self
-            .expected
-            .is_some_and(|expected| expected != self.written)
-        {
+        if self.expected != self.written {
             return Err(Error::message("规范编码序列长度不符"));
         }
-        if let Some(position) = self.prefix {
+        Ok(())
+    }
+}
+
+impl SerializeTuple for KnownSequence<'_> {
+    type Ok = ();
+    type Error = Error;
+    #[inline]
+    fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Error> {
+        self.element(value)
+    }
+    #[inline]
+    fn end(self) -> Result<(), Error> {
+        self.finish()
+    }
+}
+
+impl SerializeTupleStruct for KnownSequence<'_> {
+    type Ok = ();
+    type Error = Error;
+    #[inline]
+    fn serialize_field<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Error> {
+        self.element(value)
+    }
+    #[inline]
+    fn end(self) -> Result<(), Error> {
+        self.finish()
+    }
+}
+
+impl SerializeTupleVariant for KnownSequence<'_> {
+    type Ok = ();
+    type Error = Error;
+    #[inline]
+    fn serialize_field<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Error> {
+        self.element(value)
+    }
+    #[inline]
+    fn end(self) -> Result<(), Error> {
+        self.finish()
+    }
+}
+
+struct Sequence<'a> {
+    output: &'a mut Vec<u8>,
+    written: usize,
+    prefix: usize,
+    hint: Option<usize>,
+}
+impl<'a> Sequence<'a> {
+    #[inline]
+    fn new(output: &'a mut Vec<u8>, hint: Option<usize>) -> Result<Self, Error> {
+        let prefix = output.len();
+        let initial = match hint {
+            Some(length) => {
+                u64::try_from(length).map_err(|_| Error::message("规范编码序列长度超过 u64"))?
+            }
+            None => 0,
+        };
+        output.extend_from_slice(&initial.to_le_bytes());
+        Ok(Self {
+            output,
+            written: 0,
+            prefix,
+            hint,
+        })
+    }
+    #[inline]
+    fn element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Error> {
+        value.serialize(Encoder {
+            output: self.output,
+        })?;
+        self.written += 1;
+        Ok(())
+    }
+    #[inline]
+    fn finish(self) -> Result<(), Error> {
+        if self.hint != Some(self.written) {
             let length = u64::try_from(self.written)
                 .map_err(|_| Error::message("规范编码序列长度超过 u64"))?;
-            self.output[position..position + 8].copy_from_slice(&length.to_le_bytes());
+            self.output[self.prefix..self.prefix + 8].copy_from_slice(&length.to_le_bytes());
         }
         Ok(())
     }
@@ -386,110 +561,49 @@ impl SerializeSeq for Sequence<'_> {
         self.finish()
     }
 }
-impl SerializeTuple for Sequence<'_> {
-    type Ok = ();
-    type Error = Error;
-    #[inline]
-    fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Error> {
-        self.element(value)
-    }
-    #[inline]
-    fn end(self) -> Result<(), Error> {
-        self.finish()
-    }
-}
-impl SerializeTupleStruct for Sequence<'_> {
-    type Ok = ();
-    type Error = Error;
-    #[inline]
-    fn serialize_field<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Error> {
-        self.element(value)
-    }
-    #[inline]
-    fn end(self) -> Result<(), Error> {
-        self.finish()
-    }
-}
-impl SerializeTupleVariant for Sequence<'_> {
-    type Ok = ();
-    type Error = Error;
-    #[inline]
-    fn serialize_field<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Error> {
-        self.element(value)
-    }
-    #[inline]
-    fn end(self) -> Result<(), Error> {
-        self.finish()
-    }
-}
-impl SerializeStruct for Sequence<'_> {
-    type Ok = ();
-    type Error = Error;
-    #[inline]
-    fn serialize_field<T: ?Sized + Serialize>(
-        &mut self,
-        _key: &'static str,
-        value: &T,
-    ) -> Result<(), Error> {
-        self.element(value)
-    }
-    #[inline]
-    fn end(self) -> Result<(), Error> {
-        self.finish()
-    }
-}
-impl SerializeStructVariant for Sequence<'_> {
-    type Ok = ();
-    type Error = Error;
-    #[inline]
-    fn serialize_field<T: ?Sized + Serialize>(
-        &mut self,
-        _key: &'static str,
-        value: &T,
-    ) -> Result<(), Error> {
-        self.element(value)
-    }
-    #[inline]
-    fn end(self) -> Result<(), Error> {
-        self.finish()
-    }
-}
 
 struct MapEncoder<'a> {
     output: &'a mut Vec<u8>,
-    entries: Vec<(Vec<u8>, Vec<u8>)>,
-    key: Option<Vec<u8>>,
+    // 所有键值编码连续落入单个临时缓冲，避免逐条目分配两次 Vec<u8>。
+    scratch: Vec<u8>,
+    entries: Vec<(usize, usize, usize)>,
+    pending_key: Option<(usize, usize)>,
 }
 impl SerializeMap for MapEncoder<'_> {
     type Ok = ();
     type Error = Error;
     fn serialize_key<T: ?Sized + Serialize>(&mut self, key: &T) -> Result<(), Error> {
-        let mut bytes = Vec::new();
-        key.serialize(Encoder { output: &mut bytes })?;
-        self.key = Some(bytes);
+        let start = self.scratch.len();
+        key.serialize(Encoder {
+            output: &mut self.scratch,
+        })?;
+        self.pending_key = Some((start, self.scratch.len()));
         Ok(())
     }
     fn serialize_value<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Error> {
-        let key = self
-            .key
+        let (key_start, key_end) = self
+            .pending_key
             .take()
             .ok_or_else(|| Error::message("规范映射值缺少 key"))?;
-        let mut bytes = Vec::new();
-        value.serialize(Encoder { output: &mut bytes })?;
-        self.entries.push((key, bytes));
+        value.serialize(Encoder {
+            output: &mut self.scratch,
+        })?;
+        self.entries.push((key_start, key_end, self.scratch.len()));
         Ok(())
     }
     fn end(mut self) -> Result<(), Error> {
-        if self.key.is_some() {
+        if self.pending_key.is_some() {
             return Err(Error::message("规范映射 key 缺少值"));
         }
-        self.entries.sort_by(|left, right| left.0.cmp(&right.0));
+        let scratch = &self.scratch;
+        self.entries
+            .sort_by(|left, right| scratch[left.0..left.1].cmp(&scratch[right.0..right.1]));
         let length = u64::try_from(self.entries.len())
             .map_err(|_| Error::message("规范编码映射长度超过 u64"))?;
         self.output.extend_from_slice(&length.to_le_bytes());
-        for (key, value) in self.entries {
-            self.output.extend_from_slice(&key);
-            self.output.extend_from_slice(&value);
+        for (key_start, _key_end, value_end) in self.entries {
+            self.output
+                .extend_from_slice(&self.scratch[key_start..value_end]);
         }
         Ok(())
     }

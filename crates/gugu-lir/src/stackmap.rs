@@ -214,11 +214,68 @@ impl LogicalStackMap {
     }
 
     pub fn fingerprint_of(&self) -> [u8; 32] {
-        *blake3::Hasher::new_derive_key("gugu-lir-stackmap-v1")
-            .update(&self.canonical_bytes())
-            .finalize()
-            .as_bytes()
+        let mut hash = blake3::Hasher::new_derive_key("gugu-lir-stackmap-v1");
+        hash.update(&self.schema.to_le_bytes());
+        hash.update(&(self.functions.len() as u32).to_le_bytes());
+        hash.update(&(self.safepoints.len() as u32).to_le_bytes());
+        for function in &self.functions {
+            hash.update(&function.instance);
+            hash.update(function.name.as_bytes());
+            hash.update(&[
+                0,
+                u8::from(function.entry_stack_check),
+                u8::from(function.has_alloc_slow),
+                u8::from(function.has_landing),
+            ]);
+            hash.update(&function.alloc_sites.to_le_bytes());
+            hash.update(&function.barrier_sites.to_le_bytes());
+            hash.update(&function.safepoint_start.to_le_bytes());
+            hash.update(&function.safepoint_count.to_le_bytes());
+        }
+        for safepoint in &self.safepoints {
+            hash.update(&[safepoint.kind, safepoint.flags, u8::from(safepoint.dirty)]);
+            hash_roots(&mut hash, &safepoint.roots.direct);
+            hash_roots(&mut hash, &safepoint.roots.interior);
+            hash_roots(&mut hash, &safepoint.roots.handle);
+            hash_roots(&mut hash, &safepoint.roots.compressed);
+            hash_roots(&mut hash, &safepoint.roots.stack);
+        }
+        hash.update(&self.map_count.to_le_bytes());
+        *hash.finalize().as_bytes()
     }
+}
+
+fn hash_roots(hash: &mut blake3::Hasher, roots: &[LogicalRoot]) {
+    hash.update(&(roots.len() as u32).to_le_bytes());
+    for root in roots {
+        match root {
+            LogicalRoot::Slot { slot, offset } => {
+                hash.update(&[0]);
+                hash.update(&slot.to_le_bytes());
+                hash.update(&offset.to_le_bytes());
+            }
+            LogicalRoot::Value { instance, value } => {
+                hash.update(&[1]);
+                hash.update(instance);
+                hash.update(&value.to_le_bytes());
+            }
+            LogicalRoot::Argument { index } => {
+                hash.update(&[2]);
+                hash.update(&index.to_le_bytes());
+            }
+        }
+    }
+}
+
+fn encode_safepoint(output: &mut Vec<u8>, safepoint: &LogicalSafepoint) {
+    output.push(safepoint.kind);
+    output.push(safepoint.flags);
+    output.push(u8::from(safepoint.dirty));
+    encode_roots(output, &safepoint.roots.direct);
+    encode_roots(output, &safepoint.roots.interior);
+    encode_roots(output, &safepoint.roots.handle);
+    encode_roots(output, &safepoint.roots.compressed);
+    encode_roots(output, &safepoint.roots.stack);
 }
 
 fn encode_roots(output: &mut Vec<u8>, roots: &[LogicalRoot]) {
@@ -276,10 +333,204 @@ pub fn derive(bodies: &[Body], module: &hir::Module) -> Result<LogicalStackMap, 
         map_count: 0,
         fingerprint: [0; 32],
     };
-    world.map_count = dedup_count(&world);
+    world.map_count = dedup_count(&world.safepoints);
     world.fingerprint = world.fingerprint_of();
-    verify_world(&world)?;
+    verify_world_structure(&world)?;
     Ok(world)
+}
+
+/// 单体栈图需求的不可变缓存片段：所有字段均纯函数于 `&Body`，可跨热编译直接复用。
+pub(crate) struct BodyStackMapDemand {
+    pub(crate) alloc_sites: u32,
+    pub(crate) barrier_sites: u32,
+    pub(crate) has_landing: bool,
+    pub(crate) safepoints: u32,
+    pub(crate) call_return: u32,
+    pub(crate) poll_resume: u32,
+    pub(crate) suspend_resume: u32,
+    pub(crate) foreign_bridge: u32,
+    pub(crate) morestack_entry: u32,
+    pub(crate) root_words: u32,
+    pub(crate) compressed_root_slots: usize,
+    pub(crate) decode_sites: u32,
+    pub(crate) distinct_encoded: Box<[Box<[u8]>]>,
+}
+
+/// 推导单个已校验 body 的栈图与解码点需求摘要，供内建安装槽跨编译缓存。
+pub(crate) fn derive_body_demand(body: &Body) -> Result<BodyStackMapDemand, crate::Diagnostic> {
+    use std::collections::HashSet;
+    let decode_sites = body
+        .instructions
+        .iter()
+        .filter(|instruction| matches!(instruction.op, super::body::Op::DecodeCompressedRef))
+        .count() as u32;
+    let mut function = LogicalFunction {
+        instance: body.instance,
+        name: String::new(),
+        entry_stack_check: body.poll_summary.entry_stack_check,
+        has_alloc_slow: false,
+        has_landing: body.edges.iter().any(|edge| edge.unwind),
+        alloc_sites: 0,
+        barrier_sites: 0,
+        safepoint_start: 0,
+        safepoint_count: 0,
+    };
+    let derived = derive_body(body, &mut function)?;
+    let mut call_return = 0u32;
+    let mut poll_resume = 0u32;
+    let mut suspend_resume = 0u32;
+    let mut foreign_bridge = 0u32;
+    let mut morestack_entry = 0u32;
+    let mut root_words = 0u32;
+    let mut compressed_root_slots = 0usize;
+    let mut distinct: HashSet<Box<[u8]>> = HashSet::new();
+    let mut encoded = Vec::with_capacity(64);
+    let mut seen_roots: Vec<LogicalRoot> = Vec::new();
+    for safepoint in &derived {
+        verify_safepoint_owned(safepoint, &mut seen_roots)?;
+        match safepoint.kind {
+            KIND_CALL_RETURN => call_return += 1,
+            KIND_POLL_RESUME => poll_resume += 1,
+            KIND_SUSPEND_RESUME => suspend_resume += 1,
+            KIND_FOREIGN_BRIDGE => foreign_bridge += 1,
+            KIND_MORESTACK_ENTRY => morestack_entry += 1,
+            _ => {}
+        }
+        root_words += safepoint.roots.words();
+        compressed_root_slots += safepoint.roots.compressed.len();
+        encoded.clear();
+        encode_safepoint(&mut encoded, safepoint);
+        if !distinct.contains(encoded.as_slice()) {
+            distinct.insert(encoded.as_slice().into());
+        }
+    }
+    Ok(BodyStackMapDemand {
+        alloc_sites: function.alloc_sites,
+        barrier_sites: function.barrier_sites,
+        has_landing: function.has_landing,
+        safepoints: derived.len() as u32,
+        call_return,
+        poll_resume,
+        suspend_resume,
+        foreign_bridge,
+        morestack_entry,
+        root_words,
+        compressed_root_slots,
+        decode_sites,
+        distinct_encoded: distinct.into_iter().collect::<Vec<_>>().into_boxed_slice(),
+    })
+}
+
+/// 仅推导栈图需求、压缩根槽数与解码点数，避免在 raw-model 阶段物化整张 `LogicalStackMap` 与指纹。
+///
+/// `preverified` 为真表示调用方已按同一 `hir::Module` 对 `bodies` 完成全量 `verify::verify`
+/// 且已按实例键严格升序，不再重复逐函数结构校验；对未修改的内建安装 body 复用不可变槽缓存的
+/// [`BodyStackMapDemand`]，仍完整执行全局去重与未缓存 body 的契约校验。
+pub(crate) fn derive_demands(
+    bodies: &[Body],
+    module: &hir::Module,
+    preverified: bool,
+    partition: Option<&crate::installed::LirPartitionSlots>,
+    installed_slots: &[Option<usize>],
+) -> Result<(crate::runtime::StackMapDemand, u32, u32), crate::Diagnostic> {
+    use std::collections::HashSet;
+    let mut ordered: Vec<(usize, &Body)> = bodies.iter().enumerate().collect();
+    if preverified {
+        debug_assert!(
+            ordered
+                .windows(2)
+                .all(|pair| pair[0].1.instance < pair[1].1.instance)
+        );
+    } else {
+        ordered.sort_by_key(|(_, body)| body.instance);
+        if !ordered
+            .windows(2)
+            .all(|pair| pair[0].1.instance < pair[1].1.instance)
+        {
+            return Err(invalid("逻辑栈图函数没有按实例键排序"));
+        }
+    }
+    let mut demand = crate::runtime::StackMapDemand {
+        functions: ordered.len() as u32,
+        ..crate::runtime::StackMapDemand::default()
+    };
+    let mut compressed_root_slots = 0usize;
+    let mut decode_sites = 0u32;
+    // 只统计不同安全点编码数，不需要有序遍历；复用单块编码缓冲避免重复安全点产生堆分配。
+    let mut distinct: HashSet<Box<[u8]>> = HashSet::with_capacity(ordered.len());
+    let mut encoded = Vec::with_capacity(128);
+    let mut seen_roots: Vec<LogicalRoot> = Vec::new();
+    for (body_index, body) in ordered {
+        if preverified
+            && let Some(cache) = partition
+            && let Some(slot_index) = installed_slots.get(body_index).copied().flatten()
+            && let Some(cached) = crate::installed::stackmap_demand(cache, slot_index, body)?
+        {
+            demand.alloc_sites += cached.alloc_sites;
+            demand.barrier_sites += cached.barrier_sites;
+            demand.functions_with_landing += u32::from(cached.has_landing);
+            demand.safepoints += cached.safepoints;
+            demand.call_return += cached.call_return;
+            demand.poll_resume += cached.poll_resume;
+            demand.suspend_resume += cached.suspend_resume;
+            demand.foreign_bridge += cached.foreign_bridge;
+            demand.morestack_entry += cached.morestack_entry;
+            demand.root_words += cached.root_words;
+            compressed_root_slots += cached.compressed_root_slots;
+            decode_sites += cached.decode_sites;
+            for bytes in cached.distinct_encoded.iter() {
+                if !distinct.contains(bytes.as_ref()) {
+                    distinct.insert(bytes.clone());
+                }
+            }
+            continue;
+        }
+        if !preverified {
+            verify::verify_structure(body, module).map_err(|_| invalid("栈图推导要求合法 LIR"))?;
+        }
+        for instruction in &body.instructions {
+            if matches!(instruction.op, super::body::Op::DecodeCompressedRef) {
+                decode_sites += 1;
+            }
+        }
+        let mut function = LogicalFunction {
+            instance: body.instance,
+            name: String::new(),
+            entry_stack_check: body.poll_summary.entry_stack_check,
+            has_alloc_slow: false,
+            has_landing: body.edges.iter().any(|edge| edge.unwind),
+            alloc_sites: 0,
+            barrier_sites: 0,
+            safepoint_start: 0,
+            safepoint_count: 0,
+        };
+        let derived = derive_body(body, &mut function)?;
+        demand.alloc_sites += function.alloc_sites;
+        demand.barrier_sites += function.barrier_sites;
+        demand.functions_with_landing += u32::from(function.has_landing);
+        demand.safepoints += derived.len() as u32;
+        for safepoint in &derived {
+            verify_safepoint_owned(safepoint, &mut seen_roots)?;
+            match safepoint.kind {
+                KIND_CALL_RETURN => demand.call_return += 1,
+                KIND_POLL_RESUME => demand.poll_resume += 1,
+                KIND_SUSPEND_RESUME => demand.suspend_resume += 1,
+                KIND_FOREIGN_BRIDGE => demand.foreign_bridge += 1,
+                KIND_MORESTACK_ENTRY => demand.morestack_entry += 1,
+                _ => {}
+            }
+            demand.root_words += safepoint.roots.words();
+            compressed_root_slots += safepoint.roots.compressed.len();
+            encoded.clear();
+            encode_safepoint(&mut encoded, safepoint);
+            if !distinct.contains(encoded.as_slice()) {
+                distinct.insert(encoded.as_slice().into());
+            }
+        }
+    }
+    demand.maps = distinct.len() as u32;
+    let compressed_root_slots = u32::try_from(compressed_root_slots).expect("压缩根槽数适配 u32");
+    Ok((demand, compressed_root_slots, decode_sites))
 }
 
 /// 单个 body 的逻辑安全点，带块与指令锚点。
@@ -302,15 +553,74 @@ pub fn anchors(body: &Body) -> Result<Vec<LogicalSafepoint>, crate::Diagnostic> 
     Ok(derived)
 }
 
+/// 延迟按需构建的单函数栈图分析状态：无非入口安全点的叶函数跳过全部图与活跃性计算；
+/// 无槽根或无值根的函数跳过对应活跃性不动点。
+struct BodyAnalysis {
+    region_members: Vec<bool>,
+    live_slots: Option<LiveSlots>,
+    live_values: Option<LiveValues>,
+    root_slots: Vec<usize>,
+    root_value_mask: LiveSet,
+}
+
+impl BodyAnalysis {
+    fn new(body: &Body) -> Result<Self, crate::Diagnostic> {
+        let region_members = region_membership(body);
+        let root_slots: Vec<usize> = body
+            .stack_slots
+            .iter()
+            .enumerate()
+            .filter_map(|(index, slot)| (!slot.roots.is_empty()).then_some(index))
+            .collect();
+        let mut root_value_mask = LiveSet::empty(body.values.len());
+        let mut has_root_values = false;
+        for (index, value) in body.values.iter().enumerate() {
+            if value.kind.ty == Type::Ptr
+                && value
+                    .kind
+                    .provenance
+                    .and_then(Provenance::root_kind)
+                    .is_some()
+            {
+                root_value_mask.set(index, true);
+                has_root_values = true;
+            }
+        }
+        let (live_slots, live_values) = if root_slots.is_empty() && !has_root_values {
+            (None, None)
+        } else {
+            let graph = Graph::new(body)?;
+            let live_slots = (!root_slots.is_empty()).then(|| LiveSlots::new(body, &graph));
+            let live_values = has_root_values.then(|| LiveValues::new(body, &graph));
+            (live_slots, live_values)
+        };
+        Ok(Self {
+            region_members,
+            live_slots,
+            live_values,
+            root_slots,
+            root_value_mask,
+        })
+    }
+
+    fn slots_at(&self, block: super::body::BlockId, position: u32) -> Option<LiveSet> {
+        self.live_slots
+            .as_ref()
+            .map(|live| live.at(block, position))
+    }
+
+    fn values_after(&self, block: super::body::BlockId, position: u32) -> Option<LiveSet> {
+        self.live_values
+            .as_ref()
+            .map(|values| values.after(block, position))
+    }
+}
+
 fn derive_body(
     body: &Body,
     function: &mut LogicalFunction,
 ) -> Result<Vec<LogicalSafepoint>, crate::Diagnostic> {
     let mut safepoints = Vec::new();
-    let region_members = region_membership(body);
-    let graph = Graph::new(body)?;
-    let live = LiveSlots::new(body, &graph);
-    let values = LiveValues::new(body, &graph);
     // 入口 `StackCheck` → `MorestackEntry`：寄存器映射源自 ABI 参数表。
     for index in range(&body.blocks[body.entry.index()].instructions) {
         if matches!(body.instructions[index].op, super::body::Op::StackCheck) {
@@ -349,6 +659,7 @@ fn derive_body(
     {
         return Err(invalid("poll-free 叶函数不得保留 MorestackEntry"));
     }
+    let mut analysis: Option<BodyAnalysis> = None;
     for (block_index, block) in body.blocks.iter().enumerate() {
         let block_id = super::body::BlockId(id(block_index));
         for index in range(&block.instructions) {
@@ -376,9 +687,14 @@ fn derive_body(
                 }
                 kind = SafepointKind::CallReturn;
             }
-            let Some(mapped) =
-                map_instruction(body, block_id, index, kind, &region_members, &live, &values)?
-            else {
+            if matches!(kind, SafepointKind::StackCheck) {
+                continue;
+            }
+            let analysis = match analysis.as_ref() {
+                Some(ready) => ready,
+                None => analysis.insert(BodyAnalysis::new(body)?),
+            };
+            let Some(mapped) = map_instruction(body, block_id, index, kind, analysis)? else {
                 continue;
             };
             safepoints.push(mapped);
@@ -410,8 +726,15 @@ fn derive_body(
                 }
                 kind = SafepointKind::CallReturn;
             }
+            if call.poll_free_leaf || matches!(call.kind, CallKind::ForeignLeaf { .. }) {
+                continue;
+            }
+            let analysis = match analysis.as_ref() {
+                Some(ready) => ready,
+                None => analysis.insert(BodyAnalysis::new(body)?),
+            };
             let args = &body.operands[range(arguments)];
-            let Some(mapped) = map_invoke(body, block_id, call, kind, args, &live, &values)? else {
+            let Some(mapped) = map_invoke(body, block_id, call, kind, args, analysis)? else {
                 continue;
             };
             safepoints.push(mapped);
@@ -452,16 +775,14 @@ fn map_instruction(
     block: super::body::BlockId,
     index: usize,
     kind: SafepointKind,
-    region_members: &[bool],
-    live: &LiveSlots,
-    values: &LiveValues,
+    analysis: &BodyAnalysis,
 ) -> Result<Option<LogicalSafepoint>, crate::Diagnostic> {
     let instruction = &body.instructions[index];
-    let after = values.after(block, local_position(body, block, index));
+    let after = analysis.values_after(block, local_position(body, block, index));
     match kind {
         SafepointKind::StackCheck => Ok(None),
         SafepointKind::Poll => {
-            if region_members.get(index).copied().unwrap_or(false) {
+            if analysis.region_members.get(index).copied().unwrap_or(false) {
                 return Err(invalid("NoSafepointRegion 内不得存在 poll 记录"));
             }
             let mut safepoint = LogicalSafepoint {
@@ -471,7 +792,7 @@ fn map_instruction(
                 position: position_of(body, block, Some(super::body::InstId(id(index)))),
                 block: block.0,
                 instruction: id(index),
-                roots: collect_live(body, block, index, live, &after)?,
+                roots: collect_live(body, block, index, analysis, after.as_ref())?,
             };
             safepoint.roots.sort();
             Ok(Some(safepoint))
@@ -484,7 +805,7 @@ fn map_instruction(
                 position: position_of(body, block, Some(super::body::InstId(id(index)))),
                 block: block.0,
                 instruction: id(index),
-                roots: collect_live(body, block, index, live, &after)?,
+                roots: collect_live(body, block, index, analysis, after.as_ref())?,
             };
             safepoint.roots.sort();
             Ok(Some(safepoint))
@@ -510,7 +831,7 @@ fn map_instruction(
                 position: position_of(body, block, Some(super::body::InstId(id(index)))),
                 block: block.0,
                 instruction: id(index),
-                roots: collect_live(body, block, index, live, &after)?,
+                roots: collect_live(body, block, index, analysis, after.as_ref())?,
             };
             safepoint.roots.sort();
             Ok(Some(safepoint))
@@ -518,11 +839,11 @@ fn map_instruction(
         SafepointKind::CallReturn => {
             let roots = match &instruction.op {
                 super::body::Op::Call(_) | super::body::Op::ForeignCall(_) => {
-                    collect_call(body, block, index, live, &after)?
+                    collect_call(body, block, index, analysis, after.as_ref())?
                 }
                 super::body::Op::SharedAccessBegin { .. }
                 | super::body::Op::SharedAccessEnd { .. } => {
-                    let mut roots = collect_live(body, block, index, live, &after)?;
+                    let mut roots = collect_live(body, block, index, analysis, after.as_ref())?;
                     collect_operands(body, index, &mut roots)?;
                     roots
                 }
@@ -530,10 +851,10 @@ fn map_instruction(
                 | super::body::Op::RuntimeMachineCall(_)
                 | super::body::Op::ResolveSharedHandle
                 | super::body::Op::ForwardSharedHandle => {
-                    collect_live(body, block, index, live, &after)?
+                    collect_live(body, block, index, analysis, after.as_ref())?
                 }
                 op if barrier_slow_path(op) || allocation_slow_path(op) => {
-                    collect_live(body, block, index, live, &after)?
+                    collect_live(body, block, index, analysis, after.as_ref())?
                 }
                 _ => return Err(invalid("CallReturn 记录缺少调用操作")),
             };
@@ -550,7 +871,7 @@ fn map_instruction(
             Ok(Some(safepoint))
         }
         SafepointKind::ForeignBridge | SafepointKind::DirtyCpuBridge => {
-            let mut roots = collect_call(body, block, index, live, &after)?;
+            let mut roots = collect_call(body, block, index, analysis, after.as_ref())?;
             collect_operands(body, index, &mut roots)?;
             let mut safepoint = LogicalSafepoint {
                 kind: KIND_FOREIGN_BRIDGE,
@@ -577,8 +898,7 @@ fn map_invoke(
     call: &super::body::Call,
     kind: SafepointKind,
     arguments: &[ValueId],
-    live: &LiveSlots,
-    values: &LiveValues,
+    analysis: &BodyAnalysis,
 ) -> Result<Option<LogicalSafepoint>, crate::Diagnostic> {
     // `poll_free_leaf` 与 `ForeignLeaf` 不建立记录。
     if call.poll_free_leaf || matches!(call.kind, CallKind::ForeignLeaf { .. }) {
@@ -596,6 +916,8 @@ fn map_invoke(
             return Err(invalid("终结符安全点种类非法"));
         }
     };
+    let alive = analysis.slots_at(block, local_end);
+    let after = analysis.values_after(block, local_end);
     let mut safepoint = LogicalSafepoint {
         kind: kind_number,
         flags,
@@ -607,8 +929,9 @@ fn map_invoke(
             body,
             call,
             arguments,
-            &live.at(block, local_end),
-            &values.after(block, local_end),
+            analysis,
+            alive.as_ref(),
+            after.as_ref(),
         )?,
     };
     safepoint.roots.sort();
@@ -629,14 +952,14 @@ fn collect_live(
     body: &Body,
     block: super::body::BlockId,
     index: usize,
-    live: &LiveSlots,
-    after: &LiveSet,
+    analysis: &BodyAnalysis,
+    after: Option<&LiveSet>,
 ) -> Result<LogicalRoots, crate::Diagnostic> {
     let mut roots = LogicalRoots::default();
-    let alive = live.at(block, local_position(body, block, index));
-    push_live_slot_roots(body, &alive, &mut roots)?;
+    let alive = analysis.slots_at(block, local_position(body, block, index));
+    push_live_slot_roots(body, alive.as_ref(), &analysis.root_slots, &mut roots)?;
     collect_operands(body, index, &mut roots)?;
-    push_live_value_roots(body, after, &mut roots)?;
+    push_live_value_roots(body, after, &analysis.root_value_mask, &mut roots);
     Ok(roots)
 }
 
@@ -647,14 +970,19 @@ fn collect_live(
 /// 尚未写入的根字由逐根初始化字节在下游门控，登记本身不会引入假根。
 fn push_live_slot_roots(
     body: &Body,
-    alive: &LiveSet,
+    alive: Option<&LiveSet>,
+    root_slots: &[usize],
     roots: &mut LogicalRoots,
 ) -> Result<(), crate::Diagnostic> {
-    for (slot_index, slot) in body.stack_slots.iter().enumerate() {
+    let Some(alive) = alive else {
+        return Ok(());
+    };
+    for &slot_index in root_slots {
         // 只登记该点仍活跃的槽：死槽里的指针不是根，登记它会让对象被无谓保留。
         if !alive.is_live(slot_index) {
             continue;
         }
+        let slot = &body.stack_slots[slot_index];
         for (offset, provenance) in &slot.roots {
             let Some(kind) = provenance.root_kind() else {
                 continue;
@@ -684,8 +1012,8 @@ fn collect_call(
     body: &Body,
     block: super::body::BlockId,
     index: usize,
-    live: &LiveSlots,
-    after: &LiveSet,
+    analysis: &BodyAnalysis,
+    after: Option<&LiveSet>,
 ) -> Result<LogicalRoots, crate::Diagnostic> {
     let instruction = &body.instructions[index];
     let (super::body::Op::Call(call) | super::body::Op::ForeignCall(call)) = &instruction.op else {
@@ -695,8 +1023,8 @@ fn collect_call(
         return Err(invalid("叶调用不得建立调用返回记录"));
     }
     let arguments = &body.operands[range(&body.instructions[index].arguments)];
-    let alive = live.at(block, local_position(body, block, index));
-    collect_invoke(body, call, arguments, &alive, after)
+    let alive = analysis.slots_at(block, local_position(body, block, index));
+    collect_invoke(body, call, arguments, analysis, alive.as_ref(), after)
 }
 
 /// 收集终结符或指令调用的传出根。
@@ -704,8 +1032,9 @@ fn collect_invoke(
     body: &Body,
     call: &super::body::Call,
     arguments: &[ValueId],
-    alive: &LiveSet,
-    after: &LiveSet,
+    analysis: &BodyAnalysis,
+    alive: Option<&LiveSet>,
+    after: Option<&LiveSet>,
 ) -> Result<LogicalRoots, crate::Diagnostic> {
     let mut roots = LogicalRoots::default();
     let sret_parameter = call.sret.map(|(index, _, _)| index);
@@ -731,9 +1060,9 @@ fn collect_invoke(
     }
     // 调用返回期间调用方帧仍会被扫描：调用点的 map 必须包含本帧活跃的槽根字，
     // 否则借出地址的槽（没有活跃值、只有活跃地址）在被调方执行期间完全没有根覆盖。
-    push_live_slot_roots(body, alive, &mut roots)?;
+    push_live_slot_roots(body, alive, &analysis.root_slots, &mut roots)?;
     // 跨调用仍存活的受管值同样必须在场：被调方可能分配并触发回收。
-    push_live_value_roots(body, after, &mut roots)?;
+    push_live_value_roots(body, after, &analysis.root_value_mask, &mut roots);
     // 按值聚合副本只展开本帧栈槽上已有 provenance 的根字。位字不是根。
     for (parameter, _, bytes) in &call.by_value {
         if Some(*parameter) == sret_parameter {
@@ -755,13 +1084,16 @@ fn push_copy_roots(
     arguments: &[ValueId],
     parameter: u32,
     bytes: u64,
-    alive: &LiveSet,
+    alive: Option<&LiveSet>,
     roots: &mut LogicalRoots,
 ) -> Result<(), crate::Diagnostic> {
     let Some(address) = arguments.get(parameter as usize).copied() else {
         return Err(invalid("按值聚合副本缺少地址"));
     };
     let Some(slot) = copy_slot(body, address) else {
+        return Ok(());
+    };
+    let Some(alive) = alive else {
         return Ok(());
     };
     // 副本槽已死时其中的字不是根：副本的作用域结束后收集器不必再更新它。
@@ -825,16 +1157,28 @@ fn collect_operands(
 /// 把点位自身的定义登记成根会伪造根。
 fn push_live_value_roots(
     body: &Body,
-    live: &LiveSet,
+    live: Option<&LiveSet>,
+    root_value_mask: &LiveSet,
     roots: &mut LogicalRoots,
-) -> Result<(), crate::Diagnostic> {
-    for (index, _) in body.values.iter().enumerate() {
-        if !live.is_live(index) {
-            continue;
-        }
-        push_value(body, ValueId(id(index)), roots)?;
-    }
-    Ok(())
+) {
+    let Some(live) = live else {
+        return;
+    };
+    // 只按位遍历 `live & root_value_mask` 的置位受管值，跳过标量与非根指针。
+    live.for_each_live_and(root_value_mask, |index| {
+        let root = body.values[index]
+            .kind
+            .provenance
+            .and_then(Provenance::root_kind)
+            .expect("根掩码已过滤");
+        roots.push(
+            root,
+            LogicalRoot::Value {
+                instance: body.instance,
+                value: id(index),
+            },
+        );
+    });
 }
 
 fn push_value(
@@ -879,47 +1223,60 @@ fn position_of(
     }
 }
 
-/// 计算每条指令是否落在 `NoSafepointRegion` 内。
+/// 计算每条指令是否落在 `NoSafepointRegion` 内；无区域边界时避免分配。
 fn region_membership(body: &Body) -> Vec<bool> {
-    let mut members = vec![false; body.instructions.len()];
+    let mut members = Vec::new();
     let mut depth = 0u32;
     for (index, instruction) in body.instructions.iter().enumerate() {
         match instruction.op {
             super::body::Op::NoSafepointBegin(_) => {
+                if members.is_empty() {
+                    members.resize(body.instructions.len(), false);
+                }
                 depth += 1;
             }
             super::body::Op::NoSafepointEnd(_) => {
                 depth = depth.saturating_sub(1);
             }
             _ => {
-                members[index] = depth != 0;
+                if depth != 0 {
+                    members[index] = true;
+                }
             }
         }
     }
     members
 }
 
-/// 基于逻辑记录规范字节的全局去重计数（字典序）。
-fn dedup_count(world: &LogicalStackMap) -> u32 {
-    use std::collections::BTreeSet;
-    let mut distinct = BTreeSet::new();
-    for safepoint in &world.safepoints {
-        let mut bytes = Vec::new();
-        bytes.push(safepoint.kind);
-        bytes.push(safepoint.flags);
-        bytes.push(u8::from(safepoint.dirty));
-        encode_roots(&mut bytes, &safepoint.roots.direct);
-        encode_roots(&mut bytes, &safepoint.roots.interior);
-        encode_roots(&mut bytes, &safepoint.roots.handle);
-        encode_roots(&mut bytes, &safepoint.roots.compressed);
-        encode_roots(&mut bytes, &safepoint.roots.stack);
-        distinct.insert(bytes);
+/// 基于逻辑记录规范字节的全局去重计数。
+fn dedup_count(safepoints: &[LogicalSafepoint]) -> u32 {
+    use std::collections::HashSet;
+    // 仅统计去重计数，不要求有序；复用编码缓冲避免重复安全点产生额外堆分配。
+    let mut distinct: HashSet<Box<[u8]>> = HashSet::with_capacity(safepoints.len() / 2 + 1);
+    let mut bytes = Vec::with_capacity(128);
+    for safepoint in safepoints {
+        bytes.clear();
+        encode_safepoint(&mut bytes, safepoint);
+        if !distinct.contains(bytes.as_slice()) {
+            distinct.insert(bytes.as_slice().into());
+        }
     }
     distinct.len() as u32
 }
 
 /// 逻辑世界的结构 verifier：记录完备性、零掩码规则与根互斥。
 pub fn verify_world(world: &LogicalStackMap) -> Result<(), crate::Diagnostic> {
+    verify_world_structure(world)?;
+    if world.map_count != dedup_count(&world.safepoints) {
+        return Err(invalid("逻辑栈图去重计数与记录字节不一致"));
+    }
+    if world.fingerprint != world.fingerprint_of() {
+        return Err(invalid("逻辑栈图指纹与内容不一致"));
+    }
+    Ok(())
+}
+
+fn verify_world_structure(world: &LogicalStackMap) -> Result<(), crate::Diagnostic> {
     if world.schema != STACKMAP_SCHEMA {
         return Err(invalid("逻辑栈图 schema 不匹配"));
     }
@@ -940,19 +1297,14 @@ pub fn verify_world(world: &LogicalStackMap) -> Result<(), crate::Diagnostic> {
     if start as usize != world.safepoints.len() {
         return Err(invalid("逻辑栈图安全点数量与函数范围不一致"));
     }
+    let mut seen: Vec<&LogicalRoot> = Vec::new();
     for safepoint in &world.safepoints {
-        verify_safepoint(safepoint)?;
-    }
-    if world.map_count != dedup_count(world) {
-        return Err(invalid("逻辑栈图去重计数与记录字节不一致"));
-    }
-    if world.fingerprint != world.fingerprint_of() {
-        return Err(invalid("逻辑栈图指纹与内容不一致"));
+        verify_safepoint_refs(safepoint, &mut seen)?;
     }
     Ok(())
 }
 
-fn verify_safepoint(safepoint: &LogicalSafepoint) -> Result<(), crate::Diagnostic> {
+fn verify_safepoint_header(safepoint: &LogicalSafepoint) -> Result<(), crate::Diagnostic> {
     if !matches!(
         safepoint.kind,
         KIND_CALL_RETURN
@@ -976,14 +1328,7 @@ fn verify_safepoint(safepoint: &LogicalSafepoint) -> Result<(), crate::Diagnosti
     }
     // `SuspendResume` 与 `ForeignBridge` 点的寄存器掩码为 0：逻辑世界不携带掩码，
     // 该规则由后端在填充掩码时复验；此处断言种类约束已满足（掩码字段不存在即为零）。
-    if safepoint.kind == KIND_MORESTACK_ENTRY
-        && (!safepoint.roots.direct.is_empty()
-            || !safepoint.roots.interior.is_empty()
-            || !safepoint.roots.handle.is_empty()
-            || !safepoint.roots.compressed.is_empty()
-            || !safepoint.roots.stack.is_empty())
-    {
-        // `MorestackEntry` 只含 ABI 参数根：槽根与值根不得出现。
+    if safepoint.kind == KIND_MORESTACK_ENTRY {
         for root in safepoint
             .roots
             .direct
@@ -998,20 +1343,76 @@ fn verify_safepoint(safepoint: &LogicalSafepoint) -> Result<(), crate::Diagnosti
             }
         }
     }
-    // 五类根互斥：同一身份不得同时出现在两类中。
-    let mut seen = std::collections::BTreeSet::new();
-    for root in safepoint
-        .roots
-        .direct
-        .iter()
-        .chain(&safepoint.roots.interior)
-        .chain(&safepoint.roots.handle)
-        .chain(&safepoint.roots.compressed)
-        .chain(&safepoint.roots.stack)
-    {
-        if !seen.insert(root) {
-            return Err(invalid("同一根在两类位图中重复出现"));
+    Ok(())
+}
+
+fn single_category_disjoint(roots: &LogicalRoots) -> Option<bool> {
+    let buckets: [&[LogicalRoot]; 5] = [
+        &roots.direct,
+        &roots.interior,
+        &roots.handle,
+        &roots.compressed,
+        &roots.stack,
+    ];
+    let mut only: Option<&[LogicalRoot]> = None;
+    for bucket in buckets {
+        if bucket.is_empty() {
+            continue;
         }
+        if only.is_some() {
+            return None;
+        }
+        only = Some(bucket);
+    }
+    let Some(bucket) = only else {
+        return Some(true);
+    };
+    if bucket.len() <= 1 || bucket.windows(2).all(|pair| pair[0] < pair[1]) {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+fn verify_safepoint_refs<'a>(
+    safepoint: &'a LogicalSafepoint,
+    seen: &mut Vec<&'a LogicalRoot>,
+) -> Result<(), crate::Diagnostic> {
+    verify_safepoint_header(safepoint)?;
+    if single_category_disjoint(&safepoint.roots) == Some(true) {
+        return Ok(());
+    }
+    // 五类根互斥：同一身份不得同时出现在两类中。
+    seen.clear();
+    seen.extend(safepoint.roots.direct.iter());
+    seen.extend(safepoint.roots.interior.iter());
+    seen.extend(safepoint.roots.handle.iter());
+    seen.extend(safepoint.roots.compressed.iter());
+    seen.extend(safepoint.roots.stack.iter());
+    seen.sort_unstable();
+    if seen.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(invalid("同一根在两类位图中重复出现"));
+    }
+    Ok(())
+}
+
+fn verify_safepoint_owned(
+    safepoint: &LogicalSafepoint,
+    seen: &mut Vec<LogicalRoot>,
+) -> Result<(), crate::Diagnostic> {
+    verify_safepoint_header(safepoint)?;
+    if single_category_disjoint(&safepoint.roots) == Some(true) {
+        return Ok(());
+    }
+    seen.clear();
+    seen.extend(safepoint.roots.direct.iter().cloned());
+    seen.extend(safepoint.roots.interior.iter().cloned());
+    seen.extend(safepoint.roots.handle.iter().cloned());
+    seen.extend(safepoint.roots.compressed.iter().cloned());
+    seen.extend(safepoint.roots.stack.iter().cloned());
+    seen.sort_unstable();
+    if seen.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(invalid("同一根在两类位图中重复出现"));
     }
     Ok(())
 }

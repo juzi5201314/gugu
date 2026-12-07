@@ -17,7 +17,7 @@ pub(super) fn lower(
     dependency: &DependencyFingerprint,
     queries: &QueryEngine,
     prefix: Option<&crate::sema_prefix::SemaPrefix>,
-) -> Result<(hir::Validated, DependencyFingerprint), Vec<Diagnostic>> {
+) -> Result<(hir::Validated, identity::Identities, DependencyFingerprint), Vec<Diagnostic>> {
     let mut hash = blake3::Hasher::new_derive_key("gugu-lower-hir-input-v1");
     hash.update(&dependency.fingerprint());
     if let Some(entry) = entry {
@@ -61,8 +61,9 @@ pub(super) fn lower(
         {
             Ok(mut module) => {
                 module.input_fingerprint = lower_input_fingerprint;
-                let (validated, canonical) = hir::Validated::freeze(module)
-                    .map_err(|error| super::super::query::store_errors(&[error]))?;
+                let (validated, canonical) =
+                    hir::Validated::freeze_with_prefix(module, prefix.map(|prefix| prefix.hir()))
+                        .map_err(|error| super::super::query::store_errors(&[error]))?;
                 fresh = Some(validated);
                 Ok((canonical, Vec::new()))
             }
@@ -72,7 +73,7 @@ pub(super) fn lower(
     let result = result.map_err(|error| super::super::query::restore_errors(error, sources))?;
     let dependency = DependencyFingerprint::new(key, result.fingerprint());
     if let Some(validated) = fresh {
-        return Ok((validated, dependency));
+        return Ok((validated, identities, dependency));
     }
     let module: hir::Module = crate::canonical::from_slice(result.payload())
         .map_err(|_| vec![invalid("HIR query 缓存 schema 不合法")])?;
@@ -83,7 +84,7 @@ pub(super) fn lower(
     if canonical != result.payload() {
         return Err(vec![invalid("HIR query 结果不是规范序列化")]);
     }
-    Ok((validated, dependency))
+    Ok((validated, identities, dependency))
 }
 
 fn invalid(message: &str) -> Diagnostic {

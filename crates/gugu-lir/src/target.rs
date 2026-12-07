@@ -22,6 +22,11 @@ pub trait TargetOracle {
         kind: &dyn Fn(ValueId) -> ValueType,
         source: &SourceInfo,
     ) -> Result<(), LegalizeError>;
+
+    /// 稳定的内建 poll 成本模型身份；仅对不可变标准后端返回 `Some`，自定义测试 oracle 默认 `None`。
+    fn poll_cost_identity(&self) -> Option<&'static str> {
+        None
+    }
 }
 
 /// 目标 legalization 失败。

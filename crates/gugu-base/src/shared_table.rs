@@ -66,6 +66,24 @@ impl<T> SharedTable<T> {
         &mut self.suffix
     }
 
+    /// 返回不可变共享前缀切片。
+    #[inline]
+    pub fn prefix(&self) -> &[T] {
+        &self.base
+    }
+
+    /// 返回当前会话追加区切片。
+    #[inline]
+    pub fn suffix(&self) -> &[T] {
+        &self.suffix
+    }
+
+    /// 判断两张表是否共享同一份不可变前缀分配。
+    #[inline]
+    pub fn shares_prefix_with(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.base, &other.base)
+    }
+
     /// 追加一个元素并返回其全局下标。
     #[inline]
     pub fn push(&mut self, value: T) -> usize {

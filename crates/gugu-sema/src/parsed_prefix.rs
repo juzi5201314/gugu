@@ -9,6 +9,7 @@ use crate::source::{
 };
 use crate::token::{TokenBuffer, TokenKind};
 use crate::{Diagnostic, ParsedModule, canonical};
+use std::sync::OnceLock;
 
 /// 展开后解析表的持久编码与安装规则版本。
 pub const SCHEMA: u32 = 1;
@@ -55,10 +56,25 @@ struct EncodedParsedPrefix {
     inputs: ExpansionInputs,
 }
 
+struct ValidatedExpansion {
+    parent: ExpansionId,
+    call: Span,
+    definition: Span,
+    generated: SourceFileId,
+    kind: SourceSlot,
+}
+
+struct ValidatedParsedPrefix {
+    modules: Vec<ParsedModule>,
+    expansions: Vec<ValidatedExpansion>,
+}
+
 /// 已解码的表与生成源码快照由上层内建前缀缓存持有，跨会话只克隆可变 AST。
 pub struct DecodedParsedPrefix {
     encoded: EncodedParsedPrefix,
     generated: Vec<SourceSnapshot>,
+    /// 首次绑定校验后缓存已恢复路径与行列的模块和展开记录；同源后续会话仅重绑表 ID。
+    validated: OnceLock<ValidatedParsedPrefix>,
 }
 
 /// 记录展开后的解析前缀；原始内建源与生成源必须依次占据当前源码表。
@@ -120,6 +136,8 @@ pub fn record(
     canonical::to_vec(&encoded).map_err(|_| invalid("内建解析前缀无法编码"))
 }
 
+type InstalledSources = (Vec<Vec<SourceFileId>>, Vec<ValidatedExpansion>);
+
 impl DecodedParsedPrefix {
     pub fn decode(encoded: &[u8], module_order: &[String]) -> Result<Self, Vec<Diagnostic>> {
         let mut encoded: EncodedParsedPrefix =
@@ -146,7 +164,11 @@ impl DecodedParsedPrefix {
                     .map_err(|_| invalid("内建解析前缀的生成源码非法"))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(Self { encoded, generated })
+        Ok(Self {
+            encoded,
+            generated,
+            validated: OnceLock::new(),
+        })
     }
 
     /// 调用时只有原始内建源码；生成源和展开按构建期顺序接入，同一文件 ID 不重排。
@@ -154,7 +176,40 @@ impl DecodedParsedPrefix {
         &self,
         sources: &mut SourceMap,
     ) -> Result<(Vec<ParsedModule>, ExpansionInputs), Vec<Diagnostic>> {
-        let token_files = self.install_sources(sources)?;
+        self.verify_original_sources(sources)?;
+        if let Some(cached) = self.validated.get() {
+            let table = sources.table();
+            for (snapshot, expansion) in self.generated.iter().zip(&cached.expansions) {
+                let file = sources
+                    .push_snapshot(snapshot.clone())
+                    .map_err(|_| invalid("内建生成源码不能接入当前源码表"))?;
+                if file != expansion.generated {
+                    return Err(invalid("内建展开记录的文件或父展开身份不一致"));
+                }
+                let mut macro_call = expansion.call.clone();
+                macro_call.rebind_table(table);
+                let mut macro_definition = expansion.definition.clone();
+                macro_definition.rebind_table(table);
+                sources
+                    .register_expansion(ExpansionInput {
+                        parent: expansion.parent,
+                        macro_call,
+                        macro_definition,
+                        generated_source: file,
+                        fragment_kind: expansion.kind,
+                        round: 0,
+                        fragment_order: 0,
+                    })
+                    .map_err(|_| invalid("内建展开记录无法安装"))?;
+            }
+            let mut modules = cached.modules.clone();
+            for module in &mut modules {
+                module.file.eof_span.rebind_table(table);
+                module.arena.rebind_table(table);
+            }
+            return Ok((modules, self.encoded.inputs.clone()));
+        }
+        let (token_files, validated_expansions) = self.install_sources(sources)?;
         let mut modules = Vec::with_capacity(self.encoded.modules.len());
         for stored in &self.encoded.modules {
             let mut module = ParsedModule {
@@ -185,13 +240,14 @@ impl DecodedParsedPrefix {
                 return Err(invalid("内建宏输入与生成源码摘要不一致"));
             }
         }
+        let _ = self.validated.set(ValidatedParsedPrefix {
+            modules: modules.clone(),
+            expansions: validated_expansions,
+        });
         Ok((modules, inputs))
     }
 
-    fn install_sources(
-        &self,
-        sources: &mut SourceMap,
-    ) -> Result<Vec<Vec<SourceFileId>>, Vec<Diagnostic>> {
+    fn verify_original_sources(&self, sources: &SourceMap) -> Result<(), Vec<Diagnostic>> {
         if !sources.expansions().is_empty()
             || sources.snapshots().len() != self.encoded.sources.len()
             || sources
@@ -205,11 +261,19 @@ impl DecodedParsedPrefix {
         {
             return Err(invalid("内建解析前缀与当前源码身份不一致"));
         }
+        Ok(())
+    }
+
+    fn install_sources(
+        &self,
+        sources: &mut SourceMap,
+    ) -> Result<InstalledSources, Vec<Diagnostic>> {
         // 文件 ID 在原始源及生成源中稠密；每个生成片段都归属于调用文件所在的原始模块。
         let mut owners: Vec<_> = (0..self.encoded.sources.len()).collect();
         let mut token_files: Vec<_> = (0..owners.len())
             .map(|file| vec![SourceFileId::new(file as u32)])
             .collect();
+        let mut validated = Vec::with_capacity(self.encoded.expansions.len());
         for (snapshot, expansion) in self.generated.iter().zip(&self.encoded.expansions) {
             let owner = *owners
                 .get(expansion.call.file().index())
@@ -220,11 +284,20 @@ impl DecodedParsedPrefix {
             if file != expansion.generated || expansion.parent != expansion.call.expansion() {
                 return Err(invalid("内建展开记录的文件或父展开身份不一致"));
             }
+            let macro_call = rebind(&expansion.call, sources)?;
+            let macro_definition = rebind(&expansion.definition, sources)?;
+            validated.push(ValidatedExpansion {
+                parent: expansion.parent,
+                call: macro_call.clone(),
+                definition: macro_definition.clone(),
+                generated: file,
+                kind: expansion.kind,
+            });
             sources
                 .register_expansion(ExpansionInput {
                     parent: expansion.parent,
-                    macro_call: rebind(&expansion.call, sources)?,
-                    macro_definition: rebind(&expansion.definition, sources)?,
+                    macro_call,
+                    macro_definition,
                     generated_source: file,
                     fragment_kind: expansion.kind,
                     round: 0,
@@ -234,7 +307,7 @@ impl DecodedParsedPrefix {
             owners.push(owner);
             token_files[owner].push(file);
         }
-        Ok(token_files)
+        Ok((token_files, validated))
     }
 }
 

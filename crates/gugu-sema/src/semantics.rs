@@ -79,8 +79,9 @@ pub fn check<'a>(
         &early_dependency,
         prefix,
     )?;
-    let layouts = super::types::form_and_layout(&model, &checked, cfg.target())?;
-    let (hir, lower_dependency) = hir::lower(
+    let layouts =
+        super::types::form_and_layout_with_prefix(&model, &checked, cfg.target(), prefix)?;
+    let (hir, identities, lower_dependency) = hir::lower(
         &model,
         names,
         &checked,
@@ -90,8 +91,6 @@ pub fn check<'a>(
         queries,
         prefix,
     )?;
-    let identities =
-        hir::identities(&model, names, &checked, sources, prefix).map_err(|error| vec![error])?;
     let lints = lints::collect(&model, names, &checked, sources, entry);
     Ok(SemaWorld {
         lints,

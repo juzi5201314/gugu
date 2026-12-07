@@ -9,69 +9,182 @@
 //!
 //! 集合按机器字打包：槽规模常见在几十以内，一个 `u64` 就能覆盖，汇合退化成一条按字或。
 
-use super::body::{BlockId, Body, Definition, InstId, UseSite, ValueId, id, range};
+use super::body::{BlockId, Body, Terminator, ValueId, range};
 use super::pass::graph::Graph;
 use std::sync::Arc;
+
+/// 位图底层存储：内联前 2 个机器字（覆盖 ≤128 个槽或值）消除小函数的堆分配与
+/// `Arc::make_mut`；超出 128 个时回退到 `Arc<[u64]>`，保留大函数快照的零拷贝共享。
+///
+/// 不变量：`Inline` 仅用于 `len ∈ 1..=2` 且 `len == 1` 时 `data[1] == 0`；
+/// `Heap` 仅用于 `slice.len() > 2`。两者取值空间互斥，因此派生 `Eq`/`PartialEq` 语义精确。
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum Words {
+    Inline { data: [u64; 2], len: u8 },
+    Heap(Arc<[u64]>),
+}
 
 /// 槽活跃位图；位下标即槽下标。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LiveSet {
-    // 块状态和逐位置查询共用不可变快照；实际更新时才复制，不为大函数预留内联空间。
-    words: Arc<[u64]>,
+    words: Words,
 }
 
 impl LiveSet {
     pub fn empty(slots: usize) -> Self {
-        Self {
-            words: vec![0; words_for(slots)].into(),
-        }
+        let len = words_for(slots);
+        let words = if len <= 2 {
+            Words::Inline {
+                data: [0, 0],
+                len: len as u8,
+            }
+        } else {
+            Words::Heap(vec![0; len].into())
+        };
+        Self { words }
     }
 
     /// 全部槽活跃的位图；末字只覆盖真实存在的槽。
     pub fn full(slots: usize) -> Self {
-        let mut set = Self::empty(slots);
-        let last = set.words.len() - 1;
+        let len = words_for(slots);
+        let last = len - 1;
         let tail = slots % 64;
         let tail_bits = if tail == 0 && slots != 0 { 64 } else { tail };
-        for (index, word) in Arc::make_mut(&mut set.words).iter_mut().enumerate() {
-            // 末字只覆盖真实存在的槽：槽数为 64 的整数倍（含 0）时不能多置位。
-            *word = if index == last && tail_bits != 64 {
-                (1u64 << tail_bits) - 1
-            } else {
-                u64::MAX
-            };
-        }
-        set
+        let last_word = if tail_bits != 64 {
+            (1u64 << tail_bits) - 1
+        } else {
+            u64::MAX
+        };
+        let words = if len <= 2 {
+            let mut data = [0u64; 2];
+            for (index, word) in data[..len].iter_mut().enumerate() {
+                *word = if index == last { last_word } else { u64::MAX };
+            }
+            Words::Inline {
+                data,
+                len: len as u8,
+            }
+        } else {
+            let mut raw = vec![u64::MAX; len];
+            raw[last] = last_word;
+            Words::Heap(raw.into())
+        };
+        Self { words }
     }
 
+    #[inline]
+    fn from_slice(slice: &[u64]) -> Self {
+        debug_assert!(!slice.is_empty());
+        let words = if slice.len() <= 2 {
+            let mut data = [0u64; 2];
+            data[..slice.len()].copy_from_slice(slice);
+            Words::Inline {
+                data,
+                len: slice.len() as u8,
+            }
+        } else {
+            Words::Heap(Arc::from(slice))
+        };
+        Self { words }
+    }
+
+    #[inline]
+    fn as_slice(&self) -> &[u64] {
+        match &self.words {
+            Words::Inline { data, len } => {
+                debug_assert!((1..=2).contains(len));
+                &data[..usize::from(*len)]
+            }
+            Words::Heap(slice) => slice,
+        }
+    }
+
+    #[inline]
     pub fn is_live(&self, slot: usize) -> bool {
-        self.words
+        self.as_slice()
             .get(slot / 64)
             .is_some_and(|word| word >> (slot % 64) & 1 == 1)
     }
 
-    pub fn set(&mut self, slot: usize, live: bool) {
-        let index = slot / 64;
-        let Some(&word) = self.words.get(index) else {
-            return;
-        };
-        let bit = 1u64 << (slot % 64);
-        let next = if live { word | bit } else { word & !bit };
-        if next != word {
-            Arc::make_mut(&mut self.words)[index] = next;
+    #[inline]
+    pub(crate) fn for_each_live_and(&self, mask: &Self, mut visit: impl FnMut(usize)) {
+        for (word_index, (&word, &mask_word)) in
+            self.as_slice().iter().zip(mask.as_slice()).enumerate()
+        {
+            let mut bits = word & mask_word;
+            let base = word_index * 64;
+            while bits != 0 {
+                let tz = bits.trailing_zeros() as usize;
+                visit(base + tz);
+                bits &= bits - 1;
+            }
         }
     }
 
+    #[inline]
+    pub fn set(&mut self, slot: usize, live: bool) {
+        let index = slot / 64;
+        let bit = 1u64 << (slot % 64);
+        match &mut self.words {
+            Words::Inline { data, len } => {
+                if index >= usize::from(*len) {
+                    return;
+                }
+                if live {
+                    data[index] |= bit;
+                } else {
+                    data[index] &= !bit;
+                }
+            }
+            Words::Heap(slice) => {
+                let Some(&word) = slice.get(index) else {
+                    return;
+                };
+                let next = if live { word | bit } else { word & !bit };
+                if next != word {
+                    Arc::make_mut(slice)[index] = next;
+                }
+            }
+        }
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
     fn union_with(&mut self, other: &Self) -> bool {
-        if Arc::ptr_eq(&self.words, &other.words) {
-            return false;
+        match (&mut self.words, &other.words) {
+            (
+                Words::Inline {
+                    data: dst,
+                    len: dst_len,
+                },
+                Words::Inline {
+                    data: src,
+                    len: src_len,
+                },
+            ) => {
+                let count = usize::from((*dst_len).min(*src_len));
+                let mut changed = false;
+                for index in 0..count {
+                    let next = dst[index] | src[index];
+                    if next != dst[index] {
+                        dst[index] = next;
+                        changed = true;
+                    }
+                }
+                changed
+            }
+            (Words::Heap(dst), Words::Heap(src)) => {
+                if Arc::ptr_eq(dst, src) {
+                    return false;
+                }
+                if dst.len() == src.len() && dst.iter().all(|word| *word == 0) {
+                    let changed = src.iter().any(|word| *word != 0);
+                    *dst = src.clone();
+                    return changed;
+                }
+                self.merge_with(other, |word, other| word | other)
+            }
+            _ => self.merge_with(other, |word, other| word | other),
         }
-        if self.words.len() == other.words.len() && self.words.iter().all(|word| *word == 0) {
-            let changed = self.words != other.words;
-            self.words = other.words.clone();
-            return changed;
-        }
-        self.merge_with(other, |word, other| word | other)
     }
 
     /// must 语义的汇合：只保留两侧都置位的元素。
@@ -80,76 +193,148 @@ impl LiveSet {
         reason = "逐根初始化证明（root_init）是当前唯一消费者，随该模块转入生产路径"
     )]
     pub fn intersect_with(&mut self, other: &Self) {
-        if !Arc::ptr_eq(&self.words, &other.words) {
-            self.merge_with(other, |word, other| word & other);
+        if let (Words::Heap(dst), Words::Heap(src)) = (&self.words, &other.words)
+            && Arc::ptr_eq(dst, src)
+        {
+            return;
         }
+        self.merge_with(other, |word, other| word & other);
     }
 
     fn merge_with(&mut self, other: &Self, merge: impl Fn(u64, u64) -> u64) -> bool {
-        let first = self
-            .words
-            .iter()
-            .zip(other.words.iter())
-            .position(|(word, other)| merge(*word, *other) != *word);
-        let Some(first) = first else {
-            return false;
-        };
-        for (word, other) in Arc::make_mut(&mut self.words)[first..]
-            .iter_mut()
-            .zip(&other.words[first..])
-        {
-            *word = merge(*word, *other);
+        let other_slice = other.as_slice();
+        match &mut self.words {
+            Words::Inline { data, len } => {
+                let count = usize::from(*len).min(other_slice.len());
+                let mut changed = false;
+                for index in 0..count {
+                    let next = merge(data[index], other_slice[index]);
+                    if next != data[index] {
+                        data[index] = next;
+                        changed = true;
+                    }
+                }
+                changed
+            }
+            Words::Heap(slice) => {
+                let first = slice
+                    .iter()
+                    .zip(other_slice.iter())
+                    .position(|(word, other)| merge(*word, *other) != *word);
+                let Some(first) = first else {
+                    return false;
+                };
+                for (word, other) in Arc::make_mut(slice)[first..]
+                    .iter_mut()
+                    .zip(&other_slice[first..])
+                {
+                    *word = merge(*word, *other);
+                }
+                true
+            }
         }
-        true
     }
 }
 
 /// 块级活跃不动点 + 逐位置事件重放。
 pub struct LiveSlots {
-    /// 每块的 live-in 位图。
-    input: Vec<LiveSet>,
-    /// 每块按位置排序的事件：`(块内位置, 槽下标, 活跃)`。
-    events: Vec<Vec<(u32, u32, bool)>>,
+    /// 每块的 live-in 位图，扁平存储为 `blocks × words` 连续机器字矩阵。
+    input: Vec<u64>,
+    words: usize,
+    /// 扁平 CSR 索引（长度 `blocks + 1`），指向 `events` 内每块的事件区间，避免逐块堆分配。
+    event_offsets: Vec<u32>,
+    /// 按块分段并按位置排序的事件：`(块内位置, 槽下标, 活跃)`。
+    events: Vec<(u32, u32, bool)>,
 }
 
 impl LiveSlots {
     /// 以 may 语义求块级不动点：汇合点取前驱的并集。
     pub fn new(body: &Body, graph: &Graph) -> Self {
         let slots = body.stack_slots.len();
-        let mut untracked = LiveSet::full(slots);
-        let mut events = vec![Vec::new(); body.blocks.len()];
-        for lifetime in &body.lifetimes {
-            untracked.set(lifetime.slot.index(), false);
-            if let Some(block) = events.get_mut(lifetime.block.index()) {
-                block.push((lifetime.position, lifetime.slot.0, lifetime.live));
+        let blocks = body.blocks.len();
+        let words = words_for(slots);
+        let mut untracked = vec![u64::MAX; words];
+        let tail = slots % 64;
+        let tail_bits = if tail == 0 && slots != 0 { 64 } else { tail };
+        if tail_bits != 64 {
+            untracked[words - 1] = (1u64 << tail_bits) - 1;
+        }
+        let mut event_offsets = vec![0u32; blocks + 1];
+        let events = if body.lifetimes.is_empty() {
+            Vec::new()
+        } else {
+            for lifetime in &body.lifetimes {
+                let slot = lifetime.slot.index();
+                if slot < slots {
+                    untracked[slot >> 6] &= !(1u64 << (slot & 63));
+                }
+                let block = lifetime.block.index();
+                if block < blocks {
+                    event_offsets[block + 1] += 1;
+                }
             }
+            for block in 0..blocks {
+                event_offsets[block + 1] += event_offsets[block];
+            }
+            let total = event_offsets[blocks] as usize;
+            let mut cursor = event_offsets[..blocks].to_vec();
+            let mut flat = vec![(0u32, 0u32, false); total];
+            for lifetime in &body.lifetimes {
+                let block = lifetime.block.index();
+                if block < blocks {
+                    let pos = cursor[block] as usize;
+                    flat[pos] = (lifetime.position, lifetime.slot.0, lifetime.live);
+                    cursor[block] += 1;
+                }
+            }
+            for block in 0..blocks {
+                let start = event_offsets[block] as usize;
+                let end = event_offsets[block + 1] as usize;
+                if end - start > 1 {
+                    flat[start..end].sort_unstable_by_key(|&(position, slot, _)| (position, slot));
+                }
+            }
+            flat
+        };
+        let mut input = vec![0u64; blocks * words];
+        let mut output = vec![0u64; blocks * words];
+        if blocks != 0 {
+            let entry_row = body.entry.index() * words;
+            input[entry_row..entry_row + words].copy_from_slice(&untracked);
         }
-        for block in &mut events {
-            block.sort_by_key(|(position, slot, _)| (*position, *slot));
-        }
-        let empty = LiveSet::empty(slots);
-        let mut input = vec![empty.clone(); body.blocks.len()];
-        let mut output = input.clone();
-        input[body.entry.index()] = untracked.clone();
+        let mut live = vec![0u64; words];
         loop {
             let mut changed = false;
             for &block in &graph.order {
-                let mut live = if block == body.entry {
-                    untracked.clone()
+                if block == body.entry {
+                    live.copy_from_slice(&untracked);
                 } else {
-                    empty.clone()
-                };
+                    live.fill(0);
+                }
                 for edge in predecessors(body, block) {
-                    let from = body.edges[edge.index()].from;
-                    live.union_with(&output[from.index()]);
+                    let from_row = body.edges[edge.index()].from.index() * words;
+                    for word in 0..words {
+                        live[word] |= output[from_row + word];
+                    }
                 }
-                let entry = live.clone();
-                for &(_, slot, is_live) in &events[block.index()] {
-                    live.set(slot as usize, is_live);
+                let block_index = block.index();
+                let row = block_index * words;
+                input[row..row + words].copy_from_slice(&live);
+                let start = event_offsets[block_index] as usize;
+                let end = event_offsets[block_index + 1] as usize;
+                for &(_, slot, is_live) in &events[start..end] {
+                    let slot = slot as usize;
+                    if slot < slots {
+                        let bit = 1u64 << (slot & 63);
+                        if is_live {
+                            live[slot >> 6] |= bit;
+                        } else {
+                            live[slot >> 6] &= !bit;
+                        }
+                    }
                 }
-                input[block.index()] = entry;
-                if output[block.index()] != live {
-                    output[block.index()] = live;
+                if output[row..row + words] != live[..] {
+                    output[row..row + words].copy_from_slice(&live);
                     changed = true;
                 }
             }
@@ -157,13 +342,22 @@ impl LiveSlots {
                 break;
             }
         }
-        Self { input, events }
+        Self {
+            input,
+            words,
+            event_offsets,
+            events,
+        }
     }
 
     /// 块内某位置的活跃集合；位置是块内相对指令下标，与事件同一坐标。
     pub fn at(&self, block: BlockId, position: u32) -> LiveSet {
-        let mut live = self.input[block.index()].clone();
-        for &(at, slot, is_live) in &self.events[block.index()] {
+        let block_index = block.index();
+        let row = block_index * self.words;
+        let mut live = LiveSet::from_slice(&self.input[row..row + self.words]);
+        let start = self.event_offsets[block_index] as usize;
+        let end = self.event_offsets[block_index + 1] as usize;
+        for &(at, slot, is_live) in &self.events[start..end] {
             if at > position {
                 break;
             }
@@ -182,118 +376,174 @@ impl LiveSlots {
 ///
 /// 位置坐标与 `LiveSlots` 一致：块内相对指令下标，终结符与边的使用记在块尾位置。
 pub struct LiveValues {
-    /// 每块的出口活跃集合，已消解块参数。
-    output: Vec<LiveSet>,
-    /// 每块按位置排序的使用事件：`(块内位置, 值下标)`。
-    uses: Vec<Vec<(u32, u32)>>,
-    /// 每块的定义事件：块参数记在位置 0，其余记在所属指令位置。
-    defs: Vec<Vec<(u32, u32)>>,
-    /// 每块的块参数集合。参数是**块的输入**，在块入口处已经可用，因此不能当作
-    /// 「本点之后才写入的定义」被扣除；它们只应由对应边的实参在向后传播时替换。
-    parameters: Vec<LiveSet>,
+    /// 每块的出口活跃集合（已消解块参数），扁平存储为 `blocks × words` 连续机器字矩阵。
+    output: Vec<u64>,
+    words: usize,
+    /// 扁平 CSR 索引（长度 `blocks + 1`），指向每块按块内位置非递减排列的使用事件。
+    use_offsets: Vec<u32>,
+    /// 按块内位置非递减排列的使用事件：`(块内位置, 值下标)`。
+    use_events: Vec<(u32, u32)>,
+    /// 扁平 CSR 索引（长度 `blocks + 1`），指向每块按块内位置非递减排列的非参数定义事件。
+    def_offsets: Vec<u32>,
+    /// 每块的非参数定义事件（仅指令与 Invoke 结果），按块内位置非递减排列。
+    /// 块参数在块入口处就已可用，不属于「本点之后才写入」的定义，因此不计入本表。
+    def_events: Vec<(u32, u32)>,
 }
 
 impl LiveValues {
     pub fn new(body: &Body, graph: &Graph) -> Self {
         let values = body.values.len();
-        let empty = LiveSet::empty(values);
-        let mut uses = vec![Vec::new(); body.blocks.len()];
-        let mut defs = vec![Vec::new(); body.blocks.len()];
-        // 本块内由指令或终结符定义的值。块参数不算：参数是被持有的接收入口，值来自边实参。
-        let mut local = vec![empty.clone(); body.blocks.len()];
-        // 块参数是被持有的接收入口：它必须留在 live-in 里，随后由对应边的实参替换。
-        // 若不单独记下来，下面的「扣除本块定义」会把参数一起扣掉，替换循环永远不触发，
-        // 跨块携带的受管值（未取地址的切片就退化成一条参数链）就再也传播不回前驱块。
-        let mut parameters = vec![empty.clone(); body.blocks.len()];
-        for (index, value) in body.values.iter().enumerate() {
-            let index = id(index);
-            match value.definition {
-                Definition::Parameter { block, .. } => {
-                    if let Some(events) = defs.get_mut(block.index()) {
-                        events.push((0, index));
-                    }
-                    parameters[block.index()].set(index as usize, true);
+        let blocks = body.blocks.len();
+        let words = words_for(values);
+        let mut use_offsets = Vec::with_capacity(blocks + 1);
+        let mut use_events = Vec::with_capacity(body.uses.len());
+        let mut def_offsets = Vec::with_capacity(blocks + 1);
+        let mut def_events = Vec::with_capacity(values);
+        // 本块内由指令或 Invoke 定义的值（不含块参数），与本块生成的 live-in：扁平矩阵 `blocks × words`。
+        let mut local_defs = vec![0u64; blocks * words];
+        let mut generated = vec![0u64; blocks * words];
+        // 按块序线性扫描指令、终结符与出边：天然按块内相对位置单调非递减产出 CSR，
+        // 省去按块分桶的大量小 Vec 重分配与逐块排序；前置条件由已校验 LIR 结构保证。
+        use_offsets.push(0);
+        def_offsets.push(0);
+        for (block_index, block) in body.blocks.iter().enumerate() {
+            let row = block_index * words;
+            let start = block.instructions.start;
+            let end = block.instructions.end - start;
+            let mut record_use = |position: u32, value: ValueId| {
+                let idx = value.index();
+                debug_assert!(idx < values);
+                use_events.push((position, value.0));
+                generated[row + (idx >> 6)] |= 1u64 << (idx & 63);
+            };
+            let mut record_def = |position: u32, value: ValueId| {
+                let idx = value.index();
+                debug_assert!(idx < values);
+                def_events.push((position, value.0));
+                local_defs[row + (idx >> 6)] |= 1u64 << (idx & 63);
+            };
+            for inst_index in range(&block.instructions) {
+                let position = inst_index as u32 - start;
+                let instruction = &body.instructions[inst_index];
+                for &arg in body.args(&instruction.arguments) {
+                    record_use(position, arg);
                 }
-                Definition::Instruction { instruction, .. } => {
-                    let block = graph.instruction_blocks[instruction.index()];
-                    defs[block.index()].push((position_in(body, block, instruction), index));
-                    local[block.index()].set(index as usize, true);
+                if let Some(memory) = instruction.memory {
+                    record_use(position, memory.input);
                 }
-                Definition::Invoke { block, .. } => {
-                    defs[block.index()].push((block_end(body, block), index));
-                    local[block.index()].set(index as usize, true);
+                for result in instruction.results.clone() {
+                    record_def(position, ValueId(result));
                 }
-            }
-            for site in &body.uses[range(&value.uses)] {
-                let (block, position) = match site.site {
-                    UseSite::Instruction(instruction) => {
-                        let block = graph.instruction_blocks[instruction.index()];
-                        (block, position_in(body, block, instruction))
-                    }
-                    UseSite::Terminator(block) => (block, block_end(body, block)),
-                    UseSite::Edge(edge) => {
-                        let edge = &body.edges[edge.index()];
-                        (edge.from, block_end(body, edge.from))
-                    }
-                };
-                if let Some(events) = uses.get_mut(block.index()) {
-                    events.push((position, index));
-                }
-            }
-        }
-        for events in &mut uses {
-            events.sort_unstable();
-        }
-        for events in &mut defs {
-            events.sort_unstable();
-        }
-        // 本块生成的 live-in 与固定点轮次无关；复用 local 的行存储，及时丢弃定义位图。
-        for (index, defined) in local.iter_mut().enumerate() {
-            let mut generated = empty.clone();
-            for &(_, value) in &uses[index] {
-                let value = ValueId(value).index();
-                if !defined.is_live(value) {
-                    generated.set(value, true);
+                if let Some(memory) = instruction.memory {
+                    record_def(position, memory.output);
                 }
             }
-            *defined = generated;
+            match &block.terminator {
+                Terminator::Branch { condition, .. } => record_use(end, *condition),
+                Terminator::Switch { value, .. } => record_use(end, *value),
+                Terminator::Invoke {
+                    arguments,
+                    results,
+                    memory,
+                    ..
+                } => {
+                    for &arg in body.args(arguments) {
+                        record_use(end, arg);
+                    }
+                    record_use(end, memory.input);
+                    for result in results.clone() {
+                        record_def(end, ValueId(result));
+                    }
+                    record_def(end, memory.output);
+                }
+                Terminator::Return {
+                    values: ret_values,
+                    memory,
+                } => {
+                    for &arg in body.args(ret_values) {
+                        record_use(end, arg);
+                    }
+                    record_use(end, *memory);
+                }
+                Terminator::TailCall {
+                    arguments, memory, ..
+                } => {
+                    for &arg in body.args(arguments) {
+                        record_use(end, arg);
+                    }
+                    record_use(end, *memory);
+                }
+                Terminator::ResumePanic { memory }
+                | Terminator::Trap { memory }
+                | Terminator::Unreachable { memory } => record_use(end, *memory),
+                Terminator::Jump(_) => {}
+            }
+            for edge_id in block.terminator.edges(&body.switch_cases) {
+                let edge = &body.edges[edge_id.index()];
+                debug_assert_eq!(edge.from.index(), block_index);
+                for &arg in body.args(&edge.arguments) {
+                    record_use(end, arg);
+                }
+            }
+            // 扣除本块内由指令或 Invoke 定义的值，仅保留跨越块入口的 live-in（含对块参数的使用）。
+            for word in 0..words {
+                generated[row + word] &= !local_defs[row + word];
+            }
+            use_offsets.push(u32::try_from(use_events.len()).expect("use 事件数适配 u32"));
+            def_offsets.push(u32::try_from(def_events.len()).expect("def 事件数适配 u32"));
         }
-        let generated = local;
-        let mut output = vec![empty.clone(); body.blocks.len()];
-        let mut incoming = output.clone();
+        let mut output = vec![0u64; blocks * words];
+        let mut live = vec![0u64; words];
+        let mut flow = vec![0u64; words];
         loop {
             let mut changed = false;
-            // 值活跃性向前驱传播；后序可在同一轮穿过整条无回边路径。
+            // 值活跃性向前驱传播；逆后序可在单轮内穿过无回边路径。
+            // `live[b]` 完全由 `output[b]` 决定，因此只要整轮没有任何 `output[from]` 增位，
+            // 即已达到精确最小不动点，无需维护冗余的 `incoming` 矩阵。
             for &block in graph.order.iter().rev() {
-                let mut live = generated[block.index()].clone();
-                let mut carried = output[block.index()].clone();
-                for &(_, value) in &defs[block.index()] {
-                    // 块参数不是「本块产生」的值：它必须留在 live-in 里，好让下面的替换
-                    // 循环把它换成对应边的实参，否则跨块携带的受管值会在前驱块里凭空消失。
-                    if parameters[block.index()].is_live(value as usize) {
-                        continue;
-                    }
-                    carried.set(value as usize, false);
+                let block_index = block.index();
+                let preds = predecessors(body, block);
+                if preds.is_empty() {
+                    continue;
                 }
-                live.union_with(&carried);
-                if live != incoming[block.index()] {
-                    incoming[block.index()] = live.clone();
-                    changed = true;
+                let row = block_index * words;
+                for word in 0..words {
+                    live[word] =
+                        generated[row + word] | (output[row + word] & !local_defs[row + word]);
                 }
-                for edge in &body.predecessors[range(&body.blocks[block.index()].predecessors)] {
+                let params = body.params(block);
+                let any_param_live = params.iter().any(|parameter| {
+                    let index = parameter.value.index();
+                    debug_assert!(index < values);
+                    (live[index >> 6] >> (index & 63)) & 1 != 0
+                });
+                for edge in preds {
                     let edge = &body.edges[edge.index()];
-                    let from = edge.from;
-                    let mut flow = live.clone();
-                    for (parameter, argument) in
-                        body.params(block).iter().zip(body.args(&edge.arguments))
-                    {
-                        if !flow.is_live(parameter.value.index()) {
-                            continue;
+                    let from_row = edge.from.index() * words;
+                    let source = if any_param_live {
+                        flow.copy_from_slice(&live);
+                        for (parameter, argument) in params.iter().zip(body.args(&edge.arguments)) {
+                            let param = parameter.value.index();
+                            if (flow[param >> 6] >> (param & 63)) & 1 == 0 {
+                                continue;
+                            }
+                            flow[param >> 6] &= !(1u64 << (param & 63));
+                            let arg = argument.index();
+                            debug_assert!(arg < values);
+                            flow[arg >> 6] |= 1u64 << (arg & 63);
                         }
-                        flow.set(parameter.value.index(), false);
-                        flow.set(argument.index(), true);
+                        &flow[..]
+                    } else {
+                        &live[..]
+                    };
+                    for word in 0..words {
+                        let prev = output[from_row + word];
+                        let next = prev | source[word];
+                        if next != prev {
+                            output[from_row + word] = next;
+                            changed = true;
+                        }
                     }
-                    changed |= output[from.index()].union_with(&flow);
                 }
             }
             if !changed {
@@ -302,9 +552,11 @@ impl LiveValues {
         }
         Self {
             output,
-            uses,
-            defs,
-            parameters,
+            words,
+            use_offsets,
+            use_events,
+            def_offsets,
+            def_events,
         }
     }
 
@@ -312,35 +564,25 @@ impl LiveValues {
     ///
     /// 位于该点位的定义一并扣除：安全点在该指令（或调用）执行期间触发，结果尚未写入。
     pub fn after(&self, block: BlockId, position: u32) -> LiveSet {
-        let mut live = self.output[block.index()].clone();
-        for &(at, value) in &self.uses[block.index()] {
-            if at > position {
-                live.set(value as usize, true);
-            }
+        let block_index = block.index();
+        let row = block_index * self.words;
+        let mut live = LiveSet::from_slice(&self.output[row..row + self.words]);
+        let use_lo = self.use_offsets[block_index] as usize;
+        let use_hi = self.use_offsets[block_index + 1] as usize;
+        let uses = &self.use_events[use_lo..use_hi];
+        let use_start = uses.partition_point(|&(at, _)| at <= position);
+        for &(_, value) in &uses[use_start..] {
+            live.set(value as usize, true);
         }
-        for &(at, value) in &self.defs[block.index()] {
-            // 块参数在块入口处就已可用，不是「本点之后才写入」的结果：若在这里扣掉，
-            // 位于块首（位置 0）的安全点会把本块参数整条排除，跨块携带的受管值随之丢根。
-            if self.parameters[block.index()].is_live(value as usize) {
-                continue;
-            }
-            if at >= position {
-                live.set(value as usize, false);
-            }
+        let def_lo = self.def_offsets[block_index] as usize;
+        let def_hi = self.def_offsets[block_index + 1] as usize;
+        let defs = &self.def_events[def_lo..def_hi];
+        let def_start = defs.partition_point(|&(at, _)| at < position);
+        for &(_, value) in &defs[def_start..] {
+            live.set(value as usize, false);
         }
         live
     }
-}
-
-/// 指令在所属块内的相对位置。
-fn position_in(body: &Body, block: BlockId, instruction: InstId) -> u32 {
-    instruction.0 - body.blocks[block.index()].instructions.start
-}
-
-/// 块尾位置：终结符、边与 `Invoke` 结果的定义坐标。
-fn block_end(body: &Body, block: BlockId) -> u32 {
-    let instructions = &body.blocks[block.index()].instructions;
-    instructions.end - instructions.start
 }
 
 fn words_for(slots: usize) -> usize {

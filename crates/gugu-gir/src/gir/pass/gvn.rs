@@ -8,7 +8,7 @@ use super::super::body::{
 };
 use super::{Editor, LocalSet, Outcome};
 use crate::Diagnostic;
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 
 pub fn run(editor: &mut Editor) -> Result<Outcome, Diagnostic> {
     let mut changed = copy_propagate(editor)?;
@@ -64,43 +64,76 @@ fn operand_local(operand: &Operand, out: &mut LocalSet) {
 }
 
 fn copy_propagate(editor: &mut Editor) -> Result<bool, Diagnostic> {
-    let mut reads: BTreeMap<LocalId, Vec<ReadSite>> = BTreeMap::new();
-    let mut defs: BTreeMap<LocalId, u32> = BTreeMap::new();
-    for block in editor.live_blocks() {
-        for (index, statement) in editor.statements(block) {
-            if let StatementKind::Assign(_, rvalue) = &statement.kind {
-                let mut locals = LocalSet::new();
+    let local_count = editor.body().locals.len();
+    // LocalId 稠密；只需知道读次是否恰好为 1、定义次是否不超过 1，饱和计数零堆分配。
+    let mut read_count = vec![0u8; local_count];
+    let mut first_read = vec![None; local_count];
+    let mut defs = vec![0u8; local_count];
+    let mut locals = LocalSet::new();
+    let mut has_copy_candidate = false;
+    let block_count = editor.body().blocks.len();
+    for block_idx in 0..block_count {
+        let block = BlockId(block_idx as u32);
+        let Some(data) = editor.block(block) else {
+            continue;
+        };
+        for &index in &data.statements {
+            let statement = editor.statement(index);
+            if let StatementKind::Assign(place, rvalue) = &statement.kind {
+                if !has_copy_candidate
+                    && let Rvalue::Use(Operand::Copy(source)) = rvalue
+                    && place.is_local()
+                    && source.is_local()
+                    && place.local != source.local
+                    && editor.body().locals[place.local.index()].kind == LocalKind::Temporary
+                {
+                    has_copy_candidate = true;
+                }
+                locals.clear();
                 rvalue_locals(rvalue, &mut locals);
                 for local in locals.iter() {
-                    reads
-                        .entry(local)
-                        .or_default()
-                        .push(ReadSite::Statement(index));
+                    let slot = local.index();
+                    if read_count[slot] == 0 {
+                        first_read[slot] = Some(ReadSite::Statement(index));
+                    }
+                    read_count[slot] = read_count[slot].saturating_add(1);
                 }
             }
             if let Some(defined) = super::statement_defined(statement) {
-                *defs.entry(defined).or_default() += 1;
+                let slot = defined.index();
+                defs[slot] = defs[slot].saturating_add(1);
             }
         }
         if let Terminator::SwitchInt {
             value: Operand::Copy(place),
             ..
-        } = editor.terminator(block)
+        } = &data.terminator
         {
-            reads
-                .entry(place.local)
-                .or_default()
-                .push(ReadSite::Terminator(block));
+            let slot = place.local.index();
+            if read_count[slot] == 0 {
+                first_read[slot] = Some(ReadSite::Terminator(block));
+            }
+            read_count[slot] = read_count[slot].saturating_add(1);
         }
     }
+    if !has_copy_candidate {
+        return Ok(false);
+    }
     let mut changed = false;
-    for block in editor.live_blocks() {
-        let indices: Vec<usize> = editor.block(block).expect("活跃 block").statements.clone();
-        for index in indices {
-            let StatementKind::Assign(place, Rvalue::Use(Operand::Copy(source))) =
-                editor.statement(index).kind.clone()
-            else {
-                continue;
+    let mut indices = Vec::new();
+    for block_idx in 0..block_count {
+        let block = BlockId(block_idx as u32);
+        let Some(data) = editor.block(block) else {
+            continue;
+        };
+        indices.clear();
+        indices.extend_from_slice(&data.statements);
+        for &index in &indices {
+            let (place, source) = match &editor.statement(index).kind {
+                StatementKind::Assign(place, Rvalue::Use(Operand::Copy(source))) => {
+                    (*place, *source)
+                }
+                _ => continue,
             };
             if !place.is_local()
                 || !source.is_local()
@@ -109,12 +142,12 @@ fn copy_propagate(editor: &mut Editor) -> Result<bool, Diagnostic> {
             {
                 continue;
             }
-            if reads.get(&place.local).map_or(0, Vec::len) != 1
-                || defs.get(&source.local).copied().unwrap_or(0) > 1
-            {
+            if read_count[place.local.index()] != 1 || defs[source.local.index()] > 1 {
                 continue;
             }
-            let site = reads[&place.local][0];
+            let Some(site) = first_read[place.local.index()] else {
+                continue;
+            };
             // 只有同块、定义之后且没有来源寿命结束的读取才可复用来源槽。
             // 跨块传播需要额外支配证明；仅统计一次定义不能证明所有到达路径都经过它。
             let statements = &editor.block(block).expect("活跃 block").statements;
@@ -131,10 +164,12 @@ fn copy_propagate(editor: &mut Editor) -> Result<bool, Diagnostic> {
                 ReadSite::Terminator(target) if target == block => statements.len(),
                 _ => continue,
             };
-            if statements[start + 1..end].iter().any(|&index| matches!(
-                editor.statement(index).kind,
+            if statements[start + 1..end].iter().any(|&stmt_idx| matches!(
+                editor.statement(stmt_idx).kind,
                 StatementKind::StorageLive(local) | StatementKind::StorageDead(local) if local == source.local
-            )) { continue; }
+            )) {
+                continue;
+            }
             let rewritten = match site {
                 ReadSite::Statement(target) => {
                     let mut kind = editor.statement(target).kind.clone();
@@ -224,86 +259,116 @@ fn rewrite_rvalue(rvalue: &mut Rvalue, from: LocalId, to: LocalId) -> bool {
 /// 块内 CSE：同一 block 内相同纯 `Rvalue` 只计算一次。
 fn cse(editor: &mut Editor) -> bool {
     let mut changed = false;
-    for block in editor.live_blocks() {
-        let mut seen: BTreeMap<Vec<u8>, LocalId> = BTreeMap::new();
-        let mut defined_in_block = LocalSet::new();
-        let indices: Vec<usize> = editor.block(block).expect("活跃 block").statements.clone();
-        for index in indices {
-            let kind = editor.statement(index).kind.clone();
-            let StatementKind::Assign(place, rvalue) = &kind else {
-                if let Some(defined) = super::statement_defined(editor.statement(index)) {
-                    defined_in_block.insert(defined);
+    let mut seen: HashMap<Vec<u8>, LocalId> = HashMap::new();
+    let mut key_buf = Vec::with_capacity(32);
+    let mut defined_in_block = LocalSet::new();
+    let mut locals = LocalSet::new();
+    let block_count = editor.body().blocks.len();
+    for block_idx in 0..block_count {
+        let block = BlockId(block_idx as u32);
+        let Some(stmt_len) = editor.block(block).map(|data| data.statements.len()) else {
+            continue;
+        };
+        if stmt_len < 2 {
+            continue;
+        }
+        seen.clear();
+        defined_in_block.clear();
+        for pos in 0..stmt_len {
+            let index = editor.block(block).expect("活跃 block").statements[pos];
+            let rewrite = {
+                let statement = editor.statement(index);
+                let StatementKind::Assign(place, rvalue) = &statement.kind else {
+                    if let Some(defined) = super::statement_defined(statement) {
+                        defined_in_block.insert(defined);
+                    }
+                    continue;
+                };
+                if !place.is_local() || !pure_rvalue(rvalue) {
+                    if let Some(defined) = super::statement_defined(statement) {
+                        defined_in_block.insert(defined);
+                    }
+                    continue;
                 }
-                continue;
+                locals.clear();
+                rvalue_locals(rvalue, &mut locals);
+                locals.remove(place.local);
+                if locals.iter().any(|local| defined_in_block.contains(local)) {
+                    defined_in_block.insert(place.local);
+                    continue;
+                }
+                key_buf.clear();
+                encode_rvalue_key(rvalue, &mut key_buf);
+                let dest = *place;
+                let action = match seen.get(key_buf.as_slice()).copied() {
+                    Some(existing) if !defined_in_block.contains(existing) => {
+                        Some((dest, existing))
+                    }
+                    _ => {
+                        seen.insert(key_buf.clone(), dest.local);
+                        None
+                    }
+                };
+                defined_in_block.insert(dest.local);
+                action
             };
-            if !place.is_local() || !pure_rvalue(rvalue) {
-                if let Some(defined) = super::statement_defined(editor.statement(index)) {
-                    defined_in_block.insert(defined);
-                }
-                continue;
+            if let Some((place, existing)) = rewrite {
+                editor.set_statement(
+                    index,
+                    StatementKind::Assign(
+                        place,
+                        Rvalue::Use(Operand::Copy(Place::local(existing))),
+                    ),
+                );
+                changed = true;
             }
-            let mut locals = LocalSet::new();
-            rvalue_locals(rvalue, &mut locals);
-            locals.remove(place.local);
-            if locals.iter().any(|local| defined_in_block.contains(local)) {
-                defined_in_block.insert(place.local);
-                continue;
-            }
-            let key = rvalue_key(rvalue);
-            match seen.get(&key).copied() {
-                Some(existing) if !defined_in_block.contains(existing) => {
-                    editor.set_statement(
-                        index,
-                        StatementKind::Assign(
-                            *place,
-                            Rvalue::Use(Operand::Copy(Place::local(existing))),
-                        ),
-                    );
-                    changed = true;
-                }
-                _ => {
-                    seen.insert(key, place.local);
-                }
-            }
-            defined_in_block.insert(place.local);
         }
     }
     changed
 }
 
-fn rvalue_key(rvalue: &Rvalue) -> Vec<u8> {
-    let mut key = Vec::new();
+fn encode_rvalue_key(rvalue: &Rvalue, key: &mut Vec<u8>) {
     match rvalue {
         Rvalue::Use(operand) => {
             key.push(0);
-            operand_key(&mut key, operand);
+            operand_key(key, operand);
         }
         Rvalue::UnaryOp { op, operand } => {
             key.extend_from_slice(&[1, unary_tag(*op)]);
-            operand_key(&mut key, operand);
+            operand_key(key, operand);
         }
         Rvalue::BinaryOp { op, left, right } => {
             key.extend_from_slice(&[2, binary_tag(*op)]);
-            operand_key(&mut key, left);
-            operand_key(&mut key, right);
+            operand_key(key, left);
+            operand_key(key, right);
         }
         Rvalue::Compare { op, left, right } => {
             key.extend_from_slice(&[3, compare_tag(*op)]);
-            operand_key(&mut key, left);
-            operand_key(&mut key, right);
+            operand_key(key, left);
+            operand_key(key, right);
         }
         Rvalue::Repeat { operand, count } => {
             key.push(4);
-            operand_key(&mut key, operand);
-            key.extend_from_slice(&crate::canonical::to_vec(count).expect("数组长度编码"));
+            operand_key(key, operand);
+            match count {
+                crate::hir::ArrayLength::Known(value) => {
+                    key.push(0);
+                    key.extend_from_slice(&value.to_le_bytes());
+                }
+                crate::hir::ArrayLength::Param((owner, index)) => {
+                    key.push(1);
+                    key.extend_from_slice(&owner.0.to_le_bytes());
+                    key.extend_from_slice(&index.to_le_bytes());
+                }
+            }
         }
-        Rvalue::Discriminant(place) => place_key(&mut key, 5, *place),
-        Rvalue::Len(place) => place_key(&mut key, 6, *place),
-        Rvalue::Ref(place) => place_key(&mut key, 7, *place),
-        Rvalue::RawAddress(place) => place_key(&mut key, 8, *place),
+        Rvalue::Discriminant(place) => place_key(key, 5, *place),
+        Rvalue::Len(place) => place_key(key, 6, *place),
+        Rvalue::Ref(place) => place_key(key, 7, *place),
+        Rvalue::RawAddress(place) => place_key(key, 8, *place),
         Rvalue::Cast { kind, operand, ty } => {
             key.extend_from_slice(&[9, cast_tag(*kind)]);
-            operand_key(&mut key, operand);
+            operand_key(key, operand);
             key.extend_from_slice(&ty.0.to_le_bytes());
         }
         Rvalue::FunctionValue(candidate) => {
@@ -313,14 +378,14 @@ fn rvalue_key(rvalue: &Rvalue) -> Vec<u8> {
         }
         Rvalue::DynErase { operand, ty } => {
             key.push(11);
-            operand_key(&mut key, operand);
+            operand_key(key, operand);
             key.extend_from_slice(&ty.0.to_le_bytes());
         }
         Rvalue::Aggregate { kind, operands } => {
             key.push(12);
-            aggregate_key(&mut key, kind);
+            aggregate_key(key, kind);
             for operand in operands {
-                operand_key(&mut key, operand);
+                operand_key(key, operand);
             }
         }
         Rvalue::StackSlotAddress(local) => {
@@ -329,7 +394,6 @@ fn rvalue_key(rvalue: &Rvalue) -> Vec<u8> {
         }
         _ => unreachable!("GVN key 只接受 pure_rvalue"),
     }
-    key
 }
 
 fn aggregate_key(key: &mut Vec<u8>, kind: &super::super::body::AggregateKind) {

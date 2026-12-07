@@ -157,7 +157,8 @@ fn persisted_instances_reject_dangling_calls_types_and_constants() {
                     .into_iter()
                     .collect(),
             };
-            store(context, &entry, &cached.record, &cached.glue).unwrap();
+            let digest = entry.key.digest();
+            store(context, digest, &entry, &cached.record, &cached.glue).unwrap();
             assert_eq!(cache.records(), records, "用户类型不能写入共享内建缓存");
         },
     );

@@ -25,6 +25,20 @@ impl<T> SharedBodyVec<T> {
             shared @ BodyVecStorage::Shared(_) => shared,
         };
     }
+
+    /// 判断两个体表是否共享同一份不可变底层存储（或同为空表）。
+    #[inline]
+    pub(crate) fn shares_storage_with(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (BodyVecStorage::Shared(left), BodyVecStorage::Shared(right)) => {
+                Arc::ptr_eq(left, right)
+            }
+            (BodyVecStorage::Mutable(left), BodyVecStorage::Mutable(right)) => {
+                left.is_empty() && right.is_empty()
+            }
+            _ => false,
+        }
+    }
 }
 
 impl<T> Default for SharedBodyVec<T> {
@@ -188,6 +202,55 @@ impl Owner {
         self.cleanup_plans.share();
         self.cleanup_actions.share();
         self.assembly.share();
+    }
+
+    /// 判断两个 owner 是否除 `input_fingerprint` 外共享完全相同的不可变结构。
+    pub(crate) fn shares_structure_with(&self, other: &Self) -> bool {
+        self.definition == other.definition
+            && self.body == other.body
+            && self.return_plan == other.return_plan
+            && self.parameters.shares_storage_with(&other.parameters)
+            && self.expressions.shares_storage_with(&other.expressions)
+            && self
+                .expression_types
+                .shares_storage_with(&other.expression_types)
+            && self
+                .expression_inputs
+                .shares_storage_with(&other.expression_inputs)
+            && self.statements.shares_storage_with(&other.statements)
+            && self.patterns.shares_storage_with(&other.patterns)
+            && self.locals.shares_storage_with(&other.locals)
+            && self.scopes.shares_storage_with(&other.scopes)
+            && self
+                .expression_ids
+                .shares_storage_with(&other.expression_ids)
+            && self.statement_ids.shares_storage_with(&other.statement_ids)
+            && self.pattern_ids.shares_storage_with(&other.pattern_ids)
+            && self.scope_ids.shares_storage_with(&other.scope_ids)
+            && self.arms.shares_storage_with(&other.arms)
+            && self.select_arms.shares_storage_with(&other.select_arms)
+            && self.fields.shares_storage_with(&other.fields)
+            && self
+                .pattern_fields
+                .shares_storage_with(&other.pattern_fields)
+            && self.string_parts.shares_storage_with(&other.string_parts)
+            && self.dispatches.shares_storage_with(&other.dispatches)
+            && self.adjustments.shares_storage_with(&other.adjustments)
+            && self.checks.shares_storage_with(&other.checks)
+            && self.captures.shares_storage_with(&other.captures)
+            && self
+                .variadic_calls
+                .shares_storage_with(&other.variadic_calls)
+            && self
+                .borrow_constraints
+                .shares_storage_with(&other.borrow_constraints)
+            && self.foreign_calls.shares_storage_with(&other.foreign_calls)
+            && self.cleanup.shares_storage_with(&other.cleanup)
+            && self.cleanup_plans.shares_storage_with(&other.cleanup_plans)
+            && self
+                .cleanup_actions
+                .shares_storage_with(&other.cleanup_actions)
+            && self.assembly.shares_storage_with(&other.assembly)
     }
 }
 

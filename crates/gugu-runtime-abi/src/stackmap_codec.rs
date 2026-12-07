@@ -93,27 +93,39 @@ pub fn encode_for<R: Copy + Into<u32>>(
             .code_rva
             .checked_add(u64::from(function.code_size))
             .ok_or_else(|| RawModelError::new("函数代码范围溢出"))?;
-        for other in &functions[index + 1..] {
-            if other.code_rva < end {
-                return Err(RawModelError::new("函数代码范围重叠"));
-            }
+        // 前置条件：上方已校验 `functions` 按 `code_rva` 严格递增，故只需核对紧邻后继。
+        if let Some(next) = functions.get(index + 1)
+            && next.code_rva < end
+        {
+            return Err(RawModelError::new("函数代码范围重叠"));
         }
         if !architecture.frame_aligned(function.frame_size) {
             return Err(RawModelError::new("函数帧大小不满足对齐规则"));
         }
         verify_code_alignment(architecture, function.code_rva, function.code_size)?;
     }
-    // 安全点按（函数序、offset）排序后编码。
-    let mut ordered = safepoints.to_vec();
-    ordered.sort_by_key(|(function, layout)| (*function, layout.pc_offset));
-    for (function, layout) in &ordered {
+    // 安全点按（函数序、offset）索引排序，避免深拷贝整张 `SafepointLayout` 表。
+    let mut order: Vec<usize> = (0..safepoints.len()).collect();
+    order.sort_by_key(|&index| {
+        let (function, layout) = &safepoints[index];
+        (*function, layout.pc_offset)
+    });
+    // 单遍校验安全点并编码去重：编码结果与 `verify_layout` 共享单块缓冲，
+    // 相同记录字节只跑一次 `verify_map_record`，再按字典序生成 O(1) 重映射表。
+    let mut raw_ids: Vec<u32> = Vec::with_capacity(order.len());
+    let mut unique_records: std::collections::HashMap<Box<[u8]>, u32> =
+        std::collections::HashMap::new();
+    let mut record_buf = Vec::with_capacity(64);
+    for &index in &order {
+        let (function, layout) = &safepoints[index];
         let code = functions
             .get(usize::try_from(*function).expect("函数下标"))
             .ok_or_else(|| RawModelError::new("安全点引用越界函数"))?;
         if layout.pc_offset >= code.code_size {
             return Err(RawModelError::new("安全点偏移越过函数代码"));
         }
-        verify_layout(layout, architecture)?;
+        let raw_id =
+            verify_layout_and_intern(layout, architecture, &mut record_buf, &mut unique_records)?;
         verify_pc_alignment(architecture, layout.pc_offset)?;
         architecture.verify_site(
             layout.kind,
@@ -122,31 +134,32 @@ pub fn encode_for<R: Copy + Into<u32>>(
             &layout.typed,
             code.frame_size,
         )?;
+        raw_ids.push(raw_id);
     }
     // 同一函数内按 `pc_offset` 严格递增。
-    for pair in ordered.windows(2) {
-        if pair[0].0 == pair[1].0 && pair[0].1.pc_offset >= pair[1].1.pc_offset {
+    for pair in order.windows(2) {
+        let a = &safepoints[pair[0]];
+        let b = &safepoints[pair[1]];
+        if a.0 == b.0 && a.1.pc_offset >= b.1.pc_offset {
             return Err(RawModelError::new("同一函数的安全点没有按偏移严格递增"));
         }
     }
-    // map 去重基于完整记录字节的字典序。
-    let mut records: Vec<Vec<u8>> = ordered
-        .iter()
-        .map(|(_, layout)| map_record(layout, architecture))
-        .collect();
-    records.sort();
-    records.dedup();
-    let mut index_table = Vec::with_capacity(records.len() + 1);
-    let mut data = Vec::new();
-    for record in &records {
+    let mut sorted_records: Vec<(Box<[u8]>, u32)> = unique_records.into_iter().collect();
+    sorted_records.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    let mut remap = vec![0u32; sorted_records.len()];
+    let mut index_table = Vec::with_capacity(sorted_records.len() + 1);
+    let total_record_bytes: usize = sorted_records.iter().map(|(bytes, _)| bytes.len()).sum();
+    let mut data = Vec::with_capacity(total_record_bytes);
+    for (sorted_index, (record, raw_id)) in sorted_records.iter().enumerate() {
+        remap[*raw_id as usize] = sorted_index as u32;
         index_table.push(data.len() as u64);
         data.extend_from_slice(record);
     }
     index_table.push(data.len() as u64);
 
     let function_count = functions.len() as u32;
-    let safepoint_count = ordered.len() as u32;
-    let map_count = records.len() as u32;
+    let safepoint_count = order.len() as u32;
+    let map_count = sorted_records.len() as u32;
     let functions_offset = HEADER_BYTES as u64;
     let safepoints_offset = functions_offset + function_count as u64 * FUNCTION_BYTES as u64;
     let map_index_offset = safepoints_offset + safepoint_count as u64 * SAFEPOINT_BYTES as u64;
@@ -171,17 +184,14 @@ pub fn encode_for<R: Copy + Into<u32>>(
     output.extend_from_slice(&map_data_offset.to_le_bytes());
     output.extend_from_slice(&section_len.to_le_bytes());
     debug_assert_eq!(output.len(), HEADER_BYTES);
-    for (safepoint_index, (function, _)) in ordered.iter().enumerate() {
-        let _ = safepoint_index;
-        let _ = function;
-    }
-    // 函数记录：safepoint 范围按全局序连续分配。
-    let mut cursor = 0u32;
+    // 函数记录：`order` 已按函数序升序排列，单游标线性扫描分配连续 safepoint 范围。
+    let mut cursor = 0usize;
     for (function_index, function) in functions.iter().enumerate() {
-        let count = ordered
-            .iter()
-            .filter(|(index, _)| *index as usize == function_index)
-            .count() as u32;
+        let start = cursor as u32;
+        while cursor < order.len() && safepoints[order[cursor]].0 as usize == function_index {
+            cursor += 1;
+        }
+        let count = cursor as u32 - start;
         let mut flags: u16 = 0;
         if function.runtime_bridge {
             flags |= 1;
@@ -195,23 +205,16 @@ pub fn encode_for<R: Copy + Into<u32>>(
         output.extend_from_slice(&function.code_rva.to_le_bytes());
         output.extend_from_slice(&function.code_size.to_le_bytes());
         output.extend_from_slice(&function.frame_size.to_le_bytes());
-        output.extend_from_slice(&cursor.to_le_bytes());
+        output.extend_from_slice(&start.to_le_bytes());
         output.extend_from_slice(&count.to_le_bytes());
         output.extend_from_slice(&function.unwind_index.to_le_bytes());
         output.extend_from_slice(&flags.to_le_bytes());
         output.extend_from_slice(&0u16.to_le_bytes());
-        cursor += count;
     }
-    for ((_, layout), record) in ordered.iter().zip(
-        ordered
-            .iter()
-            .map(|(_, layout)| map_record(layout, architecture))
-            .collect::<Vec<_>>(),
-    ) {
-        let map_index = records
-            .iter()
-            .position(|candidate| candidate == &record)
-            .expect("去重表包含全部记录") as u32;
+    debug_assert_eq!(cursor, order.len());
+    for (&index, &raw_id) in order.iter().zip(&raw_ids) {
+        let (_, layout) = &safepoints[index];
+        let map_index = remap[raw_id as usize];
         let mut flags: u8 = 0;
         if layout.copy_allowed {
             flags |= 1;
@@ -453,10 +456,12 @@ fn verify_section(bytes: &[u8]) -> Result<(u32, u32, u32), RawModelError> {
     Ok((function_count, safepoint_count, map_count))
 }
 
-fn verify_layout<R: Copy + Into<u32>>(
+fn verify_layout_and_intern<R: Copy + Into<u32>>(
     layout: &SafepointLayout<R>,
     architecture: StackMapArchitecture,
-) -> Result<(), RawModelError> {
+    record_buf: &mut Vec<u8>,
+    unique_records: &mut std::collections::HashMap<Box<[u8]>, u32>,
+) -> Result<u32, RawModelError> {
     if !matches!(layout.kind, 0..=4) {
         return Err(RawModelError::new("安全点 kind 未登记"));
     }
@@ -469,22 +474,30 @@ fn verify_layout<R: Copy + Into<u32>>(
         }
     }
     // 记录字节的全部结构约束（位图互斥、尾 bit、逐根初始化条目排序与去重）在编码侧
-    // 复用同一份校验，避免编码器产出自己解不出的 section。
-    verify_map_record(&map_record(layout, architecture), architecture).map_err(|error| {
-        RawModelError::new(format!(
-            "{error} (function={} pc={:#x} kind={})",
-            layout.function, layout.pc_offset, layout.kind
-        ))
-    })?;
+    // 复用同一份校验；完全相同的记录字节只校验并去重登记一次。
+    record_buf.clear();
+    map_record_into(layout, architecture, record_buf);
+    let raw_id = if let Some(&existing) = unique_records.get(record_buf.as_slice()) {
+        existing
+    } else {
+        verify_map_record(record_buf, architecture).map_err(|error| {
+            RawModelError::new(format!(
+                "{error} (function={} pc={:#x} kind={})",
+                layout.function, layout.pc_offset, layout.kind
+            ))
+        })?;
+        let next_id = unique_records.len() as u32;
+        unique_records.insert(record_buf.as_slice().into(), next_id);
+        next_id
+    };
     // 普通函数的保留位（r14、r15）必须为 0；bridge 的专用根表不在此处编码。
-    for (class, mask) in layout.registers.iter().enumerate() {
-        let _ = class;
+    for mask in &layout.registers {
         if (*mask).into() & architecture.reserved_registers() != 0 {
             return Err(RawModelError::new("普通函数占用 runtime 保留寄存器"));
         }
     }
     let words = layout.slot_count.div_ceil(8) as usize;
-    for (class, bitmap) in layout.slots.iter().enumerate() {
+    for bitmap in &layout.slots {
         if bitmap.len() != words.div_ceil(8).max(1) {
             return Err(RawModelError::new("槽位图长度与 slot_count 不一致"));
         }
@@ -496,7 +509,6 @@ fn verify_layout<R: Copy + Into<u32>>(
         {
             return Err(RawModelError::new("槽位图尾 bit 必须为 0"));
         }
-        let _ = class;
     }
     // 五个位图互斥。
     let lanes = words.div_ceil(8).max(1);
@@ -526,7 +538,7 @@ fn verify_layout<R: Copy + Into<u32>>(
     if u64::from(layout.slot_count) * 8 > u64::from(u32::MAX) {
         return Err(RawModelError::new("槽数量超过帧上界"));
     }
-    Ok(())
+    Ok(raw_id)
 }
 
 fn verify_map_record(
@@ -646,11 +658,11 @@ fn verify_map_record(
     Ok(())
 }
 
-fn map_record<R: Copy + Into<u32>>(
+fn map_record_into<R: Copy + Into<u32>>(
     layout: &SafepointLayout<R>,
     architecture: StackMapArchitecture,
-) -> Vec<u8> {
-    let mut output = Vec::new();
+    output: &mut Vec<u8>,
+) {
     output.extend_from_slice(&layout.slot_count.to_le_bytes());
     // v4: 5*u16 + 2 保留字节；v5: 5*u32，无额外保留字节。
     for mask in &layout.registers {
@@ -659,19 +671,20 @@ fn map_record<R: Copy + Into<u32>>(
     output.resize(architecture.map_header_bytes(), 0);
     let words = layout.slot_count.div_ceil(8) as usize;
     for bitmap in &layout.slots {
-        // 位图按字读入内存：内存字数与 `slot_count` 覆盖的字节数一致。
-        let mut bytes = vec![0u8; words];
+        // 位图按字直接写入目标缓冲，避免每条记录 5 次临时 `Vec<u8>` 分配。
+        let base = output.len();
+        output.resize(base + words, 0);
+        let bytes = &mut output[base..base + words];
         for (lane, word) in bitmap.iter().enumerate() {
             let start = lane * 8;
             if start >= words {
                 break;
             }
-            let chunk = bytes.len().min(start + 8) - start;
+            let chunk = words.min(start + 8) - start;
             bytes[start..start + chunk].copy_from_slice(&word.to_le_bytes()[..chunk]);
         }
-        output.extend_from_slice(&bytes);
     }
-    while output.len() % 4 != 0 {
+    while !output.len().is_multiple_of(4) {
         output.push(0);
     }
     // 尾部追加逐根初始化条目：先计数，再固定 12 字节条目。条目按帧内字下标严格递增，
@@ -686,7 +699,6 @@ fn map_record<R: Copy + Into<u32>>(
         output.extend_from_slice(&root.root_kind.to_le_bytes());
         output.extend_from_slice(&root.init_byte.to_le_bytes());
     }
-    output
 }
 
 fn align_up(value: u64, align: u64) -> u64 {

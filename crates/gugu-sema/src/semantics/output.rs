@@ -577,11 +577,15 @@ impl CheckedSemantics {
             for call in &body.variadic_calls {
                 if call.fixed_count > call.arguments.len()
                     || !formed(&call.element, model)
-                    || !body.expressions.iter().any(|(id, _)| *id == call.callee)
-                    || call
-                        .arguments
-                        .iter()
-                        .any(|arg| !body.expressions.iter().any(|(id, _)| id == arg))
+                    || body
+                        .expressions
+                        .binary_search_by_key(&call.callee.0, |(id, _)| id.0)
+                        .is_err()
+                    || call.arguments.iter().any(|arg| {
+                        body.expressions
+                            .binary_search_by_key(&arg.0, |(id, _)| id.0)
+                            .is_err()
+                    })
                 {
                     return Err(invalid());
                 }
@@ -621,10 +625,10 @@ impl CheckedSemantics {
                 }
             }
             for check in &body.runtime_checks {
-                if !body
+                if body
                     .expressions
-                    .iter()
-                    .any(|(id, _)| *id == check.expression)
+                    .binary_search_by_key(&check.expression.0, |(id, _)| id.0)
+                    .is_err()
                 {
                     return Err(invalid());
                 }

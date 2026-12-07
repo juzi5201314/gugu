@@ -72,6 +72,11 @@ pub(super) fn collect(
     sources: &SourceMap,
     prefix: Option<&crate::sema_prefix::SemaPrefix>,
 ) -> Result<(SharedTable<hir::Definition>, Identities, usize), Diagnostic> {
+    if let Some(prefix) = prefix
+        && let Some(result) = collect_with_prefix(model, names, checked, sources, prefix)?
+    {
+        return Ok(result);
+    }
     let mut item_by_span = HashMap::new();
     for (module, parsed) in model.modules.iter().enumerate() {
         for (index, item) in parsed.arena.items.iter().enumerate() {
@@ -438,6 +443,379 @@ pub(super) fn collect(
         },
         builtin,
     ))
+}
+
+fn collect_with_prefix(
+    model: &Model<'_>,
+    names: &names::NameResolution,
+    checked: &CheckedSemantics,
+    sources: &SourceMap,
+    prefix: &crate::sema_prefix::SemaPrefix,
+) -> Result<Option<(SharedTable<hir::Definition>, Identities, usize)>, Diagnostic> {
+    let installed = prefix.identities();
+    let prefix_modules = installed.items.len();
+    let prefix_name_defs = installed.named_items.len();
+    let prefix_hir_defs = prefix.hir_definition_count() as usize;
+    let prefix_opaques = installed.opaques.len();
+    let prefix_interfaces = installed.interfaces.len();
+    let Some(prebuilt_layout) = prefix.hir().prebuilt_layout() else {
+        return Ok(None);
+    };
+    if model.modules.len() < prefix_modules
+        || prefix.names().definitions.len() != prefix_name_defs
+        || !names
+            .definitions
+            .shares_prefix_with(&prefix.names().definitions)
+        || !checked.bodies.shares_prefix_with(&prefix.checked().bodies)
+        || model.opaques.definitions.len() < prefix_opaques
+        || model.traits.interfaces.len() < prefix_interfaces
+    {
+        return Ok(None);
+    }
+    let is_materialized = |module: &crate::ParsedModule| {
+        module.builtin
+            && sources
+                .snapshot(module.file.source)
+                .is_none_or(|snapshot| !crate::is_probe_builtin_source(snapshot.logical_path()))
+    };
+    for m in 0..prefix_modules {
+        let parsed = &model.modules[m];
+        if !is_materialized(parsed)
+            || installed.items[m].len() != parsed.arena.items.len()
+            || installed.functions[m].len() != parsed.arena.fns.len()
+            || installed.asynchronous[m].len() != parsed.arena.exprs.len()
+            || installed.local_statics[m].len() != parsed.arena.stmts.len()
+        {
+            return Ok(None);
+        }
+    }
+    if model.modules[prefix_modules..].iter().any(is_materialized)
+        || model.opaques.definitions[..prefix_opaques]
+            .iter()
+            .any(|opaque| opaque.module >= prefix_modules)
+        || model.opaques.definitions[prefix_opaques..]
+            .iter()
+            .any(|opaque| opaque.module < prefix_modules)
+        || model.traits.interfaces[..prefix_interfaces]
+            .iter()
+            .any(|interface| {
+                interface
+                    .definition
+                    .is_some_and(|def| def.module >= prefix_modules)
+            })
+        || model.traits.interfaces[prefix_interfaces..]
+            .iter()
+            .any(|interface| {
+                !interface
+                    .definition
+                    .is_some_and(|def| def.module >= prefix_modules)
+            })
+    {
+        return Ok(None);
+    }
+    let suffix_name_defs = &names.definitions.suffix();
+    if names.definitions.prefix().len() != prefix_name_defs
+        || suffix_name_defs.iter().any(|definition| {
+            definition.module.index() < prefix_modules
+                || definition
+                    .parent
+                    .is_some_and(|parent| parent.index() < prefix_name_defs)
+        })
+    {
+        return Ok(None);
+    }
+    let suffix_bodies = checked.bodies.suffix();
+    if suffix_bodies.iter().any(|body| {
+        body.definition.module < prefix_modules
+            || body
+                .captures
+                .iter()
+                .any(|capture| capture.function.is_some_and(|f| f.module < prefix_modules))
+    }) {
+        return Ok(None);
+    }
+    let suffix_module_count = model.modules.len() - prefix_modules;
+    let mut item_by_span = HashMap::new();
+    for (offset, parsed) in model.modules[prefix_modules..].iter().enumerate() {
+        let module = prefix_modules + offset;
+        for (index, item) in parsed.arena.items.iter().enumerate() {
+            let key = (
+                module,
+                item.span.file(),
+                item.span.table(),
+                item.span.expansion(),
+                item.span.start(),
+                item.span.end(),
+            );
+            let entry = item_by_span.entry(key).or_insert((index, None));
+            if parsed.configured.item_active(ast::ItemId(index as u32)) {
+                entry.1 = Some(index);
+            }
+        }
+    }
+    let mut candidates: Vec<Candidate> = suffix_name_defs
+        .iter()
+        .enumerate()
+        .map(|(offset, definition)| {
+            let global_index = prefix_name_defs + offset;
+            let span = names.definition_span(global_index);
+            let module = definition.module.index();
+            Candidate {
+                origin: Origin::Named(global_index),
+                module,
+                track_caller: item_by_span
+                    .get(&(
+                        module,
+                        span.file(),
+                        span.table(),
+                        span.expansion(),
+                        span.start(),
+                        span.end(),
+                    ))
+                    .map(|&(item, _)| &model.modules[module].arena.items[item])
+                    .is_some_and(|item| {
+                        model.has_attribute(module, item.attributes, "track_caller")
+                    }),
+                span: Some(span.clone()),
+                name: definition.name.clone().unwrap_or_default(),
+                kind: definition_kind(definition.kind),
+                key: definition.stable_key,
+                parent: definition
+                    .parent
+                    .map(|parent| parent.index() - prefix_name_defs),
+                public: definition.visibility == ast::Visibility::Pub,
+            }
+        })
+        .collect();
+    let mut suffix_functions: Vec<Vec<Option<usize>>> = model.modules[prefix_modules..]
+        .iter()
+        .map(|module| vec![None; module.arena.fns.len()])
+        .collect();
+    let mut suffix_items: Vec<Vec<Option<usize>>> = model.modules[prefix_modules..]
+        .iter()
+        .map(|module| vec![None; module.arena.items.len()])
+        .collect();
+    let mut suffix_named_items = vec![None; suffix_name_defs.len()];
+    for (index, candidate) in candidates.iter().enumerate() {
+        if matches!(
+            candidate.kind,
+            hir::DefinitionKind::Field | hir::DefinitionKind::Variant
+        ) {
+            continue;
+        }
+        let span = candidate.span.as_ref().expect("源码声明有位置");
+        if let Some((_, Some(item))) = item_by_span.get(&(
+            candidate.module,
+            span.file(),
+            span.table(),
+            span.expansion(),
+            span.start(),
+            span.end(),
+        )) {
+            let m_offset = candidate.module - prefix_modules;
+            suffix_items[m_offset][*item] = Some(index);
+            suffix_named_items[index] = Some(DefRef {
+                module: candidate.module,
+                item: ast::ItemId(*item as u32),
+            });
+            if let ast::ItemKind::Function(function) =
+                model.modules[candidate.module].arena.items[*item].kind
+            {
+                suffix_functions[m_offset][function.0 as usize] = Some(index);
+            }
+        }
+    }
+    let mut suffix_async: Vec<Vec<Option<usize>>> = model.modules[prefix_modules..]
+        .iter()
+        .map(|module| vec![None; module.arena.exprs.len()])
+        .collect();
+    let mut suffix_local_statics: Vec<Vec<Option<usize>>> = model.modules[prefix_modules..]
+        .iter()
+        .map(|module| vec![None; module.arena.stmts.len()])
+        .collect();
+    for body in suffix_bodies {
+        let module = body.definition.module;
+        let m_offset = module - prefix_modules;
+        for capture in &body.captures {
+            let (origin, span, kind, destination) = if let Some(function) = capture.function {
+                (
+                    Origin::Closure(function),
+                    &model.modules[function.module].arena.fns[function.function as usize].span,
+                    hir::DefinitionKind::Closure,
+                    &mut suffix_functions[function.module - prefix_modules]
+                        [function.function as usize],
+                )
+            } else {
+                (
+                    Origin::Async {
+                        module,
+                        expression: capture.expression,
+                    },
+                    &model.modules[module].arena.exprs[capture.expression.0 as usize].span,
+                    hir::DefinitionKind::Async,
+                    &mut suffix_async[m_offset][capture.expression.0 as usize],
+                )
+            };
+            if destination.is_some() {
+                continue;
+            }
+            *destination = Some(candidates.len());
+            candidates.push(synthetic(origin, module, span.clone(), kind));
+        }
+        for local in &body.local_statics {
+            let destination = &mut suffix_local_statics[m_offset][local.statement.0 as usize];
+            if destination.is_some() {
+                continue;
+            }
+            *destination = Some(candidates.len());
+            candidates.push(synthetic(
+                Origin::LocalStatic {
+                    module,
+                    statement: local.statement,
+                },
+                module,
+                model.modules[module].arena.stmts[local.statement.0 as usize]
+                    .span
+                    .clone(),
+                hir::DefinitionKind::LocalStatic,
+            ));
+        }
+    }
+    assign_lexical_parents(&mut candidates)?;
+    let mut suffix_opaque_candidates =
+        Vec::with_capacity(model.opaques.definitions.len() - prefix_opaques);
+    for (offset, opaque) in model.opaques.definitions[prefix_opaques..]
+        .iter()
+        .enumerate()
+    {
+        let global_index = prefix_opaques + offset;
+        let parent = match opaque.origin {
+            super::super::opaque::Origin::Parameter(function)
+            | super::super::opaque::Origin::Return(function) => {
+                if function.module < prefix_modules {
+                    return Ok(None);
+                }
+                suffix_functions[function.module - prefix_modules][function.function as usize]
+            }
+            super::super::opaque::Origin::Alias(definition) => {
+                if definition.module < prefix_modules {
+                    return Ok(None);
+                }
+                suffix_items[definition.module - prefix_modules][definition.item.0 as usize]
+            }
+        }
+        .ok_or_else(|| invalid("隐藏类型没有声明 owner"))?;
+        let mut candidate = synthetic(
+            Origin::Opaque(global_index as u32),
+            opaque.module,
+            model.opaque_span(global_index as u32).clone(),
+            hir::DefinitionKind::Opaque,
+        );
+        candidate.parent = Some(parent);
+        candidate.key = synthetic_key(&candidate, &candidates[parent]);
+        suffix_opaque_candidates.push(candidates.len());
+        candidates.push(candidate);
+    }
+    let mut suffix_interface_candidates =
+        Vec::with_capacity(model.traits.interfaces.len() - prefix_interfaces);
+    for interface in &model.traits.interfaces[prefix_interfaces..] {
+        let definition = interface.definition.expect("后缀接口必有声明");
+        suffix_interface_candidates.push(
+            suffix_items[definition.module - prefix_modules][definition.item.0 as usize]
+                .expect("接口声明已登记"),
+        );
+    }
+    if prefix_hir_defs + candidates.len() >= u32::MAX as usize {
+        return Err(invalid("HIR 定义数量超过 u32 上界"));
+    }
+    let mut order: Vec<usize> = (0..candidates.len()).collect();
+    order.sort_by_key(|&index| (candidates[index].module, index));
+    let mut by_key = order.clone();
+    by_key.sort_unstable_by_key(|&index| candidates[index].key);
+    if by_key
+        .windows(2)
+        .any(|pair| candidates[pair[0]].key == candidates[pair[1]].key)
+        || by_key.iter().any(|&index| {
+            prebuilt_layout
+                .sorted_definition_keys
+                .binary_search(&candidates[index].key)
+                .is_ok()
+        })
+    {
+        return Err(invalid("HIR 稳定定义键冲突"));
+    }
+    let mut remap = vec![0_usize; candidates.len()];
+    for (position, &index) in order.iter().enumerate() {
+        remap[index] = prefix_hir_defs + position;
+    }
+    let mut origins = Vec::with_capacity(prefix_hir_defs + candidates.len());
+    origins.extend_from_slice(&installed.origins);
+    origins.extend(order.iter().map(|&index| candidates[index].origin));
+    let mut definitions = prefix.hir().module().definitions.clone();
+    for index in order {
+        let candidate = &mut candidates[index];
+        definitions.push(hir::Definition {
+            key: candidate.key,
+            module: u32::try_from(candidate.module).map_err(|_| invalid("模块编号超出 u32"))?,
+            name: std::mem::take(&mut candidate.name),
+            parent: candidate.parent.map(|parent| hir_id(remap[parent])),
+            location: candidate
+                .span
+                .as_ref()
+                .map(|span| location(sources, span))
+                .transpose()?,
+            kind: candidate.kind,
+            signature: None,
+            parameters: Vec::new(),
+            obligations: Vec::new(),
+            public: candidate.public,
+            track_caller: candidate.track_caller,
+        });
+    }
+    let remap_suffix = |prefix_table: &[Vec<Option<hir::DefId>>],
+                        suffix_table: Vec<Vec<Option<usize>>>| {
+        let mut out = Vec::with_capacity(prefix_table.len() + suffix_module_count);
+        out.extend(prefix_table.iter().cloned());
+        out.extend(suffix_table.into_iter().map(|module| {
+            module
+                .into_iter()
+                .map(|id| id.map(|id| hir_id(remap[id])))
+                .collect()
+        }));
+        out
+    };
+    let mut named_items = Vec::with_capacity(prefix_name_defs + suffix_named_items.len());
+    named_items.extend_from_slice(&installed.named_items);
+    named_items.extend(suffix_named_items);
+    let mut opaques = Vec::with_capacity(installed.opaques.len() + suffix_opaque_candidates.len());
+    opaques.extend_from_slice(&installed.opaques);
+    opaques.extend(
+        suffix_opaque_candidates
+            .into_iter()
+            .map(|i| hir_id(remap[i])),
+    );
+    let mut interfaces =
+        Vec::with_capacity(installed.interfaces.len() + suffix_interface_candidates.len());
+    interfaces.extend_from_slice(&installed.interfaces);
+    interfaces.extend(
+        suffix_interface_candidates
+            .into_iter()
+            .map(|i| hir_id(remap[i])),
+    );
+    Ok(Some((
+        definitions,
+        Identities {
+            origins,
+            named_items,
+            items: remap_suffix(&installed.items, suffix_items),
+            functions: remap_suffix(&installed.functions, suffix_functions),
+            asynchronous: remap_suffix(&installed.asynchronous, suffix_async),
+            local_statics: remap_suffix(&installed.local_statics, suffix_local_statics),
+            opaques,
+            interfaces,
+        },
+        prefix_hir_defs,
+    )))
 }
 
 /// 候选下标即稠密 `HIR DefId`：编号只由登记顺序决定，物化覆盖的内建块占据前缀。

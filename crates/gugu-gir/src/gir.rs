@@ -16,6 +16,7 @@ pub use body::{BodyKind, GirBody};
 pub use dump::dump_world;
 pub use passing::large_copy_lints;
 pub use placement::run as place_world;
+pub(crate) use placement::run_with_prefix as place_world_with_prefix;
 pub use query::{BUILD_SCHEMA, attach_fragments, build_world};
 pub use verify::verify;
 pub(crate) use verify::verify_for_owner;

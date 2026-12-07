@@ -4,10 +4,13 @@
 //! 物化表的结构校验与层 revision 比对由上层统一完成后才进入这里，因此本模块只解码并校验
 //! 语义层各表。
 
+use bytes::Bytes;
 use gugu_base::SharedTable;
 use gugu_compiler_core::RuntimePrebuiltV1;
 use serde::de::DeserializeOwned;
-use std::collections::BTreeMap;
+use std::collections::HashMap;
+use std::ops::Range;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::ParsedModule;
 use crate::names;
@@ -29,17 +32,38 @@ const EARLY_TABLE: &str = "early.constants";
 /// 类型检查表的层名：内建每个 body 的推断结果与义务证据。
 const CHECKED_TABLE: &str = "checked.semantics";
 
+struct ValidatedSemaSpans {
+    source_identities: Vec<(String, [u8; 32])>,
+    definition_spans: Vec<crate::Span>,
+    import_spans: Vec<crate::Span>,
+}
+
+/// 物化 `CheckedSemantics` 中不可变前缀共享表的原始规范字节区间，用于零重编码拼接。
+struct CheckedPrefixBytes {
+    raw: Bytes,
+    early_constants: Range<usize>,
+    bodies: Range<usize>,
+    initialization: Range<usize>,
+}
+
 /// 已解码并通过结构校验、与会话源码表无关的语义层基底。
 pub struct DecodedSemaPrefix {
     names: names::NameResolution,
+    /// 物化名称解析表引用到的最大源码文件编号；安装期只需 O(1) 核对源前缀长度。
+    max_source_file: Option<u32>,
+    /// 首次绑定校验后缓存已恢复路径与行列的 Span；同源后续会话只更新会话表 ID。
+    validated_spans: OnceLock<ValidatedSemaSpans>,
     identities: Identities,
     /// 内建模块的 HIR 片段：定义、类型与各侧表整段接管，用户侧只追加。已通过 verifier。
-    hir: std::sync::Arc<crate::hir::Validated>,
-    type_index: BTreeMap<crate::hir::Type, crate::hir::TypeId>,
+    hir: Arc<crate::hir::Validated>,
+    type_index: HashMap<crate::hir::Type, crate::hir::TypeId>,
+    /// 按目标缓存已完成校验的内建前缀布局集，避免热编译重复遍历 10 万+ 内建表达式类型。
+    prefix_layouts: Mutex<Vec<(crate::TargetName, Arc<crate::types::PrefixLayoutCache>)>>,
     /// 内建顶层 const/static 的 comptime 求值结果；用户定义照旧现算后追加。
     early_constants: crate::semantics::comptime::EarlyConstTable,
     /// 内建每个 body 的类型检查结果；用户 body 现算后按定义序追加。
     checked: crate::semantics::CheckedSemantics,
+    checked_bytes: CheckedPrefixBytes,
     modules: Vec<String>,
     identity: [u8; 32],
 }
@@ -76,8 +100,56 @@ impl SemaPrefix {
         sources: usize,
         source_map: &crate::SourceMap,
     ) -> Result<Self, Vec<Diagnostic>> {
-        verify_positions(&base.names, base.modules.len(), sources)?;
-        let (definition_spans, import_spans) = rebind_spans(&base.names, source_map)?;
+        if base
+            .max_source_file
+            .is_some_and(|file| (file as usize) >= sources)
+        {
+            return Err(invalid("内建定义或导入越出内建块前缀"));
+        }
+        let (definition_spans, import_spans) = if let Some(cached) =
+            base.validated_spans.get().filter(|cached| {
+                sources == cached.source_identities.len()
+                    && source_map.snapshots().len() >= sources
+                    && source_map.snapshots()[..sources]
+                        .iter()
+                        .zip(&cached.source_identities)
+                        .all(|(actual, (path, digest))| {
+                            actual.logical_path() == path && actual.content_hash() == *digest
+                        })
+            }) {
+            let table = source_map.table();
+            let mut def_spans = cached.definition_spans.clone();
+            for span in &mut def_spans {
+                span.rebind_table(table);
+            }
+            let mut imp_spans = cached.import_spans.clone();
+            for span in &mut imp_spans {
+                span.rebind_table(table);
+            }
+            let mut definition_spans = SharedTable::from(def_spans);
+            definition_spans.share();
+            let mut import_spans = SharedTable::from(imp_spans);
+            import_spans.share();
+            (definition_spans, import_spans)
+        } else {
+            let (def_vec, imp_vec) = rebind_spans_vec(&base.names, source_map)?;
+            if source_map.snapshots().len() >= sources {
+                let source_identities = source_map.snapshots()[..sources]
+                    .iter()
+                    .map(|snapshot| (snapshot.logical_path().to_owned(), snapshot.content_hash()))
+                    .collect();
+                let _ = base.validated_spans.set(ValidatedSemaSpans {
+                    source_identities,
+                    definition_spans: def_vec.clone(),
+                    import_spans: imp_vec.clone(),
+                });
+            }
+            let mut definition_spans = SharedTable::from(def_vec);
+            definition_spans.share();
+            let mut import_spans = SharedTable::from(imp_vec);
+            import_spans.share();
+            (definition_spans, import_spans)
+        };
         let names = names::NameResolution::with_session_spans(
             base.names.definitions.clone(),
             base.names.imports.clone(),
@@ -88,49 +160,168 @@ impl SemaPrefix {
     }
 }
 
+/// 物化表全部九张表的内容摘要与整体内容身份；单次扫描供缓存键与表校验共用，消除冷启动双遍哈希。
+#[derive(Clone, Copy, Debug)]
+pub struct PrebuiltTableDigests {
+    pub parsed: [u8; 32],
+    pub mono: [u8; 32],
+    pub names: [u8; 32],
+    pub identities: [u8; 32],
+    pub hir: [u8; 32],
+    pub record_types: [u8; 32],
+    pub early_constants: [u8; 32],
+    pub checked: [u8; 32],
+    pub gir_bodies: [u8; 32],
+    pub identity: [u8; 32],
+}
+
+/// 单遍计算全部物化表的内容摘要与总身份。
+pub fn compute_prebuilt_digests(prebuilt: &RuntimePrebuiltV1) -> PrebuiltTableDigests {
+    let parsed = table_fingerprint("source.parsed", &[&prebuilt.parsed]).1;
+    let mono = table_fingerprint("mono.instances", &[&prebuilt.mono]).1;
+    let names = table_fingerprint(NAMES_TABLE, &[&prebuilt.names]).1;
+    let identities = table_fingerprint(IDENTITIES_TABLE, &[&prebuilt.identities]).1;
+    let hir = table_fingerprint(HIR_TABLE, &[&prebuilt.hir]).1;
+    let record_types = table_fingerprint("record.types", &[&prebuilt.record_types]).1;
+    let early_constants = table_fingerprint(EARLY_TABLE, &[&prebuilt.early_constants]).1;
+    let checked = table_fingerprint(CHECKED_TABLE, &[&prebuilt.checked]).1;
+    let mut gir_slices: Vec<&[u8]> = Vec::with_capacity(prebuilt.gir_bodies.len() + 1);
+    gir_slices.push(&[]);
+    gir_slices.extend(prebuilt.gir_bodies.iter().map(AsRef::as_ref));
+    let gir_bodies = table_fingerprint("gir.bodies", &gir_slices).1;
+
+    let mut hash = blake3::Hasher::new_derive_key("gugu-builtin-prefix-v1");
+    hash.update(&prebuilt.schema.to_le_bytes());
+    hash.update(&(prebuilt.revisions.len() as u64).to_le_bytes());
+    for (layer, revision) in &prebuilt.revisions {
+        hash.update(&(layer.len() as u64).to_le_bytes());
+        hash.update(layer.as_bytes());
+        hash.update(&revision.to_le_bytes());
+    }
+    hash.update(&(prebuilt.module_order.len() as u64).to_le_bytes());
+    for module in &prebuilt.module_order {
+        hash.update(&(module.len() as u64).to_le_bytes());
+        hash.update(module.as_bytes());
+    }
+    hash.update(&(prebuilt.fingerprints.len() as u64).to_le_bytes());
+    for (domain, content) in &prebuilt.fingerprints {
+        hash.update(domain);
+        hash.update(content);
+    }
+    hash.update(&(prebuilt.blocks.len() as u64).to_le_bytes());
+    for block in &prebuilt.blocks {
+        hash.update(&(block.path.len() as u64).to_le_bytes());
+        hash.update(block.path.as_bytes());
+        hash.update(&block.definitions.start.to_le_bytes());
+        hash.update(&block.definitions.len.to_le_bytes());
+        hash.update(&block.owners.start.to_le_bytes());
+        hash.update(&block.owners.len.to_le_bytes());
+    }
+    for digest in [
+        &parsed,
+        &mono,
+        &names,
+        &identities,
+        &hir,
+        &record_types,
+        &early_constants,
+        &checked,
+        &gir_bodies,
+    ] {
+        hash.update(digest);
+    }
+    let identity = *hash.finalize().as_bytes();
+    PrebuiltTableDigests {
+        parsed,
+        mono,
+        names,
+        identities,
+        hir,
+        record_types,
+        early_constants,
+        checked,
+        gir_bodies,
+        identity,
+    }
+}
+
+/// 校对已计算好的单表内容摘要是否与声明一致。
+pub fn verify_digest(
+    prebuilt: &RuntimePrebuiltV1,
+    layer: &str,
+    actual: [u8; 32],
+) -> Result<(), Vec<Diagnostic>> {
+    let declared = declared_content_digest(prebuilt, layer)
+        .ok_or_else(|| invalid(&format!("内建块物化表缺少 {layer} 表指纹")))?;
+    if actual != declared {
+        return Err(invalid(&format!("内建块物化表的 {layer} 表内容摘要不符")));
+    }
+    Ok(())
+}
+
 impl DecodedSemaPrefix {
     /// 解码并校验不依赖会话的语义层表。
     pub fn decode(
         prebuilt: &RuntimePrebuiltV1,
         identity: [u8; 32],
     ) -> Result<std::sync::Arc<Self>, Vec<Diagnostic>> {
-        let declared = declared_content_digest(prebuilt, NAMES_TABLE)
-            .ok_or_else(|| invalid("内建块物化表缺少 names 表指纹"))?;
-        if table_fingerprint(NAMES_TABLE, &[&prebuilt.names]).1 != declared {
-            return Err(invalid("内建块物化表的 names 表内容摘要不符"));
+        Self::decode_inner(prebuilt, identity, None)
+    }
+
+    /// 复用已计算的单表摘要解码语义层表，避免对 100+ MB 物化字节做第二遍 BLAKE3。
+    pub fn decode_with_digests(
+        prebuilt: &RuntimePrebuiltV1,
+        digests: &PrebuiltTableDigests,
+    ) -> Result<std::sync::Arc<Self>, Vec<Diagnostic>> {
+        Self::decode_inner(prebuilt, digests.identity, Some(digests))
+    }
+
+    fn decode_inner(
+        prebuilt: &RuntimePrebuiltV1,
+        identity: [u8; 32],
+        digests: Option<&PrebuiltTableDigests>,
+    ) -> Result<std::sync::Arc<Self>, Vec<Diagnostic>> {
+        match digests {
+            Some(digests) => verify_digest(prebuilt, NAMES_TABLE, digests.names)?,
+            None => verify_table(prebuilt, NAMES_TABLE, &prebuilt.names)?,
         }
         let mut names: names::NameResolution = crate::canonical::from_slice(&prebuilt.names)
             .map_err(|_| invalid("内建块的名称解析表不能解码"))?;
         if !names::resolution_is_valid(&names) {
             return Err(invalid("内建块的名称解析表结构不自洽"));
         }
+        let max_source_file = verify_static_positions(&names, prebuilt.module_order.len())?;
         names.definitions.share();
         names.imports.share();
-        let identities: Identities =
-            decode_table(prebuilt, IDENTITIES_TABLE, &prebuilt.identities)?;
+        match digests {
+            Some(digests) => verify_digest(prebuilt, IDENTITIES_TABLE, digests.identities)?,
+            None => verify_table(prebuilt, IDENTITIES_TABLE, &prebuilt.identities)?,
+        }
+        let identities: Identities = crate::canonical::from_slice(&prebuilt.identities)
+            .map_err(|_| invalid("内建块的 identities 表不能解码"))?;
         // HIR 片段在这里跑完整结构 verifier：定义稳定键唯一、侧表与 owner 下标自洽、类型与
         // 声明引用完整。表字节的摘要已在上面比对过，这里钉的是结构。
-        verify_table(prebuilt, HIR_TABLE, &prebuilt.hir)?;
+        match digests {
+            Some(digests) => verify_digest(prebuilt, HIR_TABLE, digests.hir)?,
+            None => verify_table(prebuilt, HIR_TABLE, &prebuilt.hir)?,
+        }
         let hir =
-            crate::hir::Validated::decode_shared(&prebuilt.hir).map_err(|error| match error {
-                crate::hir::DecodeError::Encoding => invalid("内建块的 hir.module 表不能解码"),
-                crate::hir::DecodeError::Verify(error) => {
-                    invalid(&format!("内建块 HIR 片段结构非法：{error:?}"))
+            crate::hir::Validated::decode_shared_bytes(prebuilt.hir.clone()).map_err(|error| {
+                match error {
+                    crate::hir::DecodeError::Encoding => invalid("内建块的 hir.module 表不能解码"),
+                    crate::hir::DecodeError::Verify(error) => {
+                        invalid(&format!("内建块 HIR 片段结构非法：{error:?}"))
+                    }
                 }
             })?;
-        let type_index = hir
-            .module()
-            .types
-            .iter()
-            .cloned()
-            .enumerate()
-            .map(|(index, ty)| {
-                (
-                    ty,
-                    crate::hir::TypeId(u32::try_from(index).expect("HIR 类型表使用 u32 编号")),
-                )
-            })
-            .collect();
+        let hir_types = &hir.module().types;
+        let mut type_index = HashMap::with_capacity(hir_types.len());
+        for (index, ty) in hir_types.iter().enumerate() {
+            type_index.insert(
+                ty.clone(),
+                crate::hir::TypeId(u32::try_from(index).expect("HIR 类型表使用 u32 编号")),
+            );
+        }
         if hir.module().definitions.len() != identities.origins().len()
             || hir.module().opaques.len() != identities.opaques.len()
             || hir.module().interfaces.len() != identities.interfaces.len()
@@ -138,21 +329,34 @@ impl DecodedSemaPrefix {
             return Err(invalid("内建块物化表的 HIR 与身份表不同源"));
         }
         verify_blocks(prebuilt, &hir)?;
+        match digests {
+            Some(digests) => verify_digest(prebuilt, EARLY_TABLE, digests.early_constants)?,
+            None => verify_table(prebuilt, EARLY_TABLE, &prebuilt.early_constants)?,
+        }
         let mut early_constants: crate::semantics::comptime::EarlyConstTable =
-            decode_table(prebuilt, EARLY_TABLE, &prebuilt.early_constants)?;
+            crate::canonical::from_slice(&prebuilt.early_constants)
+                .map_err(|_| invalid("内建块的 early.constants 表不能解码"))?;
         early_constants.constants.share();
-        let mut checked: crate::semantics::CheckedSemantics =
-            decode_table(prebuilt, CHECKED_TABLE, &prebuilt.checked)?;
+        match digests {
+            Some(digests) => verify_digest(prebuilt, CHECKED_TABLE, digests.checked)?,
+            None => verify_table(prebuilt, CHECKED_TABLE, &prebuilt.checked)?,
+        }
+        let (mut checked, checked_bytes) = decode_checked_with_layout(prebuilt.checked.clone())
+            .map_err(|_| invalid("内建块的 checked.semantics 表不能解码"))?;
         checked.bodies.share();
         checked.initialization.share();
         checked.early_constants.constants.share();
         Ok(std::sync::Arc::new(Self {
             names,
+            max_source_file,
+            validated_spans: OnceLock::new(),
             identities,
-            hir: std::sync::Arc::new(hir),
+            hir: Arc::new(hir),
             type_index,
+            prefix_layouts: Mutex::new(Vec::new()),
             early_constants,
             checked,
+            checked_bytes,
             modules: prebuilt.module_order.clone(),
             identity,
         }))
@@ -175,6 +379,50 @@ impl SemaPrefix {
         &self.base.checked
     }
 
+    /// 若会话的 `CheckedSemantics` 共享内建前缀表，直接拼接前缀原始规范字节，跳过内建 body 重编码。
+    pub(crate) fn encode_checked(
+        &self,
+        output: &crate::semantics::CheckedSemantics,
+    ) -> Option<Vec<u8>> {
+        let base = &self.base.checked;
+        let bytes = &self.base.checked_bytes;
+        let raw = &bytes.raw;
+        let mut encoded = Vec::with_capacity(raw.len() + 16384);
+        crate::canonical::encode_into(&mut encoded, &output.early_constants.registry_revision)
+            .ok()?;
+        crate::canonical::encode_into(&mut encoded, &output.early_constants.registry_summary)
+            .ok()?;
+        splice_shared_table(
+            &mut encoded,
+            &output.early_constants.constants,
+            &base.early_constants.constants,
+            raw,
+            &bytes.early_constants,
+        )
+        .ok()?;
+        splice_shared_table(
+            &mut encoded,
+            &output.bodies,
+            &base.bodies,
+            raw,
+            &bytes.bodies,
+        )
+        .ok()?;
+        splice_shared_table(
+            &mut encoded,
+            &output.initialization,
+            &base.initialization,
+            raw,
+            &bytes.initialization,
+        )
+        .ok()?;
+        crate::canonical::encode_into(&mut encoded, &output.input_fingerprint).ok()?;
+        crate::canonical::encode_into(&mut encoded, &output.hidden_types).ok()?;
+        crate::canonical::encode_into(&mut encoded, &output.foreign_definitions).ok()?;
+        crate::canonical::encode_into(&mut encoded, &output.linkage).ok()?;
+        Some(encoded)
+    }
+
     /// 内建顶层 const/static 的早期常量表。
     pub fn early_constants(&self) -> &crate::semantics::comptime::EarlyConstTable {
         &self.base.early_constants
@@ -186,8 +434,38 @@ impl SemaPrefix {
     }
 
     /// 内建类型驻留索引：用户 lowering 只查找，不遍历或复制整张前缀类型表。
-    pub fn type_index(&self) -> &BTreeMap<crate::hir::Type, crate::hir::TypeId> {
+    pub fn type_index(&self) -> &HashMap<crate::hir::Type, crate::hir::TypeId> {
         &self.base.type_index
+    }
+
+    /// 取得对应目标已缓存的内建前缀布局集。
+    pub(crate) fn cached_layouts(
+        &self,
+        target: crate::TargetName,
+    ) -> Option<Arc<crate::types::PrefixLayoutCache>> {
+        self.base
+            .prefix_layouts
+            .lock()
+            .expect("前缀布局缓存锁中毒")
+            .iter()
+            .find(|(cached_target, _)| *cached_target == target)
+            .map(|(_, cache)| Arc::clone(cache))
+    }
+
+    /// 登记通过完整校验的内建前缀布局集供后续同目标会话复用。
+    pub(crate) fn store_layouts(
+        &self,
+        target: crate::TargetName,
+        cache: Arc<crate::types::PrefixLayoutCache>,
+    ) {
+        let mut guard = self.base.prefix_layouts.lock().expect("前缀布局缓存锁中毒");
+        if guard
+            .iter()
+            .any(|(cached_target, _)| *cached_target == target)
+        {
+            return;
+        }
+        guard.push((target, cache));
     }
 
     /// 安装表的内容身份：参与 query 键，缓存不能跨 artifact 复用。
@@ -308,14 +586,10 @@ fn verify_blocks(
     Ok(())
 }
 
-/// 把物化表里的 `Span` 重绑到当前会话的源码表。
-///
-/// 持久形式只保留稳定字段（文件下标、字节区间、展开下标）；源码表身份是 session 局部的，
-/// 跨会话沿用会让 HIR 的位置校验与诊断重锚定失效。
-fn rebind_spans(
+fn rebind_spans_vec(
     names: &names::NameResolution,
     source_map: &crate::SourceMap,
-) -> Result<(SharedTable<crate::Span>, SharedTable<crate::Span>), Vec<Diagnostic>> {
+) -> Result<(Vec<crate::Span>, Vec<crate::Span>), Vec<Diagnostic>> {
     let rebind = |span: &crate::Span| {
         source_map
             .span(
@@ -326,75 +600,92 @@ fn rebind_spans(
             )
             .map_err(|_| invalid("内建块物化表的源码位置不能在当前源码表里重建"))
     };
-    let mut definition_spans = SharedTable::from(
-        names
-            .definitions
-            .iter()
-            .map(|definition| rebind(&definition.span))
-            .collect::<Result<Vec<_>, _>>()?,
-    );
-    definition_spans.share();
-    let mut import_spans = SharedTable::from(
-        names
-            .imports
-            .iter()
-            .map(|import| rebind(&import.span))
-            .collect::<Result<Vec<_>, _>>()?,
-    );
-    import_spans.share();
+    let definition_spans = names
+        .definitions
+        .iter()
+        .map(|definition| rebind(&definition.span))
+        .collect::<Result<Vec<_>, _>>()?;
+    let import_spans = names
+        .imports
+        .iter()
+        .map(|import| rebind(&import.span))
+        .collect::<Result<Vec<_>, _>>()?;
     Ok((definition_spans, import_spans))
 }
 
-/// 安装表的内容身份：容器 schema、层 revision 与各表字节。
+fn read_shared_table<T: DeserializeOwned>(
+    reader: &mut crate::canonical::Reader<'_>,
+) -> Result<(SharedTable<T>, Range<usize>), crate::canonical::Error> {
+    let len = reader.read_seq_len()?;
+    let start = reader.offset();
+    let mut values = Vec::with_capacity(len.min(1024));
+    for _ in 0..len {
+        values.push(reader.read()?);
+    }
+    let end = reader.offset();
+    Ok((SharedTable::from(values), start..end))
+}
+
+fn decode_checked_with_layout(
+    raw: Bytes,
+) -> Result<(crate::semantics::CheckedSemantics, CheckedPrefixBytes), crate::canonical::Error> {
+    let mut reader = crate::canonical::Reader::new(&raw);
+    let registry_revision = reader.read()?;
+    let registry_summary = reader.read()?;
+    let (constants, early_constants) = read_shared_table(&mut reader)?;
+    let (bodies, bodies_range) = read_shared_table(&mut reader)?;
+    let (initialization, init_range) = read_shared_table(&mut reader)?;
+    let input_fingerprint = reader.read()?;
+    let hidden_types = reader.read()?;
+    let foreign_definitions = reader.read()?;
+    let linkage = reader.read()?;
+    reader.finish()?;
+    let checked = crate::semantics::CheckedSemantics {
+        early_constants: crate::semantics::comptime::EarlyConstTable {
+            registry_revision,
+            registry_summary,
+            constants,
+        },
+        bodies,
+        initialization,
+        input_fingerprint,
+        hidden_types,
+        foreign_definitions,
+        linkage,
+    };
+    let layout = CheckedPrefixBytes {
+        raw,
+        early_constants,
+        bodies: bodies_range,
+        initialization: init_range,
+    };
+    Ok((checked, layout))
+}
+
+fn splice_shared_table<T: serde::Serialize>(
+    output: &mut Vec<u8>,
+    table: &SharedTable<T>,
+    prefix_table: &SharedTable<T>,
+    raw: &[u8],
+    range: &Range<usize>,
+) -> Result<(), crate::canonical::Error> {
+    if table.shares_prefix_with(prefix_table) {
+        crate::canonical::write_len(output, table.len())?;
+        output.extend_from_slice(&raw[range.clone()]);
+        for item in table.suffix() {
+            crate::canonical::encode_into(output, item)?;
+        }
+        Ok(())
+    } else {
+        crate::canonical::encode_into(output, table)
+    }
+}
+
+/// 安装表的内容身份：容器 schema、层 revision 与各表内容摘要。
 ///
 /// 覆盖全部安装表（含 GIR 层两张）：语义层 query 的记忆化同样不能跨 artifact 复用。
 pub fn installed_tables_digest(prebuilt: &RuntimePrebuiltV1) -> [u8; 32] {
-    let mut hash = blake3::Hasher::new_derive_key("gugu-builtin-prefix-v1");
-    hash.update(&prebuilt.schema.to_le_bytes());
-    hash.update(&(prebuilt.revisions.len() as u64).to_le_bytes());
-    for (layer, revision) in &prebuilt.revisions {
-        hash.update(&(layer.len() as u64).to_le_bytes());
-        hash.update(layer.as_bytes());
-        hash.update(&revision.to_le_bytes());
-    }
-    hash.update(&(prebuilt.module_order.len() as u64).to_le_bytes());
-    for module in &prebuilt.module_order {
-        hash.update(&(module.len() as u64).to_le_bytes());
-        hash.update(module.as_bytes());
-    }
-    hash.update(&(prebuilt.fingerprints.len() as u64).to_le_bytes());
-    for (domain, content) in &prebuilt.fingerprints {
-        hash.update(domain);
-        hash.update(content);
-    }
-    hash.update(&(prebuilt.blocks.len() as u64).to_le_bytes());
-    for block in &prebuilt.blocks {
-        hash.update(&(block.path.len() as u64).to_le_bytes());
-        hash.update(block.path.as_bytes());
-        hash.update(&block.definitions.start.to_le_bytes());
-        hash.update(&block.definitions.len.to_le_bytes());
-        hash.update(&block.owners.start.to_le_bytes());
-        hash.update(&block.owners.len.to_le_bytes());
-    }
-    for table in [
-        &prebuilt.parsed[..],
-        &prebuilt.mono[..],
-        &prebuilt.names[..],
-        &prebuilt.identities[..],
-        &prebuilt.hir[..],
-        &prebuilt.record_types[..],
-        &prebuilt.early_constants[..],
-        &prebuilt.checked[..],
-    ] {
-        hash.update(&(table.len() as u64).to_le_bytes());
-        hash.update(table);
-    }
-    hash.update(&(prebuilt.gir_bodies.len() as u64).to_le_bytes());
-    for body in &prebuilt.gir_bodies {
-        hash.update(&(body.len() as u64).to_le_bytes());
-        hash.update(body);
-    }
-    *hash.finalize().as_bytes()
+    compute_prebuilt_digests(prebuilt).identity
 }
 
 /// 解码一张物化表：先核对表内容摘要，再按当前 schema 解码。
@@ -421,19 +712,20 @@ fn verify_table(
     Ok(())
 }
 
-/// 校验物化表里的位置都落在内建块前缀内。
-fn verify_positions(
+/// 解码期一次性校验与会话无关的模块/定义边界，并返回引用的最大源码文件编号。
+fn verify_static_positions(
     names: &names::NameResolution,
     modules: usize,
-    sources: usize,
-) -> Result<(), Vec<Diagnostic>> {
+) -> Result<Option<u32>, Vec<Diagnostic>> {
     let modules = u32::try_from(modules).expect("内建模块数量必须落在 u32");
-    let sources = u32::try_from(sources).expect("内建源数量必须落在 u32");
+    let mut max_source = None;
     for definition in &names.definitions {
         let module = u32::try_from(definition.module.index()).expect("模块编号必须落在 u32");
-        if module >= modules || definition.span.file().as_u32() >= sources {
+        if module >= modules {
             return Err(invalid("内建定义越出内建块前缀"));
         }
+        let file = definition.span.file().as_u32();
+        max_source = Some(max_source.map_or(file, |current: u32| current.max(file)));
     }
     for import in &names.imports {
         let module = u32::try_from(import.module.index()).expect("模块编号必须落在 u32");
@@ -447,11 +739,13 @@ fn verify_positions(
             }
             names::ResolvedTarget::External(_) => false,
         };
-        if module >= modules || target || import.span.file().as_u32() >= sources {
+        if module >= modules || target {
             return Err(invalid("内建导入越出内建块前缀"));
         }
+        let file = import.span.file().as_u32();
+        max_source = Some(max_source.map_or(file, |current: u32| current.max(file)));
     }
-    Ok(())
+    Ok(max_source)
 }
 
 /// 物化表校验失败：compiler invariant，不是用户诊断。

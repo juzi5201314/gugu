@@ -20,7 +20,10 @@ impl Builder<'_, '_> {
         ty: &Ty,
         owner: hir::DefId,
     ) -> Result<hir::TypeId, Diagnostic> {
-        if let Some(&id) = self.type_cache[owner.index()].get(ty) {
+        let installed = self.installed_definitions();
+        if let Some(slot) = owner.index().checked_sub(installed)
+            && let Some(&id) = self.type_cache[slot].get(ty)
+        {
             return Ok(id);
         }
         let formed = match ty {
@@ -104,7 +107,9 @@ impl Builder<'_, '_> {
             Ty::MaybeUninit(inner) => hir::Type::MaybeUninit(self.type_id(inner, owner)?),
         };
         let id = self.intern_type(formed)?;
-        self.type_cache[owner.index()].insert(ty.clone(), id);
+        if let Some(slot) = owner.index().checked_sub(installed) {
+            self.type_cache[slot].insert(ty.clone(), id);
+        }
         Ok(id)
     }
 
@@ -128,11 +133,19 @@ impl Builder<'_, '_> {
     }
 
     fn parameter(&self, mut owner: hir::DefId, name: &str) -> Option<(hir::DefId, u32)> {
+        let installed = self.installed_definitions();
         loop {
-            if let Some(index) = self.parameters[owner.index()]
-                .iter()
-                .position(|parameter| parameter.name == name)
-            {
+            let found = if let Some(slot) = owner.index().checked_sub(installed) {
+                self.parameters[slot]
+                    .iter()
+                    .position(|parameter| parameter.name == name)
+            } else {
+                self.output.definitions[owner.index()]
+                    .parameters
+                    .iter()
+                    .position(|parameter| parameter.name == name)
+            };
+            if let Some(index) = found {
                 debug_assert!(index < u32::MAX as usize);
                 return Some((owner, index as u32));
             }

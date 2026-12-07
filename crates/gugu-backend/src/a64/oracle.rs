@@ -35,6 +35,10 @@ impl TargetOracle for A64Oracle {
         1
     }
 
+    fn poll_cost_identity(&self) -> Option<&'static str> {
+        Some("aarch64")
+    }
+
     fn legalize(
         &self,
         op: &Op,

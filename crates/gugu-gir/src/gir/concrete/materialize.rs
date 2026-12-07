@@ -13,7 +13,7 @@ pub(super) fn types(
     context: &MonoContext<'_>,
     body: &mut GirBody,
     calls: &[ConcreteCall],
-    layouts: &mut layout::Builder<'_, '_>,
+    layouts: &mut layout::Builder<'_, '_, '_>,
 ) -> Result<(), Diagnostic> {
     let mut overrides = vec![None; body.locals.len()];
     let owner = &context.module.owners[context.owner_of[body.owner.index()].expect("GIR owner")];
@@ -43,9 +43,9 @@ pub(super) fn types(
             destination, site, ..
         } = &block.terminator
             && destination.is_local()
-            && let Some(call) = calls.iter().find(|call| call.site == *site)
+            && let Ok(position) = calls.binary_search_by_key(site, |call| call.site)
         {
-            overrides[destination.local.index()] = Some(crate::hir::TypeId(call.result));
+            overrides[destination.local.index()] = Some(crate::hir::TypeId(calls[position].result));
         }
     }
     body.signature.result = layouts.source(body.signature.result)?;
@@ -118,7 +118,7 @@ pub(super) fn types(
 
 fn rvalue_types(
     value: &mut Rvalue,
-    layouts: &mut layout::Builder<'_, '_>,
+    layouts: &mut layout::Builder<'_, '_, '_>,
 ) -> Result<(), Diagnostic> {
     match value {
         Rvalue::Use(value)
@@ -186,7 +186,7 @@ fn rvalue_types(
 
 fn operand_type(
     operand: &mut Operand,
-    layouts: &mut layout::Builder<'_, '_>,
+    layouts: &mut layout::Builder<'_, '_, '_>,
 ) -> Result<(), Diagnostic> {
     if let Operand::Function(candidate) = operand {
         candidate.signature = layouts.source(candidate.signature)?;
@@ -196,7 +196,7 @@ fn operand_type(
 
 fn callee_type(
     callee: &mut Callee,
-    layouts: &mut layout::Builder<'_, '_>,
+    layouts: &mut layout::Builder<'_, '_, '_>,
 ) -> Result<(), Diagnostic> {
     if let Callee::Value(operand) = callee {
         operand_type(operand, layouts)?;

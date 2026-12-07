@@ -51,13 +51,26 @@ impl Layouts<'_, '_> {
                         align: u64::from(bits) / 8,
                     })
                 });
-                let variants = self
-                    .model
-                    .variants(ty)
-                    .expect("已形成名义类型")
-                    .into_iter()
-                    .map(|variant| variant.fields.into_iter().map(|field| field.ty).collect())
-                    .collect();
+                let variants: Vec<Vec<Ty>> = if nominal.params.is_empty() {
+                    nominal
+                        .variants
+                        .iter()
+                        .map(|variant| {
+                            variant
+                                .fields
+                                .iter()
+                                .map(|field| field.ty.clone())
+                                .collect()
+                        })
+                        .collect()
+                } else {
+                    self.model
+                        .variants(ty)
+                        .expect("已形成名义类型")
+                        .into_iter()
+                        .map(|variant| variant.fields.into_iter().map(|field| field.ty).collect())
+                        .collect()
+                };
                 (tag, kind, variants)
             }
             _ => return Err(invalid("具体字段布局要求聚合类型")),

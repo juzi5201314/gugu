@@ -92,24 +92,18 @@ impl TypeUniverse {
     }
 
     pub fn fingerprint(&self) -> [u8; 32] {
-        hash_domain(
-            "gugu-type-universe-v1",
-            &crate::canonical::to_vec(&(&self.records, &self.vtables)).expect("类型表可序列化"),
-        )
+        crate::canonical::hash_domain("gugu-type-universe-v1", &(&self.records, &self.vtables))
+            .expect("类型表可序列化")
     }
 
-    pub fn verify(&self) -> Result<(), Diagnostic> {
-        if self.records.len() > u32::MAX as usize
-            || self.fingerprint != self.fingerprint()
-            || !self
-                .records
-                .windows(2)
-                .all(|pair| pair[0].key < pair[1].key)
-            || !self.vtables.windows(2).all(|pair| pair[0] < pair[1])
+    /// 只校验类型记录数组本身的有序性、摘要、布局和子类型闭包（无须克隆整表或重算 universe 指纹）。
+    pub fn verify_records(records: &[TypeRecord]) -> Result<(), Diagnostic> {
+        if records.len() > u32::MAX as usize
+            || !records.windows(2).all(|pair| pair[0].key < pair[1].key)
         {
             return Err(invalid("type universe 编号、顺序或指纹不合法"));
         }
-        for record in &self.records {
+        for record in records {
             if record.key != hash_domain("gugu-mono-v1", &record.canonical)
                 || record.canonical.len() < 2
                 || matches!(
@@ -121,10 +115,11 @@ impl TypeUniverse {
                     .layout
                     .is_some_and(|(size, align)| !align.is_power_of_two() || size % align != 0)
                 || !record.children.windows(2).all(|pair| pair[0] < pair[1])
-                || record
-                    .children
-                    .iter()
-                    .any(|key| self.type_id(key).is_none())
+                || record.children.iter().any(|key| {
+                    records
+                        .binary_search_by_key(key, |entry| entry.key)
+                        .is_err()
+                })
             {
                 return Err(invalid(&format!(
                     "类型 descriptor 身份、布局或子类型引用不合法：{} layout={:?} children_complete={}",
@@ -133,10 +128,20 @@ impl TypeUniverse {
                     record
                         .children
                         .iter()
-                        .all(|key| self.type_id(key).is_some()),
+                        .all(|key| records.binary_search_by_key(key, |entry| entry.key).is_ok()),
                 )));
             }
         }
+        Ok(())
+    }
+
+    pub fn verify(&self) -> Result<(), Diagnostic> {
+        if self.fingerprint != self.fingerprint()
+            || !self.vtables.windows(2).all(|pair| pair[0] < pair[1])
+        {
+            return Err(invalid("type universe 编号、顺序或指纹不合法"));
+        }
+        Self::verify_records(&self.records)?;
         if self.vtables.iter().any(|vtable| {
             vtable.concrete as usize >= self.records.len()
                 || vtable.object as usize >= self.records.len()

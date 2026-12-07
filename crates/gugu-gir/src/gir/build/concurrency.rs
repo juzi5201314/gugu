@@ -152,7 +152,7 @@ impl Builder<'_> {
 
     pub(super) fn emit_yield(&mut self) -> Result<(), Diagnostic> {
         let resume = self.fresh(false);
-        let location = self.blocks[self.current.index()].source.location.clone();
+        let location = self.blocks[self.current.index()].source.location;
         let safepoint = self.push_safepoint(SafepointKind::Suspend, location);
         self.terminate(Terminator::Suspend {
             reason: SuspendReason::Yield,
@@ -336,7 +336,7 @@ impl Builder<'_> {
         self.current = block;
         let payload = self.panic_string("send on closed channel");
         let unwind = self.intern_plan(self.current_unwind(id), CleanupChain::Unwind)?;
-        let location = self.owner.expressions[id.index()].location.clone();
+        let location = self.owner.expressions[id.index()].location;
         self.terminate(Terminator::Panic {
             payload,
             location,

@@ -146,10 +146,15 @@ pub(super) fn run(
 fn freeze(world: &MonoWorldV1) -> Result<TypeUniverse, Diagnostic> {
     let mut types = BTreeMap::new();
     for record in world.instances.iter().flat_map(|i| &i.types) {
-        if let Some(old) = types.insert(record.key, record.clone())
-            && old != *record
-        {
-            return Err(invalid("相同 StableTypeKey 的类型记录不一致"));
+        match types.entry(record.key) {
+            std::collections::btree_map::Entry::Vacant(slot) => {
+                slot.insert(record.clone());
+            }
+            std::collections::btree_map::Entry::Occupied(slot) => {
+                if *slot.get() != *record {
+                    return Err(invalid("相同 StableTypeKey 的类型记录不一致"));
+                }
+            }
         }
     }
     let mut universe = TypeUniverse {

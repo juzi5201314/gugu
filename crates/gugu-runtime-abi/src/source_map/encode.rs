@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{HashMap, HashSet};
 
 use super::codec::zigzag;
 use super::{
@@ -10,22 +10,31 @@ use crate::gc_metadata_schema::encode_uleb;
 /// 按规范顺序编码，保留原始编号；写出前通过同一读取器验证并逐记录比较。
 pub fn encode(records: &[SourceRecord<'_>]) -> Result<Vec<u8>, RawModelError> {
     validate_input(records)?;
-    let mut files: BTreeMap<_, _> = records.iter().map(|r| (r.path, 0_u32)).collect();
-    for (index, id) in files.values_mut().enumerate() {
-        *id = index as u32;
+    // 同一函数内连续记录几乎总是同一源码路径：先做相邻去重，再把 ~O(文件数) 个唯一路径排序建表，
+    // 避免把全部数万条记录逐条插入 BTreeMap。
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut last_path = "";
+    for record in records {
+        if record.path != last_path {
+            last_path = record.path;
+            seen.insert(last_path);
+        }
     }
-    let mut encoder = Encoder::default();
+    let mut sorted_paths: Vec<&str> = seen.into_iter().collect();
+    sorted_paths.sort_unstable();
+    let mut files: HashMap<&str, u32> = HashMap::with_capacity(sorted_paths.len());
+    for (index, &path) in sorted_paths.iter().enumerate() {
+        files.insert(path, index as u32);
+    }
+    let mut encoder = Encoder::with_estimate(records.len());
     let mut cursor = 0;
     while cursor < records.len() {
         let count = records[cursor..].partition_point(|r| r.function == records[cursor].function);
         encoder.function(&records[cursor..cursor + count], cursor, &files)?;
         cursor += count;
     }
-    let output = encoder.finish(records.len(), &files)?;
-    let table = SourceTable::decode(&output)?;
-    if !table.records().eq(records.iter().copied()) {
-        return Err(invalid("紧凑源码记录往返不一致"));
-    }
+    let output = encoder.finish(records.len(), &sorted_paths)?;
+    SourceTable::decode_and_verify_records(&output, records)?;
     Ok(output)
 }
 
@@ -58,11 +67,20 @@ struct Encoder {
 }
 
 impl Encoder {
+    fn with_estimate(record_count: usize) -> Self {
+        let est_blocks = record_count.div_ceil(BLOCK_RECORDS as usize);
+        Self {
+            functions: Vec::with_capacity((est_blocks / 2).max(1) * FUNCTION_BYTES),
+            blocks: Vec::with_capacity(est_blocks * BLOCK_BYTES),
+            data: Vec::with_capacity(record_count * 3),
+        }
+    }
+
     fn function(
         &mut self,
         records: &[SourceRecord<'_>],
         first: usize,
-        files: &BTreeMap<&str, u32>,
+        files: &HashMap<&str, u32>,
     ) -> Result<(), RawModelError> {
         words(
             &mut self.functions,
@@ -92,13 +110,13 @@ impl Encoder {
         Ok(())
     }
 
-    fn finish(self, count: usize, files: &BTreeMap<&str, u32>) -> Result<Vec<u8>, RawModelError> {
-        let string_bytes = files.keys().try_fold(0_usize, |total, path| {
+    fn finish(self, count: usize, sorted_paths: &[&str]) -> Result<Vec<u8>, RawModelError> {
+        let string_bytes = sorted_paths.iter().try_fold(0_usize, |total, path| {
             total
                 .checked_add(path.len())
                 .ok_or_else(|| invalid("源码路径池溢出"))
         })?;
-        let path_bytes = files
+        let path_bytes = sorted_paths
             .len()
             .checked_add(1)
             .and_then(|n| n.checked_mul(4))
@@ -126,19 +144,19 @@ impl Encoder {
                 narrow(count)?,
                 narrow(self.functions.len() / FUNCTION_BYTES)?,
                 narrow(self.blocks.len() / BLOCK_BYTES)?,
-                narrow(files.len())?,
+                narrow(sorted_paths.len())?,
                 narrow(string_bytes)?,
             ],
         );
         output.extend_from_slice(&self.functions);
         output.extend_from_slice(&self.blocks);
         let mut offset = 0;
-        for path in files.keys() {
+        for path in sorted_paths {
             words(&mut output, &[offset]);
             offset += path.len() as u32;
         }
         words(&mut output, &[offset]);
-        for path in files.keys() {
+        for path in sorted_paths {
             output.extend_from_slice(path.as_bytes());
         }
         output.extend_from_slice(&self.data);
@@ -146,8 +164,9 @@ impl Encoder {
     }
 }
 
-fn encode_block(out: &mut Vec<u8>, records: &[SourceRecord<'_>], files: &BTreeMap<&str, u32>) {
+fn encode_block(out: &mut Vec<u8>, records: &[SourceRecord<'_>], files: &HashMap<&str, u32>) {
     let (mut file, mut line, mut column) = (0, 0, 0);
+    let mut cached_path: Option<&str> = None;
     let mut pc = records[0].pc_start;
     let mut cursor = 0;
     while cursor < records.len() {
@@ -159,7 +178,12 @@ fn encode_block(out: &mut Vec<u8>, records: &[SourceRecord<'_>], files: &BTreeMa
                     == (record.path, record.line, record.column, record.flags)
             })
             .count();
-        let next_file = files[record.path];
+        let next_file = if cached_path == Some(record.path) {
+            file
+        } else {
+            cached_path = Some(record.path);
+            files[record.path]
+        };
         let tag = u64::from(record.flags)
             | (u64::from(next_file != file) << 2)
             | (u64::from(record.line != line) << 3)

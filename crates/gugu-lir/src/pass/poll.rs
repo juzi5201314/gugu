@@ -336,7 +336,8 @@ fn classify_leaf(body: &Body, cost: u32, cycle: bool) -> bool {
 
 /// 单条指令的 (是否切断, 成本)。
 fn op_flow(op: &Op, assembly: &[hir::Assembly], info: &CalleeInfo) -> (bool, u32) {
-    if let Op::Call(call) | Op::ForeignCall(call) = op
+    if !info.summaries.is_empty()
+        && let Op::Call(call) | Op::ForeignCall(call) = op
         && call.kind == CallKind::Managed
         && let CallTarget::Instance(key) = call.target
         && let Some((summary, true)) = info.get(&key)
@@ -484,11 +485,50 @@ fn body_flow_with(body: &Body, info: &CalleeInfo) -> (u32, Option<BlockId>) {
     if has_linear_leaf_shape(body) {
         return (linear_leaf_cost(body, info.target), None);
     }
+    // 无环且全可达的 CFG 绝无循环：直接按逆后序单遍前向传播成本，免去克隆整张 Body 构造 `Editor` 与循环分析。
+    let order = super::graph::reverse_postorder(body);
+    if order.len() == body.blocks.len() {
+        let mut rpo_pos = vec![0u32; body.blocks.len()];
+        for (pos, &block) in order.iter().enumerate() {
+            rpo_pos[block.index()] = pos as u32;
+        }
+        let acyclic = body
+            .edges
+            .iter()
+            .all(|edge| rpo_pos[edge.from.index()] < rpo_pos[edge.to.index()]);
+        if acyclic {
+            return (acyclic_body_cost(body, &order, info), None);
+        }
+    }
     let view = Editor::graph_view(body);
     let mut costs = None;
     let bounded = bounded_back_edges(&view, info, &mut costs);
     let cost = body_costs(body, info, &bounded).1;
     (cost, clean_cycle(body, info, &bounded))
+}
+
+/// 无环全可达 CFG 的单遍拓扑前向成本传播；结果与通用不动点传播完全等价。
+fn acyclic_body_cost(body: &Body, order: &[BlockId], info: &CalleeInfo) -> u32 {
+    let mut in_cost = vec![0u32; body.blocks.len()];
+    let mut max_seen = 0u32;
+    for &block in order {
+        let input = in_cost[block.index()];
+        let transfer = block_transfer(
+            range(&body.blocks[block.index()].instructions)
+                .map(|index| &body.instructions[index].op),
+            &body.assembly,
+            info,
+        );
+        let current = transfer.apply(input);
+        max_seen = max_seen.max(current).max(input);
+        for successor in body.successors(block) {
+            let slot = &mut in_cost[successor.index()];
+            if current > *slot {
+                *slot = current;
+            }
+        }
+    }
+    max_seen
 }
 
 #[cfg(any(test, feature = "test-support"))]

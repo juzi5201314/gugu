@@ -25,12 +25,13 @@ use std::ops::Range;
 pub(super) fn lower(
     module: &hir::Module,
     owner: &hir::Owner,
+    passing: &PassingTable,
     sources: &crate::SourceMap,
 ) -> Result<GirBody, Diagnostic> {
-    let mut builder = Builder::new(module, owner, sources)?;
+    let mut builder = Builder::new(module, owner, passing, sources)?;
     builder.emit_body()?;
     let body = builder.finish()?;
-    super::verify(module, &body)?;
+    super::verify_for_owner(module, owner, &body)?;
     Ok(body)
 }
 
@@ -101,7 +102,7 @@ struct Builder<'a> {
     written: Vec<PlaceInit>,
     init_stores: Vec<hir::StmtId>,
     large_copies: Vec<LargeCopySite>,
-    passing: PassingTable,
+    passing: &'a PassingTable,
     return_block: BlockId,
     /// 局部 `static` 的绑定槽（HIR 局部下标）→ 静态定义。
     ///
@@ -118,6 +119,7 @@ impl<'a> Builder<'a> {
     fn new(
         module: &'a hir::Module,
         owner: &'a hir::Owner,
+        passing: &'a PassingTable,
         sources: &'a crate::SourceMap,
     ) -> Result<Self, Diagnostic> {
         let primitives = primitive_types(module)?;
@@ -126,7 +128,7 @@ impl<'a> Builder<'a> {
             .iter()
             .map(|scope| SourceScope {
                 parent: scope.parent.map(|id| ScopeId(id.0)),
-                location: scope.location.clone(),
+                location: scope.location,
                 hir_scope: hir::ScopeId(0),
             })
             .collect();
@@ -163,7 +165,7 @@ impl<'a> Builder<'a> {
             written: Vec::new(),
             init_stores: Vec::new(),
             large_copies: Vec::new(),
-            passing: PassingTable::new(module),
+            passing,
             return_block: BlockId(0),
             static_bindings: BTreeMap::new(),
         };
@@ -608,13 +610,13 @@ impl<'a> Builder<'a> {
     fn source_of(&self, id: ExprId) -> SourceInfo {
         let expression = &self.owner.expressions[id.index()];
         SourceInfo {
-            location: expression.location.clone(),
+            location: expression.location,
             scope: ScopeId(expression.scope.0),
         }
     }
 
     fn source_of_scope(&self, scope: hir::ScopeId) -> SourceInfo {
-        let location = self.owner.scopes[scope.index()].location.clone();
+        let location = self.owner.scopes[scope.index()].location;
         SourceInfo {
             location,
             scope: ScopeId(scope.0),

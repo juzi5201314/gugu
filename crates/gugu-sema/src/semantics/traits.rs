@@ -28,7 +28,9 @@ pub(super) fn binary_operator_trait(op: BinOp) -> Option<(&'static str, &'static
     })
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Debug, Eq, Hash, PartialEq, Ord, PartialOrd, serde::Serialize, serde::Deserialize,
+)]
 pub struct TraitRef {
     pub id: usize,
     pub arguments: Vec<Ty>,
@@ -91,12 +93,24 @@ pub(super) enum Owner {
     Interface(usize),
     Implementation(usize),
 }
+#[derive(Clone, Copy)]
+pub(super) struct OwnerSpan {
+    pub(super) file: crate::SourceFileId,
+    pub(super) expansion: crate::ExpansionId,
+    pub(super) start: u32,
+    pub(super) end: u32,
+    pub(super) item: u32,
+    pub(super) owner: Owner,
+}
+
 #[derive(Default)]
 pub struct Traits {
     pub interfaces: Vec<Interface>,
     pub implementations: Vec<Implementation>,
     // ItemId 在模块内稠密；索引只访问已有 AST 项。
     pub(super) owners: Vec<Vec<Option<Owner>>>,
+    /// 按模块紧致存储所有归属于 trait/impl 的项区间（按 item 升序），避免 `associated_scope` 扫全模块。
+    pub(super) owner_spans: Vec<Vec<OwnerSpan>>,
     pub(super) projection_equalities: Vec<(Ty, Ty)>,
 }
 #[derive(Clone)]
@@ -256,20 +270,19 @@ impl Model<'_> {
         }
     }
     pub(super) fn associated_scope(&self, module: usize, span: &Span) -> BTreeMap<String, Ty> {
-        let arena = &self.modules[module].arena;
-        let owner = arena
-            .items
-            .iter()
-            .enumerate()
-            .filter(|(_, item)| item.span.contains(span))
-            .find_map(|(index, _)| {
-                self.traits
-                    .owners
-                    .get(module)?
-                    .get(index)
-                    .copied()
-                    .flatten()
-            });
+        let file = span.file();
+        let expansion = span.expansion();
+        let start = span.start();
+        let end = span.end();
+        let owner = self.traits.owner_spans.get(module).and_then(|spans| {
+            spans.iter().find_map(|entry| {
+                (entry.file == file
+                    && entry.expansion == expansion
+                    && entry.start <= start
+                    && entry.end >= end)
+                    .then_some(entry.owner)
+            })
+        });
         match owner {
             Some(Owner::Interface(id)) => {
                 let interface = &self.traits.interfaces[id];
@@ -322,62 +335,78 @@ impl Model<'_> {
         let arena = &self.modules[module].arena;
         let mut result = Vec::new();
         let params = self.parameters_at(module, span);
-        for (index, item) in arena.items.iter().enumerate() {
-            if !item.span.contains(span) {
-                continue;
-            }
-            match self.traits.owners[module][index] {
-                Some(Owner::Interface(id)) => {
-                    let obligation = Obligation {
-                        ty: Ty::Param("Self".into()),
-                        interface: TraitRef {
-                            id,
-                            arguments: self.traits.interfaces[id]
-                                .parameters
-                                .iter()
-                                .map(|n| Ty::Param(n.clone()))
-                                .collect(),
-                        },
-                        span: item.span.clone(),
-                    };
-                    if !result.iter().any(|o: &Obligation| {
-                        o.ty == obligation.ty && o.interface == obligation.interface
-                    }) {
-                        result.push(obligation);
-                    }
+        let file = span.file();
+        let expansion = span.expansion();
+        let start = span.start();
+        let end = span.end();
+        if let Some(spans) = self.traits.owner_spans.get(module) {
+            for entry in spans {
+                if entry.file != file
+                    || entry.expansion != expansion
+                    || entry.start > start
+                    || entry.end < end
+                {
+                    continue;
                 }
-                Some(Owner::Implementation(id)) => {
-                    let implementation = &self.traits.implementations[id];
-                    result.extend(implementation.obligations.iter().cloned());
-                    if let Some(interface) = &implementation.interface {
-                        result.push(Obligation {
-                            ty: implementation.self_ty.clone(),
-                            interface: interface.clone(),
+                let item = &arena.items[entry.item as usize];
+                match entry.owner {
+                    Owner::Interface(id) => {
+                        let obligation = Obligation {
+                            ty: Ty::Param("Self".into()),
+                            interface: TraitRef {
+                                id,
+                                arguments: self.traits.interfaces[id]
+                                    .parameters
+                                    .iter()
+                                    .map(|n| Ty::Param(n.clone()))
+                                    .collect(),
+                            },
                             span: item.span.clone(),
-                        });
+                        };
+                        if !result.iter().any(|o: &Obligation| {
+                            o.ty == obligation.ty && o.interface == obligation.interface
+                        }) {
+                            result.push(obligation);
+                        }
+                    }
+                    Owner::Implementation(id) => {
+                        let implementation = &self.traits.implementations[id];
+                        result.extend(implementation.obligations.iter().cloned());
+                        if let Some(interface) = &implementation.interface {
+                            result.push(Obligation {
+                                ty: implementation.self_ty.clone(),
+                                interface: interface.clone(),
+                                span: item.span.clone(),
+                            });
+                        }
                     }
                 }
-                _ => {}
             }
         }
-        for (index, function) in arena.fns.iter().enumerate() {
-            if function.span.contains(span) {
-                result.extend(self.generic_obligations(module, function.generics, &params)?);
-                for id in self.apits(CallableId {
-                    module,
-                    function: index as u32,
-                }) {
-                    let definition = &self.opaques.definitions[id as usize];
-                    result.extend(
-                        self.form_bounds(
-                            module,
-                            definition.bounds,
-                            &params,
-                            &Ty::Param(Self::apit_name(id)),
-                        )?
-                        .traits,
-                    );
-                }
+        for entry in self.param_fns(module).iter().rev() {
+            if entry.file != file
+                || entry.expansion != expansion
+                || entry.start > start
+                || entry.end < end
+            {
+                continue;
+            }
+            let function = &arena.fns[entry.function as usize];
+            result.extend(self.generic_obligations(module, function.generics, &params)?);
+            for id in self.apits(CallableId {
+                module,
+                function: entry.function,
+            }) {
+                let definition = &self.opaques.definitions[id as usize];
+                result.extend(
+                    self.form_bounds(
+                        module,
+                        definition.bounds,
+                        &params,
+                        &Ty::Param(Self::apit_name(id)),
+                    )?
+                    .traits,
+                );
             }
         }
         self.expand_requirements(&mut result);

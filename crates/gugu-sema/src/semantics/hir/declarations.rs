@@ -1,9 +1,45 @@
 use super::super::traits;
 use super::*;
+use std::collections::HashMap;
 
 impl Builder<'_, '_> {
     pub(super) fn collect_parameters(&mut self) -> Result<(), Diagnostic> {
-        for index in 0..self.identities.origins.len() {
+        let installed = self.installed_definitions();
+        let total = self.identities.origins.len();
+        if installed >= total {
+            return Ok(());
+        }
+        // 只为未安装的定义收集参数；同时按 DefRef 索引 body 与 impl，消除 O(定义 × body) 扫描。
+        let body_by_def: HashMap<_, usize> = if installed > 0 {
+            self.checked
+                .bodies
+                .suffix()
+                .iter()
+                .enumerate()
+                .map(|(offset, body)| {
+                    (body.definition, self.checked.bodies.prefix().len() + offset)
+                })
+                .collect()
+        } else {
+            self.checked
+                .bodies
+                .iter()
+                .enumerate()
+                .map(|(index, body)| (body.definition, index))
+                .collect()
+        };
+        let impl_by_def: HashMap<_, usize> = self
+            .model
+            .traits
+            .implementations
+            .iter()
+            .enumerate()
+            .filter(|(_, implementation)| {
+                self.identities.item(implementation.definition).index() >= installed
+            })
+            .map(|(index, implementation)| (implementation.definition, index))
+            .collect();
+        for index in installed..total {
             let origin = self.identities.origins[index];
             let mut parameters = Vec::new();
             if let Some((module, generics)) = self.generic_range(origin) {
@@ -65,13 +101,9 @@ impl Builder<'_, '_> {
                         );
                     }
                     if let Some(definition) = self.identities.named_items[named]
-                        && let Some(implementation) = self
-                            .model
-                            .traits
-                            .implementations
-                            .iter()
-                            .find(|implementation| implementation.definition == definition)
+                        && let Some(&impl_index) = impl_by_def.get(&definition)
                     {
+                        let implementation = &self.model.traits.implementations[impl_index];
                         for name in implementation.parameters.keys() {
                             if !parameters.iter().any(|parameter| parameter.name == *name) {
                                 parameters.push(type_parameter(name.clone(), false));
@@ -104,12 +136,9 @@ impl Builder<'_, '_> {
             }
             if let Origin::Named(named) = origin
                 && let Some(definition) = self.identities.named_items[named]
-                && let Some(body) = self
-                    .checked
-                    .bodies
-                    .iter()
-                    .find(|body| body.definition == definition)
+                && let Some(&body_index) = body_by_def.get(&definition)
             {
+                let body = &self.checked.bodies[body_index];
                 for ty in body
                     .slots
                     .iter()
@@ -123,12 +152,13 @@ impl Builder<'_, '_> {
                     }
                 }
             }
-            self.parameters[index] = parameters;
+            self.parameters[index - installed] = parameters;
         }
-        for index in self.installed_definitions()..self.parameters.len() {
+        for index in installed..total {
             let owner = hir::DefId(checked_id(index)?);
-            let mut formed = Vec::with_capacity(self.parameters[index].len());
-            for (position, parameter) in self.parameters[index].clone().into_iter().enumerate() {
+            let slot = index - installed;
+            let mut formed = Vec::with_capacity(self.parameters[slot].len());
+            for (position, parameter) in self.parameters[slot].clone().into_iter().enumerate() {
                 let kind = match parameter.kind {
                     PendingParameterKind::Type { pack } => hir::ParameterKind::Type { pack },
                     PendingParameterKind::Comptime { module, ty } => hir::ParameterKind::Comptime(
@@ -260,9 +290,7 @@ impl Builder<'_, '_> {
                     | ast::ItemKind::Union { .. } => {
                         let index = self
                             .model
-                            .nominal
-                            .iter()
-                            .position(|nominal| nominal.definition == definition)
+                            .nominal_index(definition)
                             .expect("名义声明已形成");
                         Some(Ty::Named(
                             index,
@@ -280,17 +308,38 @@ impl Builder<'_, '_> {
             Origin::Closure(function) => self
                 .checked
                 .bodies
+                .suffix()
                 .iter()
                 .flat_map(|body| &body.captures)
                 .find(|capture| capture.function == Some(function))
+                .or_else(|| {
+                    self.checked
+                        .bodies
+                        .prefix()
+                        .iter()
+                        .flat_map(|body| &body.captures)
+                        .find(|capture| capture.function == Some(function))
+                })
                 .map(|capture| capture.signature.clone()),
             Origin::Async { module, expression } => self
                 .checked
                 .bodies
+                .suffix()
                 .iter()
                 .filter(|body| body.definition.module == module)
                 .flat_map(|body| &body.captures)
                 .find(|capture| capture.function.is_none() && capture.expression == expression)
+                .or_else(|| {
+                    self.checked
+                        .bodies
+                        .prefix()
+                        .iter()
+                        .filter(|body| body.definition.module == module)
+                        .flat_map(|body| &body.captures)
+                        .find(|capture| {
+                            capture.function.is_none() && capture.expression == expression
+                        })
+                })
                 .map(|capture| capture.signature.clone()),
             Origin::LocalStatic { module, statement } => {
                 let ast::StmtKind::Static { ty, .. } =

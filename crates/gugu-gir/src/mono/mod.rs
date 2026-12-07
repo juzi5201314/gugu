@@ -33,6 +33,16 @@ pub fn close(
     collect::close(context, &mut interner, queries, gir)
 }
 
+/// 收集根并闭合可达实例图，跳过契约记录类型目录收集（由物化前缀接管或仅录制闭包时使用）。
+pub fn close_without_contracts(
+    context: &keys::MonoContext<'_>,
+    queries: &QueryEngine,
+    gir: &crate::gir::GirWorldV1,
+) -> Result<MonoWorldV1, Vec<crate::Diagnostic>> {
+    let mut interner = keys::MonoInterner::default();
+    collect::close_with_contracts(context, &mut interner, queries, gir, false)
+}
+
 /// `MonoKey` 规范字节的域摘要。
 pub fn digest_of(mono_key: &[u8]) -> [u8; 32] {
     hash_domain("gugu-mono-v1", mono_key)

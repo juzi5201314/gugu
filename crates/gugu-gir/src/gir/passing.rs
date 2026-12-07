@@ -74,10 +74,28 @@ pub struct PassingTable {
 impl PassingTable {
     pub fn new(module: &hir::Module) -> Self {
         let n = module.types.len();
+        let def_count = module.definitions.len();
+        // DefId 稠密；一次性建聚合与不透明直索引，消除分类阶段 O(T × A) 线性扫描。
+        let mut aggregate_by_def = vec![u32::MAX; def_count];
+        for (index, aggregate) in module.aggregates.iter().enumerate() {
+            let def = aggregate.definition.index();
+            if def < def_count && aggregate_by_def[def] == u32::MAX {
+                aggregate_by_def[def] = index as u32;
+            }
+        }
+        let mut opaque_by_def = vec![u32::MAX; def_count];
+        for (index, opaque) in module.opaques.iter().enumerate() {
+            let def = opaque.definition.index();
+            if def < def_count && opaque_by_def[def] == u32::MAX {
+                opaque_by_def[def] = index as u32;
+            }
+        }
         let mut builder = Builder {
             class: vec![PassingClass(0); n],
             size: vec![None; n],
             ready: vec![0; n],
+            aggregate_by_def,
+            opaque_by_def,
         };
         for index in 0..n {
             builder.ensure(module, TypeId(index as u32));
@@ -104,6 +122,8 @@ struct Builder {
     class: Vec<PassingClass>,
     size: Vec<Option<u64>>,
     ready: Vec<u8>,
+    aggregate_by_def: Vec<u32>,
+    opaque_by_def: Vec<u32>,
 }
 
 impl Builder {
@@ -232,9 +252,15 @@ fn named_class(
     if let Some(class) = lang_item(module, definition) {
         return (class, Some(8));
     }
-    let Some(aggregate) = aggregate_of(module, definition) else {
+    let agg_index = table
+        .aggregate_by_def
+        .get(definition.index())
+        .copied()
+        .unwrap_or(u32::MAX);
+    if agg_index == u32::MAX {
         return (PassingClass::BITS, Some(0));
-    };
+    }
+    let aggregate = &module.aggregates[agg_index as usize];
     if aggregate.representation.flags & 4 != 0 {
         return transparent_class(table, module, aggregate);
     }
@@ -244,8 +270,9 @@ fn named_class(
     let mut known = true;
     let mut align = 1u64;
     for variant in &aggregate.variants {
-        let (payload, payload_align, field_known) = variant_payload(table, module, variant, packed);
-        class = class.union(variant_class(table, module, variant));
+        let (variant_class, payload, payload_align, field_known) =
+            variant_info(table, module, variant, packed);
+        class = class.union(variant_class);
         known &= field_known;
         size = size.max(payload);
         align = align.max(payload_align);
@@ -258,40 +285,28 @@ fn named_class(
     (class, known.then_some(size))
 }
 
-fn variant_class(
-    table: &mut Builder,
-    module: &hir::Module,
-    variant: &hir::Variant,
-) -> PassingClass {
-    let mut class = PassingClass::BITS;
-    for field in &variant.fields {
-        class = class.union(table.of(module, field.ty).0);
-    }
-    class
-}
-
-fn variant_payload(
+fn variant_info(
     table: &mut Builder,
     module: &hir::Module,
     variant: &hir::Variant,
     packed: bool,
-) -> (u64, u64, bool) {
+) -> (PassingClass, u64, u64, bool) {
+    let mut class = PassingClass::BITS;
     let mut payload = 0u64;
     let mut align = 1u64;
     let mut known = true;
     for field in &variant.fields {
-        let field_size = match table.of(module, field.ty).1 {
-            Some(size) => size,
-            None => {
-                known = false;
-                continue;
-            }
+        let (field_class, field_size) = table.of(module, field.ty);
+        class = class.union(field_class);
+        let Some(field_size) = field_size else {
+            known = false;
+            continue;
         };
         let field_align = if packed { 1 } else { align_of_size(field_size) };
         payload = align_up(payload, field_align).saturating_add(field_size);
         align = align.max(field_align);
     }
-    (align_up(payload, align), align, known)
+    (class, align_up(payload, align), align, known)
 }
 
 fn transparent_class(
@@ -314,11 +329,16 @@ fn opaque_class(
     module: &hir::Module,
     definition: hir::DefId,
 ) -> (PassingClass, Option<u64>) {
-    let hidden = module
-        .opaques
-        .iter()
-        .find(|opaque| opaque.definition == definition)
-        .and_then(|opaque| opaque.hidden);
+    let opaque_index = table
+        .opaque_by_def
+        .get(definition.index())
+        .copied()
+        .unwrap_or(u32::MAX);
+    let hidden = if opaque_index == u32::MAX {
+        None
+    } else {
+        module.opaques[opaque_index as usize].hidden
+    };
     match hidden {
         Some(ty) => table.of(module, ty),
         None => (PassingClass::UNKNOWN, None),

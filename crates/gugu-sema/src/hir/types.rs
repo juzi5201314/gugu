@@ -5,7 +5,7 @@ pub type ArrayLength = crate::array_length::ArrayLength<(DefId, u32)>;
 /// 复合类型仅引用驻留后的子类型；不在每个表达式复制递归 Ty 树。
 ///
 /// `TypeId` 是语言内置类型名（见 `docs/src/spec/declarations.md`），不随 lint 改名。
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 pub enum Type {
     Never,
     Unit,
@@ -64,7 +64,7 @@ pub enum Type {
     MaybeUninit(TypeId),
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 pub struct TraitRef {
     pub definition: DefId,
     pub arguments: Vec<TypeId>,

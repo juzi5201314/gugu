@@ -32,6 +32,8 @@ pub fn build_world(
     }
     let mut suffix_fingerprints =
         Vec::with_capacity(module.owners.len().saturating_sub(bodies.len()));
+    // 整个 world 共享同一张 PassingTable（按需惰性构造），避免为每个 owner 重复分类全模块类型。
+    let mut passing: Option<super::passing::PassingTable> = None;
     for (index, owner) in module.owners.iter().enumerate() {
         if let Some(body) = installed.and_then(|prefix| prefix.gir_body(index)) {
             // 物化 body 已在 `BuiltinPrefix::decode` 阶段按内建 HIR 完整通过 `gir::verify`，
@@ -50,7 +52,8 @@ pub fn build_world(
             continue;
         }
         debug_assert_eq!(bodies.len(), index, "用户 owner 紧随共享内建前缀");
-        let body = compute_body(hir, index, owner, queries, sources)?;
+        let passing = passing.get_or_insert_with(|| super::passing::PassingTable::new(module));
+        let body = compute_body(hir, index, owner, passing, queries, sources)?;
         suffix_fingerprints.push(body.fingerprint());
         bodies.push(body);
     }
@@ -101,6 +104,7 @@ fn compute_body(
     hir: &Validated,
     owner_index: usize,
     owner: &hir::Owner,
+    passing: &super::passing::PassingTable,
     queries: &QueryEngine,
     sources: &SourceMap,
 ) -> Result<GirBody, Vec<Diagnostic>> {
@@ -127,7 +131,7 @@ fn compute_body(
                     ),
                     hir.fingerprint(),
                 );
-                match build::lower(module, owner, sources) {
+                match build::lower(module, owner, passing, sources) {
                     Ok(body) => {
                         let payload = crate::canonical::to_vec(&body).expect("GIR schema 编码");
                         fresh = Some(body);
@@ -150,6 +154,6 @@ fn compute_body(
     if body.owner != owner.definition || body.owner_key != definition.key {
         return Err(at_owner(super::gir_error("缓存 GIR 与当前 owner 不一致")));
     }
-    super::verify(module, &body).map_err(at_owner)?;
+    super::verify_for_owner(module, owner, &body).map_err(at_owner)?;
     Ok(body)
 }

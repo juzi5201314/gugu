@@ -50,13 +50,21 @@ impl Model<'_> {
         name: &str,
     ) -> Option<Ty> {
         let arena = &self.modules[module].arena;
-        // parser 先分配内层 FnDecl，顺序遍历即由内到外；首个命中即 `parameters_at` 的胜出项。
-        for (index, owner) in arena
-            .fns
-            .iter()
-            .enumerate()
-            .filter(|(_, function)| function.span.contains(span))
-        {
+        let file = span.file();
+        let expansion = span.expansion();
+        let start = span.start();
+        let end = span.end();
+        // `param_fns` 按逆序存储，`rev()` 恢复 `FnId` 升序（内层在前）；首个命中即胜出项。
+        for entry in self.param_fns(module).iter().rev() {
+            if entry.file != file
+                || entry.expansion != expansion
+                || entry.start > start
+                || entry.end < end
+            {
+                continue;
+            }
+            let index = entry.function as usize;
+            let owner = &arena.fns[index];
             // 按名字先过滤：仅当 fn 有同名 comptime 参数才跑 `value_const_parameters`，
             // 避免对每个包含 span 的 owner 都执行 `mentions` 全模块扫描。
             let gated = owner
@@ -153,11 +161,8 @@ impl Model<'_> {
         span: &crate::Span,
         name: &str,
     ) -> Option<Ty> {
-        if !self.modules[module].arena.generic_params.iter().any(|parameter| {
-            matches!(parameter.kind, GenericParamKind::Comptime { name: parameter_name, .. } if self.name(module, parameter_name) == name)
-        }) && !self.modules[module].arena.params.iter().any(|parameter| parameter.comptime
-            && parameter.pat.is_some_and(|pat| matches!(self.modules[module].arena.pats[pat.0 as usize].kind,
-                PatKind::Ident(symbol) if self.name(module, symbol) == name))) {
+        let names = &self.comptime_param_names[module];
+        if names.is_empty() || !names.contains(name) {
             return None;
         }
         self.scoped_comptime_parameter(module, span, name)

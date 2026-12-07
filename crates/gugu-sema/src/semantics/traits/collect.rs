@@ -14,6 +14,7 @@ impl Model<'_> {
             .iter()
             .map(|m| vec![None; m.arena.items.len()])
             .collect();
+        self.traits.owner_spans = vec![Vec::new(); self.modules.len()];
         self.language_interfaces();
         for (module, parsed) in self.modules.iter().enumerate() {
             for (index, item) in parsed.arena.items.iter().enumerate() {
@@ -121,6 +122,10 @@ impl Model<'_> {
                 }
             }
         }
+        // owner_spans 按 item 下标升序排列，与原先顺序扫 arena.items 的命中次序完全一致。
+        for spans in &mut self.traits.owner_spans {
+            spans.sort_unstable_by_key(|entry| entry.item);
+        }
         // 先形成全部关联类型，再形成签名，声明顺序不影响 Self::Output。
         for id in 0..self.traits.implementations.len() {
             self.complete_members(Owner::Implementation(id), true)?;
@@ -138,9 +143,22 @@ impl Model<'_> {
     fn set_owner(&mut self, definition: DefRef, items: AstRange<ItemId>, owner: Owner) {
         let arena = &self.modules[definition.module].arena;
         debug_assert!((definition.item.0 as usize) < self.traits.owners[definition.module].len());
+        let mut push_span = |item: ItemId| {
+            let span = &arena.items[item.0 as usize].span;
+            self.traits.owner_spans[definition.module].push(super::OwnerSpan {
+                file: span.file(),
+                expansion: span.expansion(),
+                start: span.start(),
+                end: span.end(),
+                item: item.0,
+                owner,
+            });
+        };
         self.traits.owners[definition.module][definition.item.0 as usize] = Some(owner);
-        for item in items.as_slice(&arena.item_ids) {
+        push_span(definition.item);
+        for &item in items.as_slice(&arena.item_ids) {
             self.traits.owners[definition.module][item.0 as usize] = Some(owner);
+            push_span(item);
         }
     }
     fn member_shells(
@@ -192,10 +210,23 @@ impl Model<'_> {
             Owner::Interface(id) => &self.traits.interfaces[id].members,
             Owner::Implementation(id) => &self.traits.implementations[id].members,
         };
+        let is_interface = matches!(owner, Owner::Interface(_));
         let definitions: Vec<_> = members
             .iter()
-            .filter_map(|(name, member)| member.definition.map(|d| (name.clone(), d)))
+            .filter_map(|(name, member)| {
+                let d = member.definition?;
+                let kind = &self.modules[d.module].arena.items[d.item.0 as usize].kind;
+                let needed = match kind {
+                    ItemKind::TypeAlias { .. } => types_only || is_interface,
+                    ItemKind::Function(_) | ItemKind::Const { .. } => !types_only,
+                    _ => false,
+                };
+                needed.then(|| (name.clone(), d))
+            })
             .collect();
+        if definitions.is_empty() {
+            return Ok(());
+        }
         for (name, definition) in definitions {
             let item = &self.modules[definition.module].arena.items[definition.item.0 as usize];
             let kind = match item.kind {
@@ -209,21 +240,30 @@ impl Model<'_> {
                 }
                 ItemKind::Function(id) if !types_only => {
                     let f = &self.modules[definition.module].arena.fns[id.0 as usize];
-                    let self_ty = self
-                        .parameters_at(definition.module, &f.span)
-                        .get("Self")
-                        .cloned()
-                        .expect("关联函数有 Self 上下文");
-                    for (index, param) in f
-                        .params
-                        .as_slice(&self.modules[definition.module].arena.params)
-                        .iter()
-                        .enumerate()
-                    {
+                    let self_ty = match owner {
+                        Owner::Interface(_) => Ty::Param("Self".into()),
+                        Owner::Implementation(impl_id) => {
+                            self.traits.implementations[impl_id].self_ty.clone()
+                        }
+                    };
+                    let fn_params = self.parameters_at(definition.module, &f.span);
+                    let arena = &self.modules[definition.module].arena;
+                    for (index, param) in f.params.as_slice(&arena.params).iter().enumerate() {
                         if self.is_receiver(definition.module, param) {
                             let receiver_ty = param
                                 .ty
-                                .map(|ty| self.form(definition.module, ty))
+                                .map(|ty| {
+                                    if f.span.contains(&arena.tys[ty.0 as usize].span) {
+                                        self.form_inner(
+                                            definition.module,
+                                            ty,
+                                            &fn_params,
+                                            &mut Vec::new(),
+                                        )
+                                    } else {
+                                        self.form(definition.module, ty)
+                                    }
+                                })
                                 .transpose()?
                                 .unwrap_or_else(|| self_ty.clone());
                             if index != 0
@@ -239,10 +279,10 @@ impl Model<'_> {
                     }
                     let receiver = f
                         .params
-                        .as_slice(&self.modules[definition.module].arena.params)
+                        .as_slice(&arena.params)
                         .first()
                         .is_some_and(|p| self.is_receiver(definition.module, p));
-                    let ty = self.value_type(definition)?;
+                    let ty = self.function_value_type(definition.module, id, &fn_params)?;
                     let (params, ret) = ty.signature().expect("函数签名");
                     MemberKind::Method {
                         signature: Ty::Function(params.to_vec(), Box::new(ret.clone())),

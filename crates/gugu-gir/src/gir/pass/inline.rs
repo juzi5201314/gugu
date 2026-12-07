@@ -11,10 +11,236 @@ use super::{Editor, Outcome};
 use crate::Diagnostic;
 use crate::gir::concrete::ConcreteCall;
 use crate::hir;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// 普通候选的成本上界。
 const INLINE_MAX_COST: u32 = 32;
+
+/// 预筛选通过的可内联 callee 及其展开语句计划。
+pub(super) struct InlineCandidate<'a> {
+    concrete: &'a crate::gir::concrete::ConcreteBody,
+    plan: Vec<StatementKind>,
+}
+
+/// 结合内建前缀缓存筛选可内联 callee：已命中缓存的安装体直接沿用其优化前内联快照（若不可内联则跳过）。
+pub(super) fn collect_candidates_with_cache<'a>(
+    bodies: &'a [crate::gir::concrete::ConcreteBody],
+    cached_hits: &'a [Option<std::sync::Arc<super::CachedConcreteEntry>>],
+    module: &hir::Module,
+    owner_by_def: &[u32],
+    goal: gugu_base::OptimizationGoal,
+) -> HashMap<[u8; 32], InlineCandidate<'a>> {
+    let budget = match goal {
+        gugu_base::OptimizationGoal::Speed => INLINE_MAX_COST,
+        gugu_base::OptimizationGoal::Size => 5,
+    };
+    let mut candidates = HashMap::new();
+    for (index, concrete) in bodies.iter().enumerate() {
+        let source = match cached_hits.get(index).and_then(Option::as_ref) {
+            Some(hit) => match hit.pre_inline.as_deref() {
+                Some(pre) => pre,
+                None => continue,
+            },
+            None => concrete,
+        };
+        if let Some(plan) = inline_plan(source, module, owner_by_def, budget) {
+            candidates.insert(
+                source.instance,
+                InlineCandidate {
+                    concrete: source,
+                    plan,
+                },
+            );
+        }
+    }
+    candidates
+}
+
+fn inline_plan(
+    concrete: &crate::gir::concrete::ConcreteBody,
+    module: &hir::Module,
+    owner_by_def: &[u32],
+    budget: u32,
+) -> Option<Vec<StatementKind>> {
+    let owner_idx = owner_by_def
+        .get(concrete.body.owner.index())
+        .copied()
+        .unwrap_or(u32::MAX);
+    if owner_idx != u32::MAX && !module.owners[owner_idx as usize].captures.is_empty() {
+        return None;
+    }
+    if cost(&concrete.body) > budget {
+        return None;
+    }
+    plan(&concrete.body)
+}
+
+/// 只读预判：在不构造 `Editor` 的前提下检测 caller 是否包含可内联调用点。
+pub(super) fn has_candidate(
+    body: &GirBody,
+    calls: &[ConcreteCall],
+    candidates: &HashMap<[u8; 32], InlineCandidate<'_>>,
+) -> bool {
+    if candidates.is_empty() {
+        return false;
+    }
+    for block in &body.blocks {
+        let Terminator::Call {
+            callee,
+            args,
+            call_kind,
+            site,
+            ..
+        } = &block.terminator
+        else {
+            continue;
+        };
+        if *call_kind != CallKind::Managed
+            || !args.is_empty()
+            || matches!(callee, Callee::StaticInit(_))
+        {
+            continue;
+        }
+        if let Some(target) = calls
+            .iter()
+            .find(|call| call.site == *site)
+            .and_then(|call| call.target)
+            && candidates.contains_key(&target)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+pub(super) fn run_with_candidates(
+    editor: &mut Editor,
+    candidates: &HashMap<[u8; 32], InlineCandidate<'_>>,
+    calls: &[ConcreteCall],
+    types: &[crate::gir::concrete::TypeLayout],
+) -> Result<Outcome, Diagnostic> {
+    let mut inlined = 0;
+    for block in editor.live_blocks() {
+        let (destination, normal, site) = {
+            let Terminator::Call {
+                callee,
+                args,
+                destination,
+                normal,
+                call_kind,
+                site,
+                ..
+            } = editor.terminator(block)
+            else {
+                continue;
+            };
+            if *call_kind != CallKind::Managed
+                || !args.is_empty()
+                || matches!(callee, Callee::StaticInit(_))
+            {
+                continue;
+            }
+            (*destination, *normal, *site)
+        };
+        let Some(target) = calls
+            .iter()
+            .find(|call| call.site == site)
+            .and_then(|call| call.target)
+        else {
+            continue;
+        };
+        let Some(candidate) = candidates.get(&target) else {
+            continue;
+        };
+        if inline_call(
+            editor,
+            block,
+            destination,
+            normal,
+            candidate.concrete,
+            &candidate.plan,
+            types,
+        )? {
+            inlined += 1;
+        }
+    }
+    Ok(Outcome {
+        changed: inlined > 0,
+        inlined,
+        checks_elided: 0,
+    })
+}
+
+fn inline_call(
+    editor: &mut Editor,
+    block: BlockId,
+    destination: Place,
+    normal: BlockId,
+    callee: &crate::gir::concrete::ConcreteBody,
+    plan: &[StatementKind],
+    types: &[crate::gir::concrete::TypeLayout],
+) -> Result<bool, Diagnostic> {
+    let type_map: Vec<_> = callee
+        .types
+        .iter()
+        .map(|ty| {
+            types
+                .iter()
+                .position(|candidate| candidate.key == ty.key)
+                .map(|index| hir::TypeId(index as u32))
+        })
+        .collect();
+    if callee
+        .body
+        .locals
+        .iter()
+        .any(|local| type_map[local.ty.index()].is_none())
+        || callee
+            .body
+            .constants
+            .iter()
+            .any(|value| type_map[value.ty.index()].is_none())
+    {
+        return Ok(false);
+    }
+    let mut body = callee.body.clone();
+    for local in &mut body.locals {
+        local.ty = type_map[local.ty.index()].expect("已检查类型映射");
+    }
+    for value in &mut body.constants {
+        value.ty = type_map[value.ty.index()].expect("已检查类型映射");
+    }
+    let mut remapped_plan = plan.to_vec();
+    for kind in &mut remapped_plan {
+        if let StatementKind::ValueAction { descriptor, .. } = kind {
+            *descriptor = type_map[descriptor.index()]
+                .ok_or_else(|| crate::gir::gir_error("内联 descriptor 缺少类型映射"))?;
+        }
+    }
+    let callee = &body;
+    let source = editor.block(block).expect("活跃 block").source.clone();
+    let mut map: Vec<Option<LocalId>> = Vec::with_capacity(callee.locals.len());
+    map.push(Some(destination.local));
+    for local in callee.locals.iter().skip(1) {
+        let mut fresh = local.clone();
+        fresh.source_scope = source.scope;
+        fresh.hir_local = None;
+        fresh.address_taken = false;
+        map.push(Some(editor.add_local(fresh)));
+    }
+    for kind in remapped_plan {
+        let kind = remap(&kind, &map, editor, callee)?;
+        editor.push_statement(
+            block,
+            Statement {
+                kind,
+                source: source.clone(),
+            },
+        );
+    }
+    editor.set_terminator(block, Terminator::Goto { target: normal });
+    Ok(true)
+}
 
 pub fn run(
     editor: &mut Editor,
@@ -25,31 +251,37 @@ pub fn run(
     goal: gugu_base::OptimizationGoal,
 ) -> Result<Outcome, Diagnostic> {
     let mut inlined = 0;
+    let budget = match goal {
+        gugu_base::OptimizationGoal::Speed => INLINE_MAX_COST,
+        gugu_base::OptimizationGoal::Size => 5,
+    };
     for block in editor.live_blocks() {
-        let Terminator::Call {
-            callee,
-            args,
-            destination,
-            normal,
-            call_kind,
-            site,
-            ..
-        } = editor.terminator(block).clone()
+        let (destination, normal, site) = {
+            let Terminator::Call {
+                callee,
+                args,
+                destination,
+                normal,
+                call_kind,
+                site,
+                ..
+            } = editor.terminator(block)
+            else {
+                continue;
+            };
+            if *call_kind != CallKind::Managed
+                || !args.is_empty()
+                || matches!(callee, Callee::StaticInit(_))
+            {
+                continue;
+            }
+            (*destination, *normal, *site)
+        };
+        let Some(target) = calls
+            .iter()
+            .find(|call| call.site == site)
+            .and_then(|call| call.target)
         else {
-            continue;
-        };
-        if call_kind != CallKind::Managed || !args.is_empty() {
-            continue;
-        }
-        // 静态初始化器的发布动作（写值槽 + release 置位）挂在它自己的 Return 降级上，
-        // 内联只搬语句、不搬发布，会把初始化静默变成空操作。这类合成调用必须保留成真实调用。
-        if matches!(callee, Callee::StaticInit(_)) {
-            continue;
-        }
-        let Some(call) = calls.iter().find(|call| call.site == site) else {
-            continue;
-        };
-        let Some(target) = call.target else {
             continue;
         };
         let Some(callee) = callees.get(&target) else {
@@ -57,79 +289,21 @@ pub fn run(
         };
         if module
             .owners
-            .iter()
-            .any(|owner| owner.definition == callee.body.owner && !owner.captures.is_empty())
+            .binary_search_by_key(&callee.body.owner, |owner| owner.definition)
+            .ok()
+            .is_some_and(|index| !module.owners[index].captures.is_empty())
         {
             continue;
         }
-        // size 只接受不超过调用序列成本的纯叶体，避免多调用点复制放大代码。
-        let budget = match goal {
-            gugu_base::OptimizationGoal::Speed => INLINE_MAX_COST,
-            gugu_base::OptimizationGoal::Size => 5,
-        };
         if cost(&callee.body) > budget {
             continue;
         }
-        let Some(mut plan) = plan(&callee.body) else {
+        let Some(plan) = plan(&callee.body) else {
             continue;
         };
-        let type_map: Vec<_> = callee
-            .types
-            .iter()
-            .map(|ty| {
-                types
-                    .iter()
-                    .position(|candidate| candidate.key == ty.key)
-                    .map(|index| hir::TypeId(index as u32))
-            })
-            .collect();
-        let mut body = callee.body.clone();
-        if body
-            .locals
-            .iter()
-            .any(|local| type_map[local.ty.index()].is_none())
-            || body
-                .constants
-                .iter()
-                .any(|value| type_map[value.ty.index()].is_none())
-        {
-            continue;
+        if inline_call(editor, block, destination, normal, callee, &plan, types)? {
+            inlined += 1;
         }
-        for local in &mut body.locals {
-            local.ty = type_map[local.ty.index()].expect("已检查类型映射");
-        }
-        for value in &mut body.constants {
-            value.ty = type_map[value.ty.index()].expect("已检查类型映射");
-        }
-        for kind in &mut plan {
-            if let StatementKind::ValueAction { descriptor, .. } = kind {
-                *descriptor = type_map[descriptor.index()]
-                    .ok_or_else(|| crate::gir::gir_error("内联 descriptor 缺少类型映射"))?;
-            }
-        }
-        let callee = &body;
-        let source = editor.block(block).expect("活跃 block").source.clone();
-        let mut map: Vec<Option<LocalId>> = Vec::with_capacity(callee.locals.len());
-        map.push(Some(destination.local));
-        for local in callee.locals.iter().skip(1) {
-            let mut fresh = local.clone();
-            fresh.source_scope = source.scope;
-            fresh.hir_local = None;
-            fresh.address_taken = false;
-            map.push(Some(editor.add_local(fresh)));
-        }
-        for kind in plan {
-            let kind = remap(&kind, &map, editor, callee)?;
-            editor.push_statement(
-                block,
-                Statement {
-                    kind,
-                    source: source.clone(),
-                },
-            );
-        }
-        editor.set_terminator(block, Terminator::Goto { target: normal });
-        inlined += 1;
     }
     Ok(Outcome {
         changed: inlined > 0,

@@ -2,18 +2,16 @@
 
 use super::*;
 use crate::{Diagnostic, SourceMap, sema_prefix::invalid};
-use std::cell::RefCell;
 
 type Result = std::result::Result<(), Vec<Diagnostic>>;
 
-struct Context<'a> {
+struct Context {
     lengths: [usize; 30],
     nodes: u32,
     symbols: usize,
     tokens: usize,
     source_count: usize,
-    sources: Option<&'a SourceMap>,
-    graph: Option<RefCell<References>>,
+    graph: References,
 }
 
 struct References {
@@ -29,10 +27,13 @@ impl References {
         for (index, &length) in lengths.iter().enumerate() {
             bases[index + 1] = bases[index] + length;
         }
+        let count = bases[30];
+        let mut offsets = Vec::with_capacity(count + 1);
+        offsets.push(0);
         Self {
             bases,
-            offsets: vec![0],
-            edges: Vec::new(),
+            offsets,
+            edges: Vec::with_capacity(count.saturating_mul(2)),
         }
     }
 
@@ -69,33 +70,28 @@ impl References {
     }
 }
 
-impl Context<'_> {
-    fn references(&self, table: usize, start: usize, len: usize) -> Result {
-        let Some(graph) = &self.graph else {
-            return Ok(());
-        };
+impl Context {
+    #[inline]
+    fn references(&mut self, table: usize, start: usize, len: usize) -> Result {
         require(
             start
                 .checked_add(len)
                 .is_some_and(|end| end <= self.lengths[table]),
         )?;
-        let mut graph = graph.borrow_mut();
-        let start = graph.bases[table] + start;
-        graph.edges.extend(start..start + len);
+        let start = self.graph.bases[table] + start;
+        self.graph.edges.extend(start..start + len);
         Ok(())
     }
 
-    fn node_finished(&self) {
-        if let Some(graph) = &self.graph {
-            let mut graph = graph.borrow_mut();
-            let end = graph.edges.len();
-            graph.offsets.push(end);
-        }
+    #[inline]
+    fn node_finished(&mut self) {
+        let end = self.graph.edges.len();
+        self.graph.offsets.push(end);
     }
 }
 
 trait Visit {
-    fn visit(&mut self, context: &Context<'_>) -> Result;
+    fn visit(&mut self, context: &mut Context) -> Result;
 }
 
 trait Table {
@@ -133,45 +129,144 @@ impl AstArena {
         source_count: usize,
     ) -> Result {
         let lengths = self.lengths();
-        let context = Context {
+        let mut context = Context {
             lengths,
             nodes: self.next_node,
             symbols,
             tokens,
             source_count,
-            sources: None,
-            graph: Some(RefCell::new(References::new(&lengths))),
+            graph: References::new(&lengths),
         };
         require(lengths.iter().all(|&length| u32::try_from(length).is_ok()))?;
-        file.clone().visit(&context)?;
-        context
-            .graph
-            .as_ref()
-            .expect("结构校验收集引用")
-            .borrow_mut()
-            .edges
-            .clear();
-        self.visit_tables(&context)?;
-        context
-            .graph
-            .as_ref()
-            .expect("结构校验收集引用")
-            .borrow()
-            .verify_acyclic()
+        file.clone().visit(&mut context)?;
+        context.graph.edges.clear();
+        self.visit_tables(&mut context)?;
+        context.graph.verify_acyclic()
     }
 
-    /// 结构已验证的缓存对象仅遍历 Span；不重新构造引用图或扫描 token。
+    /// 结构已验证的缓存对象仅直接遍历含 Span 字段，不触碰纯 ID/符号/范围字段。
     pub fn rebind_spans(&mut self, sources: &SourceMap) -> Result {
-        let context = Context {
-            lengths: [0; 30],
-            nodes: 0,
-            symbols: 0,
-            tokens: 0,
-            source_count: 0,
-            sources: Some(sources),
-            graph: None,
-        };
-        self.visit_tables(&context)
+        self.try_for_each_span_mut(|span| {
+            *span = sources
+                .restore_span(span)
+                .map_err(|_| invalid("内建解析表的 Span 超出源码或展开范围"))?;
+            Ok(())
+        })
+    }
+
+    /// 针对已对同源快照校验过行列与字符边界的缓存 AST，无分支批量更新会话 `SourceTableId`。
+    pub fn rebind_table(&mut self, table: crate::source::SourceTableId) {
+        let Ok(()) = self.try_for_each_span_mut::<std::convert::Infallible>(|span| {
+            span.rebind_table(table);
+            Ok(())
+        });
+    }
+
+    /// 仅访问 `AstArena` 中所有含 `Span` 的字段；与 `ast.rs` 中全部 `Span` 字段一一对应。
+    fn try_for_each_span_mut<E>(
+        &mut self,
+        mut visit: impl FnMut(&mut Span) -> std::result::Result<(), E>,
+    ) -> std::result::Result<(), E> {
+        for item in &mut self.items {
+            visit(&mut item.span)?;
+            if let Some(span) = &mut item.name_span {
+                visit(span)?;
+            }
+            if let ItemKind::Struct {
+                body: StructBody::Newtype(field),
+                ..
+            } = &mut item.kind
+            {
+                visit(&mut field.span)?;
+                if let Some(span) = &mut field.name_span {
+                    visit(span)?;
+                }
+            }
+        }
+        for expr in &mut self.exprs {
+            visit(&mut expr.span)?;
+        }
+        for stmt in &mut self.stmts {
+            visit(&mut stmt.span)?;
+        }
+        for pat in &mut self.pats {
+            visit(&mut pat.span)?;
+            match &mut pat.kind {
+                PatKind::At { name_span, .. } => visit(name_span)?,
+                PatKind::Array {
+                    rest: Some(rest), ..
+                } => visit(&mut rest.span)?,
+                _ => {}
+            }
+        }
+        for ty in &mut self.tys {
+            visit(&mut ty.span)?;
+        }
+        for path in &mut self.paths {
+            visit(&mut path.span)?;
+        }
+        for function in &mut self.fns {
+            visit(&mut function.span)?;
+            if let Some(span) = &mut function.name_span {
+                visit(span)?;
+            }
+        }
+        for attr in &mut self.attrs {
+            visit(&mut attr.span)?;
+        }
+        for segment in &mut self.segments {
+            visit(&mut segment.span)?;
+        }
+        for param in &mut self.generic_params {
+            visit(&mut param.span)?;
+            match &mut param.kind {
+                GenericParamKind::Type { name_span, .. }
+                | GenericParamKind::Comptime { name_span, .. } => visit(name_span)?,
+            }
+        }
+        for bound in &mut self.bounds {
+            visit(&mut bound.span)?;
+        }
+        for param in &mut self.params {
+            visit(&mut param.span)?;
+            if let Some(span) = &mut param.variadic_name_span {
+                visit(span)?;
+            }
+        }
+        for field in &mut self.fields {
+            visit(&mut field.span)?;
+            if let Some(span) = &mut field.name_span {
+                visit(span)?;
+            }
+        }
+        for variant in &mut self.variants {
+            visit(&mut variant.span)?;
+            visit(&mut variant.name_span)?;
+        }
+        for use_item in &mut self.use_items {
+            visit(&mut use_item.span)?;
+        }
+        for field_expr in &mut self.field_exprs {
+            visit(&mut field_expr.span)?;
+        }
+        for field_pat in &mut self.field_pats {
+            visit(&mut field_pat.span)?;
+        }
+        for arm in &mut self.match_arms {
+            visit(&mut arm.span)?;
+        }
+        for arm in &mut self.select_arms {
+            visit(&mut arm.span)?;
+        }
+        for operand in &mut self.asm_operands {
+            visit(&mut operand.span)?;
+        }
+        for part in &mut self.fstring_parts {
+            match part {
+                FStringPart::Text { span, .. } | FStringPart::Interp { span, .. } => visit(span)?,
+            }
+        }
+        Ok(())
     }
 
     fn lengths(&self) -> [usize; 30] {
@@ -209,7 +304,7 @@ impl AstArena {
         ]
     }
 
-    fn visit_tables(&mut self, context: &Context<'_>) -> Result {
+    fn visit_tables(&mut self, context: &mut Context) -> Result {
         macro_rules! visit_tables {
             ($($field:ident),* $(,)?) => {$(
                 for value in &mut self.$field {
@@ -229,7 +324,7 @@ impl AstArena {
 }
 
 impl<T: Visit> Visit for Vec<T> {
-    fn visit(&mut self, context: &Context<'_>) -> Result {
+    fn visit(&mut self, context: &mut Context) -> Result {
         for value in self {
             value.visit(context)?;
         }
@@ -238,7 +333,7 @@ impl<T: Visit> Visit for Vec<T> {
 }
 
 impl<T: Visit> Visit for Option<T> {
-    fn visit(&mut self, context: &Context<'_>) -> Result {
+    fn visit(&mut self, context: &mut Context) -> Result {
         if let Some(value) = self {
             value.visit(context)?;
         }
@@ -247,47 +342,40 @@ impl<T: Visit> Visit for Option<T> {
 }
 
 impl<T: Table> Visit for AstRange<T> {
-    fn visit(&mut self, context: &Context<'_>) -> Result {
+    fn visit(&mut self, context: &mut Context) -> Result {
         context.references(T::INDEX, self.start as usize, self.len as usize)
     }
 }
 
 impl Visit for Span {
-    fn visit(&mut self, context: &Context<'_>) -> Result {
-        if let Some(sources) = context.sources {
-            *self = sources
-                .restore_span(self)
-                .map_err(|_| invalid("内建解析表的 Span 超出源码或展开范围"))?;
-        } else {
-            require(self.file().index() < context.source_count)?;
-        }
-        Ok(())
+    fn visit(&mut self, context: &mut Context) -> Result {
+        require(self.file().index() < context.source_count)
     }
 }
 
 impl Visit for SourceFileId {
-    fn visit(&mut self, context: &Context<'_>) -> Result {
-        require(context.graph.is_none() || self.index() < context.source_count)
+    fn visit(&mut self, context: &mut Context) -> Result {
+        require(self.index() < context.source_count)
     }
 }
 
 impl Visit for AstNodeId {
-    fn visit(&mut self, context: &Context<'_>) -> Result {
+    fn visit(&mut self, context: &mut Context) -> Result {
         self.file.visit(context)?;
-        require(context.graph.is_none() || self.local < context.nodes)
+        require(self.local < context.nodes)
     }
 }
 
 impl Visit for Symbol {
-    fn visit(&mut self, context: &Context<'_>) -> Result {
-        require(context.graph.is_none() || self.index() < context.symbols)
+    fn visit(&mut self, context: &mut Context) -> Result {
+        require(self.index() < context.symbols)
     }
 }
 
 macro_rules! ids {
     ($($ty:ty => $index:literal),* $(,)?) => {$(
         impl Visit for $ty {
-            fn visit(&mut self, context: &Context<'_>) -> Result {
+            fn visit(&mut self, context: &mut Context) -> Result {
                 context.references($index, self.0 as usize, 1)
             }
         }
@@ -298,7 +386,7 @@ ids! { ItemId => 0, ExprId => 1, StmtId => 2, PatId => 3, TyId => 4, PathId => 5
 macro_rules! plain {
     ($($ty:ty),* $(,)?) => {$(
         impl Visit for $ty {
-            fn visit(&mut self, _: &Context<'_>) -> Result { Ok(()) }
+            fn visit(&mut self, _: &mut Context) -> Result { Ok(()) }
         }
     )*};
 }
@@ -307,7 +395,7 @@ plain! { bool, u8, u32, i32, char, Visibility, UnOp, BinOp, AssignOp, IntrinsicK
 macro_rules! fields {
     ($ty:ty { $($field:ident),* $(,)? }) => {
         impl Visit for $ty {
-            fn visit(&mut self, context: &Context<'_>) -> Result {
+            fn visit(&mut self, context: &mut Context) -> Result {
                 // 穷尽解构使新增字段必须显式加入持久 AST 校验。
                 let Self { $($field),* } = self;
                 $( $field.visit(context)?; )*
@@ -325,9 +413,9 @@ fields!(PathSegment {
     args
 });
 impl Visit for Path {
-    fn visit(&mut self, context: &Context<'_>) -> Result {
+    fn visit(&mut self, context: &mut Context) -> Result {
         let Self { id, span, segments } = self;
-        require(context.graph.is_none() || segments.len != 0)?;
+        require(segments.len != 0)?;
         id.visit(context)?;
         span.visit(context)?;
         segments.visit(context)
@@ -439,7 +527,7 @@ fields!(AstFile {
 macro_rules! variants {
     ($ty:ty { $($variant:ident $( { $($field:ident),* } )? $( ( $value:ident ) )? ),* $(,)? }) => {
         impl Visit for $ty {
-            fn visit(&mut self, context: &Context<'_>) -> Result {
+            fn visit(&mut self, context: &mut Context) -> Result {
                 match self {
                     $(Self::$variant $({ $($field),* })? $(($value))? => {
                         $($( $field.visit(context)?; )*)?
@@ -500,10 +588,7 @@ variants!(TyKind {
 });
 
 impl Visit for AttrKind {
-    fn visit(&mut self, context: &Context<'_>) -> Result {
-        if context.graph.is_none() {
-            return Ok(());
-        }
+    fn visit(&mut self, context: &mut Context) -> Result {
         match *self {
             Self::Outer {
                 token_open,

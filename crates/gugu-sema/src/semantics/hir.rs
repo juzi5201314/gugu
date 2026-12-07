@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{Diagnostic, DiagnosticCode, SourceMap};
 use crate::{ast, hir, names::NameResolution};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 mod body;
 mod declarations;
 pub mod identity;
@@ -33,7 +33,7 @@ enum PendingParameterKind {
 #[derive(Clone, Copy)]
 struct InstalledBlock<'a> {
     fragment: Option<&'a crate::hir::Validated>,
-    type_index: Option<&'a BTreeMap<hir::Type, hir::TypeId>>,
+    type_index: Option<&'a HashMap<hir::Type, hir::TypeId>>,
     builtin: usize,
 }
 
@@ -45,8 +45,12 @@ struct Builder<'m, 'a> {
     /// 物化内建块的安装信息：片段（可选）与内建块定义数（编号前缀边界）。
     installed: InstalledBlock<'m>,
     output: hir::Module,
+    /// `owner.definition` 到 `output.owners` 下标的稠密索引（在最终排序前有效）。
+    owner_index: Vec<Option<usize>>,
+    /// 仅保存会话追加定义（`installed_definitions()..`）的待形成参数列表。
     parameters: Vec<Vec<PendingParameter>>,
     type_intern: BTreeMap<hir::Type, hir::TypeId>,
+    /// 仅保存会话追加定义（`installed_definitions()..`）的类型驻留缓存。
     type_cache: Vec<BTreeMap<Ty, hir::TypeId>>,
 }
 
@@ -63,20 +67,17 @@ pub(super) fn lower(
     dependency: &crate::query::DependencyFingerprint,
     queries: &crate::query::QueryEngine,
     prefix: Option<&crate::sema_prefix::SemaPrefix>,
-) -> Result<(hir::Validated, crate::query::DependencyFingerprint), Vec<Diagnostic>> {
+) -> Result<
+    (
+        hir::Validated,
+        identity::Identities,
+        crate::query::DependencyFingerprint,
+    ),
+    Vec<Diagnostic>,
+> {
     query::lower(
         model, names, checked, sources, entry, dependency, queries, prefix,
     )
-}
-
-pub(super) fn identities(
-    model: &Model<'_>,
-    names: &NameResolution,
-    checked: &CheckedSemantics,
-    sources: &SourceMap,
-    prefix: Option<&crate::sema_prefix::SemaPrefix>,
-) -> Result<identity::Identities, Diagnostic> {
-    identity::collect(model, names, checked, sources, prefix).map(|(_, identities, _)| identities)
 }
 
 impl<'m, 'a> Builder<'m, 'a> {
@@ -104,8 +105,13 @@ impl<'m, 'a> Builder<'m, 'a> {
                 })
             })
             .collect::<Result<Vec<_>, Diagnostic>>()?;
-        let parameters = vec![Vec::new(); definitions.len()];
-        let type_cache = vec![BTreeMap::new(); definitions.len()];
+        let installed_defs = installed
+            .fragment
+            .map_or(0, |fragment| fragment.module().definitions.len());
+        let suffix_defs = definitions.len().saturating_sub(installed_defs);
+        let mut owner_index = vec![None; definitions.len()];
+        let parameters = vec![Vec::new(); suffix_defs];
+        let type_cache = vec![BTreeMap::new(); suffix_defs];
         let mut output = hir::Module {
             sources: sources
                 .snapshots()
@@ -141,11 +147,14 @@ impl<'m, 'a> Builder<'m, 'a> {
             output.opaques = fragment.opaques.clone();
             output.owners = fragment.owners.clone();
             // owner 输入身份必须在本次世界重算：片段里那份是构建期世界的编号。
-            for owner in &mut output.owners {
-                owner.input_fingerprint = owner_input_fingerprint(
-                    &output.definitions[owner.definition.index()].key,
-                    &checked.input_fingerprint,
-                );
+            // 复用同一个域派生基准哈希器，省去 3,500+ 次上下文块压缩。
+            let base_hasher = blake3::Hasher::new_derive_key("gugu-hir-owner-input-v1");
+            for (position, owner) in output.owners.iter_mut().enumerate() {
+                let mut hash = base_hasher.clone();
+                hash.update(&output.definitions[owner.definition.index()].key);
+                hash.update(&checked.input_fingerprint);
+                owner.input_fingerprint = *hash.finalize().as_bytes();
+                owner_index[owner.definition.index()] = Some(position);
             }
             output.initialization = fragment.initialization.clone();
             output.linkage = fragment.linkage.clone();
@@ -157,6 +166,7 @@ impl<'m, 'a> Builder<'m, 'a> {
             identities,
             installed,
             output,
+            owner_index,
             parameters,
             type_intern,
             type_cache,

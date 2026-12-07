@@ -503,6 +503,15 @@ impl Span {
         self.table
     }
 
+    /// 仅更新已校验 span 的会话源码表身份。
+    ///
+    /// 前置条件：调用方已确认该 span 先前通过与当前 `SourceMap` 内容一致的源码快照完成了
+    /// 越界、UTF-8 字符边界、展开归属校验与路径/行列恢复。
+    #[inline]
+    pub fn rebind_table(&mut self, table: SourceTableId) {
+        self.table = table;
+    }
+
     /// 返回该范围所属的逻辑源码路径。
     pub fn path(&self) -> &Path {
         self.path.as_path()
@@ -720,13 +729,20 @@ impl SourceMap {
         if let Some(pair) = paths.windows(2).find(|pair| pair[0] == pair[1]) {
             return Err(SourceMapError::DuplicatePath(pair[0].to_owned()));
         }
-        let mut builtin_paths: std::collections::BTreeSet<&str> = paths.into_iter().collect();
         if let Some(duplicate) = user
             .iter()
-            .find(|snapshot| !builtin_paths.insert(snapshot.logical_path()))
+            .find(|snapshot| paths.binary_search(&snapshot.logical_path()).is_ok())
         {
             return Err(SourceMapError::DuplicatePath(
                 duplicate.data.logical_path.clone(),
+            ));
+        }
+        if let Some(pair) = user
+            .windows(2)
+            .find(|pair| pair[0].logical_path() == pair[1].logical_path())
+        {
+            return Err(SourceMapError::DuplicatePath(
+                pair[0].data.logical_path.clone(),
             ));
         }
         let mut combined = combined;

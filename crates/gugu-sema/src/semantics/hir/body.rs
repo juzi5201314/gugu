@@ -238,12 +238,7 @@ impl<'m, 'a> Builder<'m, 'a> {
         expression: ast::ExprId,
         inherited: Vec<Inherited>,
     ) -> Result<(), Diagnostic> {
-        if self
-            .output
-            .owners
-            .iter()
-            .any(|owner| owner.definition == definition)
-        {
+        if self.owner_index[definition.index()].is_some() {
             return Ok(());
         }
         let span = function.map_or_else(
@@ -277,7 +272,9 @@ impl<'m, 'a> Builder<'m, 'a> {
             body.expression(expression)?
         };
         let owner = body.finish()?;
+        let position = self.output.owners.len();
         self.output.owners.push(owner);
+        self.owner_index[definition.index()] = Some(position);
         Ok(())
     }
 }
@@ -554,7 +551,7 @@ impl<'b, 'f, 'm, 'a> BodyBuilder<'b, 'f, 'm, 'a> {
             self.output.locals.push(hir::Local {
                 name: name.to_string(),
                 ty,
-                location: location.clone(),
+                location,
                 storage: 0,
             });
             self.local_sources.push(None);

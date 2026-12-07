@@ -291,7 +291,7 @@ impl BodyBuilder<'_, '_, '_, '_> {
         self.output.locals.push(hir::Local {
             name: String::new(),
             ty,
-            location: location.clone(),
+            location,
             storage: 1,
         });
         self.local_sources.push(None);

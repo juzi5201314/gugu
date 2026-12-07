@@ -121,3 +121,37 @@ pub fn rebuild(body: &mut Body) {
     }
     body.uses = uses;
 }
+
+/// 单遍原地核对 `body.values[*].uses` 与 `body.uses` 是否与 [`calculate`] 逐项一致，
+/// 避免校验路径额外分配整张 `uses`/`ranges` 表。
+pub fn verify_compact(body: &Body) -> bool {
+    let mut expected_start = 0u32;
+    for value in &body.values {
+        if value.uses.start != expected_start || value.uses.end < value.uses.start {
+            return false;
+        }
+        expected_start = value.uses.end;
+    }
+    if usize::try_from(expected_start).ok() != Some(body.uses.len()) {
+        return false;
+    }
+    let mut next: Vec<u32> = body.values.iter().map(|value| value.uses.start).collect();
+    let mut valid = true;
+    visit(body, |value, use_site| {
+        if !valid {
+            return;
+        }
+        let value_index = value.index();
+        let slot = next[value_index];
+        if slot >= body.values[value_index].uses.end || body.uses[slot as usize] != use_site {
+            valid = false;
+            return;
+        }
+        next[value_index] = slot + 1;
+    });
+    valid
+        && next
+            .iter()
+            .zip(&body.values)
+            .all(|(&cursor, value)| cursor == value.uses.end)
+}

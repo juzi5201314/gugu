@@ -537,6 +537,7 @@ name = "gugu-sema"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "bytes",
  "gugu-base",
  "gugu-compiler-core",
  "gugu-runtime-abi",

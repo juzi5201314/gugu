@@ -3,7 +3,6 @@ use super::body::*;
 use super::gir_error;
 use crate::Diagnostic;
 use crate::hir::{self, CleanupAction};
-use std::collections::BTreeSet;
 
 pub fn verify(module: &hir::Module, body: &GirBody) -> Result<(), Diagnostic> {
     verify_inner(module, None, body)
@@ -23,22 +22,32 @@ fn verify_inner(
     owner: Option<&hir::Owner>,
     body: &GirBody,
 ) -> Result<(), Diagnostic> {
-    structure(module, owner, body)?;
-    statements(body)?;
+    let owner = owner.or_else(|| find_owner(module, body.owner));
+    structure(owner, body)?;
+    let (has_views, has_no_safepoint) = statements(body)?;
     predecessors(body)?;
     storage(body)?;
-    cleanup_sequences(module, owner, body)?;
+    cleanup_sequences(owner, body)?;
     suspend_cancelled(body)?;
-    scoped_views(body)?;
-    no_safepoint(body)?;
+    if has_views {
+        scoped_views(body)?;
+    }
+    if has_no_safepoint {
+        no_safepoint(body)?;
+    }
     Ok(())
 }
 
-fn structure(
-    module: &hir::Module,
-    owner: Option<&hir::Owner>,
-    body: &GirBody,
-) -> Result<(), Diagnostic> {
+fn find_owner(module: &hir::Module, definition: hir::DefId) -> Option<&hir::Owner> {
+    // HIR verifier 保证 `module.owners` 按 `definition` 严格升序。
+    module
+        .owners
+        .binary_search_by_key(&definition, |candidate| candidate.definition)
+        .ok()
+        .map(|index| &module.owners[index])
+}
+
+fn structure(owner: Option<&hir::Owner>, body: &GirBody) -> Result<(), Diagnostic> {
     if body.revision != GIR_REVISION {
         return Err(gir_error("GIR revision 与规范不一致"));
     }
@@ -49,12 +58,6 @@ fn structure(
         return Err(gir_error("LocalId(0) 必须是返回槽"));
     }
     let expected_expressions = owner
-        .or_else(|| {
-            module
-                .owners
-                .iter()
-                .find(|candidate| candidate.definition == body.owner)
-        })
         .map(|owner| owner.expressions.len())
         .unwrap_or(body.expression_locals.len());
     if body.expression_locals.len() != expected_expressions {
@@ -137,7 +140,9 @@ fn operand_in_body(body: &GirBody, operand: &Operand) -> Result<(), Diagnostic> 
     }
 }
 
-fn statements(body: &GirBody) -> Result<(), Diagnostic> {
+fn statements(body: &GirBody) -> Result<(bool, bool), Diagnostic> {
+    let mut has_views = false;
+    let mut has_no_safepoint = false;
     for statement in &body.statements {
         match &statement.kind {
             StatementKind::Assign(place, rvalue) => {
@@ -156,10 +161,16 @@ fn statements(body: &GirBody) -> Result<(), Diagnostic> {
                 place_in_body(body, *destination)?;
                 operand_in_body(body, value)?;
             }
+            StatementKind::ScopedViewBegin { .. } | StatementKind::ScopedViewEnd { .. } => {
+                has_views = true;
+            }
+            StatementKind::NoSafepointBegin(_) | StatementKind::NoSafepointEnd(_) => {
+                has_no_safepoint = true;
+            }
             _ => {}
         }
     }
-    Ok(())
+    Ok((has_views, has_no_safepoint))
 }
 
 fn rvalue_in_body(body: &GirBody, rvalue: &Rvalue) -> Result<(), Diagnostic> {
@@ -197,15 +208,22 @@ fn rvalue_in_body(body: &GirBody, rvalue: &Rvalue) -> Result<(), Diagnostic> {
 }
 
 fn predecessors(body: &GirBody) -> Result<(), Diagnostic> {
-    let mut computed = vec![Vec::new(); body.blocks.len()];
+    // 块编号按升序扫描，用单个游标数组原地核对每个块的前驱切片，避免分配 B 个 Vec。
+    let mut cursors = vec![0usize; body.blocks.len()];
     for (index, block) in body.blocks.iter().enumerate() {
+        let pred = BlockId(index as u32);
         for successor in block.terminator.successors() {
-            computed[successor.index()].push(BlockId(index as u32));
+            let succ_index = successor.index();
+            let actual = body.predecessors_of(successor);
+            let cursor = cursors[succ_index];
+            if actual.get(cursor) != Some(&pred) {
+                return Err(gir_error("前驱表与终结符后继不一致"));
+            }
+            cursors[succ_index] = cursor + 1;
         }
     }
-    for (index, expected) in computed.iter().enumerate() {
-        let actual = body.predecessors_of(BlockId(index as u32));
-        if actual != expected.as_slice() {
+    for (index, &count) in cursors.iter().enumerate() {
+        if body.predecessors_of(BlockId(index as u32)).len() != count {
             return Err(gir_error("前驱表与终结符后继不一致"));
         }
     }
@@ -215,7 +233,9 @@ fn predecessors(body: &GirBody) -> Result<(), Diagnostic> {
 fn storage(body: &GirBody) -> Result<(), Diagnostic> {
     let mut live = vec![false; body.locals.len()];
     let mut seen = vec![false; body.blocks.len()];
-    walk_storage(body, body.entry, &mut live, &mut seen)
+    // 回滚栈记录每次 StorageLive/StorageDead 变更，替代每块克隆整个 live 向量。
+    let mut undo = Vec::new();
+    walk_storage(body, body.entry, &mut live, &mut seen, &mut undo)
 }
 
 fn walk_storage(
@@ -223,6 +243,7 @@ fn walk_storage(
     block: BlockId,
     live: &mut [bool],
     seen: &mut [bool],
+    undo: &mut Vec<(u32, bool)>,
 ) -> Result<(), Diagnostic> {
     if seen[block.index()] {
         return Ok(());
@@ -234,12 +255,14 @@ fn walk_storage(
                 if live[local.index()] {
                     return Err(gir_error("重复 StorageLive"));
                 }
+                undo.push((local.0, false));
                 live[local.index()] = true;
             }
             StatementKind::StorageDead(local) => {
                 if !live[local.index()] {
                     return Err(gir_error("未配对的 StorageDead"));
                 }
+                undo.push((local.0, true));
                 live[local.index()] = false;
             }
             StatementKind::Assign(place, _) if !live[place.local.index()] => {
@@ -248,25 +271,21 @@ fn walk_storage(
             _ => {}
         }
     }
-    let snapshot = live.to_vec();
+    let exit_mark = undo.len();
     for successor in body.blocks[block.index()].terminator.successors() {
-        live.copy_from_slice(&snapshot);
-        walk_storage(body, successor, live, seen)?;
+        if !seen[successor.index()] {
+            walk_storage(body, successor, live, seen, undo)?;
+            while undo.len() > exit_mark {
+                let (local, previous) = undo.pop().expect("undo mark 有效");
+                live[local as usize] = previous;
+            }
+        }
     }
     Ok(())
 }
 
-fn cleanup_sequences(
-    module: &hir::Module,
-    owner: Option<&hir::Owner>,
-    body: &GirBody,
-) -> Result<(), Diagnostic> {
-    let Some(owner) = owner.or_else(|| {
-        module
-            .owners
-            .iter()
-            .find(|candidate| candidate.definition == body.owner)
-    }) else {
+fn cleanup_sequences(owner: Option<&hir::Owner>, body: &GirBody) -> Result<(), Diagnostic> {
+    let Some(owner) = owner else {
         return Err(gir_error("GIR body 没有对应 HIR owner"));
     };
     for record in &body.exit_records {
@@ -405,7 +424,7 @@ fn walk_views(
 
 fn no_safepoint(body: &GirBody) -> Result<(), Diagnostic> {
     let mut open: Vec<NoSafepointRegionId> = Vec::new();
-    let mut seen = BTreeSet::new();
+    let mut seen = vec![false; body.blocks.len()];
     walk_regions(body, body.entry, &mut open, &mut seen)
 }
 
@@ -413,11 +432,12 @@ fn walk_regions(
     body: &GirBody,
     block: BlockId,
     open: &mut Vec<NoSafepointRegionId>,
-    seen: &mut BTreeSet<BlockId>,
+    seen: &mut [bool],
 ) -> Result<(), Diagnostic> {
-    if !seen.insert(block) {
+    if seen[block.index()] {
         return Ok(());
     }
+    seen[block.index()] = true;
     for statement in body.block_statements(block) {
         match &statement.kind {
             StatementKind::PlatformCall { .. } if !open.is_empty() => {

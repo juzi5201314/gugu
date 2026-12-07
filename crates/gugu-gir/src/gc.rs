@@ -1,6 +1,6 @@
 //! GC 元数据推导：从冻结类型表、具体 GIR layout 和真实根位置生成 metadata。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::Diagnostic;
 use crate::runtime::gc_metadata_schema::{
@@ -35,12 +35,10 @@ pub fn derive(
     let mut value_program = Vec::new();
     let mut types = Vec::with_capacity(universe.records.len());
     let mut glue = Vec::new();
-    let concrete_passing = gir
-        .concrete
-        .iter()
-        .flat_map(|body| body.types.iter())
-        .map(|layout| (layout.key, layout.passing.bits()))
-        .collect::<BTreeMap<_, _>>();
+    let mut concrete_passing = HashMap::with_capacity(universe.records.len());
+    for layout in gir.concrete.iter().flat_map(|body| body.types.iter()) {
+        concrete_passing.insert(layout.key, layout.passing.bits());
+    }
     // 动态 backing 分配（`AllocArray`）以元素类型为 descriptor 并传入运行时字节数，因此
     // 这些类型的 allocation payload 大小不由静态 layout 决定：`VARIABLE_SIZE` 只在它们身上置位，
     // 不用 resource 或 unsized view 冒充。
@@ -60,7 +58,7 @@ pub fn derive(
                 }
             })
         })
-        .collect::<std::collections::BTreeSet<_>>();
+        .collect::<HashSet<_>>();
 
     let mut encoder = ValueEncoder::new(universe);
     for record in &universe.records {
@@ -705,18 +703,32 @@ fn roots(
     gir: &gir::GirWorldV1,
     module: &hir::Module,
 ) -> Result<(Vec<GcRootRangeV1>, Vec<GcSourceEntryV1>), Diagnostic> {
+    // 一次性建立 TypeKey → TypeId 哈希表，并按 body 缓存 `body.types` 映射，
+    // 避免每个 local 重复二分查找 TypeUniverse 且延迟到去重后再克隆源路径字符串。
+    let mut type_index: HashMap<[u8; 32], u32> = HashMap::with_capacity(universe.records.len());
+    for (index, record) in universe.records.iter().enumerate() {
+        type_index.insert(record.key, index as u32);
+    }
     // 每个真正承载 managed 值的具体 local 都是一个 coroutine-local root；
     // 同一类型的多个 local 各自保留独立 word 范围，不做按类型的去重。
-    let mut candidates = Vec::<(u32, u64, [u8; 32], GcSourceEntryV1)>::new();
+    let mut candidates = Vec::<(u32, u64, [u8; 32], u32, u32)>::new();
+    let mut body_type_ids: Vec<Option<u32>> = Vec::new();
     for body in &gir.concrete {
+        body_type_ids.clear();
+        body_type_ids.extend(
+            body.types
+                .iter()
+                .map(|layout| type_index.get(&layout.key).copied()),
+        );
         for local in &body.body.locals {
+            let ty_idx = local.ty.index();
             let layout = body
                 .types
-                .get(local.ty.index())
+                .get(ty_idx)
                 .ok_or_else(|| invalid("具体 local 的 GC 类型索引越界"))?;
             // `Never`/`MaybeUninit` 等类型不进入冻结 GC 类型表，也没有 TypeId；
             // 它们既不会出现在 type entry 中，也不可能是 GC root。
-            let Some(type_id) = universe.type_id(&layout.key) else {
+            let Some(type_id) = body_type_ids[ty_idx] else {
                 continue;
             };
             let record = &universe.records[type_id as usize];
@@ -727,36 +739,22 @@ fn roots(
                 continue;
             }
             let size = record.layout.map_or(8, |layout| layout.0.max(8));
-            let location = body
+            let location = &body
                 .body
                 .source_scopes
                 .get(local.source_scope.index())
                 .ok_or_else(|| invalid("具体 local 的来源作用域越界"))?
-                .location
-                .clone();
-            let path = module
-                .sources
-                .get(location.source as usize)
-                .map_or_else(String::new, |source| source.path.clone());
-            candidates.push((
-                type_id,
-                size,
-                layout.key,
-                GcSourceEntryV1 {
-                    type_key: layout.key,
-                    source_path: path,
-                    byte_offset: u64::from(location.start),
-                },
-            ));
+                .location;
+            candidates.push((type_id, size, layout.key, location.source, location.start));
         }
     }
-    candidates.sort_by_key(|(type_id, _, key, _)| (*type_id, *key));
+    candidates.sort_unstable_by_key(|(type_id, _, key, _, _)| (*type_id, *key));
     let mut roots = Vec::with_capacity(candidates.len());
-    let mut sources = Vec::with_capacity(candidates.len());
+    let mut raw_sources = Vec::with_capacity(candidates.len());
     // coroutine-local layout 的字节偏移：按 `(TypeId, size)` 顺序紧密排布，
     // 与 stack map 的 slot 编号同源，二者都只描述逻辑世界。
     let mut word = 0u32;
-    for (type_id, size, _, source) in candidates {
+    for (type_id, size, key, source, byte_offset) in candidates {
         let words = u32::try_from(size.div_ceil(8)).expect("root words 适配 u32");
         roots.push(GcRootRangeV1 {
             kind: GcRootKindV1::CoroutineFrame,
@@ -769,16 +767,32 @@ fn roots(
         word = word
             .checked_add(words)
             .ok_or_else(|| invalid("root word 范围溢出"))?;
-        sources.push(source);
+        raw_sources.push((key, source, byte_offset));
     }
-    sources.sort_by(|left, right| {
-        (left.type_key, left.source_path.as_bytes(), left.byte_offset).cmp(&(
-            right.type_key,
-            right.source_path.as_bytes(),
-            right.byte_offset,
+    let path_of = |source: u32| -> &str {
+        module
+            .sources
+            .get(source as usize)
+            .map_or("", |entry| entry.path.as_str())
+    };
+    raw_sources.sort_unstable_by(|left, right| {
+        (left.0, path_of(left.1).as_bytes(), left.2).cmp(&(
+            right.0,
+            path_of(right.1).as_bytes(),
+            right.2,
         ))
     });
-    sources.dedup();
+    raw_sources.dedup_by(|left, right| {
+        left.0 == right.0 && left.2 == right.2 && path_of(left.1) == path_of(right.1)
+    });
+    let sources = raw_sources
+        .into_iter()
+        .map(|(type_key, source, byte_offset)| GcSourceEntryV1 {
+            type_key,
+            source_path: path_of(source).to_owned(),
+            byte_offset: u64::from(byte_offset),
+        })
+        .collect();
     Ok((roots, sources))
 }
 
@@ -792,12 +806,12 @@ fn alloc_sites(
         for statement in &body.body.statements {
             let (type_id, location) = match &statement.kind {
                 gir::body::StatementKind::Assign(_, gir::body::Rvalue::AllocObject { ty, .. }) => {
-                    (*ty, statement.source.location.clone())
+                    (*ty, statement.source.location)
                 }
                 gir::body::StatementKind::Assign(
                     _,
                     gir::body::Rvalue::AllocArray { element, .. },
-                ) => (*element, statement.source.location.clone()),
+                ) => (*element, statement.source.location),
                 _ => continue,
             };
             let layout = body

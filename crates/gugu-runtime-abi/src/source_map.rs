@@ -53,7 +53,17 @@ pub struct SourceTable<'a> {
 impl<'a> SourceTable<'a> {
     pub fn decode(bytes: &'a [u8]) -> Result<Self, RawModelError> {
         let table = Self::header(bytes)?;
-        table.validate()?;
+        table.validate(None)?;
+        Ok(table)
+    }
+
+    /// 供编码器单遍校验结构并同步逐记录比对往返一致性，避免对同一编码块解码两次。
+    pub(super) fn decode_and_verify_records(
+        bytes: &'a [u8],
+        expected: &[SourceRecord<'_>],
+    ) -> Result<Self, RawModelError> {
+        let table = Self::header(bytes)?;
+        table.validate(Some(expected))?;
         Ok(table)
     }
 

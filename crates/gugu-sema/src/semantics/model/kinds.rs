@@ -1,6 +1,8 @@
 use super::{ArrayLength, Representation};
 use crate::ast::ItemId;
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Debug, Eq, Hash, PartialEq, Ord, PartialOrd, serde::Serialize, serde::Deserialize,
+)]
 pub enum Ty {
     Error,
     Var(u32),
@@ -44,7 +46,7 @@ pub enum Ty {
 
 /// 函数项和闭包的身份来自模块内稠密 FnDecl 编号，不使用地址。
 #[derive(
-    Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, serde::Serialize, serde::Deserialize,
+    Clone, Copy, Debug, Eq, Hash, PartialEq, Ord, PartialOrd, serde::Serialize, serde::Deserialize,
 )]
 pub struct CallableId {
     pub module: usize,
@@ -153,7 +155,7 @@ impl Ty {
         })
     }
 }
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct DefRef {
     pub module: usize,
     pub item: ItemId,

@@ -1610,7 +1610,7 @@ impl Model<'_> {
                     Ty::Int { signed: false, .. }
                 );
             return conversion::convert(value, &target, unsigned)
-                .map_err(|message| self.fail(module, expression, message).into());
+                .map_err(|message| self.fail(module, expression, message));
         }
         if let ExprKind::Field { base, name } = arena.exprs[callee.0 as usize].kind {
             let method = self.name(module, name);

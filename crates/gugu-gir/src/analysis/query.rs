@@ -26,6 +26,8 @@ const FUNCTION_SCHEMA: u32 = 5;
 
 struct InstancePlan {
     members: Vec<SccMember>,
+    /// 与 `members` 同序的实例摘要，供 `installed_scc` 点查而不重复哈希 `mono_key`。
+    member_digests: Vec<[u8; 32]>,
     /// 成员下标上的直接 callee 成员；预算耗尽沿它向 caller 传播。
     successors: Vec<Vec<usize>>,
     sccs: Vec<Vec<usize>>,
@@ -97,6 +99,7 @@ pub fn run_world(
                     module,
                     gir,
                     &plan.members,
+                    &plan.member_digests,
                     component,
                     input_fingerprint,
                     policy,
@@ -168,34 +171,37 @@ fn plan_instances(module: &Module, mono: &MonoWorldV1) -> Result<InstancePlan, c
         owner_of[owner.definition.index()]
             .is_some_and(|index| module.owners[index].definition == owner.definition)
     }));
-    // 定义表按「内建前缀 + 用户追加」定序，不再是全局按键排序；实例键只带定义键，这里建按键
-    // 有序的索引副本。实例表按 digest 排序，映射使用稠密实例下标。
-    let mut definition_by_key: Vec<_> = module
-        .definitions
-        .iter()
-        .enumerate()
-        .map(|(index, definition)| (definition.key, index))
-        .collect();
-    definition_by_key.sort_unstable();
     let digests: Vec<_> = mono
         .instances
         .iter()
         .map(|instance| digest_of(&instance.mono_key))
         .collect();
     let mut body_of_instance = vec![None; mono.instances.len()];
-    let mut selected = Vec::new();
+    let mut selected = Vec::with_capacity(mono.instances.len());
     for (index, instance) in mono.instances.iter().enumerate() {
         let key = instance
             .mono_key
             .get(..32)
             .ok_or_else(|| invalid("实例键缺少定义身份"))?;
-        let definition = definition_by_key
-            .binary_search_by(|(candidate, _)| candidate.as_slice().cmp(key))
-            .map(|position| definition_by_key[position].1)
-            .map_err(|_| invalid("闭合实例引用未知定义"))?;
+        // `instance.definition` 直接给出 HIR 定义下标，O(1) 校验其稳定键与 `mono_key[..32]` 一致，
+        // 避免构造并排序整张 4,800+ 定义的索引表。
+        let def_hint = instance.definition as usize;
+        let definition = if module
+            .definitions
+            .get(def_hint)
+            .is_some_and(|definition| definition.key.as_slice() == key)
+        {
+            def_hint
+        } else {
+            module
+                .definitions
+                .iter()
+                .position(|definition| definition.key.as_slice() == key)
+                .ok_or_else(|| invalid("闭合实例引用未知定义"))?
+        };
         if let Some(owner) = owner_of[definition] {
             body_of_instance[index] = Some(selected.len());
-            selected.push((instance, owner));
+            selected.push((instance, digests[index], owner));
         } else if module.definitions[definition].kind != crate::hir::DefinitionKind::Constant {
             return Err(invalid(&format!(
                 "可执行实例 `{}` 缺少 HIR body",
@@ -204,13 +210,14 @@ fn plan_instances(module: &Module, mono: &MonoWorldV1) -> Result<InstancePlan, c
         }
     }
     let mut members = Vec::with_capacity(selected.len());
+    let mut member_digests = Vec::with_capacity(selected.len());
     let mut graph = Vec::with_capacity(selected.len());
     let target = |digest: &[u8; 32]| {
         digests
             .binary_search(digest)
             .map_err(|_| invalid("实例图含未闭合的 callee"))
     };
-    for (instance, owner_index) in selected {
+    for (instance, digest, owner_index) in selected {
         let calls = instance
             .call_targets
             .iter()
@@ -228,6 +235,7 @@ fn plan_instances(module: &Module, mono: &MonoWorldV1) -> Result<InstancePlan, c
             }
         }
         graph.push(successors);
+        member_digests.push(digest);
         members.push(SccMember {
             mono_key: instance.mono_key.clone(),
             owner: callgraph::callable_key_at(module, owner_index),
@@ -236,6 +244,7 @@ fn plan_instances(module: &Module, mono: &MonoWorldV1) -> Result<InstancePlan, c
     }
     Ok(InstancePlan {
         members,
+        member_digests,
         sccs: callgraph::strongly_connected_components(&graph),
         successors: graph,
     })
@@ -249,6 +258,7 @@ fn scc_summary(
     module: &Module,
     gir: &GirWorldV1,
     members: &[SccMember],
+    member_digests: &[[u8; 32]],
     component: &[usize],
     input: [u8; 32],
     policy: AnalysisPolicyV1,
@@ -260,7 +270,14 @@ fn scc_summary(
         impl FnOnce() -> crate::gir::passing::PassingTable,
     >,
 ) -> Result<(SccSummaryV1, encode::EncodedScc, DependencyFingerprint), QueryError> {
-    let mut bytes = input.to_vec();
+    let key_bytes_len: usize = 32
+        + 8
+        + component
+            .iter()
+            .map(|&index| members[index].mono_key.len())
+            .sum::<usize>();
+    let mut bytes = Vec::with_capacity(key_bytes_len);
+    bytes.extend_from_slice(&input);
     bytes.extend_from_slice(
         &u64::try_from(component.len())
             .expect("SCC 大小适配 GBC1")
@@ -280,7 +297,7 @@ fn scc_summary(
                 }
             }
         }
-        let summary = match installed_scc(members, component, installed)? {
+        let summary = match installed_scc(members, member_digests, component, installed)? {
             Some(summary) => summary,
             None => solver::analyze_scc(
                 module,
@@ -333,12 +350,13 @@ fn scc_summary(
 /// 编号前缀，分片里的证明必须指向本成员自己的 owner。
 fn installed_scc(
     members: &[SccMember],
+    member_digests: &[[u8; 32]],
     component: &[usize],
     (installed, entries): (&InstalledFunctions, &[RuntimeFunctionArtifactV1]),
 ) -> Result<Option<SccSummaryV1>, QueryError> {
     let mut shards = Vec::with_capacity(component.len());
     for &index in component {
-        match installed.entry(entries, &digest_of(&members[index].mono_key)) {
+        match installed.entry(entries, &member_digests[index]) {
             Some(entry) => shards.push(entry),
             None => {
                 debug_assert!(
@@ -386,7 +404,8 @@ fn function_summary(
     input: [u8; 32],
     queries: &QueryEngine,
 ) -> Result<(FunctionSummary, DependencyFingerprint), crate::query::QueryError> {
-    let mut bytes = input.to_vec();
+    let mut bytes = Vec::with_capacity(32 + mono_key.len());
+    bytes.extend_from_slice(&input);
     bytes.extend_from_slice(mono_key);
     let key = QueryKey::new(QueryKind::FunctionAnalysisSummary, FUNCTION_SCHEMA, bytes);
     let mut fresh = None;

@@ -46,20 +46,19 @@ pub struct MonoKey {
 }
 
 impl MonoKey {
-    /// GBC1 规范字节；相同字段值必须逐字节一致。
-    pub fn canonical_bytes(&self) -> Vec<u8> {
-        let mut out = Vec::new();
+    /// 把 GBC1 规范字节追加到调用方缓冲中；相同字段值必须逐字节一致。
+    pub fn encode_into(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.definition);
         encode_u64(
-            &mut out,
+            out,
             u64::try_from(self.type_arguments.len()).expect("类型实参数量适配 GBC1"),
         );
         for argument in &self.type_arguments {
             out.extend_from_slice(argument);
         }
-        encode_byte_sequences(&mut out, &self.const_arguments);
+        encode_byte_sequences(out, &self.const_arguments);
         encode_u64(
-            &mut out,
+            out,
             u64::try_from(self.selected_impls.len()).expect("impl 数量适配 GBC1"),
         );
         for key in &self.selected_impls {
@@ -70,15 +69,59 @@ impl MonoKey {
             MonoCallAbi::C => 1,
         };
         out.extend_from_slice(&abi.to_le_bytes());
-        encode_string(&mut out, &self.target);
+        encode_string(out, &self.target);
         out.push(u8::from(self.harness_mode));
         out.extend_from_slice(&self.instrumentation_mode.to_le_bytes());
+    }
+
+    /// GBC1 规范字节；相同字段值必须逐字节一致。
+    pub fn canonical_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(
+            64 + self.type_arguments.len() * 32
+                + self.selected_impls.len() * 32
+                + self.target.len(),
+        );
+        self.encode_into(&mut out);
         out
     }
 
-    /// `gugu-mono-v1` 域摘要。
+    /// `gugu-mono-v1` 域摘要；流式喂入 blake3，不分配临时字节缓冲。
     pub fn digest(&self) -> [u8; 32] {
-        hash_domain("gugu-mono-v1", &self.canonical_bytes())
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(b"gugu-mono-v1");
+        hasher.update(&[0]);
+        hasher.update(&self.definition);
+        hasher.update(
+            &u64::try_from(self.type_arguments.len())
+                .expect("类型实参数量适配 GBC1")
+                .to_le_bytes(),
+        );
+        for argument in &self.type_arguments {
+            hasher.update(argument);
+        }
+        hasher.update(&(self.const_arguments.len() as u64).to_le_bytes());
+        for sequence in &self.const_arguments {
+            hasher.update(&(sequence.len() as u64).to_le_bytes());
+            hasher.update(sequence);
+        }
+        hasher.update(
+            &u64::try_from(self.selected_impls.len())
+                .expect("impl 数量适配 GBC1")
+                .to_le_bytes(),
+        );
+        for key in &self.selected_impls {
+            hasher.update(key);
+        }
+        let abi = match self.call_abi {
+            MonoCallAbi::Gugu => 0u16,
+            MonoCallAbi::C => 1,
+        };
+        hasher.update(&abi.to_le_bytes());
+        hasher.update(&(self.target.len() as u64).to_le_bytes());
+        hasher.update(self.target.as_bytes());
+        hasher.update(&[u8::from(self.harness_mode)]);
+        hasher.update(&self.instrumentation_mode.to_le_bytes());
+        *hasher.finalize().as_bytes()
     }
 }
 
@@ -90,20 +133,68 @@ pub type StableTypeKey = [u8; 32];
 pub struct MonoInterner {
     keys: HashMap<[u8; 32], Vec<u8>>,
     types: HashMap<StableTypeKey, Vec<u8>>,
+    scratch: Vec<u8>,
 }
 
 impl MonoInterner {
     /// 登记 `MonoKey`，返回域摘要；冲突立即报错停止。
     pub fn intern_key(&mut self, key: &MonoKey) -> Result<[u8; 32], Diagnostic> {
-        let canonical = key.canonical_bytes();
-        let digest = hash_domain("gugu-mono-v1", &canonical);
-        intern(&mut self.keys, digest, canonical, "MonoKey")
+        self.scratch.clear();
+        key.encode_into(&mut self.scratch);
+        let digest = hash_domain("gugu-mono-v1", &self.scratch);
+        intern_ref(&mut self.keys, digest, &self.scratch, "MonoKey")
     }
 
     /// 登记规范类型字节，返回稳定类型键。
     pub fn intern_type(&mut self, canonical: Vec<u8>) -> Result<StableTypeKey, Diagnostic> {
         let digest = hash_domain("gugu-mono-v1", &canonical);
         intern(&mut self.types, digest, canonical, "StableTypeKey")
+    }
+
+    /// 以切片方式登记规范类型字节，命中缓存时不克隆。
+    pub fn intern_type_ref(&mut self, canonical: &[u8]) -> Result<StableTypeKey, Diagnostic> {
+        let digest = hash_domain("gugu-mono-v1", canonical);
+        intern_ref(&mut self.types, digest, canonical, "StableTypeKey")
+    }
+
+    /// 登记已在内建前缀解码期验证过摘要的 `MonoKey` 规范字节，跳过重复编码与哈希。
+    pub(super) fn intern_known_key(
+        &mut self,
+        digest: [u8; 32],
+        canonical: &[u8],
+    ) -> Result<[u8; 32], Diagnostic> {
+        debug_assert!(!canonical.is_empty());
+        intern_ref(&mut self.keys, digest, canonical, "MonoKey")
+    }
+
+    /// 登记已在内建前缀解码期验证过摘要的规范类型字节，跳过重复哈希。
+    pub(super) fn intern_known_type(
+        &mut self,
+        digest: StableTypeKey,
+        canonical: &[u8],
+    ) -> Result<StableTypeKey, Diagnostic> {
+        debug_assert!(!canonical.is_empty());
+        intern_ref(&mut self.types, digest, canonical, "StableTypeKey")
+    }
+}
+
+fn intern_ref(
+    table: &mut HashMap<[u8; 32], Vec<u8>>,
+    digest: [u8; 32],
+    canonical: &[u8],
+    kind: &str,
+) -> Result<[u8; 32], Diagnostic> {
+    match table.get(&digest) {
+        Some(existing) if existing.as_slice() == canonical => Ok(digest),
+        Some(_) => Err(Diagnostic::error(
+            DiagnosticCode::DefinitionHashCollision,
+            format!("{kind} 摘要冲突：相同 digest 的规范字节不同"),
+            None,
+        )),
+        None => {
+            table.insert(digest, canonical.to_vec());
+            Ok(digest)
+        }
     }
 }
 
@@ -301,7 +392,18 @@ impl<'a> MonoContext<'a> {
     /// 不允许任何调用方对同一 `Ty` 走第二条编码路径——否则 `TypeId`、类型描述符与
     /// `universe.record` 无法互相解析。
     pub fn type_key(&self, ty: &Ty) -> Result<StableTypeKey, Diagnostic> {
-        Ok(hash_domain("gugu-mono-v1", &self.encode_type(ty)?))
+        thread_local! {
+            static SCRATCH: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+        }
+        SCRATCH.with(|cell| {
+            if let Ok(mut buffer) = cell.try_borrow_mut() {
+                buffer.clear();
+                self.encode_type_into(ty, &mut buffer)?;
+                Ok(hash_domain("gugu-mono-v1", &buffer))
+            } else {
+                Ok(hash_domain("gugu-mono-v1", &self.encode_type(ty)?))
+            }
+        })
     }
 
     fn encode_type_into(&self, ty: &Ty, out: &mut Vec<u8>) -> Result<(), Diagnostic> {

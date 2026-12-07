@@ -3,7 +3,79 @@ use super::super::model::{Model, Ty, substitute};
 use super::select::covers;
 use super::{Implementation, Member, MemberKind, Obligation};
 use crate::Diagnostic;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+
+/// 用于把重叠检查分桶的 `self_ty` 顶层构造子；泛型参数或投影可与任意具体类型重叠，单独放进通配桶。
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+enum SelfHead {
+    Wildcard,
+    Named(usize),
+    Opaque(u32),
+    Never,
+    Unit,
+    Bool,
+    Int(bool, u16),
+    Float(u16),
+    Char,
+    String,
+    TypeId,
+    Formatter,
+    Range,
+    ChanClosed,
+    TrySendErr,
+    TryRecvErr,
+    Panic,
+    Ref,
+    Ptr,
+    MaybeUninit,
+    Slice,
+    Array,
+    Tuple(usize),
+    Function(usize),
+    Callable,
+    Dyn,
+    Option,
+    Result,
+    Chan,
+    Join,
+}
+
+fn self_head(ty: &Ty) -> SelfHead {
+    match ty {
+        Ty::Param(_) | Ty::Projection(..) | Ty::Var(_) | Ty::Error | Ty::Const(_) => {
+            SelfHead::Wildcard
+        }
+        Ty::Named(id, _) => SelfHead::Named(*id),
+        Ty::Opaque(id, _) => SelfHead::Opaque(*id),
+        Ty::Never => SelfHead::Never,
+        Ty::Unit => SelfHead::Unit,
+        Ty::Bool => SelfHead::Bool,
+        Ty::Int { signed, bits } => SelfHead::Int(*signed, *bits),
+        Ty::Float(bits) => SelfHead::Float(*bits),
+        Ty::Char => SelfHead::Char,
+        Ty::String => SelfHead::String,
+        Ty::TypeId => SelfHead::TypeId,
+        Ty::Formatter => SelfHead::Formatter,
+        Ty::Range => SelfHead::Range,
+        Ty::ChanClosed => SelfHead::ChanClosed,
+        Ty::TrySendErr => SelfHead::TrySendErr,
+        Ty::TryRecvErr => SelfHead::TryRecvErr,
+        Ty::Panic => SelfHead::Panic,
+        Ty::Ref(_) => SelfHead::Ref,
+        Ty::Ptr(_) => SelfHead::Ptr,
+        Ty::MaybeUninit(_) => SelfHead::MaybeUninit,
+        Ty::Slice(_) => SelfHead::Slice,
+        Ty::Array(_, _) => SelfHead::Array,
+        Ty::Tuple(fields) => SelfHead::Tuple(fields.len()),
+        Ty::Function(params, _) => SelfHead::Function(params.len()),
+        Ty::Callable(..) => SelfHead::Callable,
+        Ty::Dyn(_) => SelfHead::Dyn,
+        Ty::Option(_) => SelfHead::Option,
+        Ty::Result(_, _) => SelfHead::Result,
+        Ty::Chan(_) => SelfHead::Chan,
+        Ty::Join(_) => SelfHead::Join,
+    }
+}
 
 /// 单个泛型 bound 形式化后的结果：trait 引用或函数类型。
 type FormedBound = (Option<super::TraitRef>, Option<Ty>);
@@ -13,57 +85,133 @@ impl Model<'_> {
         for implementation in &self.traits.implementations {
             self.validate_implementation(implementation)?;
         }
-        for (index, a) in self.traits.implementations.iter().enumerate() {
-            for b in &self.traits.implementations[index + 1..] {
-                if a.interface.as_ref().map(|t| t.id) != b.interface.as_ref().map(|t| t.id)
-                    || !overlap(a, b)
-                {
-                    continue;
+        // 按 (trait_id, self_ty 顶层头) 分桶，把全表 O(I²) 重叠扫描压为仅比对可能重叠的同桶 impl。
+        let mut inherent_by_head: HashMap<SelfHead, Vec<usize>> = HashMap::new();
+        let mut inherent_wildcards: Vec<usize> = Vec::new();
+        let mut trait_by_id: Vec<Vec<usize>> = vec![Vec::new(); self.traits.interfaces.len()];
+        for (index, implementation) in self.traits.implementations.iter().enumerate() {
+            match &implementation.interface {
+                None => match self_head(&implementation.self_ty) {
+                    SelfHead::Wildcard => inherent_wildcards.push(index),
+                    head => inherent_by_head.entry(head).or_default().push(index),
+                },
+                Some(interface) => {
+                    debug_assert!(interface.id < trait_by_id.len());
+                    trait_by_id[interface.id].push(index);
                 }
-                if a.interface.is_none() {
-                    if a.members.keys().any(|name| b.members.contains_key(name)) {
-                        return Err(
-                            self.trait_error(b.definition, "重叠固有 impl 不能声明同名关联项")
-                        );
-                    }
-                    continue;
+            }
+        }
+        let check_inherent_pair = |a_idx: usize, b_idx: usize| -> Result<(), Diagnostic> {
+            let (a_idx, b_idx) = if a_idx < b_idx {
+                (a_idx, b_idx)
+            } else {
+                (b_idx, a_idx)
+            };
+            let a = &self.traits.implementations[a_idx];
+            let b = &self.traits.implementations[b_idx];
+            if overlap(a, b) && a.members.keys().any(|name| b.members.contains_key(name)) {
+                return Err(self.trait_error(b.definition, "重叠固有 impl 不能声明同名关联项"));
+            }
+            Ok(())
+        };
+        for group in inherent_by_head.values() {
+            for (pos, &a_idx) in group.iter().enumerate() {
+                for &b_idx in &group[pos + 1..] {
+                    check_inherent_pair(a_idx, b_idx)?;
                 }
-                let ab = covers(a, b);
-                let ba = covers(b, a);
-                let (general, specific, bindings) = match (ab, ba) {
-                    (Some(bindings), None) => (a, b, bindings),
-                    (None, Some(bindings)) => (b, a, bindings),
-                    _ => {
-                        return Err(
-                            self.trait_error(b.definition, "impl 重叠无法形成严格具体性顺序")
-                        );
-                    }
-                };
-                if general.negative && !specific.negative {
-                    return Err(self.trait_error(
-                        specific.definition,
-                        "肯定 impl 不能覆盖否定 impl 的禁止范围",
-                    ));
+                for &w_idx in &inherent_wildcards {
+                    check_inherent_pair(a_idx, w_idx)?;
                 }
-                if specific.negative {
-                    continue;
+            }
+        }
+        for (pos, &a_idx) in inherent_wildcards.iter().enumerate() {
+            for &b_idx in &inherent_wildcards[pos + 1..] {
+                check_inherent_pair(a_idx, b_idx)?;
+            }
+        }
+        let check_trait_pair = |a_idx: usize, b_idx: usize| -> Result<(), Diagnostic> {
+            let (a_idx, b_idx) = if a_idx < b_idx {
+                (a_idx, b_idx)
+            } else {
+                (b_idx, a_idx)
+            };
+            let a = &self.traits.implementations[a_idx];
+            let b = &self.traits.implementations[b_idx];
+            if !overlap(a, b) {
+                return Ok(());
+            }
+            let ab = covers(a, b);
+            let ba = covers(b, a);
+            let (general, specific, bindings) = match (ab, ba) {
+                (Some(bindings), None) => (a, b, bindings),
+                (None, Some(bindings)) => (b, a, bindings),
+                _ => {
+                    return Err(self.trait_error(b.definition, "impl 重叠无法形成严格具体性顺序"));
                 }
-                for (name, member) in &general.members {
-                    if let Some(other) = specific.members.get(name) {
-                        let bindings = self.method_bindings(member, other, &bindings)?;
-                        self.compare_member_kinds(
-                            &member.kind,
-                            &other.kind,
-                            &bindings,
-                            &specific.obligations,
+            };
+            if general.negative && !specific.negative {
+                return Err(self.trait_error(
+                    specific.definition,
+                    "肯定 impl 不能覆盖否定 impl 的禁止范围",
+                ));
+            }
+            if specific.negative {
+                return Ok(());
+            }
+            for (name, member) in &general.members {
+                if let Some(other) = specific.members.get(name) {
+                    let bindings = self.method_bindings(member, other, &bindings)?;
+                    self.compare_member_kinds(
+                        &member.kind,
+                        &other.kind,
+                        &bindings,
+                        &specific.obligations,
+                    )
+                    .map_err(|_| {
+                        self.trait_error(
+                            specific.definition,
+                            format!("特化不能改变 `{name}` 的签名、关联类型或关联常量"),
                         )
-                        .map_err(|_| {
-                            self.trait_error(
-                                specific.definition,
-                                format!("特化不能改变 `{name}` 的签名、关联类型或关联常量"),
-                            )
-                        })?;
+                    })?;
+                }
+            }
+            Ok(())
+        };
+        let mut by_head: HashMap<SelfHead, Vec<usize>> = HashMap::new();
+        let mut wildcards: Vec<usize> = Vec::new();
+        for group in &trait_by_id {
+            if group.len() < 2 {
+                continue;
+            }
+            if group.len() <= 8 {
+                for (pos, &a_idx) in group.iter().enumerate() {
+                    for &b_idx in &group[pos + 1..] {
+                        check_trait_pair(a_idx, b_idx)?;
                     }
+                }
+                continue;
+            }
+            by_head.clear();
+            wildcards.clear();
+            for &idx in group {
+                match self_head(&self.traits.implementations[idx].self_ty) {
+                    SelfHead::Wildcard => wildcards.push(idx),
+                    head => by_head.entry(head).or_default().push(idx),
+                }
+            }
+            for bucket in by_head.values() {
+                for (pos, &a_idx) in bucket.iter().enumerate() {
+                    for &b_idx in &bucket[pos + 1..] {
+                        check_trait_pair(a_idx, b_idx)?;
+                    }
+                    for &w_idx in &wildcards {
+                        check_trait_pair(a_idx, w_idx)?;
+                    }
+                }
+            }
+            for (pos, &a_idx) in wildcards.iter().enumerate() {
+                for &b_idx in &wildcards[pos + 1..] {
+                    check_trait_pair(a_idx, b_idx)?;
                 }
             }
         }

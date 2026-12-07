@@ -24,10 +24,66 @@ pub struct BuiltinInstance {
     glue: Vec<String>,
 }
 
+/// 内存内建实例缓存条目：持有原始记录以及预计算的摘要、callee 规范字节与投影摘要，
+/// 使热编译命中时零序列化、零 BLAKE3 哈希并免去 `InstanceRecordV1` 克隆与 `summary_of` 重算。
+pub(super) struct CachedBuiltinInstance {
+    raw: BuiltinInstance,
+    digest: [u8; 32],
+    callee_keys: Vec<([u8; 32], Vec<u8>)>,
+    argument_type_digests: Vec<[u8; 32]>,
+    metadata_root_digests: Vec<[u8; 32]>,
+    summary: super::collect::InstanceSummaryV1,
+    /// `summary` 的 GBC1 规范编码字节，供 `MonoWorldV1::graph_fingerprint` 流式复用，
+    /// 避免每轮编译重新序列化上千个未修改的内建 `InstanceSummaryV1`。
+    summary_bytes: Vec<u8>,
+}
+
+impl CachedBuiltinInstance {
+    fn build(
+        raw: BuiltinInstance,
+        digest: [u8; 32],
+        callee_keys: Vec<([u8; 32], Vec<u8>)>,
+        argument_type_digests: Vec<[u8; 32]>,
+        metadata_root_digests: Vec<[u8; 32]>,
+    ) -> Self {
+        let summary = super::collect::summary_of_ref(&raw.record, &callee_keys);
+        let summary_bytes = crate::canonical::to_vec(&summary).expect("内建实例摘要规范编码");
+        Self {
+            raw,
+            digest,
+            callee_keys,
+            argument_type_digests,
+            metadata_root_digests,
+            summary,
+            summary_bytes,
+        }
+    }
+
+    pub(super) fn record_ref(&self) -> &InstanceRecordV1 {
+        &self.raw.record
+    }
+
+    pub(super) fn callee_digest(&self, index: usize) -> [u8; 32] {
+        self.callee_keys[index].0
+    }
+
+    pub(super) fn glue(&self) -> &[String] {
+        &self.raw.glue
+    }
+
+    pub(super) fn summary(&self) -> &super::collect::InstanceSummaryV1 {
+        &self.summary
+    }
+
+    pub(super) fn summary_bytes(&self) -> &[u8] {
+        &self.summary_bytes
+    }
+}
+
 /// 由同一已校验内建前缀持有；实例数量由实际泛型实参决定，只需要按摘要点查。
 #[derive(Default)]
 pub struct BuiltinMonoCache {
-    entries: RwLock<HashMap<[u8; 32], Arc<BuiltinInstance>>>,
+    entries: RwLock<HashMap<[u8; 32], Arc<CachedBuiltinInstance>>>,
 }
 
 pub(super) struct InstalledBuiltin<'a> {
@@ -159,19 +215,44 @@ impl BuiltinMonoCache {
             .collect();
         let mut entries = HashMap::with_capacity(records.len());
         let mut interner = MonoInterner::default();
+        let mut scratch = Vec::new();
         for record in records {
-            validate(&record, module, limits).map_err(|error| vec![error])?;
+            let argument_type_digests =
+                validate(&record, module, limits, &mut scratch).map_err(|error| vec![error])?;
+            let callee_keys: Vec<([u8; 32], Vec<u8>)> = record
+                .record
+                .callees
+                .iter()
+                .map(|callee| {
+                    let canonical = callee.key.canonical_bytes();
+                    let digest = crate::hash::hash_domain("gugu-mono-v1", &canonical);
+                    (digest, canonical)
+                })
+                .collect();
+            let metadata_root_digests: Vec<[u8; 32]> = record
+                .record
+                .metadata_roots
+                .iter()
+                .map(|ty| crate::hash::hash_domain("gugu-mono-v1", ty))
+                .collect();
             validate_references(
                 &record,
                 owners[record.record.definition as usize],
                 &implementations,
+                &callee_keys,
+                &metadata_root_digests,
             )
             .map_err(|error| vec![error])?;
-            intern_record(&record, &mut interner).map_err(|error| vec![error])?;
-            if entries
-                .insert(record.key.digest(), Arc::new(record))
-                .is_some()
-            {
+            let digest = crate::hash::hash_domain("gugu-mono-v1", &record.record.mono_key);
+            let cached = CachedBuiltinInstance::build(
+                record,
+                digest,
+                callee_keys,
+                argument_type_digests,
+                metadata_root_digests,
+            );
+            intern_cached(&cached, &mut interner).map_err(|error| vec![error])?;
+            if entries.insert(digest, Arc::new(cached)).is_some() {
                 return Err(vec![invalid("内建实例表包含重复 MonoKey")]);
             }
         }
@@ -187,7 +268,7 @@ impl BuiltinMonoCache {
         records.sort_unstable_by_key(|(digest, _)| **digest);
         records
             .into_iter()
-            .map(|(_, record)| (**record).clone())
+            .map(|(_, entry)| entry.raw.clone())
             .collect()
     }
 }
@@ -238,7 +319,7 @@ pub fn record_all_roots(
 ) -> Result<(), Vec<Diagnostic>> {
     let retain_runtime_roots = context.retain_runtime_roots;
     context.retain_runtime_roots = true;
-    let result = crate::mono::close(context, queries, gir).map(|_| ());
+    let result = crate::mono::close_without_contracts(context, queries, gir).map(|_| ());
     context.retain_runtime_roots = retain_runtime_roots;
     result
 }
@@ -246,8 +327,9 @@ pub fn record_all_roots(
 pub(super) fn load(
     context: &MonoContext<'_>,
     interner: &mut MonoInterner,
+    digest: [u8; 32],
     entry: &WalkEntry,
-) -> Result<Option<Arc<BuiltinInstance>>, Diagnostic> {
+) -> Result<Option<Arc<CachedBuiltinInstance>>, Diagnostic> {
     let Some(installed) = &context.builtin else {
         return Ok(None);
     };
@@ -261,29 +343,21 @@ pub(super) fn load(
         .entries
         .read()
         .expect("内建实例缓存锁未中毒")
-        .get(&entry.key.digest())
+        .get(&digest)
         .cloned();
     let Some(cached) = cached else {
         return Ok(None);
     };
-    if cached.key != entry.key || cached.record.definition != entry.definition.0 {
+    if cached.raw.key != entry.key || cached.raw.record.definition != entry.definition.0 {
         return Err(invalid("内建实例缓存的 MonoKey 摘要冲突"));
     }
-    intern_record(&cached, interner)?;
+    intern_cached(&cached, interner)?;
     Ok(Some(cached))
-}
-
-impl BuiltinInstance {
-    pub(super) fn record(&self) -> InstanceRecordV1 {
-        self.record.clone()
-    }
-    pub(super) fn glue(&self) -> &[String] {
-        &self.glue
-    }
 }
 
 pub(super) fn store(
     context: &MonoContext<'_>,
+    digest: [u8; 32],
     entry: &WalkEntry,
     record: &InstanceRecordV1,
     glue: &[String],
@@ -308,19 +382,44 @@ pub(super) fn store(
         .flat_map(|seed| &seed.arguments)
         .filter(|ty| !matches!(ty, Ty::Const(_)))
         .map(|ty| context.encode_type(ty))
-        .collect::<Result<_, _>>()?;
-    let cached = BuiltinInstance {
+        .collect::<Result<Vec<_>, _>>()?;
+    let argument_type_digests = argument_types
+        .iter()
+        .map(|ty| crate::hash::hash_domain("gugu-mono-v1", ty))
+        .collect();
+    let callee_keys = record
+        .callees
+        .iter()
+        .map(|callee| {
+            let canonical = callee.key.canonical_bytes();
+            let digest = crate::hash::hash_domain("gugu-mono-v1", &canonical);
+            (digest, canonical)
+        })
+        .collect();
+    let metadata_root_digests = record
+        .metadata_roots
+        .iter()
+        .map(|ty| crate::hash::hash_domain("gugu-mono-v1", ty))
+        .collect();
+    let raw = BuiltinInstance {
         key: entry.key.clone(),
         record: record.clone(),
         argument_types,
         glue: glue.to_vec(),
     };
+    let cached = CachedBuiltinInstance::build(
+        raw,
+        digest,
+        callee_keys,
+        argument_type_digests,
+        metadata_root_digests,
+    );
     installed
         .cache
         .entries
         .write()
         .expect("内建实例缓存锁未中毒")
-        .entry(entry.key.digest())
+        .entry(digest)
         .or_insert_with(|| Arc::new(cached));
     Ok(())
 }
@@ -329,11 +428,14 @@ fn validate(
     record: &BuiltinInstance,
     module: &hir::Module,
     limits: Limits<'_>,
-) -> Result<(), Diagnostic> {
+    scratch: &mut Vec<u8>,
+) -> Result<Vec<[u8; 32]>, Diagnostic> {
     let instance = &record.record;
+    scratch.clear();
+    record.key.encode_into(scratch);
     if instance.schema != INSTANCE_SCHEMA
         || !limits.record(instance)
-        || instance.mono_key != record.key.canonical_bytes()
+        || instance.mono_key.as_slice() != scratch.as_slice()
         || instance.const_arguments != record.key.const_arguments
         || module.definitions[instance.definition as usize].key != record.key.definition
         || instance.callees.iter().any(|callee| {
@@ -366,35 +468,50 @@ fn validate(
     {
         return Err(invalid("内建实例记录的 callee 类型参数与稳定键不一致"));
     }
-    Ok(())
+    Ok(argument_keys)
 }
 
-fn intern_record(record: &BuiltinInstance, interner: &mut MonoInterner) -> Result<(), Diagnostic> {
-    interner.intern_key(&record.key)?;
-    for seed in &record.record.callees {
-        interner.intern_key(&seed.key)?;
+fn intern_cached(
+    cached: &CachedBuiltinInstance,
+    interner: &mut MonoInterner,
+) -> Result<[u8; 32], Diagnostic> {
+    interner.intern_known_key(cached.digest, &cached.raw.record.mono_key)?;
+    for (digest, canonical) in &cached.callee_keys {
+        interner.intern_known_key(*digest, canonical)?;
     }
-    for ty in record
-        .argument_types
+    for (digest, ty) in cached
+        .argument_type_digests
         .iter()
-        .chain(&record.record.metadata_roots)
-        .chain(record.record.types.iter().map(|record| &record.canonical))
+        .zip(&cached.raw.argument_types)
     {
-        interner.intern_type(ty.clone())?;
+        interner.intern_known_type(*digest, ty)?;
     }
-    Ok(())
+    for (digest, ty) in cached
+        .metadata_root_digests
+        .iter()
+        .zip(&cached.raw.record.metadata_roots)
+    {
+        interner.intern_known_type(*digest, ty)?;
+    }
+    for record in &cached.raw.record.types {
+        interner.intern_known_type(record.key, &record.canonical)?;
+    }
+    Ok(cached.digest)
 }
 
 fn validate_references(
     cached: &BuiltinInstance,
     owner: Option<&hir::Owner>,
     implementations: &HashSet<[u8; 32]>,
+    callee_keys: &[([u8; 32], Vec<u8>)],
+    metadata_root_digests: &[[u8; 32]],
 ) -> Result<(), Diagnostic> {
     let record = &cached.record;
     let callees: HashMap<_, _> = record
         .callees
         .iter()
-        .map(|callee| (callee.key.digest(), callee))
+        .zip(callee_keys)
+        .map(|(callee, (digest, _))| (*digest, callee))
         .collect();
     if record.parameter_count as usize != owner.map_or(0, |owner| owner.parameters.len())
         || callees.len() != record.callees.len()
@@ -409,10 +526,7 @@ fn validate_references(
         })
         || record.vtable_roots.iter().any(|root| {
             !record.metadata_roots.contains(&root.self_type)
-                || !record
-                    .metadata_roots
-                    .iter()
-                    .any(|ty| crate::hash::hash_domain("gugu-mono-v1", ty) == root.dyn_type)
+                || !metadata_root_digests.contains(&root.dyn_type)
                 || root
                     .methods
                     .iter()
@@ -450,20 +564,17 @@ fn valid_site(owner: Option<&hir::Owner>, site: CallSite, callee: hir::DefId) ->
 }
 
 fn validate_types(record: &InstanceRecordV1) -> Result<(), Diagnostic> {
-    let mut universe = crate::late::universe::TypeUniverse {
-        records: record.types.clone(),
-        ..Default::default()
-    };
-    universe.fingerprint = universe.fingerprint();
-    universe.verify()?;
+    crate::late::universe::TypeUniverse::verify_records(&record.types)?;
     if !record
         .type_bindings
         .windows(2)
         .all(|pair| pair[0].0 < pair[1].0)
-        || record
-            .type_bindings
-            .iter()
-            .any(|(_, key)| universe.type_id(key).is_none())
+        || record.type_bindings.iter().any(|(_, key)| {
+            record
+                .types
+                .binary_search_by_key(key, |entry| entry.key)
+                .is_err()
+        })
     {
         return Err(invalid("内建实例的类型绑定没有对应类型记录"));
     }

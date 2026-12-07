@@ -16,7 +16,8 @@ use crate::hash::hash_domain;
 use crate::query::QueryEngine;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::sync::Arc;
 
 /// `MonoWorldV1` schema。
 pub const MONO_SCHEMA: u32 = 9;
@@ -89,6 +90,17 @@ pub fn close(
     queries: &QueryEngine,
     gir: &crate::gir::GirWorldV1,
 ) -> Result<MonoWorldV1, Vec<Diagnostic>> {
+    close_with_contracts(context, interner, queries, gir, true)
+}
+
+/// 收集根并闭合可达实例图；当上层直接接管物化 `record_types` 或仅录制闭包时跳过契约视图收集。
+pub fn close_with_contracts(
+    context: &MonoContext<'_>,
+    interner: &mut MonoInterner,
+    queries: &QueryEngine,
+    gir: &crate::gir::GirWorldV1,
+    collect_contracts: bool,
+) -> Result<MonoWorldV1, Vec<Diagnostic>> {
     let (roots, seeds) = roots::collect(context, interner, queries)?;
     let record_roots = roots.record_keys;
     let body_indices = body_indices(gir, context.module.definitions.len());
@@ -98,8 +110,10 @@ pub fn close(
     }
     driver.run(gir)?;
     let mut world = driver.world(input_fingerprint(context));
-    world.contracts =
-        crate::contract::contract_view::collect(context).map_err(|error| vec![error])?;
+    if collect_contracts {
+        world.contracts =
+            crate::contract::contract_view::collect(context).map_err(|error| vec![error])?;
+    }
     Ok(world)
 }
 
@@ -157,6 +171,11 @@ pub fn empty_world() -> MonoWorldV1 {
     }
 }
 
+enum DoneRecord {
+    Builtin(Arc<super::builtin::CachedBuiltinInstance>),
+    Fresh(Box<InstanceRecordV1>),
+}
+
 struct Driver<'a, 'b> {
     context: &'a MonoContext<'b>,
     interner: &'a mut MonoInterner,
@@ -166,9 +185,11 @@ struct Driver<'a, 'b> {
     /// 已入队 key -> 工作条目 + ancestry。
     queued: BTreeMap<[u8; 32], (WalkEntry, Vec<AncestryLink>)>,
     /// 已完成实例：按摘要排序（即最终 MonoId 顺序）。
-    done: BTreeMap<[u8; 32], InstanceRecordV1>,
+    done: BTreeMap<[u8; 32], DoneRecord>,
     root_digests: BTreeSet<[u8; 32]>,
     root_categories: BTreeMap<[u8; 32], RootCategoryV1>,
+    /// 已解析并入队的 runtime glue 名称去重集，避免数千次重复 `root_entry` 构造。
+    seen_glue: HashSet<String>,
     body_indices: Vec<Option<usize>>,
 }
 
@@ -190,6 +211,7 @@ impl<'a, 'b> Driver<'a, 'b> {
             done: BTreeMap::new(),
             root_digests: BTreeSet::new(),
             root_categories: BTreeMap::new(),
+            seen_glue: HashSet::new(),
             body_indices,
         }
     }
@@ -223,21 +245,32 @@ impl<'a, 'b> Driver<'a, 'b> {
                 .queued
                 .remove(&digest)
                 .ok_or_else(|| vec![missing_entry()])?;
-            let cached = super::builtin::load(self.context, self.interner, &entry)
+            let cached = super::builtin::load(self.context, self.interner, digest, &entry)
                 .map_err(|error| vec![error])?;
-            let record = match &cached {
-                Some(cached) => cached.record(),
-                None => {
-                    instantiate::instantiate(self.context, self.interner, self.queries, &entry)?
-                }
+            let done_record = match cached {
+                Some(cached) => DoneRecord::Builtin(cached),
+                None => DoneRecord::Fresh(Box::new(instantiate::instantiate(
+                    self.context,
+                    self.interner,
+                    self.queries,
+                    &entry,
+                )?)),
+            };
+            let record = match &done_record {
+                DoneRecord::Builtin(cached) => cached.record_ref(),
+                DoneRecord::Fresh(record) => record,
             };
             let arguments: Vec<_> = entry.bindings.values().cloned().collect();
             let link = AncestryLink {
                 definition: entry.key.definition,
                 type_structure: arguments_structure(&arguments),
             };
-            for callee in &record.callees {
-                self.enqueue_callee(&digest, &ancestry, &link, callee)
+            for (callee_index, callee) in record.callees.iter().enumerate() {
+                let callee_digest = match &done_record {
+                    DoneRecord::Builtin(cached) => cached.callee_digest(callee_index),
+                    DoneRecord::Fresh(_) => callee.key.digest(),
+                };
+                self.enqueue_callee(&digest, &ancestry, &link, callee, callee_digest)
                     .map_err(|errors| {
                         let owner = entry.body.map(|index| &self.context.module.owners[index]);
                         let location = owner
@@ -245,7 +278,7 @@ impl<'a, 'b> Driver<'a, 'b> {
                                 record
                                     .call_targets
                                     .iter()
-                                    .find(|(_, key)| *key == callee.key.digest())
+                                    .find(|(_, key)| *key == callee_digest)
                                     .map(|(site, _)| instantiate::call_location(owner, *site))
                             })
                             .or(self.context.module.definitions[entry.definition.index()]
@@ -262,11 +295,10 @@ impl<'a, 'b> Driver<'a, 'b> {
                             .collect::<Vec<_>>()
                     })?;
             }
-            let glue = match &cached {
-                Some(cached) => Cow::Borrowed(cached.glue()),
-                None => Cow::Owned(self.body_indices[entry.definition.index()].map_or_else(
-                    Vec::new,
-                    |index| {
+            let glue = match &done_record {
+                DoneRecord::Builtin(cached) => Cow::Borrowed(cached.glue()),
+                DoneRecord::Fresh(_) => Cow::Owned(
+                    self.body_indices[entry.definition.index()].map_or_else(Vec::new, |index| {
                         crate::contract::demand::referenced(
                             self.context,
                             &gir.bodies[index],
@@ -275,14 +307,18 @@ impl<'a, 'b> Driver<'a, 'b> {
                         .into_iter()
                         .map(str::to_owned)
                         .collect()
-                    },
-                )),
+                    }),
+                ),
             };
-            if cached.is_none() {
-                super::builtin::store(self.context, &entry, &record, &glue)
+            if let DoneRecord::Fresh(record) = &done_record {
+                super::builtin::store(self.context, digest, &entry, record, &glue)
                     .map_err(|error| vec![error])?;
             }
             for glue in glue.iter() {
+                if self.seen_glue.contains(glue.as_str()) {
+                    continue;
+                }
+                self.seen_glue.insert(glue.clone());
                 if let Some(definition) = crate::contract::demand::definition(self.context, glue) {
                     let entry = instantiate::root_entry(
                         self.context,
@@ -301,7 +337,7 @@ impl<'a, 'b> Driver<'a, 'b> {
             if self.done.len() >= u32::MAX as usize {
                 return Err(vec![instance_limit()]);
             }
-            self.done.insert(digest, record);
+            self.done.insert(digest, done_record);
         }
         Ok(())
     }
@@ -312,8 +348,8 @@ impl<'a, 'b> Driver<'a, 'b> {
         ancestry: &[AncestryLink],
         link: &AncestryLink,
         callee: &super::instantiate::CalleeSeed,
+        digest: [u8; 32],
     ) -> Result<(), Vec<Diagnostic>> {
-        let digest = callee.key.digest();
         if digest == *parent || self.done.contains_key(&digest) || self.queued.contains_key(&digest)
         {
             return Ok(());
@@ -337,14 +373,23 @@ impl<'a, 'b> Driver<'a, 'b> {
     fn world(self, input_fingerprint: [u8; 32]) -> MonoWorldV1 {
         let digests: Vec<[u8; 32]> = self.done.keys().copied().collect();
         let mut externals: BTreeSet<String> = BTreeSet::new();
-        let instances: Vec<_> = self
-            .done
-            .into_values()
-            .map(|record| {
-                externals.extend(record.externals.iter().cloned());
-                summary_of(record)
-            })
-            .collect();
+        let mut instances = Vec::with_capacity(self.done.len());
+        let mut cached_builtins: Vec<Option<Arc<super::builtin::CachedBuiltinInstance>>> =
+            Vec::with_capacity(self.done.len());
+        for entry in self.done.into_values() {
+            match entry {
+                DoneRecord::Builtin(cached) => {
+                    externals.extend(cached.record_ref().externals.iter().cloned());
+                    instances.push(cached.summary().clone());
+                    cached_builtins.push(Some(cached));
+                }
+                DoneRecord::Fresh(record) => {
+                    externals.extend(record.externals.iter().cloned());
+                    instances.push(summary_of(*record));
+                    cached_builtins.push(None);
+                }
+            }
+        }
         let mut metadata_roots: BTreeSet<Vec<u8>> = BTreeSet::new();
         for instance in &instances {
             metadata_roots.extend(instance.metadata_roots.iter().cloned());
@@ -369,17 +414,15 @@ impl<'a, 'b> Driver<'a, 'b> {
                     .expect("每个 root digest 都已登记类别")
             })
             .collect();
-        let mut hash = blake3::Hasher::new_derive_key("gugu-mono-graph-v2");
-        let bytes = crate::canonical::to_vec(&(
+        let graph_fingerprint = hash_mono_graph(
             &roots,
             &root_categories,
             &self.record_roots,
             &instances,
+            |index| cached_builtins[index].as_deref().map(|c| c.summary_bytes()),
             &metadata_roots,
             &externals,
-        ))
-        .expect("闭世界图编码");
-        hash.update(&bytes);
+        );
         MonoWorldV1 {
             schema: MONO_SCHEMA,
             input_fingerprint,
@@ -390,7 +433,7 @@ impl<'a, 'b> Driver<'a, 'b> {
             instances,
             metadata_roots: metadata_roots.into_iter().collect(),
             externals: externals.into_iter().collect(),
-            graph_fingerprint: *hash.finalize().as_bytes(),
+            graph_fingerprint,
             public_summaries: BTreeMap::new(),
             universe: Default::default(),
             late: Default::default(),
@@ -398,13 +441,66 @@ impl<'a, 'b> Driver<'a, 'b> {
     }
 }
 
+/// 从只读内建实例记录与预计算 callee 摘要构建可复用的 `InstanceSummaryV1`。
+pub(super) fn summary_of_ref(
+    record: &InstanceRecordV1,
+    callee_keys: &[([u8; 32], Vec<u8>)],
+) -> InstanceSummaryV1 {
+    let fragment_input_fingerprint = record.fragment_input_fingerprint();
+    let mut callees = Vec::with_capacity(record.callees.len());
+    let mut functions = Vec::with_capacity(record.callees.len());
+    for (callee, (digest, _)) in record.callees.iter().zip(callee_keys) {
+        callees.push(*digest);
+        functions.push(FunctionBinding {
+            definition: callee.definition.0,
+            type_arguments: callee.key.type_arguments.clone(),
+            instance: *digest,
+        });
+    }
+    callees.sort_unstable();
+    callees.dedup();
+    let mut vtable_roots = record.vtable_roots.clone();
+    vtable_roots.sort();
+    vtable_roots.dedup();
+    let mut metadata_roots = record.metadata_roots.clone();
+    metadata_roots.sort();
+    metadata_roots.dedup();
+    InstanceSummaryV1 {
+        mono_key: record.mono_key.clone(),
+        definition: record.definition,
+        kind: record.kind,
+        symbol: record.symbol.clone(),
+        public: record.public,
+        parameter_count: record.parameter_count,
+        signature_and_abi_fingerprint: record.signature_and_abi_fingerprint,
+        call_targets: record.call_targets.clone(),
+        callees,
+        selected_impls: record.selected_impls.clone(),
+        vtable_roots,
+        metadata_roots,
+        uses_late_comptime: record.uses_late_comptime,
+        fragment_input_fingerprint,
+        types: record.types.clone(),
+        type_bindings: record.type_bindings.clone(),
+        substitutions: record.substitutions.clone(),
+        const_arguments: record.const_arguments.clone(),
+        functions,
+    }
+}
+
 fn summary_of(record: InstanceRecordV1) -> InstanceSummaryV1 {
     let fragment_input_fingerprint = record.fragment_input_fingerprint();
-    let mut callees: Vec<[u8; 32]> = record
-        .callees
-        .iter()
-        .map(|seed| seed.key.digest())
-        .collect();
+    let mut callees = Vec::with_capacity(record.callees.len());
+    let mut functions = Vec::with_capacity(record.callees.len());
+    for callee in record.callees {
+        let digest = callee.key.digest();
+        callees.push(digest);
+        functions.push(FunctionBinding {
+            definition: callee.definition.0,
+            type_arguments: callee.key.type_arguments,
+            instance: digest,
+        });
+    }
     callees.sort_unstable();
     callees.dedup();
     let mut vtable_roots = record.vtable_roots;
@@ -432,15 +528,7 @@ fn summary_of(record: InstanceRecordV1) -> InstanceSummaryV1 {
         type_bindings: record.type_bindings,
         substitutions: record.substitutions,
         const_arguments: record.const_arguments,
-        functions: record
-            .callees
-            .iter()
-            .map(|callee| FunctionBinding {
-                definition: callee.definition.0,
-                type_arguments: callee.key.type_arguments.clone(),
-                instance: callee.key.digest(),
-            })
-            .collect(),
+        functions,
     }
 }
 
@@ -458,4 +546,123 @@ fn instance_limit() -> Diagnostic {
         "单态化实例总数超过 u32 上界",
         None,
     )
+}
+
+/// 按与 `canonical::hash_derive_key("gugu-mono-graph-v2", &(roots, root_categories, record_roots, instances, metadata_roots, externals))`
+/// 逐字节等价的 GBC1 布局流式哈希闭世界图：已预编码的内建实例摘要直接喂入原始字节，免除重复序列化。
+fn hash_mono_graph<'a>(
+    roots: &[[u8; 32]],
+    root_categories: &[RootCategoryV1],
+    record_roots: &[Vec<u8>],
+    instances: &[InstanceSummaryV1],
+    cached_summary_bytes: impl Fn(usize) -> Option<&'a [u8]>,
+    metadata_roots: &BTreeSet<Vec<u8>>,
+    externals: &BTreeSet<String>,
+) -> [u8; 32] {
+    let mut hash = blake3::Hasher::new_derive_key("gugu-mono-graph-v2");
+    let mut scratch = Vec::with_capacity(256);
+    // GBC1 规范编码为 6 元组先写 8 字节长度前缀 6。
+    hash.update(&6u64.to_le_bytes());
+    feed_canonical(&mut hash, &mut scratch, &roots);
+    feed_canonical(&mut hash, &mut scratch, &root_categories);
+    feed_canonical(&mut hash, &mut scratch, &record_roots);
+    hash.update(&(instances.len() as u64).to_le_bytes());
+    for (index, instance) in instances.iter().enumerate() {
+        if let Some(bytes) = cached_summary_bytes(index) {
+            hash.update(bytes);
+        } else {
+            feed_canonical(&mut hash, &mut scratch, instance);
+        }
+    }
+    feed_canonical(&mut hash, &mut scratch, &metadata_roots);
+    feed_canonical(&mut hash, &mut scratch, &externals);
+    *hash.finalize().as_bytes()
+}
+
+fn feed_canonical<T: Serialize>(hash: &mut blake3::Hasher, scratch: &mut Vec<u8>, value: &T) {
+    scratch.clear();
+    crate::canonical::encode_into(scratch, value).expect("闭世界图编码");
+    hash.update(scratch);
+}
+
+#[cfg(test)]
+mod graph_hash_tests {
+    use super::*;
+    use crate::mono::keys::MonoKind;
+
+    #[test]
+    fn streaming_graph_fingerprint_matches_canonical_hash_derive_key() {
+        let roots = vec![[1u8; 32], [2u8; 32]];
+        let root_categories = vec![RootCategoryV1::Entry, RootCategoryV1::RuntimeCandidate];
+        let record_roots = vec![vec![3u8, 4u8]];
+        let summary_a = InstanceSummaryV1 {
+            mono_key: vec![1, 2, 3, 4],
+            definition: 7,
+            kind: MonoKind::Function,
+            symbol: "std::demo::a".into(),
+            public: true,
+            parameter_count: 1,
+            signature_and_abi_fingerprint: [4u8; 32],
+            call_targets: Vec::new(),
+            callees: vec![[5u8; 32]],
+            selected_impls: Vec::new(),
+            vtable_roots: Vec::new(),
+            metadata_roots: vec![vec![9, 10]],
+            uses_late_comptime: false,
+            fragment_input_fingerprint: [6u8; 32],
+            types: Vec::new(),
+            type_bindings: Vec::new(),
+            substitutions: BTreeMap::new(),
+            const_arguments: Vec::new(),
+            functions: Vec::new(),
+        };
+        let summary_b = InstanceSummaryV1 {
+            mono_key: vec![5, 6, 7],
+            definition: 8,
+            kind: MonoKind::Function,
+            symbol: "app::main".into(),
+            public: false,
+            parameter_count: 0,
+            signature_and_abi_fingerprint: [7u8; 32],
+            call_targets: Vec::new(),
+            callees: Vec::new(),
+            selected_impls: Vec::new(),
+            vtable_roots: Vec::new(),
+            metadata_roots: Vec::new(),
+            uses_late_comptime: true,
+            fragment_input_fingerprint: [8u8; 32],
+            types: Vec::new(),
+            type_bindings: Vec::new(),
+            substitutions: BTreeMap::new(),
+            const_arguments: Vec::new(),
+            functions: Vec::new(),
+        };
+        let instances = vec![summary_a, summary_b];
+        let cached_a = crate::canonical::to_vec(&instances[0]).expect("编码实例 A");
+        let metadata_roots: BTreeSet<Vec<u8>> = [vec![9, 10]].into_iter().collect();
+        let externals: BTreeSet<String> = ["puts".to_owned()].into_iter().collect();
+
+        let expected = crate::canonical::hash_derive_key(
+            "gugu-mono-graph-v2",
+            &(
+                &roots,
+                &root_categories,
+                &record_roots,
+                &instances,
+                &metadata_roots,
+                &externals,
+            ),
+        )
+        .expect("标准编码哈希");
+        let actual = hash_mono_graph(
+            &roots,
+            &root_categories,
+            &record_roots,
+            &instances,
+            |index| (index == 0).then_some(cached_a.as_slice()),
+            &metadata_roots,
+            &externals,
+        );
+        assert_eq!(actual, expected);
+    }
 }

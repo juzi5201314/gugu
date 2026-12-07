@@ -220,23 +220,13 @@ impl BodyBuilder<'_, '_, '_, '_> {
                 let body = body_expression(self.arena().fns[function.0 as usize].body)
                     .ok_or_else(|| self.error("闭包没有 body"))?;
                 let definition = self.nested(source, Some(function), body)?;
-                if self
-                    .compiler
-                    .output
-                    .owners
-                    .iter()
-                    .find(|owner| owner.definition == definition)
-                    .is_some_and(|owner| !owner.captures.is_empty())
-                {
+                let child = self.compiler.owner_index[definition.index()]
+                    .map(|index| &self.compiler.output.owners[index])
+                    .ok_or_else(|| self.error("闭包没有捕获 owner"))?;
+                if !child.captures.is_empty() {
                     effects = hir::Effects::ALLOCATE | hir::Effects::SAFEPOINT;
                 }
-                let captures = self
-                    .compiler
-                    .output
-                    .owners
-                    .iter()
-                    .find(|owner| owner.definition == definition)
-                    .ok_or_else(|| self.error("闭包没有捕获 owner"))?
+                let captures = child
                     .captures
                     .iter()
                     .map(|capture| capture.source)

@@ -84,6 +84,13 @@ impl Model<'_> {
                     )
                 })?;
                 self.opaques.by_type[module][index] = Some(id);
+                if let Origin::Parameter(owner) = origin {
+                    self.opaques
+                        .apits_by_owner
+                        .entry(owner)
+                        .or_default()
+                        .push(id);
+                }
                 self.opaques.definitions.push(Definition {
                     module,
                     ty: TyId(index as u32),

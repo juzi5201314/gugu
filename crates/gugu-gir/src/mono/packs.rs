@@ -160,7 +160,7 @@ impl Expander<'_, '_> {
                 ] {
                     let stmt = hir::StmtId(self.output.statements.len() as u32);
                     self.output.statements.push(hir::Statement {
-                        location: metadata.location.clone(),
+                        location: metadata.location,
                         scope: metadata.scope,
                         unwind_plan: metadata.unwind_plan,
                         kind,
