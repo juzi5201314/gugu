@@ -47,18 +47,31 @@ impl<'a> Catalog<'a> {
     }
 
     pub(crate) fn validate_bodies(&self, bodies: &[Body]) -> Result<(), Error> {
-        let instances = bodies
-            .iter()
-            .map(|body| body.instance)
-            .collect::<std::collections::BTreeSet<_>>();
+        let mut instances: foldhash::HashSet<[u8; 32]> =
+            foldhash::HashSet::with_capacity_and_hasher(bodies.len(), Default::default());
         for body in bodies {
-            if self
-                .bodies
-                .iter()
-                .find(|frozen| frozen.instance == body.instance)
-                != Some(body)
-            {
-                return Err(super::error("A64 runtime catalog and frozen body differ"));
+            instances.insert(body.instance);
+        }
+        let same_slice = std::ptr::eq(self.bodies.as_ptr(), bodies.as_ptr())
+            && self.bodies.len() == bodies.len()
+            && instances.len() == bodies.len();
+        let frozen_by_instance: Option<foldhash::HashMap<[u8; 32], &Body>> =
+            (!same_slice).then(|| {
+                let mut map = foldhash::HashMap::with_capacity_and_hasher(
+                    self.bodies.len(),
+                    Default::default(),
+                );
+                for frozen in self.bodies {
+                    map.entry(frozen.instance).or_insert(frozen);
+                }
+                map
+            });
+        for body in bodies {
+            if let Some(ref map) = frozen_by_instance {
+                let matched = map.get(&body.instance).copied();
+                if !matched.is_some_and(|frozen| std::ptr::eq(frozen, body) || frozen == body) {
+                    return Err(super::error("A64 runtime catalog and frozen body differ"));
+                }
             }
             for instruction in &body.instructions {
                 let key = match &instruction.op {

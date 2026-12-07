@@ -225,7 +225,116 @@ pub fn fragments(target: TargetName) -> Vec<FragmentBlob> {
     .collect()
 }
 
+/// 可选原生片段位图标志，单遍扫描全部片段重定位一次得出。
+pub(crate) const OPTIONAL_NET_CALL: u8 = 1 << 0;
+pub(crate) const OPTIONAL_RESOLVER: u8 = 1 << 1;
+pub(crate) const OPTIONAL_ENVIRONMENT: u8 = 1 << 2;
+pub(crate) const OPTIONAL_STARTUP: u8 = 1 << 3;
+pub(crate) const OPTIONAL_PROCESS_CALL: u8 = 1 << 4;
+pub(crate) const OPTIONAL_PROCESS_WORKER: u8 = 1 << 5;
+const OPTIONAL_ALL: u8 = 0b0011_1111;
+
+fn optional_glue_bit(glue: &str) -> Option<u8> {
+    match glue {
+        "net_call" => Some(OPTIONAL_NET_CALL),
+        "resolver_symbol" => Some(OPTIONAL_RESOLVER),
+        "environment_symbol" => Some(OPTIONAL_ENVIRONMENT),
+        "startup_call" => Some(OPTIONAL_STARTUP),
+        "process_call" => Some(OPTIONAL_PROCESS_CALL),
+        "process_worker" => Some(OPTIONAL_PROCESS_WORKER),
+        _ => None,
+    }
+}
+
+fn optional_targets() -> &'static [(u8, [u8; 32], &'static str); 6] {
+    static TARGETS: std::sync::OnceLock<[(u8, [u8; 32], &'static str); 6]> =
+        std::sync::OnceLock::new();
+    TARGETS.get_or_init(|| {
+        [
+            (
+                OPTIONAL_NET_CALL,
+                hash_domain("gugu-runtime-symbol-v1", b"net_call"),
+                mangle::runtime_cached("net_call"),
+            ),
+            (
+                OPTIONAL_RESOLVER,
+                hash_domain("gugu-runtime-symbol-v1", b"resolver_symbol"),
+                mangle::runtime_cached("resolver_symbol"),
+            ),
+            (
+                OPTIONAL_ENVIRONMENT,
+                hash_domain("gugu-runtime-symbol-v1", b"environment_symbol"),
+                mangle::runtime_cached("environment_symbol"),
+            ),
+            (
+                OPTIONAL_STARTUP,
+                hash_domain("gugu-runtime-symbol-v1", b"startup_call"),
+                mangle::runtime_cached("startup_call"),
+            ),
+            (
+                OPTIONAL_PROCESS_CALL,
+                hash_domain("gugu-runtime-symbol-v1", b"process_call"),
+                mangle::runtime_cached("process_call"),
+            ),
+            (
+                OPTIONAL_PROCESS_WORKER,
+                hash_domain("gugu-runtime-symbol-v1", b"process_worker"),
+                mangle::runtime_cached("process_worker"),
+            ),
+        ]
+    })
+}
+
+/// 判定单条 `Symbol::External { key, name }` 是否命中 6 个可选原生片段之一，返回对应位掩码（未命中为 0）。
+#[inline]
+pub(crate) fn optional_target_bit(key: &[u8; 32], name: &str) -> u8 {
+    for &(bit, target_key, target_name) in optional_targets() {
+        if *key == target_key && name == target_name {
+            return bit;
+        }
+    }
+    0
+}
+
+/// 单遍扫描全部片段的重定位，返回 6 个可选原生片段的需求位图。
+pub(crate) fn required_mask<F>(fragments: &[F]) -> u8
+where
+    F: std::borrow::Borrow<crate::x64::codegen::FragmentPayload>,
+{
+    let targets = optional_targets();
+    let mut mask = 0_u8;
+    for fragment in fragments {
+        let fragment = fragment.borrow();
+        for relocation in &fragment.relocations {
+            let RelocTarget::Lir(Symbol::External { key, name }) = &relocation.target else {
+                continue;
+            };
+            for &(bit, target_key, target_name) in targets {
+                if (mask & bit) == 0 && *key == target_key && name == target_name {
+                    mask |= bit;
+                    if mask == OPTIONAL_ALL {
+                        return mask;
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    mask
+}
+
+/// 结合预计算位图判定某个已登记机器片段是否需要进入链接与地址布局。
+#[inline]
+pub(crate) fn is_required(blob: &FragmentBlob, mask: u8) -> bool {
+    match optional_glue_bit(blob.entries[0].glue) {
+        Some(bit) => (mask & bit) != 0,
+        None => true,
+    }
+}
+
 /// 可选片段统一按已生成代码的重定位可达性选择，三个镜像消费者共用。
+#[cfg(test)]
+#[allow(dead_code)]
 pub(crate) fn required(
     fragments: &[crate::x64::codegen::FragmentPayload],
     blob: &FragmentBlob,

@@ -387,7 +387,6 @@ fn x64_stats(
     raw: &crate::runtime::RuntimeRawContractV1,
     native_link: &NativeLink,
 ) -> Result<CodegenStats, String> {
-    native_link.validate_bridge(target, x64)?;
     let (linux, windows, macos_image) = match target.descriptor().object_format {
         target::ObjectFormat::Elf64 => (
             x64::elf::link_world(
@@ -421,36 +420,36 @@ fn x64_stats(
             .bytes,
         ),
     };
-    let (runtime_glue_bound, runtime_glue_stubbed) = x64.runtime_glue_counts();
+    let summary = x64.collect_summary_stats();
     Ok(CodegenStats {
-        runtime_glue_bound,
-        runtime_glue_stubbed,
+        runtime_glue_bound: summary.runtime_glue_bound,
+        runtime_glue_stubbed: summary.runtime_glue_stubbed,
         runtime_glue_fingerprint: x64.glues().fingerprint(),
         encoder_fingerprint: x64.encoder_fingerprint(),
         form_count: u32::try_from(x64.contract.forms.len()).expect("form 数量适配 u32"),
         lowering_revision: x64.contract.lowering_revision,
-        site_count: x64.site_count(),
-        instruction_count: x64.instruction_count(),
-        encoded_bytes: x64.encoded_bytes(),
-        relocation_count: x64.relocation_count(),
-        cold_edge_count: x64.cold_edge_count(),
-        decode_sequence_bytes: x64.decode_sequence_bytes(),
+        site_count: summary.site_count,
+        instruction_count: summary.instruction_count,
+        encoded_bytes: summary.encoded_bytes,
+        relocation_count: summary.relocation_count,
+        cold_edge_count: summary.cold_edge_count,
+        decode_sequence_bytes: summary.decode_sequence_bytes,
         fragment_fingerprint: x64.fingerprint(),
-        rel8_count: x64.rel8_count(),
-        hot_block_count: x64.hot_block_count(),
-        cold_block_count: x64.cold_block_count(),
+        rel8_count: summary.rel8_count,
+        hot_block_count: summary.hot_block_count,
+        cold_block_count: summary.cold_block_count,
         entry_symbol: x64.entry_symbol().to_owned(),
-        frame_size_max: x64.frame_size_max(),
-        spill_slot_count: x64.spill_slot_count(),
-        spill_bytes: x64.spill_bytes(),
-        saved_gpr_count: x64.saved_gpr_count(),
-        reload_count: x64.reload_count(),
-        spill_store_count: x64.spill_store_count(),
-        copy_move_count: x64.copy_move_count(),
-        copy_cycle_count: x64.copy_cycle_count(),
-        peak_live_gpr: x64.peak_live_gpr(),
-        peak_live_xmm: x64.peak_live_xmm(),
-        allocated_values: x64.allocated_values(),
+        frame_size_max: summary.frame_size_max,
+        spill_slot_count: summary.spill_slot_count,
+        spill_bytes: summary.spill_bytes,
+        saved_gpr_count: summary.saved_gpr_count,
+        reload_count: summary.reload_count,
+        spill_store_count: summary.spill_store_count,
+        copy_move_count: summary.copy_move_count,
+        copy_cycle_count: summary.copy_cycle_count,
+        peak_live_gpr: summary.peak_live_gpr,
+        peak_live_xmm: summary.peak_live_xmm,
+        allocated_values: summary.allocated_values,
         stackmap_name: x64.metadata.stackmap_name.clone(),
         unwind_name: x64.metadata.unwind_name.clone(),
         source_name: x64.metadata.source_name.clone(),
@@ -501,6 +500,7 @@ fn a64_stats(
     let mut metadata_hasher = blake3::Hasher::new_derive_key("gugu-a64-metadata-v1");
     metadata_hasher.update(&stackmap_section);
     metadata_hasher.update(&unwind_section);
+    let image_hash = *blake3::hash(&program.image).as_bytes();
     let linux = match descriptor.object_format {
         target::ObjectFormat::Elf64 => {
             // ELF e_entry 是头部固定字段；镜像由静态或动态入口 writer 写完，直接读回。
@@ -521,7 +521,7 @@ fn a64_stats(
                 } else {
                     native_link.interpreter.clone().unwrap_or_default()
                 },
-                fingerprint: *blake3::hash(&program.image).as_bytes(),
+                fingerprint: image_hash,
             }
         }
         _ => x64::elf::LinuxImage::absent(),
@@ -545,7 +545,7 @@ fn a64_stats(
         relocation_count: (world.relocations.len() + world.pointers.len()) as u32,
         cold_edge_count: 0,
         decode_sequence_bytes: 0,
-        fragment_fingerprint: *blake3::hash(&program.image).as_bytes(),
+        fragment_fingerprint: image_hash,
         rel8_count: 0,
         hot_block_count: 0,
         cold_block_count: 0,
@@ -598,10 +598,16 @@ pub fn plan(
     native_link.validate(target)?;
     // 校验顺序沿用原 x64 契约：bridge 的 glibc 装载契约先于目标符号检查，
     // 保证缺解释器/导入时报出的首要诊断不变。
-    if let PlanCodegen::X64(x64) = codegen {
-        native_link.validate_bridge(target, x64)?;
+    let has_foreign_bridge = match codegen {
+        PlanCodegen::X64(x64) => {
+            native_link.validate_bridge(target, x64)?;
+            x64.glues().has_foreign_bridge()
+        }
+        PlanCodegen::A64 { glues, .. } => glues.has_foreign_bridge(),
+    };
+    if has_foreign_bridge {
+        native_link.validate_bridge_targets(lir)?;
     }
-    native_link.validate_bridge_targets(lir)?;
     let descriptor = target.descriptor();
     let module = hir.module();
     let Some(entry) = module.entry else {

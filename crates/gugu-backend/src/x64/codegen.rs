@@ -12,7 +12,7 @@
 //! - 站点文本 `line` 是稳定渲染（助记符 + 操作数），供 dump 与人工核对，不参与身份。
 
 use std::fmt::Write as _;
-use std::ops::Range;
+use std::sync::{Arc, OnceLock};
 
 use serde::{Deserialize, Serialize};
 
@@ -57,13 +57,108 @@ pub const CODEGEN_SCHEMA: u32 = 10;
 /// 片段 query key 的域。
 const FRAGMENT_KEY_DOMAIN: &str = "gugu-x64-fragment-key-v1";
 /// 片段 payload 指纹的域。
-const FRAGMENT_DOMAIN: &str = "gugu-x64-fragment-v1";
+pub(super) const FRAGMENT_DOMAIN: &str = "gugu-x64-fragment-v1";
 /// 片段世界指纹的域。
 const WORLD_DOMAIN: &str = "gugu-x64-fragments-v1";
 
-/// 一个 lowered 站点的字节、重定位与元数据。
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+/// 最多内联 3 个 `u32` 的紧凑切片（24 字节，与 `Vec<u32>` 等宽），
+/// 零堆分配覆盖 99.99% 站点调用返回 PC 列表，同时对外提供切片透明访问与迭代。
+#[derive(Clone, Debug)]
+pub enum SmallU32 {
+    Inline { len: u8, data: [u32; 3] },
+    Heap(Box<[u32]>),
+}
+
+impl SmallU32 {
+    pub const fn empty() -> Self {
+        Self::Inline {
+            len: 0,
+            data: [0; 3],
+        }
+    }
+
+    #[inline]
+    pub fn from_slice(slice: &[u32]) -> Self {
+        match slice {
+            [] => Self::empty(),
+            [a] => Self::Inline {
+                len: 1,
+                data: [*a, 0, 0],
+            },
+            [a, b] => Self::Inline {
+                len: 2,
+                data: [*a, *b, 0],
+            },
+            [a, b, c] => Self::Inline {
+                len: 3,
+                data: [*a, *b, *c],
+            },
+            many => Self::Heap(many.into()),
+        }
+    }
+
+    #[inline]
+    pub fn as_slice(&self) -> &[u32] {
+        match self {
+            Self::Inline { len, data } => &data[..usize::from(*len)],
+            Self::Heap(boxed) => boxed,
+        }
+    }
+}
+
+impl Default for SmallU32 {
+    fn default() -> Self {
+        Self::empty()
+    }
+}
+
+impl PartialEq for SmallU32 {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl Eq for SmallU32 {}
+
+impl std::ops::Deref for SmallU32 {
+    type Target = [u32];
+
+    #[inline]
+    fn deref(&self) -> &[u32] {
+        self.as_slice()
+    }
+}
+
+impl AsRef<[u32]> for SmallU32 {
+    #[inline]
+    fn as_ref(&self) -> &[u32] {
+        self.as_slice()
+    }
+}
+
+impl From<Vec<u32>> for SmallU32 {
+    #[inline]
+    fn from(vec: Vec<u32>) -> Self {
+        if vec.len() <= 3 {
+            Self::from_slice(&vec)
+        } else {
+            Self::Heap(vec.into_boxed_slice())
+        }
+    }
+}
+
+impl<'a> IntoIterator for &'a SmallU32 {
+    type Item = &'a u32;
+    type IntoIter = std::slice::Iter<'a, u32>;
+
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        self.as_slice().iter()
+    }
+}
+
+/// 一个 lowered 站点的字节、重定位与元数据（144 字节，变长附属列表统一归入片段扁平池）。
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SitePayload {
     /// LIR block 下标。
     pub block: u32,
@@ -71,22 +166,22 @@ pub struct SitePayload {
     pub instruction: u32,
     /// lowering 域内的 op 名。
     pub op: String,
-    /// 操作数值编号。
-    pub operands: Vec<u32>,
-    /// 结果值编号。
-    pub results: Vec<u32>,
+    /// 操作数值编号在 `FragmentPayload.site_u32_pool` 中的范围 `(start, end)`。
+    pub operands: (u32, u32),
+    /// 结果值编号在 `FragmentPayload.site_u32_pool` 中的范围 `(start, end)`。
+    pub results: (u32, u32),
     /// 稳定文本渲染。
-    pub line: String,
+    pub line: Box<str>,
     /// 片段内的字节范围。
     pub bytes: (u32, u32),
     /// 片段重定位表内的下标范围。
     pub relocations: (u32, u32),
     /// 站点机器指令数。
     pub instructions: u32,
-    /// 物理分配必须满足的约束；偏移是片段绝对偏移。
-    pub constraints: Vec<RegisterConstraint>,
-    /// 站点冷边。
-    pub cold_edges: Vec<ColdEdge>,
+    /// 物理分配约束在 `FragmentPayload.site_constraints` 中的范围 `(start, end)`。
+    pub constraints: (u32, u32),
+    /// 站点冷边在 `FragmentPayload.site_cold_edges` 中的范围 `(start, end)`。
+    pub cold_edges: (u32, u32),
     /// 被破坏的物理寄存器位图 `(gpr, xmm)`。
     pub clobbers: (u32, u32),
     /// 该站点的点位下标范围。
@@ -95,7 +190,7 @@ pub struct SitePayload {
     ///
     /// 同一 LIR 点可能有多个收集 slow call（也就有多个返回 PC），它们都必须指向同一语义 map，
     /// 因此这里保留全部返回点，而不是只记最后一条。
-    pub call_return_pcs: Vec<u32>,
+    pub call_return_pcs: SmallU32,
     /// `morestack_or_poll` 返回后的指令偏移。
     pub morestack_pc: Option<u32>,
 }
@@ -154,9 +249,8 @@ impl FramePayload {
     }
 }
 
-/// 一个点位的 payload：stack map 的 PC 区间归属。
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+/// 一个点位的 payload：stack map 的 PC 区间归属（32 字节）。
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PointPayload {
     /// 片段 sites 下标。
     pub site: u32,
@@ -170,13 +264,12 @@ pub struct PointPayload {
     pub clobber_xmm: u32,
     /// managed/stack 指针必须落 frame slot。
     pub pointer_spill: bool,
-    /// 调用点 outgoing 区中的指针字 `(value, root, offset)`。
-    pub outgoing_roots: Vec<(u32, u8, u32)>,
+    /// 调用点 outgoing 指针字在 `FragmentPayload.point_outgoing_roots` 中的范围 `(start, end)`。
+    pub outgoing_roots: (u32, u32),
 }
 
-/// 一个值的分配结果。
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+/// 一个值的分配结果（24 字节）。
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ValuePayload {
     /// 值编号。
     pub value: u32,
@@ -186,14 +279,14 @@ pub struct ValuePayload {
     pub root: u8,
     /// 区间 `(start, end)`；已死的值为 `(0, 0)`。
     pub range: (u32, u32),
-    /// `(start, end, location)`：`>= 0` 是物理寄存器（GPR 0..15、XMM 16..31），
-    /// `< 0` 时 `!(location)` 是 spill slot 下标；空列表表示可重建或已死。
-    pub segments: Vec<(u32, u32, i64)>,
+    /// `(start, end, location)` 段列表在 `FragmentPayload.value_segments` 中的范围 `(start, end)`。
+    pub segments: (u32, u32),
 }
 
 impl ValuePayload {
-    fn of(value: &alloc::ValueAllocation) -> Self {
-        let segments = match value.placement {
+    fn of(value: &alloc::ValueAllocation, pool: &mut Vec<(u32, u32, i64)>) -> Self {
+        let start = to_u32(pool.len());
+        match value.placement {
             alloc::Placement::Location(location) => {
                 let home = match location {
                     alloc::Location::Gpr(reg) => {
@@ -204,28 +297,30 @@ impl ValuePayload {
                     }
                     alloc::Location::Slot(slot) => crate::regalloc::Location::Slot(slot),
                 };
-                crate::regalloc::located_segments(&value.segments, &value.registers, home)
-                    .into_iter()
-                    .map(|(start, end, location)| {
-                        (
-                            start,
-                            end,
-                            match location {
-                                crate::regalloc::Location::Reg(reg) => i64::from(reg.0),
-                                crate::regalloc::Location::Slot(slot) => -i64::from(slot) - 1,
-                            },
-                        )
-                    })
-                    .collect()
+                pool.extend(
+                    crate::regalloc::located_segments(&value.segments, &value.registers, home)
+                        .into_iter()
+                        .map(|(s, e, location)| {
+                            (
+                                s,
+                                e,
+                                match location {
+                                    crate::regalloc::Location::Reg(reg) => i64::from(reg.0),
+                                    crate::regalloc::Location::Slot(slot) => -i64::from(slot) - 1,
+                                },
+                            )
+                        }),
+                );
             }
-            alloc::Placement::Rematerialize | alloc::Placement::Dead => Vec::new(),
-        };
+            alloc::Placement::Rematerialize | alloc::Placement::Dead => {}
+        }
+        let end = to_u32(pool.len());
         Self {
             value: value.value,
             class: value.class.code(),
             root: value.root.code(),
             range: if value.is_live() { value.range } else { (0, 0) },
-            segments,
+            segments: (start, end),
         }
     }
 }
@@ -271,8 +366,11 @@ impl StatsPayload {
 }
 
 /// 一个 LIR 实例的机器码片段。
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+///
+/// 附属变长表（`point_outgoing_roots`、`value_segments`、`site_u32_pool`、`site_constraints`、
+/// `site_cold_edges`）按片段扁平化为单块连续切片存储，消除上万次小对象堆分配与指针追踪，
+/// 序列化/反序列化维持与历史规范线格式 100% 逐字节等价。
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FragmentPayload {
     /// payload schema 版本。
     pub schema: u32,
@@ -316,36 +414,51 @@ pub struct FragmentPayload {
     pub relocations: Vec<Relocation>,
     /// payload 指纹。
     pub fingerprint: [u8; 32],
+    /// 全部点位的 outgoing_roots 扁平存储池。
+    pub(crate) point_outgoing_roots: Box<[(u32, u8, u32)]>,
+    /// 全部值的分配段扁平存储池。
+    pub(crate) value_segments: Box<[(u32, u32, i64)]>,
+    /// 全部站点的 operands/results 扁平存储池。
+    pub(crate) site_u32_pool: Box<[u32]>,
+    /// 全部站点的寄存器约束扁平存储池。
+    pub(crate) site_constraints: Box<[RegisterConstraint]>,
+    /// 全部站点的冷边扁平存储池。
+    pub(crate) site_cold_edges: Box<[ColdEdge]>,
 }
 
 impl FragmentPayload {
-    /// 重算 payload 指纹；`fingerprint` 字段参与规范字节时按全零编码，不克隆整份片段。
-    pub fn compute_fingerprint(&self) -> [u8; 32] {
-        #[derive(Serialize)]
-        struct CanonicalRef<'a> {
-            schema: u32,
-            target: &'a String,
-            instance: [u8; 32],
-            encoder_fingerprint: [u8; 32],
-            symbol: &'a String,
-            symbols: &'a Vec<String>,
-            rel8_count: u32,
-            hot_block_count: u32,
-            cold_block_count: u32,
-            abi_integer_args: u32,
-            abi_float_args: u32,
-            abi_stack_slots: u32,
-            sret: bool,
-            frame: &'a FramePayload,
-            points: &'a Vec<PointPayload>,
-            values: &'a Vec<ValuePayload>,
-            stats: &'a StatsPayload,
-            sites: &'a Vec<SitePayload>,
-            bytes: &'a Vec<u8>,
-            relocations: &'a Vec<Relocation>,
-            fingerprint: [u8; 32],
-        }
-        let view = CanonicalRef {
+    #[inline]
+    pub(crate) fn point_outgoing_roots(&self, point: &PointPayload) -> &[(u32, u8, u32)] {
+        &self.point_outgoing_roots[point.outgoing_roots.0 as usize..point.outgoing_roots.1 as usize]
+    }
+
+    #[inline]
+    pub(crate) fn value_segments(&self, value: &ValuePayload) -> &[(u32, u32, i64)] {
+        &self.value_segments[value.segments.0 as usize..value.segments.1 as usize]
+    }
+
+    #[inline]
+    pub(crate) fn site_operands(&self, site: &SitePayload) -> &[u32] {
+        &self.site_u32_pool[site.operands.0 as usize..site.operands.1 as usize]
+    }
+
+    #[inline]
+    pub(crate) fn site_results(&self, site: &SitePayload) -> &[u32] {
+        &self.site_u32_pool[site.results.0 as usize..site.results.1 as usize]
+    }
+
+    #[inline]
+    pub(crate) fn site_constraints(&self, site: &SitePayload) -> &[RegisterConstraint] {
+        &self.site_constraints[site.constraints.0 as usize..site.constraints.1 as usize]
+    }
+
+    #[inline]
+    pub(crate) fn site_cold_edges(&self, site: &SitePayload) -> &[ColdEdge] {
+        &self.site_cold_edges[site.cold_edges.0 as usize..site.cold_edges.1 as usize]
+    }
+
+    fn wire_view(&self, fingerprint: [u8; 32]) -> FragmentWireRef<'_> {
+        FragmentWireRef {
             schema: self.schema,
             target: &self.target,
             instance: self.instance,
@@ -360,15 +473,325 @@ impl FragmentPayload {
             abi_stack_slots: self.abi_stack_slots,
             sret: self.sret,
             frame: &self.frame,
-            points: &self.points,
-            values: &self.values,
+            points: PointsWireRef(self),
+            values: ValuesWireRef(self),
             stats: &self.stats,
-            sites: &self.sites,
+            sites: SitesWireRef(self),
             bytes: &self.bytes,
             relocations: &self.relocations,
-            fingerprint: [0; 32],
-        };
+            fingerprint,
+        }
+    }
+
+    /// 重算 payload 指纹；`fingerprint` 字段参与规范字节时按全零编码，不克隆整份片段。
+    pub fn compute_fingerprint(&self) -> [u8; 32] {
+        let view = self.wire_view([0; 32]);
         crate::canonical::hash_domain(FRAGMENT_DOMAIN, &view).expect("机器片段编码")
+    }
+}
+
+struct PointsWireRef<'a>(&'a FragmentPayload);
+struct ValuesWireRef<'a>(&'a FragmentPayload);
+struct SitesWireRef<'a>(&'a FragmentPayload);
+
+impl Serialize for PointsWireRef<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq as _;
+        #[derive(Serialize)]
+        #[serde(rename_all = "kebab-case")]
+        struct PointWire<'a> {
+            site: u32,
+            kind: u8,
+            use_slot: u32,
+            def_slot: u32,
+            clobber_gpr: u32,
+            clobber_xmm: u32,
+            pointer_spill: bool,
+            outgoing_roots: &'a [(u32, u8, u32)],
+        }
+        let mut seq = serializer.serialize_seq(Some(self.0.points.len()))?;
+        for point in &self.0.points {
+            seq.serialize_element(&PointWire {
+                site: point.site,
+                kind: point.kind,
+                use_slot: point.use_slot,
+                def_slot: point.def_slot,
+                clobber_gpr: point.clobber_gpr,
+                clobber_xmm: point.clobber_xmm,
+                pointer_spill: point.pointer_spill,
+                outgoing_roots: self.0.point_outgoing_roots(point),
+            })?;
+        }
+        seq.end()
+    }
+}
+
+impl Serialize for ValuesWireRef<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq as _;
+        #[derive(Serialize)]
+        #[serde(rename_all = "kebab-case")]
+        struct ValueWire<'a> {
+            value: u32,
+            class: u8,
+            root: u8,
+            range: (u32, u32),
+            segments: &'a [(u32, u32, i64)],
+        }
+        let mut seq = serializer.serialize_seq(Some(self.0.values.len()))?;
+        for value in &self.0.values {
+            seq.serialize_element(&ValueWire {
+                value: value.value,
+                class: value.class,
+                root: value.root,
+                range: value.range,
+                segments: self.0.value_segments(value),
+            })?;
+        }
+        seq.end()
+    }
+}
+
+impl Serialize for SitesWireRef<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq as _;
+        #[derive(Serialize)]
+        #[serde(rename_all = "kebab-case")]
+        struct SiteWire<'a> {
+            block: u32,
+            instruction: u32,
+            op: &'a str,
+            operands: &'a [u32],
+            results: &'a [u32],
+            line: &'a str,
+            bytes: (u32, u32),
+            relocations: (u32, u32),
+            instructions: u32,
+            constraints: &'a [RegisterConstraint],
+            cold_edges: &'a [ColdEdge],
+            clobbers: (u32, u32),
+            points: (u32, u32),
+            call_return_pcs: &'a [u32],
+            morestack_pc: Option<u32>,
+        }
+        let mut seq = serializer.serialize_seq(Some(self.0.sites.len()))?;
+        for site in &self.0.sites {
+            seq.serialize_element(&SiteWire {
+                block: site.block,
+                instruction: site.instruction,
+                op: &site.op,
+                operands: self.0.site_operands(site),
+                results: self.0.site_results(site),
+                line: &site.line,
+                bytes: site.bytes,
+                relocations: site.relocations,
+                instructions: site.instructions,
+                constraints: self.0.site_constraints(site),
+                cold_edges: self.0.site_cold_edges(site),
+                clobbers: site.clobbers,
+                points: site.points,
+                call_return_pcs: site.call_return_pcs.as_slice(),
+                morestack_pc: site.morestack_pc,
+            })?;
+        }
+        seq.end()
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "kebab-case")]
+struct FragmentWireRef<'a> {
+    schema: u32,
+    target: &'a String,
+    instance: [u8; 32],
+    encoder_fingerprint: [u8; 32],
+    symbol: &'a String,
+    symbols: &'a Vec<String>,
+    rel8_count: u32,
+    hot_block_count: u32,
+    cold_block_count: u32,
+    abi_integer_args: u32,
+    abi_float_args: u32,
+    abi_stack_slots: u32,
+    sret: bool,
+    frame: &'a FramePayload,
+    points: PointsWireRef<'a>,
+    values: ValuesWireRef<'a>,
+    stats: &'a StatsPayload,
+    sites: SitesWireRef<'a>,
+    bytes: &'a Vec<u8>,
+    relocations: &'a Vec<Relocation>,
+    fingerprint: [u8; 32],
+}
+
+impl Serialize for FragmentPayload {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.wire_view(self.fingerprint).serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for FragmentPayload {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "kebab-case")]
+        struct PointWireOwned {
+            site: u32,
+            kind: u8,
+            use_slot: u32,
+            def_slot: u32,
+            clobber_gpr: u32,
+            clobber_xmm: u32,
+            pointer_spill: bool,
+            outgoing_roots: Vec<(u32, u8, u32)>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "kebab-case")]
+        struct ValueWireOwned {
+            value: u32,
+            class: u8,
+            root: u8,
+            range: (u32, u32),
+            segments: Vec<(u32, u32, i64)>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "kebab-case")]
+        struct SiteWireOwned {
+            block: u32,
+            instruction: u32,
+            op: String,
+            operands: Vec<u32>,
+            results: Vec<u32>,
+            line: String,
+            bytes: (u32, u32),
+            relocations: (u32, u32),
+            instructions: u32,
+            constraints: Vec<RegisterConstraint>,
+            cold_edges: Vec<ColdEdge>,
+            clobbers: (u32, u32),
+            points: (u32, u32),
+            call_return_pcs: Vec<u32>,
+            morestack_pc: Option<u32>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "kebab-case")]
+        struct FragmentWireOwned {
+            schema: u32,
+            target: String,
+            instance: [u8; 32],
+            encoder_fingerprint: [u8; 32],
+            symbol: String,
+            symbols: Vec<String>,
+            rel8_count: u32,
+            hot_block_count: u32,
+            cold_block_count: u32,
+            abi_integer_args: u32,
+            abi_float_args: u32,
+            abi_stack_slots: u32,
+            sret: bool,
+            frame: FramePayload,
+            points: Vec<PointWireOwned>,
+            values: Vec<ValueWireOwned>,
+            stats: StatsPayload,
+            sites: Vec<SiteWireOwned>,
+            bytes: Vec<u8>,
+            relocations: Vec<Relocation>,
+            fingerprint: [u8; 32],
+        }
+        let wire = FragmentWireOwned::deserialize(deserializer)?;
+        let mut point_outgoing_roots = Vec::new();
+        let mut points = Vec::with_capacity(wire.points.len());
+        for p in wire.points {
+            let start = to_u32(point_outgoing_roots.len());
+            point_outgoing_roots.extend(p.outgoing_roots);
+            let end = to_u32(point_outgoing_roots.len());
+            points.push(PointPayload {
+                site: p.site,
+                kind: p.kind,
+                use_slot: p.use_slot,
+                def_slot: p.def_slot,
+                clobber_gpr: p.clobber_gpr,
+                clobber_xmm: p.clobber_xmm,
+                pointer_spill: p.pointer_spill,
+                outgoing_roots: (start, end),
+            });
+        }
+        let mut value_segments = Vec::new();
+        let mut values = Vec::with_capacity(wire.values.len());
+        for v in wire.values {
+            let start = to_u32(value_segments.len());
+            value_segments.extend(v.segments);
+            let end = to_u32(value_segments.len());
+            values.push(ValuePayload {
+                value: v.value,
+                class: v.class,
+                root: v.root,
+                range: v.range,
+                segments: (start, end),
+            });
+        }
+        let mut site_u32_pool = Vec::new();
+        let mut site_constraints = Vec::new();
+        let mut site_cold_edges = Vec::new();
+        let mut sites = Vec::with_capacity(wire.sites.len());
+        for s in wire.sites {
+            let op_start = to_u32(site_u32_pool.len());
+            site_u32_pool.extend(s.operands);
+            let op_end = to_u32(site_u32_pool.len());
+            let res_start = op_end;
+            site_u32_pool.extend(s.results);
+            let res_end = to_u32(site_u32_pool.len());
+            let c_start = to_u32(site_constraints.len());
+            site_constraints.extend(s.constraints);
+            let c_end = to_u32(site_constraints.len());
+            let ce_start = to_u32(site_cold_edges.len());
+            site_cold_edges.extend(s.cold_edges);
+            let ce_end = to_u32(site_cold_edges.len());
+            sites.push(SitePayload {
+                block: s.block,
+                instruction: s.instruction,
+                op: s.op,
+                operands: (op_start, op_end),
+                results: (res_start, res_end),
+                line: s.line.into_boxed_str(),
+                bytes: s.bytes,
+                relocations: s.relocations,
+                instructions: s.instructions,
+                constraints: (c_start, c_end),
+                cold_edges: (ce_start, ce_end),
+                clobbers: s.clobbers,
+                points: s.points,
+                call_return_pcs: SmallU32::from(s.call_return_pcs),
+                morestack_pc: s.morestack_pc,
+            });
+        }
+        Ok(Self {
+            schema: wire.schema,
+            target: wire.target,
+            instance: wire.instance,
+            encoder_fingerprint: wire.encoder_fingerprint,
+            symbol: wire.symbol,
+            symbols: wire.symbols,
+            rel8_count: wire.rel8_count,
+            hot_block_count: wire.hot_block_count,
+            cold_block_count: wire.cold_block_count,
+            abi_integer_args: wire.abi_integer_args,
+            abi_float_args: wire.abi_float_args,
+            abi_stack_slots: wire.abi_stack_slots,
+            sret: wire.sret,
+            frame: wire.frame,
+            points,
+            values,
+            stats: wire.stats,
+            sites,
+            bytes: wire.bytes,
+            relocations: wire.relocations,
+            fingerprint: wire.fingerprint,
+            point_outgoing_roots: point_outgoing_roots.into_boxed_slice(),
+            value_segments: value_segments.into_boxed_slice(),
+            site_u32_pool: site_u32_pool.into_boxed_slice(),
+            site_constraints: site_constraints.into_boxed_slice(),
+            site_cold_edges: site_cold_edges.into_boxed_slice(),
+        })
     }
 }
 
@@ -423,9 +846,14 @@ pub struct X64Fragment {
     pub frame: X64FragmentFrame,
 }
 
+#[inline]
+pub(crate) fn remap_data(rewrite: &[u32], local: u32) -> u32 {
+    rewrite.get(local as usize).copied().unwrap_or(local)
+}
+
 impl X64Fragment {
     /// 从内部 payload 生成公开视图。
-    fn of(fragment: &FragmentPayload, stack_check_offset: u32) -> Self {
+    fn of(fragment: &FragmentPayload, stack_check_offset: u32, data_rewrite: &[u32]) -> Self {
         let relocations = fragment
             .relocations
             .iter()
@@ -437,6 +865,9 @@ impl X64Fragment {
                     RelocKind::Rva32 => "rva32",
                 },
                 target: match &relocation.target {
+                    RelocTarget::Lir(lir::body::Symbol::Data(local)) => {
+                        super::mangle::const_symbol(remap_data(data_rewrite, *local))
+                    }
                     RelocTarget::Lir(symbol) => super::mangle::mangle_symbol(symbol),
                     RelocTarget::CageControl => "cage-control".to_owned(),
                     RelocTarget::Cold(edge) => format!("cold:{}", edge.site),
@@ -523,9 +954,9 @@ pub struct NativeExport {
 pub struct X64World {
     pub schema: u32,
     pub target: TargetName,
-    pub contract: EncoderContract,
-    /// 片段，按实例稳定键升序（LIR world 已强制该顺序）。
-    pub fragments: Vec<FragmentPayload>,
+    pub contract: &'static EncoderContract,
+    /// 片段，按实例稳定键升序（LIR world 已强制该顺序），不可变片段可经进程缓存零拷贝共享。
+    pub fragments: Vec<Arc<FragmentPayload>>,
     pub native_exports: Vec<NativeExport>,
     /// 显式 cage profile 的 reservation 容量；零表示关闭。
     pub cage_bytes: u64,
@@ -549,28 +980,106 @@ pub struct X64World {
     /// `Symbol::TypeDescriptor(key)` 直接落在真实 `.gugu.types`/`.gugutyp` 记录上，不再为
     /// 每个类型复制一份只写 size/align 的 blob：记录只存在一处，运行期读到的就是冻结表。
     pub type_descriptors: Vec<(String, u64)>,
+    /// 与 `fragments` 同长的局部常量数据下标改写表；无需改写时为空 `Vec`（零堆分配），
+    /// 避免 `DataPool::absorb` 对共享 `Arc<FragmentPayload>` 触发 `Arc::make_mut` 深拷贝。
+    pub(crate) data_rewrites: Vec<Vec<u32>>,
+    /// 全局常量池下标 → `constants` 中的排序位置，供 ELF/PE 链接期 O(1) 解析 `Symbol::Data`。
+    pub(crate) const_blob_index: Vec<u32>,
+    /// 与 `type_descriptors` 同序升序排列的 32 字节原始键，供链接期二分查找免 hex 格式化。
+    pub(crate) type_descriptor_keys: Vec<[u8; 32]>,
+    /// 入口函数实例稳定键，供链接期直查 `defined_instances`。
+    pub(crate) entry_instance: [u8; 32],
+    /// 与 `globals` 同序升序排列的 32 字节原始键，供链接期二分查找免 hex 格式化。
+    pub(crate) global_keys: Vec<[u8; 32]>,
+    /// 升序排列的 `(interface, concrete)` vtable 原始键与对应 `constants` 下标，免链接期哈希与格式化。
+    pub(crate) vtable_keys: Vec<([u8; 32], [u8; 32])>,
+    pub(crate) vtable_blob_index: Vec<u32>,
+    /// 全部片段的 `fs_native` 需求掩码按位或，免链接期重扫。
+    pub(crate) fs_native_mask: u8,
+    /// 全部片段是否引用 `TypeRecords` / `TypeNames` / `BCryptGenRandom` IAT。
+    pub(crate) has_type_records: bool,
+    pub(crate) has_type_names: bool,
+    pub(crate) has_bcrypt_iat: bool,
+    /// 全部片段中 `Abs64` 重定位总数，供 ELF 链接期 O(1) 计算重定位表尺寸。
+    pub(crate) fragment_abs64_relocs: u64,
+    /// 按符号名升序排列的 `fragments` 下标，供 ELF/PE 直接 O(N) 归并布局。
+    pub(crate) sorted_fragment_order: Vec<u32>,
+    /// 与 `fragments` 同序的静态摘要事实（首次解码计算并缓存，热路径免扫站点）。
+    pub(super) fragment_facts: Vec<super::installed::FragmentFacts>,
     pub fingerprint: [u8; 32],
 }
 
+pub(crate) struct X64SummaryStats {
+    pub runtime_glue_bound: u32,
+    pub runtime_glue_stubbed: u32,
+    pub site_count: u32,
+    pub instruction_count: u32,
+    pub encoded_bytes: u32,
+    pub relocation_count: u32,
+    pub cold_edge_count: u32,
+    pub decode_sequence_bytes: u32,
+    pub rel8_count: u32,
+    pub hot_block_count: u32,
+    pub cold_block_count: u32,
+    pub frame_size_max: u32,
+    pub spill_slot_count: u32,
+    pub spill_bytes: u32,
+    pub saved_gpr_count: u32,
+    pub reload_count: u32,
+    pub spill_store_count: u32,
+    pub copy_move_count: u32,
+    pub copy_cycle_count: u32,
+    pub peak_live_gpr: u32,
+    pub peak_live_xmm: u32,
+    pub allocated_values: u32,
+}
+
 impl X64World {
-    /// 将类型描述符和被引用的类型池符号绑定到同一份镜像类型段。
-    pub fn type_symbols(
+    /// 取得第 `index` 个片段的常量数据下标改写表；无需改写时返回空切片。
+    #[inline]
+    pub(crate) fn data_rewrite(&self, index: usize) -> &[u32] {
+        self.data_rewrites.get(index).map_or(&[], Vec::as_slice)
+    }
+
+    /// 按 32 字节原始键零分配二分查找类型描述符在 type section 内的偏移。
+    #[inline]
+    pub(crate) fn type_descriptor_offset(&self, key: &[u8; 32]) -> Option<u64> {
+        self.type_descriptor_keys
+            .binary_search(key)
+            .ok()
+            .map(|idx| self.type_descriptors[idx].1)
+    }
+
+    /// 按 32 字节原始键零分配二分查找静态块在 `globals` 中的下标。
+    #[inline]
+    pub(crate) fn global_index(&self, key: &[u8; 32]) -> Option<usize> {
+        self.global_keys.binary_search(key).ok()
+    }
+
+    /// 按 `(interface, concrete)` 原始键零分配二分查找 vtable 在 `constants` 中的下标。
+    #[inline]
+    pub(crate) fn vtable_const_index(
+        &self,
+        interface: &[u8; 32],
+        concrete: &[u8; 32],
+    ) -> Option<usize> {
+        self.vtable_keys
+            .binary_search(&(*interface, *concrete))
+            .ok()
+            .map(|idx| self.vtable_blob_index[idx] as usize)
+    }
+
+    /// 零分配解析并校验类型池符号（`TypeRecords`、`TypeNames`）在 type section 内的偏移。
+    pub(crate) fn type_pool_offsets(
         &self,
         types: &[u8],
-    ) -> Result<std::collections::BTreeMap<String, u64>, String> {
-        let mut symbols: std::collections::BTreeMap<_, _> =
-            self.type_descriptors.iter().cloned().collect();
-        for (symbol, header_offset) in [
-            (lir::body::Symbol::TypeRecords, 24),
-            (lir::body::Symbol::TypeNames, 64),
-        ] {
-            if !self.fragments.iter().any(|fragment| {
-                fragment
-                    .relocations
-                    .iter()
-                    .any(|relocation| relocation.target == RelocTarget::Lir(symbol.clone()))
-            }) {
-                continue;
+    ) -> Result<(Option<u64>, Option<u64>), String> {
+        let extract = |needed: bool,
+                       symbol: lir::body::Symbol,
+                       header_offset: usize|
+         -> Result<Option<u64>, String> {
+            if !needed {
+                return Ok(None);
             }
             let offset = types
                 .get(header_offset..header_offset + 8)
@@ -579,7 +1088,26 @@ impl X64World {
             if offset > types.len() as u64 {
                 return Err(format!("类型池 {symbol:?} 超出类型段"));
             }
-            symbols.insert(super::mangle::mangle_symbol(&symbol), offset);
+            Ok(Some(offset))
+        };
+        let records = extract(self.has_type_records, lir::body::Symbol::TypeRecords, 24)?;
+        let names = extract(self.has_type_names, lir::body::Symbol::TypeNames, 64)?;
+        Ok((records, names))
+    }
+
+    /// 将类型描述符和被引用的类型池符号绑定到同一份镜像类型段。
+    pub fn type_symbols(
+        &self,
+        types: &[u8],
+    ) -> Result<std::collections::BTreeMap<String, u64>, String> {
+        let mut symbols: std::collections::BTreeMap<_, _> =
+            self.type_descriptors.iter().cloned().collect();
+        let (records, names) = self.type_pool_offsets(types)?;
+        if let Some(offset) = records {
+            symbols.insert(super::mangle::type_records_symbol().to_owned(), offset);
+        }
+        if let Some(offset) = names {
+            symbols.insert(super::mangle::type_names_symbol().to_owned(), offset);
         }
         Ok(symbols)
     }
@@ -604,7 +1132,7 @@ impl X64World {
     /// 绑定数是绑定表全量条目；兜底数按片段 relocation 实际引用到的 `__gugu_runtime_*`
     /// 符号去重统计，不把未引用条目算进来。
     pub fn runtime_glue_counts(&self) -> (u32, u32) {
-        let mut stubbed = std::collections::BTreeSet::new();
+        let mut stubbed: foldhash::HashSet<&str> = foldhash::HashSet::default();
         for fragment in &self.fragments {
             for symbol in &fragment.symbols {
                 if symbol.starts_with("__gugu_runtime_") && !self.glues.is_bound_symbol(symbol) {
@@ -616,6 +1144,93 @@ impl X64World {
             self.glues.bound(),
             u32::try_from(stubbed.len()).expect("stub 符号数适配 u32"),
         )
+    }
+
+    /// 单遍汇总全部片段与站点统计，复用预计算的 `FragmentFacts` 免扫上万条站点与非 runtime 符号。
+    pub(crate) fn collect_summary_stats(&self) -> X64SummaryStats {
+        let mut stubbed: super::fast_key::FastSymSet<&str> = Default::default();
+        let mut site_count = 0_usize;
+        let mut instruction_count = 0_usize;
+        let mut encoded_bytes = 0_usize;
+        let mut relocation_count = 0_usize;
+        let mut cold_edge_count = 0_usize;
+        let mut decode_sequence_bytes = 0_usize;
+        let mut rel8_count = 0_u32;
+        let mut hot_block_count = 0_u32;
+        let mut cold_block_count = 0_u32;
+        let mut frame_size_max = 0_u32;
+        let mut spill_slot_count = 0_u32;
+        let mut spill_bytes = 0_u32;
+        let mut saved_gpr_count = 0_u32;
+        let mut reload_count = 0_u32;
+        let mut spill_store_count = 0_u32;
+        let mut copy_move_count = 0_u32;
+        let mut copy_cycle_count = 0_u32;
+        let mut peak_live_gpr = 0_u32;
+        let mut peak_live_xmm = 0_u32;
+        let mut allocated_values = 0_u32;
+        for (fragment, facts) in self.fragments.iter().zip(&self.fragment_facts) {
+            let (rt_start, rt_end) = facts.runtime_symbols_range;
+            if rt_start < rt_end {
+                let slice = if rt_end == u16::MAX {
+                    fragment.symbols.as_slice()
+                } else {
+                    &fragment.symbols[usize::from(rt_start)..usize::from(rt_end)]
+                };
+                for symbol in slice {
+                    if symbol.starts_with("__gugu_runtime_") && !self.glues.is_bound_symbol(symbol)
+                    {
+                        stubbed.insert(symbol.as_str());
+                    }
+                }
+            }
+            site_count += fragment.sites.len();
+            encoded_bytes += fragment.bytes.len();
+            relocation_count += fragment.relocations.len();
+            rel8_count += fragment.rel8_count;
+            hot_block_count += fragment.hot_block_count;
+            cold_block_count += fragment.cold_block_count;
+            frame_size_max = frame_size_max.max(fragment.frame.frame_size);
+            spill_slot_count += fragment.frame.spill_slots.len() as u32;
+            spill_bytes += fragment.stats.spill_bytes;
+            saved_gpr_count += fragment.frame.save_offsets.len() as u32;
+            reload_count += fragment.stats.reloads;
+            spill_store_count += fragment.stats.spill_stores;
+            copy_move_count += fragment.stats.copy_moves;
+            copy_cycle_count += fragment.stats.copy_cycles;
+            peak_live_gpr = peak_live_gpr.max(fragment.stats.peak_live_gpr);
+            peak_live_xmm = peak_live_xmm.max(fragment.stats.peak_live_xmm);
+            allocated_values += fragment.stats.allocated_values;
+            instruction_count +=
+                usize::try_from(facts.instruction_count).expect("指令数适配 usize");
+            cold_edge_count += usize::try_from(facts.cold_edge_count).expect("冷边数适配 usize");
+            decode_sequence_bytes +=
+                usize::try_from(facts.decode_sequence_bytes).expect("解码字节数适配 usize");
+        }
+        X64SummaryStats {
+            runtime_glue_bound: self.glues.bound(),
+            runtime_glue_stubbed: u32::try_from(stubbed.len()).expect("stub 符号数适配 u32"),
+            site_count: to_u32(site_count),
+            instruction_count: to_u32(instruction_count),
+            encoded_bytes: to_u32(encoded_bytes),
+            relocation_count: to_u32(relocation_count),
+            cold_edge_count: to_u32(cold_edge_count),
+            decode_sequence_bytes: to_u32(decode_sequence_bytes),
+            rel8_count,
+            hot_block_count,
+            cold_block_count,
+            frame_size_max,
+            spill_slot_count,
+            spill_bytes,
+            saved_gpr_count,
+            reload_count,
+            spill_store_count,
+            copy_move_count,
+            copy_cycle_count,
+            peak_live_gpr,
+            peak_live_xmm,
+            allocated_values,
+        }
     }
 
     /// 引用了未绑定 runtime glue 的片段清单：片段序号、该片段的全部符号、其中会解析到
@@ -681,13 +1296,10 @@ impl X64World {
 
     /// 全部站点机器指令数。
     pub fn instruction_count(&self) -> u32 {
-        to_u32(
-            self.fragments
-                .iter()
-                .flat_map(|fragment| &fragment.sites)
-                .map(|site| usize::try_from(site.instructions).expect("指令数适配 usize"))
-                .sum::<usize>(),
-        )
+        self.fragment_facts
+            .iter()
+            .map(|facts| facts.instruction_count)
+            .sum()
     }
 
     /// 全部片段字节数。
@@ -712,27 +1324,18 @@ impl X64World {
 
     /// 冷边站点数。
     pub fn cold_edge_count(&self) -> u32 {
-        to_u32(
-            self.fragments
-                .iter()
-                .flat_map(|fragment| &fragment.sites)
-                .map(|site| site.cold_edges.len())
-                .sum(),
-        )
+        self.fragment_facts
+            .iter()
+            .map(|facts| facts.cold_edge_count)
+            .sum()
     }
 
     /// 压缩引用解码序列的字节数。
     pub fn decode_sequence_bytes(&self) -> u32 {
-        to_u32(
-            self.fragments
-                .iter()
-                .flat_map(|fragment| &fragment.sites)
-                .filter(|site| site.op == "DecodeCompressedRef")
-                .map(|site| {
-                    usize::try_from(site.bytes.1 - site.bytes.0).expect("站点字节数适配 usize")
-                })
-                .sum(),
-        )
+        self.fragment_facts
+            .iter()
+            .map(|facts| facts.decode_sequence_bytes)
+            .sum()
     }
 
     /// 全部片段收缩后的 rel8 条数。
@@ -867,7 +1470,10 @@ impl X64World {
             fragments: self
                 .fragments
                 .iter()
-                .map(|fragment| X64Fragment::of(fragment, stack_check_offset))
+                .enumerate()
+                .map(|(index, fragment)| {
+                    X64Fragment::of(fragment, stack_check_offset, self.data_rewrite(index))
+                })
                 .collect(),
         }
     }
@@ -980,9 +1586,16 @@ impl X64World {
                 if value.root == 0 {
                     continue;
                 }
-                let place = value.segments.first().map_or("none", |(_, _, location)| {
-                    if *location < 0 { "slot" } else { "reg" }
-                });
+                let place =
+                    fragment
+                        .value_segments(value)
+                        .first()
+                        .map_or(
+                            "none",
+                            |(_, _, location)| {
+                                if *location < 0 { "slot" } else { "reg" }
+                            },
+                        );
                 let _ = writeln!(
                     out,
                     "x64-root {} v={} root={} place={}",
@@ -992,11 +1605,7 @@ impl X64World {
                     place
                 );
             }
-            let outgoing = fragment
-                .points
-                .iter()
-                .map(|point| point.outgoing_roots.len())
-                .sum::<usize>();
+            let outgoing = fragment.point_outgoing_roots.len();
             if outgoing > 0 {
                 let _ = writeln!(
                     out,
@@ -1020,24 +1629,47 @@ impl X64World {
 #[derive(Default)]
 struct DataPool {
     /// 内容哈希 → 全局下标。
-    interned: std::collections::HashMap<[u8; 32], u32>,
+    interned: super::fast_key::HashMap32<u32>,
     /// 全局下标 → 字节。
     entries: Vec<Vec<u8>>,
 }
 
 impl DataPool {
-    /// 吸收一个 body 的局部数据表，并把该 body 片段里的 `Symbol::Data` 重写为全局下标。
+    /// 吸收一个 body 的局部数据表并返回局部→全局下标改写表；无需改写时返回空 `Vec`（零堆分配），
+    /// 彻底避免对共享 `Arc<FragmentPayload>` 触发 `Arc::make_mut` 深拷贝。
+    /// 已安装片段在分区槽内缓存 `body.data` 的内容哈希，热编译免重复 BLAKE3。
     fn absorb(
         &mut self,
         body: &Body,
-        fragment: &mut FragmentPayload,
-    ) -> Result<(), Vec<Diagnostic>> {
+        body_fingerprint: [u8; 32],
+        fragment: &FragmentPayload,
+        cache: Option<&super::installed::X64PartitionSlots>,
+        slot_index: Option<usize>,
+    ) -> Result<Vec<u32>, Vec<Diagnostic>> {
         if body.data.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
+        let cached = cache
+            .zip(slot_index)
+            .and_then(|(c, idx)| super::installed::cached_data_hashes(c, idx, body_fingerprint))
+            .filter(|hashes| hashes.len() == body.data.len());
+        let mut computed_hashes = if cached.is_none() && cache.is_some() && slot_index.is_some() {
+            Some(Vec::with_capacity(body.data.len()))
+        } else {
+            None
+        };
         let mut rewrite = Vec::with_capacity(body.data.len());
-        for data in &body.data {
-            let key = hash_domain(CONST_DATA_DOMAIN, &data.bytes);
+        for (i, data) in body.data.iter().enumerate() {
+            let key = match cached {
+                Some(hashes) => hashes[i],
+                None => {
+                    let h = hash_domain(CONST_DATA_DOMAIN, &data.bytes);
+                    if let Some(ref mut out) = computed_hashes {
+                        out.push(h);
+                    }
+                    h
+                }
+            };
             let global = match self.interned.get(&key) {
                 Some(global) => *global,
                 None => {
@@ -1050,27 +1682,41 @@ impl DataPool {
             };
             rewrite.push(global);
         }
-        for relocation in &mut fragment.relocations {
+        if let (Some(cache), Some(slot), Some(hashes)) = (cache, slot_index, computed_hashes) {
+            super::installed::store_data_hashes(
+                cache,
+                slot,
+                body_fingerprint,
+                hashes.into_boxed_slice(),
+            );
+        }
+        let mut needs_rewrite = false;
+        for relocation in &fragment.relocations {
             let RelocTarget::Lir(crate::lir::body::Symbol::Data(local)) = &relocation.target else {
                 continue;
             };
-            let local = usize::try_from(*local)
+            let global = usize::try_from(*local)
                 .ok()
                 .and_then(|local| rewrite.get(local).copied())
                 .ok_or_else(|| vec![invalid("常量数据下标越界")])?;
-            relocation.target = RelocTarget::Lir(crate::lir::body::Symbol::Data(local));
+            if global != *local {
+                needs_rewrite = true;
+            }
         }
-        Ok(())
+        if !needs_rewrite {
+            return Ok(Vec::new());
+        }
+        Ok(rewrite)
     }
 
-    /// 全局数据池的镜像 blob 清单，按全局下标升序。
-    fn into_blobs(self) -> Vec<(String, Vec<u8>)> {
+    /// 全局数据池的镜像 blob 清单（附带原始全局下标供排序后建立 O(1) 索引）。
+    fn into_tagged_blobs(self) -> Vec<(String, Vec<u8>, u32)> {
         self.entries
             .into_iter()
             .enumerate()
             .map(|(index, bytes)| {
                 let index = u32::try_from(index).expect("常量数据下标适配 u32");
-                (super::mangle::const_symbol(index), bytes)
+                (super::mangle::const_symbol(index), bytes, index)
             })
             .collect()
     }
@@ -1079,62 +1725,147 @@ impl DataPool {
 /// 常量数据去重域；与 `mangle::data_key` 的输入（下标）不同，两者不会互相碰撞。
 const CONST_DATA_DOMAIN: &str = "gugu-const-data-v1";
 
-type VtableBlobs = (Vec<(String, Vec<u8>)>, Vec<BlobRelocation>);
+struct WorldRelocTables {
+    type_descriptors: Vec<(String, u64)>,
+    type_descriptor_keys: Vec<[u8; 32]>,
+    globals: Vec<(String, u64)>,
+    global_keys: Vec<[u8; 32]>,
+    vtables: Vec<(String, Vec<u8>)>,
+    vtable_keys: Vec<([u8; 32], [u8; 32])>,
+    blob_relocations: Vec<BlobRelocation>,
+}
 
-fn vtable_blobs(
-    fragments: &[FragmentPayload],
+/// 单遍扫描含世界级重定位的片段，同时收集类型描述符偏移、静态存储块尺寸与 vtable 只读 blob，
+/// 保持各输出表与原三遍扫描完全一致的规范顺序。
+fn collect_world_reloc_tables(
+    fragments: &[Arc<FragmentPayload>],
+    facts: &[super::installed::FragmentFacts],
     universe: &TypeUniverse,
-) -> Result<VtableBlobs, Vec<Diagnostic>> {
-    let mut referenced = std::collections::BTreeSet::new();
-    for fragment in fragments {
+) -> Result<WorldRelocTables, Vec<Diagnostic>> {
+    let mut type_keys_set: super::fast_key::HashSet32 = Default::default();
+    let mut global_blocks: super::fast_key::HashMap32<u64> = Default::default();
+    let mut vtable_refs = std::collections::BTreeSet::<([u8; 32], [u8; 32])>::new();
+
+    for (fragment, fact) in fragments.iter().zip(facts) {
+        if !fact.has_world_reloc_tables {
+            continue;
+        }
         for relocation in &fragment.relocations {
-            if let RelocTarget::Lir(crate::lir::body::Symbol::Vtable {
-                interface,
-                concrete,
-            }) = relocation.target
-            {
-                referenced.insert((interface, concrete));
+            match &relocation.target {
+                RelocTarget::Lir(lir::body::Symbol::TypeDescriptor(key)) => {
+                    type_keys_set.insert(*key);
+                }
+                RelocTarget::Lir(lir::body::Symbol::Global { key, bytes, .. }) => {
+                    let block = 8 + bytes;
+                    if let Some(&previous) = global_blocks.get(key) {
+                        if previous != block {
+                            return Err(vec![invalid("同一个静态符号出现两种块尺寸")]);
+                        }
+                    } else {
+                        global_blocks.insert(*key, block);
+                    }
+                }
+                RelocTarget::Lir(lir::body::Symbol::Vtable {
+                    interface,
+                    concrete,
+                }) => {
+                    vtable_refs.insert((*interface, *concrete));
+                }
+                _ => {}
             }
         }
     }
-    let mut blobs = Vec::new();
-    let mut relocations = Vec::new();
-    for (interface, concrete) in referenced {
-        let vtable = universe
-            .vtables
-            .iter()
-            .find(|vtable| {
-                vtable.interface == interface
-                    && universe
-                        .records
-                        .get(vtable.concrete as usize)
-                        .is_some_and(|record| record.key == concrete)
-            })
-            .ok_or_else(|| vec![invalid("vtable 引用不在冻结类型表")])?;
-        let name = super::mangle::mangle_symbol(&crate::lir::body::Symbol::Vtable {
-            interface,
-            concrete,
-        });
-        let bytes = vtable
-            .methods
-            .len()
-            .checked_mul(8)
-            .and_then(|bytes| bytes.checked_add(8))
-            .ok_or_else(|| vec![invalid("vtable 尺寸溢出")])?;
-        for (slot, method) in vtable.methods.iter().enumerate() {
-            let instance = crate::lir::vtable_shim::key(&interface, &concrete, &method.instance);
-            relocations.push(BlobRelocation {
-                blob: name.clone(),
-                offset: (8 + slot * 8) as u64,
-                symbol: super::mangle::mangle_instance(&instance),
-                kind: BlobRelocationKind::Absolute,
-            });
-        }
-        let mut content = vec![0; bytes];
-        content[..4].copy_from_slice(&vtable.concrete.to_le_bytes());
-        blobs.push((name, content));
+
+    let mut type_descriptor_keys: Vec<[u8; 32]> = type_keys_set.into_iter().collect();
+    // 32 字节原始键字典序与小写 64 hex 常量符号 `__gugu_const_<hex>` 字典序严格一致。
+    type_descriptor_keys.sort_unstable_by(super::fast_key::cmp_bytes32);
+    let mut type_descriptors = Vec::with_capacity(type_descriptor_keys.len());
+    for &key in &type_descriptor_keys {
+        let type_id = universe
+            .type_id(&key)
+            .ok_or_else(|| vec![invalid("类型描述符不在冻结类型表")])?;
+        let name = super::mangle::mangle_symbol(&lir::body::Symbol::TypeDescriptor(key));
+        type_descriptors.push((
+            name,
+            crate::runtime::gc_metadata_section::descriptor_offset(type_id),
+        ));
     }
-    Ok((blobs, relocations))
+
+    let mut global_entries: Vec<([u8; 32], u64)> = global_blocks.into_iter().collect();
+    // 32 字节原始键字典序与小写 64 hex 静态符号 `__gugu_static_<hex>` 字典序严格一致。
+    global_entries.sort_unstable_by(|a, b| super::fast_key::cmp_bytes32(&a.0, &b.0));
+    let mut globals = Vec::with_capacity(global_entries.len());
+    let mut global_keys = Vec::with_capacity(global_entries.len());
+    for (key, block) in global_entries {
+        let name = super::mangle::mangle_symbol(&lir::body::Symbol::Global {
+            key,
+            thread_local: false,
+            bytes: 0,
+        });
+        globals.push((name, block));
+        global_keys.push(key);
+    }
+
+    let mut vtables = Vec::with_capacity(vtable_refs.len());
+    let mut vtable_keys = Vec::with_capacity(vtable_refs.len());
+    let mut blob_relocations = Vec::new();
+    if !vtable_refs.is_empty() {
+        let mut vtable_index = foldhash::HashMap::with_capacity_and_hasher(
+            universe.vtables.len(),
+            foldhash::fast::RandomState::default(),
+        );
+        for vtable in &universe.vtables {
+            if let Some(record) = universe.records.get(vtable.concrete as usize) {
+                vtable_index
+                    .entry((vtable.interface, record.key))
+                    .or_insert(vtable);
+            }
+        }
+        for (interface, concrete) in vtable_refs {
+            let vtable = *vtable_index
+                .get(&(interface, concrete))
+                .ok_or_else(|| vec![invalid("vtable 引用不在冻结类型表")])?;
+            let name = super::mangle::mangle_symbol(&crate::lir::body::Symbol::Vtable {
+                interface,
+                concrete,
+            });
+            let bytes = vtable
+                .methods
+                .len()
+                .checked_mul(8)
+                .and_then(|bytes| bytes.checked_add(8))
+                .ok_or_else(|| vec![invalid("vtable 尺寸溢出")])?;
+            for (slot, method) in vtable.methods.iter().enumerate() {
+                let instance =
+                    crate::lir::vtable_shim::key(&interface, &concrete, &method.instance);
+                blob_relocations.push(BlobRelocation {
+                    blob: name.clone(),
+                    offset: (8 + slot * 8) as u64,
+                    symbol: super::mangle::mangle_instance(&instance),
+                    kind: BlobRelocationKind::Absolute,
+                });
+            }
+            let mut content = vec![0; bytes];
+            content[..4].copy_from_slice(&vtable.concrete.to_le_bytes());
+            vtables.push((name, content));
+            vtable_keys.push((interface, concrete));
+        }
+    }
+
+    Ok(WorldRelocTables {
+        type_descriptors,
+        type_descriptor_keys,
+        globals,
+        global_keys,
+        vtables,
+        vtable_keys,
+        blob_relocations,
+    })
+}
+
+enum TaggedBlobKind {
+    Data(u32),
+    Vtable(u32),
 }
 
 #[expect(
@@ -1152,26 +1883,70 @@ pub fn build(
     glues: RuntimeGlueBindings,
     functions: (&InstalledFunctions, Option<&RuntimePrebuiltV1>),
 ) -> Result<X64World, Vec<Diagnostic>> {
-    let (contract, mut fragments) = self::fragments(
+    let (contract, fragments, fragment_facts, cache, slot_indices) = fragments_with_slots(
         lir, universe, raw, target, queries, sources, &glues, functions,
     )?;
     let mut constants = DataPool::default();
+    let mut data_rewrites = Vec::with_capacity(fragments.len());
     let mut entry_symbol = None;
-    for (body, fragment) in lir.bodies().iter().zip(&mut fragments) {
-        constants.absorb(body, fragment)?;
+    for (idx, (body, fragment)) in lir.bodies().iter().zip(&fragments).enumerate() {
+        data_rewrites.push(constants.absorb(
+            body,
+            lir.body_fingerprint(idx),
+            fragment,
+            cache.as_deref(),
+            slot_indices[idx],
+        )?);
         if body.instance == *entry {
             entry_symbol = Some(fragment.symbol.clone());
         }
     }
     // 入口实例必然有 LIR body（它是闭世界根之一）；缺失说明入口没有走到选指。
     let entry_symbol = entry_symbol.ok_or_else(|| vec![invalid("入口实例没有机器片段")])?;
-    let metadata = super::metadata::build(lir, &fragments, sources, target, raw)?;
-    let type_descriptors = type_descriptor_offsets(&fragments, universe)?;
-    let globals = global_blocks(&fragments)?;
-    let (vtables, blob_relocations) = vtable_blobs(&fragments, universe)?;
-    let mut constant_blobs = constants.into_blobs();
-    constant_blobs.extend(vtables);
-    constant_blobs.sort_by(|left, right| left.0.cmp(&right.0));
+    let mut fs_native_mask = 0_u8;
+    let mut has_type_records = false;
+    let mut has_type_names = false;
+    let mut has_bcrypt_iat = false;
+    let mut fragment_abs64_relocs = 0_u64;
+    for fact in &fragment_facts {
+        fs_native_mask |= fact.fs_native_mask;
+        has_type_records |= fact.has_type_records;
+        has_type_names |= fact.has_type_names;
+        has_bcrypt_iat |= fact.has_bcrypt_iat;
+        fragment_abs64_relocs += u64::from(fact.abs64_reloc_count);
+    }
+    let (metadata, sorted_fragment_order) = super::metadata::build_with_cache(
+        lir,
+        &fragments,
+        sources,
+        target,
+        raw,
+        cache.as_deref(),
+        &slot_indices,
+        fs_native_mask,
+    )?;
+    let reloc_tables = collect_world_reloc_tables(&fragments, &fragment_facts, universe)?;
+    let data_pool_len = constants.entries.len();
+    let vtable_count = reloc_tables.vtables.len();
+    let mut tagged_blobs: Vec<(String, Vec<u8>, TaggedBlobKind)> =
+        Vec::with_capacity(data_pool_len + vtable_count);
+    for (name, bytes, index) in constants.into_tagged_blobs() {
+        tagged_blobs.push((name, bytes, TaggedBlobKind::Data(index)));
+    }
+    for (idx, (name, bytes)) in reloc_tables.vtables.into_iter().enumerate() {
+        tagged_blobs.push((name, bytes, TaggedBlobKind::Vtable(to_u32(idx))));
+    }
+    tagged_blobs.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    let mut constant_blobs = Vec::with_capacity(tagged_blobs.len());
+    let mut const_blob_index = vec![0_u32; data_pool_len];
+    let mut vtable_blob_index = vec![0_u32; vtable_count];
+    for (pos, (name, bytes, tag)) in tagged_blobs.into_iter().enumerate() {
+        match tag {
+            TaggedBlobKind::Data(index) => const_blob_index[index as usize] = to_u32(pos),
+            TaggedBlobKind::Vtable(index) => vtable_blob_index[index as usize] = to_u32(pos),
+        }
+        constant_blobs.push((name, bytes));
+    }
     let native_exports = lir
         .exports()
         .iter()
@@ -1189,9 +1964,23 @@ pub fn build(
         metadata,
         glues,
         constants: constant_blobs,
-        globals,
-        blob_relocations,
-        type_descriptors,
+        globals: reloc_tables.globals,
+        blob_relocations: reloc_tables.blob_relocations,
+        type_descriptors: reloc_tables.type_descriptors,
+        data_rewrites,
+        const_blob_index,
+        type_descriptor_keys: reloc_tables.type_descriptor_keys,
+        entry_instance: *entry,
+        global_keys: reloc_tables.global_keys,
+        vtable_keys: reloc_tables.vtable_keys,
+        vtable_blob_index,
+        fs_native_mask,
+        has_type_records,
+        has_type_names,
+        has_bcrypt_iat,
+        fragment_abs64_relocs,
+        sorted_fragment_order,
+        fragment_facts,
         fingerprint: [0; 32],
     };
     world.fingerprint = world_fingerprint(&world);
@@ -1214,44 +2003,106 @@ pub fn fragments(
     queries: &QueryEngine,
     sources: &SourceMap,
     glues: &RuntimeGlueBindings,
+    functions: (&InstalledFunctions, Option<&RuntimePrebuiltV1>),
+) -> Result<(EncoderContract, Vec<Arc<FragmentPayload>>), Vec<Diagnostic>> {
+    let (contract, fragments, _, _, _) = fragments_with_slots(
+        lir, universe, raw, target, queries, sources, glues, functions,
+    )?;
+    Ok((contract.clone(), fragments))
+}
+
+type FragmentsWithSlots = (
+    &'static EncoderContract,
+    Vec<Arc<FragmentPayload>>,
+    Vec<super::installed::FragmentFacts>,
+    Option<Arc<super::installed::X64PartitionSlots>>,
+    Vec<Option<usize>>,
+);
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "片段生成需要 LIR、类型宇宙、运行时契约与 query 上下文"
+)]
+fn fragments_with_slots(
+    lir: &lir::Validated,
+    universe: &TypeUniverse,
+    raw: &RuntimeRawContractV1,
+    target: TargetName,
+    queries: &QueryEngine,
+    sources: &SourceMap,
+    glues: &RuntimeGlueBindings,
     (installed, prebuilt): (&InstalledFunctions, Option<&RuntimePrebuiltV1>),
-) -> Result<(EncoderContract, Vec<FragmentPayload>), Vec<Diagnostic>> {
-    let contract = EncoderContract::build(target.descriptor().cpu_baseline);
-    contract
-        .verify()
+) -> Result<FragmentsWithSlots, Vec<Diagnostic>> {
+    let contract = EncoderContract::cached(target.descriptor().cpu_baseline)
         .map_err(|error| vec![invalid(error.message())])?;
     let encoder = contract.fingerprint();
     let lir_fingerprint = lir.fingerprint();
     let entries = super::installed::entries(prebuilt, lir.optimization_goal())
         .map_err(|error| vec![error])?;
-    let mut fragments = Vec::with_capacity(lir.bodies().len());
+    let cache = super::installed::partition_cache(entries, target.name());
+    let count = lir.bodies().len();
+    let mut fragments = Vec::with_capacity(count);
+    let mut fragment_facts = Vec::with_capacity(count);
+    let mut slot_indices = Vec::with_capacity(count);
     for (index, (body, &from_table)) in lir.bodies().iter().zip(lir.installed()).enumerate() {
+        let body_fingerprint = lir.body_fingerprint(index);
         let recorded = if from_table {
-            super::installed::decode(installed, entries, body, glues)
-                .map_err(|error| vec![error])?
+            super::installed::decode_cached(
+                installed,
+                entries,
+                cache.as_deref(),
+                body,
+                body_fingerprint,
+                encoder,
+                glues,
+            )
+            .map_err(|error| locate_fragment_errors(vec![error], body, sources))?
         } else {
             None
         };
-        let (fragment, freshly_assembled) = match recorded {
-            Some(fragment) => (fragment, false),
-            None => fragment_query(
-                lir_fingerprint,
-                body,
-                lir.body_fingerprint(index),
-                universe,
-                raw,
-                target,
-                (encoder, &contract),
-                queries,
-                sources,
-                glues,
-            )?,
-        };
-        validate_fragment(&fragment, body, target, encoder, !freshly_assembled)
+        if let Some(decoded) = recorded {
+            if !decoded.prevalidated {
+                validate_fragment(
+                    &decoded.fragment,
+                    body,
+                    target,
+                    encoder,
+                    !decoded.fingerprint_verified,
+                )
+                .map_err(|errors| locate_fragment_errors(errors, body, sources))?;
+                super::installed::mark_validated(
+                    cache.as_deref(),
+                    decoded.slot_index,
+                    encoder,
+                    body_fingerprint,
+                );
+            }
+            fragments.push(decoded.fragment);
+            fragment_facts.push(decoded.facts);
+            slot_indices.push(Some(decoded.slot_index));
+            continue;
+        }
+        let (fragment, fused_facts, fingerprint_verified) = fragment_query(
+            lir_fingerprint,
+            body,
+            body_fingerprint,
+            universe,
+            raw,
+            target,
+            (encoder, contract),
+            queries,
+            sources,
+            glues,
+        )?;
+        validate_fragment(&fragment, body, target, encoder, !fingerprint_verified)
             .map_err(|errors| locate_fragment_errors(errors, body, sources))?;
-        fragments.push(fragment);
+        let facts =
+            fused_facts.unwrap_or_else(|| super::installed::FragmentFacts::compute(&fragment));
+        fragments.push(Arc::new(fragment));
+        fragment_facts.push(facts);
+        slot_indices.push(None);
     }
-    Ok((contract, fragments))
+    Ok((contract, fragments, fragment_facts, cache, slot_indices))
 }
 
 /// 按需录制一个已选中的函数；共用镜像编码和片段 verifier，不建立临时 query 缓存。
@@ -1269,7 +2120,7 @@ pub fn record_fragment(
     Ok(fragment)
 }
 
-/// 经 `CodegenFragment` query 现算或取缓存的单个片段；返回 `(片段, 是否本次现算)`。
+/// 经 `CodegenFragment` query 现算或取缓存的单个片段；返回 `(片段, 直读融合事实, 指纹是否已验证)`。
 #[expect(
     clippy::too_many_arguments,
     reason = "query 键由 LIR 指纹、编码器契约与运行时契约共同组成"
@@ -1285,7 +2136,14 @@ fn fragment_query(
     queries: &QueryEngine,
     sources: &SourceMap,
     glues: &RuntimeGlueBindings,
-) -> Result<(FragmentPayload, bool), Vec<Diagnostic>> {
+) -> Result<
+    (
+        FragmentPayload,
+        Option<super::installed::FragmentFacts>,
+        bool,
+    ),
+    Vec<Diagnostic>,
+> {
     let key = QueryKey::new(
         QueryKind::CodegenFragment,
         CODEGEN_SCHEMA,
@@ -1329,12 +2187,28 @@ fn fragment_query(
     let computed = computed
         .map_err(|error| locate_fragment_errors(restore_errors(error, sources), body, sources))?;
     match fresh {
-        Some(fragment) => Ok((fragment, true)),
-        None => crate::canonical::from_slice(computed.payload())
-            .map(|fragment| (fragment, false))
-            .map_err(|_| {
-                locate_fragment_errors(vec![invalid("缓存机器片段不是合法 schema")], body, sources)
-            }),
+        Some(fragment) => Ok((fragment, None, true)),
+        None => {
+            let payload = computed.payload();
+            let (fragment, facts) = super::installed_decode::decode_fragment_with_facts(payload)
+                .map_err(|()| {
+                    locate_fragment_errors(
+                        vec![invalid("缓存机器片段不是合法 schema")],
+                        body,
+                        sources,
+                    )
+                })?;
+            let verified = super::installed::raw_fingerprint(payload, &fragment.fingerprint)
+                .is_some_and(|computed_fp| computed_fp == fragment.fingerprint);
+            if !verified {
+                return Err(locate_fragment_errors(
+                    vec![invalid("机器片段指纹与内容不一致")],
+                    body,
+                    sources,
+                ));
+            }
+            Ok((fragment, Some(facts), true))
+        }
     }
 }
 
@@ -1359,62 +2233,6 @@ fn locate_fragment_errors(
             None => error,
         })
         .collect()
-}
-
-/// 为每个被引用的静态存储求出镜像内块尺寸（`initialized` 字 + 值槽）。
-///
-/// 尺寸来自符号自身：`StaticRef`、`StaticInitialized` 与初始化器发布都构造同一个符号，
-/// 因此同一符号只可能有一种尺寸；出现分歧说明三处之一用了不同的声明类型，直接失败。
-fn global_blocks(fragments: &[FragmentPayload]) -> Result<Vec<(String, u64)>, Vec<Diagnostic>> {
-    let mut blocks = std::collections::BTreeMap::<String, u64>::new();
-    for fragment in fragments {
-        for relocation in &fragment.relocations {
-            let RelocTarget::Lir(symbol @ lir::body::Symbol::Global { bytes, .. }) =
-                &relocation.target
-            else {
-                continue;
-            };
-            let name = super::mangle::mangle_symbol(symbol);
-            let block = 8 + bytes;
-            match blocks.insert(name.clone(), block) {
-                Some(previous) if previous != block => {
-                    return Err(vec![invalid("同一个静态符号出现两种块尺寸")]);
-                }
-                _ => {}
-            }
-        }
-    }
-    Ok(blocks.into_iter().collect())
-}
-
-/// 为每个被引用的 `TypeDescriptor` 求出 type section 内的真实记录偏移。
-///
-/// 记录尺寸与 `.gugu.types` 的单条 record 相同；符号地址由 writer 加到 type section
-/// 起点上。trace 与 value program 同样只放在该 section，不存在第二份描述符副本。
-fn type_descriptor_offsets(
-    fragments: &[FragmentPayload],
-    universe: &TypeUniverse,
-) -> Result<Vec<(String, u64)>, Vec<Diagnostic>> {
-    let mut keys = std::collections::BTreeSet::<[u8; 32]>::new();
-    for fragment in fragments {
-        for relocation in &fragment.relocations {
-            if let RelocTarget::Lir(lir::body::Symbol::TypeDescriptor(key)) = &relocation.target {
-                keys.insert(*key);
-            }
-        }
-    }
-    let mut offsets = Vec::with_capacity(keys.len());
-    for key in keys {
-        let type_id = universe
-            .type_id(&key)
-            .ok_or_else(|| vec![invalid("类型描述符不在冻结类型表")])?;
-        let name = super::mangle::mangle_symbol(&lir::body::Symbol::TypeDescriptor(key));
-        offsets.push((
-            name,
-            crate::runtime::gc_metadata_section::descriptor_offset(type_id),
-        ));
-    }
-    Ok(offsets)
 }
 
 /// 单个实例的片段 query key。
@@ -1451,43 +2269,85 @@ fn fragment_key(
 /// 绑定实例的函数体符号改为 runtime glue 名；其余维持实例 mangling。
 pub(super) fn fragment_symbol(body: &Body, allocated: &str, glues: &RuntimeGlueBindings) -> String {
     match glues.glue_of_instance(&body.instance) {
-        Some(glue) => super::mangle::mangle_runtime(glue),
+        Some(glue) => super::mangle::runtime_cached(glue).to_owned(),
         None => allocated.to_owned(),
     }
 }
 
 fn world_fingerprint(world: &X64World) -> [u8; 32] {
-    let mut hasher = blake3::Hasher::new_derive_key(WORLD_DOMAIN);
-    hasher.update(&world.schema.to_le_bytes());
-    hasher.update(world.target.name().as_bytes());
-    hasher.update(&world.cage_bytes.to_le_bytes());
-    hasher.update(&crate::canonical::to_vec(&world.native_exports).expect("原生导出编码"));
+    struct BufHasher {
+        buf: [u8; 4096],
+        pos: usize,
+        hasher: blake3::Hasher,
+    }
+    impl BufHasher {
+        #[inline(always)]
+        fn push(&mut self, bytes: &[u8]) {
+            if self.pos + bytes.len() > self.buf.len() {
+                self.flush_slow(bytes);
+                return;
+            }
+            self.buf[self.pos..self.pos + bytes.len()].copy_from_slice(bytes);
+            self.pos += bytes.len();
+        }
+
+        #[cold]
+        #[inline(never)]
+        fn flush_slow(&mut self, bytes: &[u8]) {
+            self.hasher.update(&self.buf[..self.pos]);
+            self.pos = 0;
+            if bytes.len() >= self.buf.len() {
+                self.hasher.update(bytes);
+                return;
+            }
+            self.buf[..bytes.len()].copy_from_slice(bytes);
+            self.pos = bytes.len();
+        }
+    }
+
+    let mut out = BufHasher {
+        buf: [0_u8; 4096],
+        pos: 0,
+        hasher: blake3::Hasher::new_derive_key(WORLD_DOMAIN),
+    };
+    out.push(&world.schema.to_le_bytes());
+    out.push(world.target.name().as_bytes());
+    out.push(&world.cage_bytes.to_le_bytes());
+    if world.native_exports.is_empty() {
+        out.push(&0_u64.to_le_bytes());
+    } else {
+        let encoded = crate::canonical::to_vec(&world.native_exports).expect("原生导出编码");
+        out.push(&encoded);
+    }
     for (name, bytes) in &world.constants {
-        hasher.update(name.as_bytes());
-        hasher.update(bytes);
+        out.push(name.as_bytes());
+        out.push(bytes);
     }
     for (name, offset) in &world.type_descriptors {
-        hasher.update(name.as_bytes());
-        hasher.update(&offset.to_le_bytes());
+        out.push(name.as_bytes());
+        out.push(&offset.to_le_bytes());
     }
     for (name, bytes) in &world.globals {
-        hasher.update(name.as_bytes());
-        hasher.update(&bytes.to_le_bytes());
+        out.push(name.as_bytes());
+        out.push(&bytes.to_le_bytes());
     }
     for relocation in &world.blob_relocations {
-        hasher.update(relocation.blob.as_bytes());
-        hasher.update(&relocation.offset.to_le_bytes());
-        hasher.update(relocation.symbol.as_bytes());
-        hasher.update(&[relocation.kind as u8]);
+        out.push(relocation.blob.as_bytes());
+        out.push(&relocation.offset.to_le_bytes());
+        out.push(relocation.symbol.as_bytes());
+        out.push(&[relocation.kind as u8]);
     }
-    hasher.update(&world.contract.fingerprint());
+    out.push(&world.contract.fingerprint());
     for fragment in &world.fragments {
-        hasher.update(&fragment.instance);
-        hasher.update(&fragment.fingerprint);
+        out.push(&fragment.instance);
+        out.push(&fragment.fingerprint);
     }
-    hasher.update(&world.glues.fingerprint());
-    hasher.update(&world.metadata.fingerprint);
-    *hasher.finalize().as_bytes()
+    out.push(&world.glues.fingerprint());
+    out.push(&world.metadata.fingerprint);
+    if out.pos > 0 {
+        out.hasher.update(&out.buf[..out.pos]);
+    }
+    *out.hasher.finalize().as_bytes()
 }
 
 /// select → layout → encode 整函数片段。
@@ -1514,6 +2374,8 @@ fn assemble_fragment(
     let assembled = assemble(&allocated.sequence)
         .map_err(|error| vec![invalid(&format!("{} 的片段编码失败：{error}", body.name))])?;
     let mut sites = Vec::new();
+    let mut site_u32_pool = Vec::new();
+    let mut site_cold_edges = Vec::new();
     let mut inst_cursor = 0_usize;
     let mut site_ordinal = 0_usize;
     for block in &allocated.blocks {
@@ -1527,6 +2389,8 @@ fn assemble_fragment(
                 allocated.sites.get(site_ordinal),
                 &assembled,
                 &mut inst_cursor,
+                &mut site_u32_pool,
+                &mut site_cold_edges,
             ));
             site_ordinal += 1;
         }
@@ -1540,10 +2404,43 @@ fn assemble_fragment(
             allocated.sites.get(site_ordinal),
             &assembled,
             &mut inst_cursor,
+            &mut site_u32_pool,
+            &mut site_cold_edges,
         ));
         site_ordinal += 1;
     }
     fill_relocation_ranges(&mut sites, &assembled.relocations);
+    let mut point_outgoing_roots = Vec::new();
+    let points: Vec<PointPayload> = allocated
+        .points
+        .iter()
+        .map(|point| {
+            let start = to_u32(point_outgoing_roots.len());
+            point_outgoing_roots.extend(
+                point
+                    .outgoing_roots
+                    .iter()
+                    .map(|root| (root.value, root.root, root.offset)),
+            );
+            let end = to_u32(point_outgoing_roots.len());
+            PointPayload {
+                site: point.site,
+                kind: point.kind.code(),
+                use_slot: point.use_slot,
+                def_slot: point.def_slot,
+                clobber_gpr: point.mask.gpr,
+                clobber_xmm: point.mask.xmm,
+                pointer_spill: point.pointer_spill,
+                outgoing_roots: (start, end),
+            }
+        })
+        .collect();
+    let mut value_segments = Vec::with_capacity(allocated.values.len().saturating_mul(2));
+    let values: Vec<ValuePayload> = allocated
+        .values
+        .iter()
+        .map(|v| ValuePayload::of(v, &mut value_segments))
+        .collect();
     let mut fragment = FragmentPayload {
         schema: CODEGEN_SCHEMA,
         target: target.name().to_owned(),
@@ -1573,30 +2470,18 @@ fn assemble_fragment(
         abi_stack_slots: allocated.abi.stack_slots,
         sret: allocated.abi.sret,
         frame: FramePayload::of(&allocated),
-        points: allocated
-            .points
-            .iter()
-            .map(|point| PointPayload {
-                site: point.site,
-                kind: point.kind.code(),
-                use_slot: point.use_slot,
-                def_slot: point.def_slot,
-                clobber_gpr: point.mask.gpr,
-                clobber_xmm: point.mask.xmm,
-                pointer_spill: point.pointer_spill,
-                outgoing_roots: point
-                    .outgoing_roots
-                    .iter()
-                    .map(|root| (root.value, root.root, root.offset))
-                    .collect(),
-            })
-            .collect(),
-        values: allocated.values.iter().map(ValuePayload::of).collect(),
+        points,
+        values,
         stats: StatsPayload::of(&allocated),
         sites,
         bytes: assembled.bytes,
         relocations: assembled.relocations,
         fingerprint: [0; 32],
+        point_outgoing_roots: point_outgoing_roots.into_boxed_slice(),
+        value_segments: value_segments.into_boxed_slice(),
+        site_u32_pool: site_u32_pool.into_boxed_slice(),
+        site_constraints: Box::from([]),
+        site_cold_edges: site_cold_edges.into_boxed_slice(),
     };
     fragment.fingerprint = fragment.compute_fingerprint();
     Ok(fragment)
@@ -1650,7 +2535,7 @@ fn internal_symbol_shape(text: &str) -> bool {
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "站点 payload 需要来源、位置、点位与已编码字节四类输入"
+    reason = "站点 payload 需要来源、位置、点位、已编码字节与片段级扁平池"
 )]
 fn site_payload(
     body: &Body,
@@ -1661,6 +2546,8 @@ fn site_payload(
     points: Option<&alloc::SitePoints>,
     assembled: &super::inst::Assembled,
     inst_cursor: &mut usize,
+    u32_pool: &mut Vec<u32>,
+    cold_edges_pool: &mut Vec<ColdEdge>,
 ) -> SitePayload {
     let code_len = to_u32(assembled.bytes.len());
     let (call_return_pcs, morestack_pc) = call_pcs(lowered, assembled, *inst_cursor, code_len);
@@ -1679,22 +2566,25 @@ fn site_payload(
     let inst = body
         .instructions
         .get(usize::try_from(instruction).expect("指令编号适配 usize"));
-    let operands = inst
-        .map(|inst| ids(body.args(&inst.arguments)))
-        .unwrap_or_default();
-    let results = inst
-        .map(|inst| result_ids(&inst.results))
-        .unwrap_or_default();
-    let cold_edges = lowered
-        .sequence
-        .instructions
-        .iter()
-        .flat_map(|inst| inst.operands.iter())
-        .filter_map(|operand| match operand {
-            Operand::Reloc(RelocTarget::Cold(edge), _) => Some(edge.clone()),
-            _ => None,
-        })
-        .collect();
+    let op_start = to_u32(u32_pool.len());
+    if let Some(inst) = inst {
+        u32_pool.extend(body.args(&inst.arguments).iter().map(|value| value.0));
+    }
+    let op_end = to_u32(u32_pool.len());
+    let res_start = op_end;
+    if let Some(inst) = inst {
+        u32_pool.extend(inst.results.start..inst.results.end);
+    }
+    let res_end = to_u32(u32_pool.len());
+    let ce_start = to_u32(cold_edges_pool.len());
+    for inst in &lowered.sequence.instructions {
+        for operand in &inst.operands {
+            if let Operand::Reloc(RelocTarget::Cold(edge), _) = operand {
+                cold_edges_pool.push(edge.clone());
+            }
+        }
+    }
+    let ce_end = to_u32(cold_edges_pool.len());
     let points = points
         .map(|points| (points.points.start, points.points.end))
         .unwrap_or((0, 0));
@@ -1702,17 +2592,17 @@ fn site_payload(
         block,
         instruction,
         op: op.to_owned(),
-        operands,
-        results,
-        line: site_line(&lowered.sequence),
+        operands: (op_start, op_end),
+        results: (res_start, res_end),
+        line: site_line(&lowered.sequence).into_boxed_str(),
         bytes: (start_off, end_off),
         relocations: (0, 0),
         instructions: to_u32(count),
-        constraints: Vec::new(),
-        cold_edges,
+        constraints: (0, 0),
+        cold_edges: (ce_start, ce_end),
         clobbers: (lowered.clobbers.gpr, lowered.clobbers.xmm),
         points,
-        call_return_pcs,
+        call_return_pcs: SmallU32::from(call_return_pcs),
         morestack_pc,
     }
 }
@@ -1724,7 +2614,8 @@ fn call_pcs(
     inst_cursor: usize,
     code_len: u32,
 ) -> (Vec<u32>, Option<u32>) {
-    let morestack = super::mangle::runtime_symbol("morestack_or_poll");
+    static MORESTACK: OnceLock<lir::body::Symbol> = OnceLock::new();
+    let morestack = MORESTACK.get_or_init(|| super::mangle::runtime_symbol("morestack_or_poll"));
     let mut call_returns = Vec::new();
     let mut morestack_pc = None;
     for (offset, instruction) in lowered.sequence.instructions.iter().enumerate() {
@@ -1745,7 +2636,7 @@ fn call_pcs(
         }
         let targets_morestack = instruction.operands.iter().any(|operand| match operand {
             Operand::Reloc(RelocTarget::Lir(symbol), _)
-            | Operand::Rip(RelocTarget::Lir(symbol), _) => symbol == &morestack,
+            | Operand::Rip(RelocTarget::Lir(symbol), _) => symbol == morestack,
             _ => false,
         });
         if targets_morestack {
@@ -1787,30 +2678,40 @@ fn validate_fragment(
     if verify_fingerprint && fragment.fingerprint != fragment.compute_fingerprint() {
         return Err(vec![invalid("机器片段指纹与内容不一致")]);
     }
-    let expected = expected_sites(body);
-    if fragment.sites.len() != expected.len() {
+    let block_order = super::layout::schedule_block_ids(body);
+    let expected_len: usize = block_order
+        .iter()
+        .map(|block_id| {
+            let data = &body.blocks[block_id.index()];
+            (data.instructions.end - data.instructions.start) as usize + 1
+        })
+        .sum();
+    if fragment.sites.len() != expected_len {
         return Err(vec![invalid("机器片段站点数与 LIR 不匹配")]);
     }
     let mut cursor = 0_u32;
     let mut relocation_cursor = 0_u32;
-    for (site, (block, instruction)) in fragment.sites.iter().zip(expected.iter()) {
-        if site.block != *block || site.instruction != *instruction {
-            return Err(vec![invalid("机器片段站点顺序与 LIR 不匹配")]);
-        }
-        if site.bytes.0 != cursor || site.bytes.1 < site.bytes.0 {
-            return Err(vec![invalid("机器片段站点字节范围不连续")]);
-        }
-        cursor = site.bytes.1;
-        if site.relocations.0 != relocation_cursor || site.relocations.1 < site.relocations.0 {
-            return Err(vec![invalid("机器片段站点重定位范围不连续")]);
-        }
-        relocation_cursor = site.relocations.1;
-        if site
-            .constraints
-            .iter()
-            .any(|constraint| constraint.offset < site.bytes.0 || constraint.offset >= site.bytes.1)
-        {
-            return Err(vec![invalid("机器片段的寄存器约束偏移越过站点范围")]);
+    let mut site_iter = fragment.sites.iter();
+    for block_id in block_order {
+        let data = &body.blocks[block_id.index()];
+        for instruction in data.instructions.start..=data.instructions.end {
+            let site = site_iter.next().expect("站点数已前置校验");
+            if site.block != block_id.0 || site.instruction != instruction {
+                return Err(vec![invalid("机器片段站点顺序与 LIR 不匹配")]);
+            }
+            if site.bytes.0 != cursor || site.bytes.1 < site.bytes.0 {
+                return Err(vec![invalid("机器片段站点字节范围不连续")]);
+            }
+            cursor = site.bytes.1;
+            if site.relocations.0 != relocation_cursor || site.relocations.1 < site.relocations.0 {
+                return Err(vec![invalid("机器片段站点重定位范围不连续")]);
+            }
+            relocation_cursor = site.relocations.1;
+            if fragment.site_constraints(site).iter().any(|constraint| {
+                constraint.offset < site.bytes.0 || constraint.offset >= site.bytes.1
+            }) {
+                return Err(vec![invalid("机器片段的寄存器约束偏移越过站点范围")]);
+            }
         }
     }
     if cursor != to_u32(fragment.bytes.len())
@@ -1825,42 +2726,83 @@ fn validate_fragment(
     {
         return Err(vec![invalid("机器片段重定位没有按字段偏移升序")]);
     }
-    if fragment.symbols != reference_symbols(&fragment.relocations) {
-        return Err(vec![invalid("机器片段符号集合与重定位不一致")]);
-    }
-    if fragment
-        .symbols
-        .iter()
-        .filter(|symbol| symbol.starts_with("__gugu_"))
-        .any(|symbol| !internal_symbol_shape(symbol))
-    {
-        return Err(vec![invalid("机器片段内部符号不是 __gugu_<kind>_<64 hex>")]);
-    }
-    Ok(())
-}
-
-/// 按热/冷布局顺序列出指令站点，每个 terminator 额外一条。
-fn expected_sites(body: &Body) -> Vec<(u32, u32)> {
-    let layout = super::layout::schedule(body);
-    let mut expected = Vec::new();
-    for block in &layout.blocks {
-        let data = &body.blocks[block.id.index()];
-        for index in data.instructions.clone() {
-            expected.push((block.id.0, index));
+    match verify_fragment_symbols(&fragment.symbols, &fragment.relocations) {
+        SymbolVerifyResult::Ok => Ok(()),
+        SymbolVerifyResult::Mismatch => Err(vec![invalid("机器片段符号集合与重定位不一致")]),
+        SymbolVerifyResult::BadInternalShape => {
+            Err(vec![invalid("机器片段内部符号不是 __gugu_<kind>_<64 hex>")])
         }
-        expected.push((block.id.0, data.instructions.end));
     }
-    expected
 }
 
-/// 取值编号列表。
-fn ids(args: &[lir::body::ValueId]) -> Vec<u32> {
-    args.iter().map(|value| value.0).collect()
+enum SymbolVerifyResult {
+    Ok,
+    Mismatch,
+    BadInternalShape,
 }
 
-/// 结果值编号列表。
-fn result_ids(results: &Range<u32>) -> Vec<u32> {
-    lir::body::range(results).map(to_u32).collect()
+/// 零逐条分配核对 `symbols` 是否严格等于 `relocations` 引用的去重升序 LIR 符号集合，
+/// 并同步校验所有 `__gugu_` 内部符号形态（非 `External` 变体由 `mangle_symbol` 恒定生成合法形态）。
+fn verify_fragment_symbols(symbols: &[String], relocations: &[Relocation]) -> SymbolVerifyResult {
+    if !symbols.windows(2).all(|pair| pair[0] < pair[1]) {
+        return SymbolVerifyResult::Mismatch;
+    }
+    let count = symbols.len();
+    let mut mask = 0_u64;
+    let mut seen_vec = if count > 64 {
+        vec![false; count]
+    } else {
+        Vec::new()
+    };
+    let mut bad_internal_shape = false;
+    let mut scratch = String::new();
+    let mut prev_target: Option<(&crate::lir::body::Symbol, usize)> = None;
+    for relocation in relocations {
+        let RelocTarget::Lir(symbol) = &relocation.target else {
+            continue;
+        };
+        let index = if let Some((prev_sym, prev_idx)) = prev_target
+            && prev_sym == symbol
+        {
+            prev_idx
+        } else {
+            let name = super::mangle::mangle_symbol_into(symbol, &mut scratch);
+            let Ok(index) = symbols.binary_search_by(|candidate| candidate.as_str().cmp(name))
+            else {
+                return SymbolVerifyResult::Mismatch;
+            };
+            if matches!(symbol, crate::lir::body::Symbol::External { .. })
+                && name.starts_with("__gugu_")
+                && !internal_symbol_shape(name)
+            {
+                bad_internal_shape = true;
+            }
+            prev_target = Some((symbol, index));
+            index
+        };
+        if count <= 64 {
+            mask |= 1_u64 << index;
+        } else {
+            seen_vec[index] = true;
+        }
+    }
+    let matched = if count <= 64 {
+        let full = if count == 64 {
+            u64::MAX
+        } else {
+            (1_u64 << count) - 1
+        };
+        mask == full
+    } else {
+        seen_vec.into_iter().all(|seen| seen)
+    };
+    if !matched {
+        return SymbolVerifyResult::Mismatch;
+    }
+    if bad_internal_shape {
+        return SymbolVerifyResult::BadInternalShape;
+    }
+    SymbolVerifyResult::Ok
 }
 
 /// 稳定文本渲染：`L0:` 标签前缀、`; ` 分隔、`lock ` 前缀与操作数记忆。

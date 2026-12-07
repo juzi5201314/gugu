@@ -361,11 +361,22 @@ impl Emit<'_> {
         forbidden: &Clobbers,
     ) -> Result<Loc, AllocError> {
         let byte_register = matches!(kind, OperandKind::Rm8 | OperandKind::R8);
-        let occupied = self.occupied(point);
         let mask = self
             .points
             .get(point as usize)
             .map_or(Clobbers::NONE, |point| point.mask);
+        if class == RegClass::Gpr && !self.has_r11_value {
+            let r11 = Gpr::R11;
+            let bit = r11.bit();
+            if self.scratch_gpr.gpr & bit != 0
+                && mask.gpr & bit == 0
+                && forbidden.gpr & bit == 0
+                && (!byte_register || r11.is_byte_encodable())
+            {
+                return Ok(Loc::Gpr(r11));
+            }
+        }
+        let occupied = self.occupied(point);
         match class {
             RegClass::Gpr => {
                 let candidates = std::iter::once(Gpr::R11).chain(super::super::scan::GPR_POOL);

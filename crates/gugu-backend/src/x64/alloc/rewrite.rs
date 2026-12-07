@@ -75,6 +75,8 @@ pub struct Emit<'a> {
     pub target: TargetName,
     /// 可作 scratch 的 GPR：`r11` 与通用池减去未保存的 callee-saved。
     pub scratch_gpr: Clobbers,
+    /// 是否存在被分配到 `r11` 的值（常规分配下恒为假，可跳过 `occupied(point)` 全扫描）。
+    pub has_r11_value: bool,
     /// 溢出流量累加器。
     traffic: Cell<SpillTraffic>,
     /// 按稠密点位编号索引局部寄存器段的边界搬运。
@@ -87,6 +89,11 @@ fn split_transfers(
     values: &[ValueAllocation],
     points: usize,
 ) -> Result<Vec<Vec<(bool, EmittedMove)>>, AllocError> {
+    if !values.iter().any(|value| {
+        matches!(value.location(), Some(Location::Slot(_))) && !value.registers.is_empty()
+    }) {
+        return Ok(Vec::new());
+    }
     let mut result = vec![Vec::new(); points];
     for value in values {
         let Some(Location::Slot(slot)) = value.location() else {
@@ -154,6 +161,16 @@ pub fn rewrite(
     target: TargetName,
     stack_check_offset: u32,
 ) -> Result<Rewritten, AllocError> {
+    let r11_code = Gpr::R11.code();
+    let has_r11_value = values.iter().any(|value| {
+        matches!(
+            value.placement,
+            Placement::Location(Location::Gpr(Gpr::R11))
+        ) || value
+            .registers
+            .iter()
+            .any(|segment| segment.reg.0 == r11_code)
+    });
     let emit = Emit {
         body,
         frame,
@@ -161,6 +178,7 @@ pub fn rewrite(
         points: &live.points,
         target,
         scratch_gpr: scratch_pool(frame),
+        has_r11_value,
         traffic: Cell::new(SpillTraffic::default()),
         transfers: split_transfers(body, values, live.points.len())?,
     };
@@ -183,39 +201,42 @@ pub fn rewrite(
     };
     let entry_has_sites = !blocks[entry_order].sites.is_empty();
     let mut regions: Vec<(u32, Range<u32>)> = Vec::new();
-    let mut init_events: Vec<Vec<(u32, u32, u32, bool)>> = vec![Vec::new(); body.blocks.len()];
-    for root in &body.root_inits {
-        if let Some(block) = init_events.get_mut(root.block.index()) {
-            block.push((root.position, root.slot.0, root.bit, root.initialized));
+    let init_events: Vec<Vec<(u32, u32, u32, bool)>> = if body.root_inits.is_empty() {
+        Vec::new()
+    } else {
+        let mut events: Vec<Vec<(u32, u32, u32, bool)>> = vec![Vec::new(); body.blocks.len()];
+        for root in &body.root_inits {
+            if let Some(block) = events.get_mut(root.block.index()) {
+                block.push((root.position, root.slot.0, root.bit, root.initialized));
+            }
         }
-    }
-    for block in &mut init_events {
-        block.sort_by_key(|(position, slot, bit, _)| (*position, *slot, *bit));
-    }
+        for block in &mut events {
+            block.sort_by_key(|(position, slot, bit, _)| (*position, *slot, *bit));
+        }
+        events
+    };
     let mut site_index = 0_u32;
     for (order, block) in blocks.iter_mut().enumerate() {
         let site_count = block.sites.len();
         let terminator = terminator_kind(body, block);
+        let block_inits: &[(u32, u32, u32, bool)] =
+            init_events.get(block.id.index()).map_or(&[], Vec::as_slice);
         let mut init_cursor = 0_usize;
-        for index in 0..site_count {
+        for (index, site) in block.sites.iter_mut().enumerate() {
             let points = live
                 .sites
                 .get(site_index as usize)
                 .ok_or_else(|| AllocError::new("点位表缺少站点"))?;
-            let kind = block.sites[index].kind;
+            let kind = site.kind;
             let prepend = resolution
                 .prologue()
                 .is_some_and(|group| group.site == PREPEND_SITE)
                 && order == entry_order
                 && index == 0;
-            let position = block.sites[index].instruction;
-            let sequence = &mut block.sites[index].lowered;
-            let stores = drain_init_stores(
-                &init_events[block.id.index()],
-                &frame.init_bases,
-                &mut init_cursor,
-                position,
-            );
+            let position = site.instruction;
+            let sequence = &mut site.lowered;
+            let stores =
+                drain_init_stores(block_inits, &frame.init_bases, &mut init_cursor, position);
             let region = rewrite_sequence(
                 &emit,
                 sequence,
@@ -249,12 +270,7 @@ pub fn rewrite(
             0
         };
         let sequence = &mut block.terminator;
-        let stores = drain_init_stores(
-            &init_events[block.id.index()],
-            &frame.init_bases,
-            &mut init_cursor,
-            u32::MAX,
-        );
+        let stores = drain_init_stores(block_inits, &frame.init_bases, &mut init_cursor, u32::MAX);
         let region = rewrite_sequence(
             &emit,
             sequence,

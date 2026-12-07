@@ -27,33 +27,66 @@ pub struct BlockLayout {
 
 /// 计算热/冷并排出 entry 的 reverse postorder。
 pub fn schedule(body: &Body) -> BlockLayout {
-    let cold = classify_cold(body);
-    let rpo = reverse_postorder(body);
-    let mut hot = Vec::new();
-    let mut cold_blocks = Vec::new();
-    for id in rpo {
-        if cold[id.index()] {
-            cold_blocks.push(id);
-        } else {
-            hot.push(id);
+    let len = body.blocks.len();
+    if len == 1 {
+        return BlockLayout {
+            blocks: vec![LayoutBlock {
+                id: body.entry,
+                hot: true,
+                order: 0,
+            }],
+            index_of: vec![0],
+        };
+    }
+    let mut flags = classify_cold(body);
+    let rpo = reverse_postorder(body, &mut flags);
+    let mut blocks = Vec::with_capacity(len);
+    let mut index_of = vec![0_u32; len];
+    for &id in &rpo {
+        if (flags[id.index()] & FLAG_COLD) == 0 {
+            let order = u32::try_from(blocks.len()).expect("块数适配 u32");
+            index_of[id.index()] = order;
+            blocks.push(LayoutBlock {
+                id,
+                hot: true,
+                order,
+            });
         }
     }
-    let mut blocks = Vec::with_capacity(body.blocks.len());
-    for id in hot.into_iter().chain(cold_blocks) {
-        blocks.push(LayoutBlock {
-            id,
-            hot: !cold[id.index()],
-            order: 0,
-        });
-    }
-    for (order, block) in blocks.iter_mut().enumerate() {
-        block.order = u32::try_from(order).expect("块数适配 u32");
-    }
-    let mut index_of = vec![0; body.blocks.len()];
-    for block in &blocks {
-        index_of[block.id.index()] = block.order;
+    for id in rpo {
+        if (flags[id.index()] & FLAG_COLD) != 0 {
+            let order = u32::try_from(blocks.len()).expect("块数适配 u32");
+            index_of[id.index()] = order;
+            blocks.push(LayoutBlock {
+                id,
+                hot: false,
+                order,
+            });
+        }
     }
     BlockLayout { blocks, index_of }
+}
+
+/// 仅供 `validate_fragment` 使用的轻量块序输出：避免额外分配 `index_of` 与 `LayoutBlock`。
+pub(super) fn schedule_block_ids(body: &Body) -> Vec<BlockId> {
+    let len = body.blocks.len();
+    if len == 1 {
+        return vec![body.entry];
+    }
+    let mut flags = classify_cold(body);
+    let rpo = reverse_postorder(body, &mut flags);
+    let mut order = Vec::with_capacity(len);
+    for &id in &rpo {
+        if (flags[id.index()] & FLAG_COLD) == 0 {
+            order.push(id);
+        }
+    }
+    for id in rpo {
+        if (flags[id.index()] & FLAG_COLD) != 0 {
+            order.push(id);
+        }
+    }
+    order
 }
 
 /// 条件分支的热边优先 fallthrough。返回 `(taken, fallthrough)` 的 LIR 边。
@@ -234,34 +267,41 @@ fn matching_rel8(form_id: FormId) -> Option<FormId> {
     table.get(usize::from(form_id.0)).copied().flatten()
 }
 
-fn classify_cold(body: &Body) -> Vec<bool> {
-    let mut cold = vec![false; body.blocks.len()];
-    let mut hot_pred = vec![false; body.blocks.len()];
+const FLAG_COLD: u8 = 1;
+const FLAG_HOT_PRED: u8 = 2;
+const FLAG_SEEN: u8 = 4;
+
+fn classify_cold(body: &Body) -> Vec<u8> {
+    let mut flags = vec![0_u8; body.blocks.len()];
     for (index, block) in body.blocks.iter().enumerate() {
+        let mut f = 0_u8;
         if block.cleanup || terminator_is_cold(&block.terminator) {
-            cold[index] = true;
+            f |= FLAG_COLD;
         }
         let preds = &body.predecessors[crate::lir::body::range(&block.predecessors)];
         if preds.len() == 1 && body.edges[preds[0].index()].unwind {
-            cold[index] = true;
+            f |= FLAG_COLD;
         }
         for pred in preds {
             let edge = &body.edges[pred.index()];
             if !edge.unwind && !terminator_is_cold(&body.blocks[edge.from.index()].terminator) {
-                hot_pred[index] = true;
+                f |= FLAG_HOT_PRED;
+                break;
             }
         }
+        flags[index] = f;
     }
     for (index, block) in body.blocks.iter().enumerate() {
-        if cold[index] {
+        // 先判断已标记冷块或存在热前驱，再检查慢路径前驱指令，避免对热块扫前驱指令表。
+        if (flags[index] & (FLAG_COLD | FLAG_HOT_PRED)) != 0 {
             continue;
         }
-        if only_slow_predecessors(body, block) && !hot_pred[index] {
-            cold[index] = true;
+        if only_slow_predecessors(body, block) {
+            flags[index] |= FLAG_COLD;
         }
     }
-    cold[body.entry.index()] = false;
-    cold
+    flags[body.entry.index()] &= !FLAG_COLD;
+    flags
 }
 
 fn terminator_is_cold(terminator: &Terminator) -> bool {
@@ -315,31 +355,26 @@ fn edge_is_hot(body: &Body, layout: &BlockLayout, edge: EdgeId) -> bool {
     layout.index_of[edge.to.index()] <= layout.index_of[edge.from.index()]
 }
 
-fn reverse_postorder(body: &Body) -> Vec<BlockId> {
-    let mut seen = vec![false; body.blocks.len()];
+fn reverse_postorder(body: &Body, flags: &mut [u8]) -> Vec<BlockId> {
     let mut post = Vec::with_capacity(body.blocks.len());
-    visit(body, body.entry, &mut seen, &mut post);
+    visit(body, body.entry, flags, &mut post);
     for index in 0..body.blocks.len() {
-        if !seen[index] {
-            visit(
-                body,
-                BlockId(crate::lir::body::id(index)),
-                &mut seen,
-                &mut post,
-            );
+        if (flags[index] & FLAG_SEEN) == 0 {
+            visit(body, BlockId(crate::lir::body::id(index)), flags, &mut post);
         }
     }
     post.reverse();
     post
 }
 
-fn visit(body: &Body, id: BlockId, seen: &mut [bool], post: &mut Vec<BlockId>) {
-    if seen[id.index()] {
+fn visit(body: &Body, id: BlockId, flags: &mut [u8], post: &mut Vec<BlockId>) {
+    let idx = id.index();
+    if (flags[idx] & FLAG_SEEN) != 0 {
         return;
     }
-    seen[id.index()] = true;
+    flags[idx] |= FLAG_SEEN;
     for successor in body.successors(id) {
-        visit(body, successor, seen, post);
+        visit(body, successor, flags, post);
     }
     post.push(id);
 }

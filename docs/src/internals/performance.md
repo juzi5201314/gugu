@@ -155,6 +155,28 @@ Heaptrack 采集使用 `--record-only`，离线分析显式调用 `heaptrack_pri
     标准 `TargetOracle::poll_cost_identity` 验证状态与懒计算 `BodyStackMapDemand`，在 body 修改或
     裁剪时精确失效，使热编译 `gugu_lir::build` 与 `stackmap::derive_demands` 跳过重复反序列化、
     校验与栈图分析。
+- 后端全链路深度优化（`crates/gugu-backend`，零外部新依赖、零 `unsafe`、不向前端转移负载）：
+  - 分区缓存、零 serde 直读解码与扁平池表示：`x64::installed::X64PartitionSlots`（及 `a64::installed::A64PartitionSlots`）
+    按不可变内建分区单槽驻留当前活跃目标缓存（切换目标前先驱逐旧槽防止跨目标 RSS 叠加），以单遍直读规范二进制解码器
+    `x64::installed_decode::decode_fragment_with_facts` 同时产出 `FragmentPayload` 与 `FragmentFacts`，并对原始规范字节
+    直接校验指纹免去重新序列化；`FragmentPayload` 将 `point_outgoing_roots`、`value_segments`、`site_u32_pool`、`site_constraints`、
+    `site_cold_edges` 扁平化为每片段连续 `Box<[T]>` 池，配合 3 元素内联 `SmallU32`、`Box<str>` 行号与轻量预扫描精确分配，
+    将 `SitePayload` 由 216 B 缩至 144 B、`PointPayload` 由 48 B 缩至 32 B、`ValuePayload` 由 40 B 缩至 24 B；
+    `CachedX64Slot` 同步缓存已验证指纹、`CachedFragmentMetadata`（`CompactSafepoint` + 分区共享 `InternedMapRecord` 池 +
+    `Landing` + `CachedSourceData`）与 `body.data` BLAKE3 摘要。
+  - 专用键散列、符号与胶水解析缓存：`x64::fast_key` 提供 32 字节摘要身份散列 `HashMap32`/`HashSet32`、符号字符串快散列
+    `FastSymMap`/`FastSymSet` 与大端首字序比较 `cmp_bytes32`；`x64::mangle` 新增 `OnceLock` 缓存 `runtime_cached`、
+    `const_symbol(0..256)` 与 512 字节 `HEX_PAIRS` 查表；`x64::glue` 修正跨 crate `pub const GLUE_DEFS` 指针等值缺陷并扩容
+    `GLUE_RESOLVE_CACHE_CAPACITY = 4`，补充未封口/已封口/归属三层有界缓存、`resolve_for_reachability` 轻路径与 `has_foreign_bridge`
+    门控；`NativeLink::STDLIB_CACHE`、`EncoderContract::cached`（`&'static` 零克隆）与 `a64::definitions::runtime_definitions_cached`
+    消除重复表构造。
+  - 可达性、元数据与低开销代码生成：`reachability` 引入 `CachedMachineGraph` 与 128 槽栈上直接映射 `seen_runtime`；
+    `x64::metadata` 采用 O(N) 二路归并 `assign_rvas`、直写栈图编码 `encode_stackmap_direct`（稠密 `pool_id` 去重 + 惰性
+    `bytes_to_raw` + 复用 `SafepointScratch`）与单源文件预编码源码块 `PreEncodedSourceBlock`（热路径仅回填 `file_id` 后整段拷贝）；
+    `x64::layout` 简化块序调度与 `flags: Vec<u8>`，`x64::fs_native` 用位掩码快筛替代反复字符串匹配，`x64::alloc` 精简重写与并发路径分配。
+  - 零拷贝镜像链接：`x64::elf::link_world`、`x64::pe::link_world` 与 `x64::macho::world` 直接引用 `X64World` 片段消除中间拷贝，
+    以 `HashMap32` 直查 `global_va_map`/`global_rva_map` 与类型描述符地址、内联 `pc_rel32`/`align_up` 与流式 `BufHasher` 镜像指纹；
+    ELF 镜像维持按 VA 顺序单遍写入 `Vec::with_capacity(rw_end)`，仅填充对齐间隙与 RW/BSS 尾部，避免整页预清零。
 
 性能采样若需要完整遍历超时的基线，可在 `/tmp` 使用只延长截止时间的临时 nextest
 配置，保持测试集合、线程数和调度权重一致。它不修改仓库默认门禁，也不代替默认
@@ -412,6 +434,74 @@ SCC，避免逐块逐值二分、每轮位图分配和逐块找环。自然环�
 截止时间（保持相同测试集、并发线程与调度权重）完整遍历全部 14 个测试二进制：1479/1479 项
 全部通过（含原有 66 项跳过），零断言失败，总墙钟 127.632 秒（用户态 310.41 s + 内核态
 165.72 s，最大进程树 RSS 920460 KiB）。
+
+### 后端全链路深度优化实测
+
+2026-12-07 以 `7db365c6` 为基线（`rustc 1.100.0 (0ef1bc386 2026-11-09)`，O3 `dev` 配置），
+仅修改 `crates/gugu-backend/`（零新外部依赖、保持 `#![forbid(unsafe_code)]`，不触碰前端 crate、
+ABI/容器 schema 或任何测试断言），在同一宿主机上使用编译好的独立基线二进制与最终二进制交替执行
+A/B 对比（`std-collections-io` 与 `minimal-main` 各 5 组 3 轮交替样本，`workload_gate` 3 组
+交替样本；Callgrind 与 Valgrind DHAT 使用相同可执行程序与输入）。五目标内建制品（
+`runtime-x86_64-linux.gbc` SHA-256 `da78d4a44ec21d99b4a5f18d3a5772e34d288b777ea95a42c166f32d56f1eca4`、
+`runtime-x86_64-windows.gbc` `feacbed7cc23db1eafa1561d454ec9d9aa13aea435861f7f38227b0b012dc139`、
+`runtime-x86_64-macos.gbc` `3624fe6c9daf43fc01bd446a3609df9e54698ad02c6ac80fbdd5d1c427a11967`、
+`runtime-aarch64-linux.gbc` `3d9fb95cb4c62a63020ab5beb1533693617d5648fe97fc0be4a34e4d549e1c27`、
+`runtime-aarch64-macos.gbc` `8b19ea827e57d080ec55819b2a2fbf3d98fe7a0cdf01ec6bd5f4e2a2b3929c26`）、
+LIR 指纹（`3a735d95eaafc4c9`、`e05f615a7a8b9c68`）、`workload_gate` action key（`e521f131c634801a`、
+`375e01edc3e4b1d9`）及镜像大小（1015808 B / 1474560 B / 1527808 B）均与基线逐字节一致。
+
+| 端到端交替 A/B 指标（同机中位数） | 基线 (`7db365c6`) | 后端优化后 | 变化 |
+| --- | ---: | ---: | ---: |
+| `std-collections-io` 冷启动 r1（µs） | 1,115,504 | 996,498（最优 970,976） | -10.7% |
+| `std-collections-io` 热会话 r2（µs） | 336,037 | 200,824 | -40.2% |
+| `std-collections-io` 热会话 r3（µs） | 315,182（最优 310,204） | 197,652（最优 186,819） | -37.3%（最优 -39.8%） |
+| `std-collections-io` 3 轮总 CPU（s） | 1.799（u=1.519 / s=0.282） | 1.415（u=1.184 / s=0.240） | -21.4%（user -22.1%） |
+| `std-collections-io` Max RSS（KiB） | 453,324 | 444,648 | -8,676 KiB（-8.47 MiB） |
+| `minimal-main` 冷启动 r1（µs） | 1,090,566 | 984,884（最优 953,014） | -9.7% |
+| `minimal-main` 热会话 r2（µs） | 332,480 | 201,147 | -39.5% |
+| `minimal-main` 热会话 r3（µs） | 320,095 | 184,789（最优 182,231） | -42.3% |
+| `minimal-main` 3 轮总 CPU（s） | 1.798（u=1.533 / s=0.272） | 1.403（u=1.137 / s=0.268） | -22.0%（user -25.8%） |
+| `minimal-main` Max RSS（KiB） | 453,260 | 444,468 | -8,792 KiB（-8.59 MiB） |
+| `workload_gate` `x86_64-linux`（µs） | 1,796,450 | 1,537,032（最优 1,522,568） | -14.4% |
+| `workload_gate` `x86_64-windows`（µs） | 2,037,395 | 1,644,726（最优 1,558,261） | -19.3% |
+| `workload_gate` 总 CPU（s） | 4.233（u=3.091 / s=0.785） | 3.273（u=2.796 / s=0.434） | -22.7%（sys -44.7%） |
+| `workload_gate` Max RSS（KiB） | 831,528 | 820,164 | -11,364 KiB（-11.10 MiB） |
+
+| 确定性剖析指标（`std-collections-io`） | 基线 (`7db365c6`) | 后端优化后 | 变化 |
+| --- | ---: | ---: | ---: |
+| Callgrind 1 轮冷启动总指令数（Ir） | 3,479,424,753 | 3,051,594,066 | -12.30%（-427.83M） |
+| Callgrind 2 轮总指令数（Ir） | 4,605,451,662 | 3,570,399,267 | -22.47%（-1,035.05M） |
+| Callgrind 热 1 轮（2r − 1r，Ir） | 1,126,026,909 | 518,805,201 | -53.93%（-607.22M） |
+| 后端热路径合计（inclusive，Ir） | ~667.41M（占热总计 59.3%） | 23.43M（占热总计 4.52%） | -96.49% |
+| ↳ `x64::codegen::build`（热 / 冷，Ir） | 416.40M / 415.59M | 6.15M / 174.40M | -98.52% / -58.04% |
+| ↳ `x64::metadata::build_impl`（热 / 冷，Ir） | 134.39M / 134.05M | 2.83M / 51.22M | -97.90% / -61.79% |
+| ↳ `reachability::retain`（热 / 冷，Ir） | 80.88M / 80.91M | 7.32M / 11.06M | -90.95% / -86.34% |
+| ↳ `gugu_backend::plan`（热，Ir） | 70.70M | 9.24M | -86.93% |
+| ↳ `x64::elf::link_world`（热，Ir） | 65.61M | 5.04M | -92.32% |
+| ↳ `RuntimeGlueBindings::resolve`（热 / 冷，Ir） | 65.81M / 65.81M | 0.19M / 6.08M | -99.71% / -90.76% |
+| ↳ `drop(Option<X64World>)`（热，Ir） | 33.01M | 0.49M | -98.51% |
+| Valgrind DHAT 2 轮总堆分配（全局） | 671.36 MB（1,801,648 blks） | 595.57 MB（1,283,372 blks） | -11.29% 字节 / -28.77% 块数 |
+| Valgrind DHAT 2 轮总堆分配（后端 inclusive） | 103.19 MB（623,105 blks） | 27.92 MB（104,830 blks） | -72.94% 字节 / -83.18% 块数 |
+| Valgrind DHAT 2 轮峰值堆 `t-gmax`（全局 / 后端） | 332.90 MB / 24.01 MB | 325.87 MB / 14.52 MB | -2.11% / -39.52% |
+| Valgrind DHAT 2 轮退出驻留 `t-end`（全局 / 后端） | 216.62 MB / 0.03 MB | 231.10 MB / 14.51 MB | +14.49 MB（单槽分区缓存驻留） |
+
+余量与权衡说明：
+- 进程内单槽 `X64PartitionSlots` 缓存使 2 轮退出时堆驻留 `t-end` 增加 14.49 MB，但由于扁平池与零拷贝链接大幅压低
+  编译期瞬时峰值且切目标前自动驱逐旧槽，全局峰值堆 `t-gmax` 反而降低 7.03 MB，三项基准的操作系统 Max RSS 全部下降
+  8.47–11.10 MiB。
+- 剩余热编译 23.43M Ir 后端 inclusive 开销中，9.40M Ir 来自后端调用的外部前端函数（`gugu_lir::Validated::retain_instances`
+  6.26M、`PlacementWorldV1::counts` 与 `gugu_lir::poll_*` 3.15M），4.49M Ir 来自不可约输出 BLAKE3 摘要（含 1 MiB ELF
+  镜像 2.56M 与 metadata section 0.89M 等），**纯非加密后端指令已压至 9.54M Ir（占 518.81M 热总计仅 1.84%，较基线压缩约 70×）**；
+  端到端热编译剩余 95.5% 位于未改动的前端 crate。冷启动 `decode_cached` 则主要由 ~25 MB `.gbc` 原始规范字节的不可约
+  BLAKE3 指纹校验（~58.0M Ir）主导。
+- 复现命令：使用基线与优化后构建的 `pipeline_baseline`（`GUGU_PIPELINE_CASE=std-collections-io` 或 `minimal-main`、
+  `GUGU_PIPELINE_REPEATS=3`）与 `workload_gate` 交替对比，并可用 `valgrind --tool=callgrind`（`GUGU_PIPELINE_REPEATS=1`
+  与 `2`）和 `valgrind --tool=dhat`（`GUGU_PIPELINE_REPEATS=2`）复现指令数与堆剖析。
+- 验证范围：`cargo fmt --all --check`、`cargo clippy -p gugu-backend --all-targets --all-features -- -D warnings
+  -D clippy::disallowed_methods -D unfulfilled_lint_expectations`、`cargo clippy --workspace --lib --bins -- -D warnings`、
+  `cargo test -p gugu-backend --all-features`（405/405）、`cargo test -p gugu-compiler --test integration`（57/57，含全部 6 项跨目标物化等价复现）、
+  `cargo test -p gugu-frontend --lib`（`backend` 47/47、`a64` 37/37、`type_names` 2/2）以及五目标 `.gbc` `sha256sum -c` 均全部通过；
+  本机未预装 `cargo-nextest`，未在默认 120 秒截止下重跑完整 workspace 门禁。
 
 ### CI 执行与缓存
 

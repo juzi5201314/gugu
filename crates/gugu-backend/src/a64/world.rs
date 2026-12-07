@@ -403,6 +403,9 @@ fn build_with_catalog(
     let mut metadata = BTreeMap::new();
     let mut requirements = vec![];
     let mut installed_functions = 0;
+    let installed_cache = request
+        .functions
+        .and_then(|functions| functions.partition_cache());
     for body in bodies {
         if super::foreign_packet::platform(body)? != request.platform {
             return Err(fail("A64 world/LIR platform mismatch"));
@@ -411,7 +414,14 @@ fn build_with_catalog(
             .map_err(|error| error.with_location(super::body_location(body)))?;
         let installed = request
             .functions
-            .map(|functions| functions.decode(body, request.bindings, &symbols))
+            .map(|functions| {
+                functions.decode_with_cache(
+                    installed_cache.as_deref(),
+                    body,
+                    request.bindings,
+                    &symbols,
+                )
+            })
             .transpose()
             .map_err(|error| error.with_location(super::body_location(body)))?
             .flatten();
@@ -642,8 +652,9 @@ impl World {
         match (&mut section.content, definition.content) {
             (SectionContent::Code(bytes), SectionContent::Code(data))
             | (SectionContent::Data(bytes), SectionContent::Data(data)) => {
+                // 使用指数扩容的 try_reserve，避免每追加一个定义就精确重分配整段导致的 O(N²) 拷贝。
                 bytes
-                    .try_reserve_exact(
+                    .try_reserve(
                         usize::try_from(end)
                             .map_err(fail)?
                             .saturating_sub(bytes.len()),
@@ -661,11 +672,13 @@ impl World {
         };
         self.sizes.insert(definition.symbol.clone(), size);
         self.symbols.insert(definition.symbol, at);
-        let mut occupied = BTreeSet::new();
+        let rel_total = definition.relocations.len() + definition.pointers.len();
+        let mut occupied: Option<foldhash::HashSet<u64>> = (rel_total > 1)
+            .then(|| foldhash::HashSet::with_capacity_and_hasher(rel_total, Default::default()));
         for rel in definition.relocations {
             if rel.offset % 4 != 0
                 || rel.offset.checked_add(4).is_none_or(|n| n > size)
-                || !occupied.insert(rel.offset)
+                || occupied.as_mut().is_some_and(|set| !set.insert(rel.offset))
             {
                 return Err(fail("invalid/duplicate A64 instruction relocation"));
             }
@@ -681,7 +694,7 @@ impl World {
             if rel.offset % 8 != 0
                 || rel.offset.checked_add(8).is_none_or(|n| n > size)
                 || (offset + rel.offset) % 8 != 0
-                || !occupied.insert(rel.offset)
+                || occupied.as_mut().is_some_and(|set| !set.insert(rel.offset))
             {
                 return Err(fail("invalid/duplicate A64 pointer relocation"));
             }

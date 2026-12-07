@@ -64,6 +64,7 @@ fn allocated_with_end(sequence: Lowered, value_end: u32) -> Sequence {
         points: &points,
         target: TargetName::X86_64Linux,
         scratch_gpr: Clobbers::gpr(Gpr::R11),
+        has_r11_value: false,
         traffic: Cell::new(SpillTraffic::default()),
         transfers: vec![],
     };

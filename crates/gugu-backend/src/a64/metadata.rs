@@ -69,9 +69,13 @@ pub(crate) fn logical(body: &Body) -> Result<Vec<LogicalSafepoint>, Error> {
             ));
         }
     }
-    let mut derived = body.clone();
-    lir::uses::rebuild(&mut derived);
-    lir::stackmap::anchors(&derived).map_err(|error| super::error(error.message()))
+    if lir::uses::verify_compact(body) {
+        lir::stackmap::anchors(body).map_err(|error| super::error(error.message()))
+    } else {
+        let mut derived = body.clone();
+        lir::uses::rebuild(&mut derived);
+        lir::stackmap::anchors(&derived).map_err(|error| super::error(error.message()))
+    }
 }
 
 pub(crate) fn build(

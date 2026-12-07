@@ -43,11 +43,11 @@ pub fn encoded_len(inst: &Inst) -> Result<u32, EncodeError> {
 /// 编码整段序列，解析局部标签并收集重定位、约束与 clobber 集合。
 pub fn assemble(sequence: &Sequence) -> Result<Assembled, EncodeError> {
     let mut encoded = Vec::with_capacity(sequence.instructions.len());
-    let mut offsets = Vec::with_capacity(sequence.instructions.len());
+    let mut instruction_offsets = Vec::with_capacity(sequence.instructions.len());
     let mut total = 0_u32;
-    for inst in &sequence.instructions {
+    for (index, inst) in sequence.instructions.iter().enumerate() {
         let item = build(inst)?;
-        offsets.push(total);
+        instruction_offsets.push((u32::try_from(index).expect("指令数在 u32 内"), total));
         total = total
             .checked_add(item.len())
             .ok_or_else(|| EncodeError::new("序列字节长度超出 u32"))?;
@@ -59,7 +59,10 @@ pub fn assemble(sequence: &Sequence) -> Result<Assembled, EncodeError> {
             .map_err(|_| EncodeError::new("标签编号超出宿主范围"))?;
         let at =
             usize::try_from(definition.at).map_err(|_| EncodeError::new("标签位置超出宿主范围"))?;
-        let offset = offsets.get(at).copied().unwrap_or(total);
+        let offset = instruction_offsets
+            .get(at)
+            .map(|&(_, offset)| offset)
+            .unwrap_or(total);
         if label_offsets.len() <= index {
             label_offsets.resize(index + 1, None);
         }
@@ -133,10 +136,10 @@ pub fn assemble(sequence: &Sequence) -> Result<Assembled, EncodeError> {
                 _ => return Err(EncodeError::new("分支字段宽度必须是 1 或 4")),
             }
         }
-        for (offset, register) in &item.constraint {
+        for &(offset, register) in &item.constraints[..usize::from(item.constraint_len)] {
             constraints.push(RegisterConstraint {
                 offset: start + offset,
-                register: *register,
+                register,
                 kind: ConstraintKind::ByteEncodable,
             });
         }
@@ -149,11 +152,7 @@ pub fn assemble(sequence: &Sequence) -> Result<Assembled, EncodeError> {
             .into_iter()
             .map(|offset| offset.expect("编号连续已校验"))
             .collect(),
-        instruction_offsets: offsets
-            .into_iter()
-            .enumerate()
-            .map(|(index, offset)| (u32::try_from(index).expect("指令数在 u32 内"), offset))
-            .collect(),
+        instruction_offsets,
         constraints,
         clobbers,
     })
@@ -197,26 +196,26 @@ enum FieldPlacement {
     Imm,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct PendingReloc {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct PendingReloc<'a> {
     placement: FieldPlacement,
     kind: RelocKind,
-    target: RelocTarget,
+    target: &'a RelocTarget,
     addend: i64,
 }
 
 /// 重定位字段：`offset` 相对指令起点。
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct RelocField {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct RelocField<'a> {
     offset: u32,
     kind: RelocKind,
-    target: RelocTarget,
+    target: &'a RelocTarget,
     addend: i64,
 }
 
-/// 单条指令的编码布局。
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct Encoded {
+/// 单条指令的编码布局（零堆分配）。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Encoded<'a> {
     /// 显式 `lock` 前缀（写在其它 legacy 前缀之前）。
     lock: bool,
     prefix: Option<u8>,
@@ -230,14 +229,15 @@ struct Encoded {
     imm: u64,
     imm_len: u8,
     /// 以指令起点为基准的字段偏移。
-    relocation: Option<RelocField>,
+    relocation: Option<RelocField<'a>>,
     /// 局部标签回填：相对指令起点的字段偏移、标签、字段宽度。
     label: Option<(u32, LabelId, u8)>,
-    /// 物理分配约束；offset 相对指令起点。
-    constraint: Vec<(u32, Reg)>,
+    /// 物理分配约束（单条 x64 指令最多 2 个可编码寄存器操作数）；offset 相对指令起点。
+    constraints: [(u32, Reg); 2],
+    constraint_len: u8,
 }
 
-impl Encoded {
+impl Encoded<'_> {
     fn len(&self) -> u32 {
         u32::from(self.lock)
             + u32::from(self.prefix.is_some())
@@ -261,7 +261,7 @@ fn write_field(out: &mut Vec<u8>, value: u64, len: u8) {
     }
 }
 
-fn build(inst: &Inst) -> Result<Encoded, EncodeError> {
+fn build(inst: &Inst) -> Result<Encoded<'_>, EncodeError> {
     let form = table::form(inst.form);
     if inst.operands.len() != form.operands.len() {
         return Err(EncodeError::new(format!(
@@ -354,7 +354,7 @@ fn build(inst: &Inst) -> Result<Encoded, EncodeError> {
     let mut sib = None;
     let mut disp = 0_u32;
     let mut disp_len = 0_u8;
-    let mut pending: Option<PendingReloc> = None;
+    let mut pending: Option<PendingReloc<'_>> = None;
 
     if form.reg_in_opcode {
         let code = operand_gpr_code(
@@ -397,7 +397,7 @@ fn build(inst: &Inst) -> Result<Encoded, EncodeError> {
                 pending = Some(PendingReloc {
                     placement: FieldPlacement::Disp,
                     kind: RelocKind::PcRel32,
-                    target: target.clone(),
+                    target,
                     addend: i64::from(*addend),
                 });
             }
@@ -432,7 +432,7 @@ fn build(inst: &Inst) -> Result<Encoded, EncodeError> {
                 pending = Some(PendingReloc {
                     placement: FieldPlacement::Imm,
                     kind: *reloc_kind,
-                    target: target.clone(),
+                    target,
                     addend: 0,
                 });
             }
@@ -452,7 +452,8 @@ fn build(inst: &Inst) -> Result<Encoded, EncodeError> {
 
     // 字节位置的寄存器必须可低字节编码：物理寄存器当场拒绝，虚拟寄存器登记约束
     // 交给分配阶段（偏移指向该指令的 ModRM 字节）。
-    let mut byte_registers = Vec::new();
+    let mut byte_regs = [Reg::Gpr(Gpr::Rax); 2];
+    let mut byte_reg_len = 0_u8;
     for (kind, operand) in form.operands.iter().zip(&inst.operands) {
         if !matches!(kind, OperandKind::Rm8 | OperandKind::R8) {
             continue;
@@ -465,7 +466,10 @@ fn build(inst: &Inst) -> Result<Encoded, EncodeError> {
                     gpr.name()
                 )));
             }
-            Operand::Reg(Reg::Virtual(_)) => byte_registers.push(operand_reg(operand)?),
+            Operand::Reg(Reg::Virtual(_)) => {
+                byte_regs[usize::from(byte_reg_len)] = operand_reg(operand)?;
+                byte_reg_len += 1;
+            }
             _ => {}
         }
     }
@@ -518,10 +522,10 @@ fn build(inst: &Inst) -> Result<Encoded, EncodeError> {
     });
     // 字节约束的偏移：字节寄存器只出现在 ModRM 的 r/m 或 reg 字段，偏移即 ModRM 字节。
     let modrm_offset = head - u32::from(sib.is_some()) - 1;
-    let constraint = byte_registers
-        .into_iter()
-        .map(|register| (modrm_offset, register))
-        .collect();
+    let mut constraints = [(0_u32, Reg::Gpr(Gpr::Rax)); 2];
+    for idx in 0..usize::from(byte_reg_len) {
+        constraints[idx] = (modrm_offset, byte_regs[idx]);
+    }
 
     Ok(Encoded {
         lock: inst.lock,
@@ -537,7 +541,8 @@ fn build(inst: &Inst) -> Result<Encoded, EncodeError> {
         imm_len,
         relocation,
         label,
-        constraint,
+        constraints,
+        constraint_len: byte_reg_len,
     })
 }
 

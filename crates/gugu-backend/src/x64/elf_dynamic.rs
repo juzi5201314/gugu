@@ -16,14 +16,30 @@ const DT_BIND_NOW: u64 = 24;
 const SYMBOL_BYTES: usize = 24;
 
 pub(super) fn blobs(request: &LinkRequest) -> Result<Vec<Blob>, String> {
+    let exports: Vec<(&str, usize)> = request
+        .symbols
+        .iter()
+        .filter_map(|symbol| {
+            symbol
+                .name
+                .strip_prefix("~gugu_export_")
+                .map(|name| (name, symbol.bytes.len()))
+        })
+        .collect();
+    blobs_from(&request.imports, &exports)
+}
+
+pub(super) fn blobs_from(
+    imports: &[crate::NativeImport],
+    exports: &[(&str, usize)],
+) -> Result<Vec<Blob>, String> {
     let mut strings = vec![0];
     let mut offsets = BTreeMap::new();
     let mut symbols = vec![0; SYMBOL_BYTES];
     let mut needed = Vec::new();
     let mut names = std::collections::BTreeSet::new();
     // Library 导入只占一条 DT_NEEDED，不进 dynsym/rela。
-    let relocations = request
-        .imports
+    let relocations = imports
         .iter()
         .filter(|import| import.kind != crate::NativeImportKind::Library)
         .count();
@@ -31,7 +47,7 @@ pub(super) fn blobs(request: &LinkRequest) -> Result<Vec<Blob>, String> {
         library,
         name,
         kind,
-    } in &request.imports
+    } in imports
     {
         if library.is_empty() || name.is_empty() || library.contains('\0') || name.contains('\0') {
             return Err("动态导入名为空或包含 NUL".into());
@@ -61,10 +77,7 @@ pub(super) fn blobs(request: &LinkRequest) -> Result<Vec<Blob>, String> {
             crate::NativeImportKind::Library => 0x10,
         };
     }
-    for symbol in &request.symbols {
-        let Some(name) = symbol.name.strip_prefix("~gugu_export_") else {
-            continue;
-        };
+    for &(name, byte_len) in exports {
         if !names.insert(name) {
             return Err(format!("动态符号 {name} 重复定义"));
         }
@@ -77,7 +90,7 @@ pub(super) fn blobs(request: &LinkRequest) -> Result<Vec<Blob>, String> {
         symbols[at + 4] = 0x12;
         // 镜像不依赖 section header 查找，保留非零普通 section 身份，st_value 使用装载相对地址。
         symbols[at + 6..at + 8].copy_from_slice(&1u16.to_le_bytes());
-        symbols[at + 16..at + 24].copy_from_slice(&(symbol.bytes.len() as u64).to_le_bytes());
+        symbols[at + 16..at + 24].copy_from_slice(&(byte_len as u64).to_le_bytes());
     }
     let count = u32::try_from(symbols.len() / SYMBOL_BYTES).map_err(|_| "动态符号数超过 u32")?;
     // 单 bucket 的 SysV hash 链包含导入与导出；loader 使用名字完成最终比较。
@@ -136,12 +149,26 @@ pub(super) fn blobs(request: &LinkRequest) -> Result<Vec<Blob>, String> {
 
 pub(super) fn patch(
     file: &mut [u8],
-    defined: &BTreeMap<String, u64>,
+    defined: &super::SymbolMap<'_>,
     request: &LinkRequest,
 ) -> Result<(), String> {
+    let export_names: Vec<&str> = request
+        .symbols
+        .iter()
+        .filter(|symbol| symbol.name.starts_with("~gugu_export_"))
+        .map(|symbol| symbol.name.as_str())
+        .collect();
+    patch_from(file, defined, &request.imports, &export_names)
+}
+
+pub(super) fn patch_from(
+    file: &mut [u8],
+    defined: &super::SymbolMap<'_>,
+    imports: &[crate::NativeImport],
+    export_sym_names: &[&str],
+) -> Result<(), String> {
     // Library 导入不产符号/重定位：dynsym 序数与 GOT 槽分别按各自口径枚举。
-    let imports = request
-        .imports
+    let import_count = imports
         .iter()
         .filter(|import| import.kind != crate::NativeImportKind::Library)
         .count();
@@ -165,18 +192,13 @@ pub(super) fn patch(
         }
         at += 16;
     }
-    for (index, symbol) in request
-        .symbols
-        .iter()
-        .filter(|symbol| symbol.name.starts_with("~gugu_export_"))
-        .enumerate()
-    {
-        let at = defined[".dynsym"] as usize + (imports + 1 + index) * SYMBOL_BYTES;
-        put_u64(file, at + 8, defined[&symbol.name])?;
+    for (index, &export_name) in export_sym_names.iter().enumerate() {
+        let at = defined[".dynsym"] as usize + (import_count + 1 + index) * SYMBOL_BYTES;
+        put_u64(file, at + 8, defined[export_name])?;
     }
     let relocations = defined[".rela.dyn"] as usize;
     let mut ordinal = 0_usize;
-    for (slot, import) in request.imports.iter().enumerate() {
+    for (slot, import) in imports.iter().enumerate() {
         if import.kind == crate::NativeImportKind::Library {
             continue;
         }

@@ -61,10 +61,38 @@ impl NativeLink {
         target: crate::TargetName,
         lir: &crate::lir::Validated,
     ) -> Self {
-        // ELF 按 DT_NEEDED 顺序查找符号；build task 声明库后，可达 extern 才登记符号。
-        // 没有用户库登记的普通 bridge 仍报缺少目标导入，leaf 可使用目标系统库。
+        type StdlibKey = (crate::TargetName, [u8; 32], usize, (u64, u64));
+        type StdlibCacheEntry = (StdlibKey, Vec<NativeImport>);
+        static STDLIB_CACHE: std::sync::OnceLock<std::sync::Mutex<Vec<StdlibCacheEntry>>> =
+            std::sync::OnceLock::new();
+
         let os = target.descriptor().os;
         let is_linux = matches!(os, crate::target::OperatingSystem::Linux);
+        let cache_key = if self.imports.is_empty() {
+            let key = (
+                target,
+                lir.fingerprint(),
+                lir.body_count(),
+                crate::x64::fast_key::fold_body_fingerprints(lir),
+            );
+            let cache = STDLIB_CACHE
+                .get_or_init(|| std::sync::Mutex::new(Vec::new()))
+                .lock()
+                .expect("native_link 标准库缓存锁中毒");
+            if let Some((_, cached_imports)) = cache.iter().find(|(k, _)| *k == key) {
+                self.imports = cached_imports.clone();
+                if is_linux && !self.imports.is_empty() && self.interpreter.is_none() {
+                    self.interpreter = target.descriptor().linux_interpreter.map(str::to_owned);
+                }
+                return self;
+            }
+            Some(key)
+        } else {
+            None
+        };
+
+        // ELF 按 DT_NEEDED 顺序查找符号；build task 声明库后，可达 extern 才登记符号。
+        // 没有用户库登记的普通 bridge 仍报缺少目标导入，leaf 可使用目标系统库。
         let is_windows = matches!(os, crate::target::OperatingSystem::Windows);
         let declared_library = self.imports.iter().find_map(|import| {
             (is_linux && import.kind == NativeImportKind::Library).then(|| import.library.clone())
@@ -77,26 +105,56 @@ impl NativeLink {
             None
         };
         let mut bridge = false;
+        let mut network = false;
+        let mut resolver = false;
+        let mut environment = false;
+        let mut process = false;
+        let check_runtime_ops = !matches!(os, crate::target::OperatingSystem::Macos);
         for body in lir.bodies() {
             use crate::lir::body::{CallTarget, Op, Terminator};
+            use crate::runtime::RuntimeMachineOp;
             use gugu_gir::gir::body::CallKind;
-            let instructions =
-                body.instructions
-                    .iter()
-                    .filter_map(|instruction| match &instruction.op {
-                        Op::Call(call) | Op::ForeignCall(call) => Some(call),
-                        _ => None,
-                    });
-            let terminators = body
-                .blocks
-                .iter()
-                .filter_map(|block| match &block.terminator {
-                    Terminator::Invoke { call, .. } | Terminator::TailCall { call, .. } => {
-                        Some(call)
+            for instruction in &body.instructions {
+                match &instruction.op {
+                    Op::Call(call) | Op::ForeignCall(call) => {
+                        let library = match call.kind {
+                            CallKind::ForeignLeaf { .. } => {
+                                declared_library.as_deref().or(leaf_library)
+                            }
+                            CallKind::ForeignBridge | CallKind::ForeignBridgeDirtyCpu => {
+                                bridge = true;
+                                declared_library.as_deref()
+                            }
+                            _ => None,
+                        };
+                        if let Some(library) = library
+                            && let CallTarget::External { name, .. } = &call.target
+                            && !lir.exports().iter().any(|export| &export.name == name)
+                            && !self.imports.iter().any(|import| {
+                                &import.name == name && import.kind == NativeImportKind::Function
+                            })
+                        {
+                            self.imports.push(NativeImport::function(library, name));
+                        }
                     }
-                    _ => None,
-                });
-            for call in instructions.chain(terminators) {
+                    Op::RuntimeMachineCall(op) if check_runtime_ops => match op {
+                        RuntimeMachineOp::NetCall => network = true,
+                        RuntimeMachineOp::ResolverSymbol => resolver = true,
+                        RuntimeMachineOp::EnvironmentSymbol => environment = true,
+                        RuntimeMachineOp::ProcessWorker | RuntimeMachineOp::ProcessCall => {
+                            process = true;
+                        }
+                        _ => {}
+                    },
+                    _ => {}
+                }
+            }
+            for block in &body.blocks {
+                let (Terminator::Invoke { call, .. } | Terminator::TailCall { call, .. }) =
+                    &block.terminator
+                else {
+                    continue;
+                };
                 let library = match call.kind {
                     CallKind::ForeignLeaf { .. } => declared_library.as_deref().or(leaf_library),
                     CallKind::ForeignBridge | CallKind::ForeignBridgeDirtyCpu => {
@@ -123,108 +181,78 @@ impl NativeLink {
         }
         // 内建需求按目标 OS 族分派：Linux 走 libc.so.6 + PT_INTERP，Windows 走 ws2_32/kernel32，
         // macOS 的系统绑定全部由 libSystem 桥接层解决，不补导入。
-        if matches!(os, crate::target::OperatingSystem::Macos) {
-            return self;
-        }
-        let network = lir.bodies().iter().any(|body| {
-            body.instructions.iter().any(|instruction| {
-                matches!(
-                    instruction.op,
-                    crate::lir::body::Op::RuntimeMachineCall(
-                        crate::runtime::RuntimeMachineOp::NetCall
-                    )
-                )
-            })
-        });
-        if network && is_windows {
-            for &name in crate::x64::fs_native::net::WINDOWS_SYMBOLS {
-                self.add_system_import("ws2_32.dll", name);
+        if check_runtime_ops {
+            if network && is_windows {
+                for &name in crate::x64::fs_native::net::WINDOWS_SYMBOLS {
+                    self.add_system_import("ws2_32.dll", name);
+                }
+                for name in [
+                    "CreateIoCompletionPort",
+                    "GetQueuedCompletionStatus",
+                    "CancelIoEx",
+                ] {
+                    self.add_system_import("kernel32.dll", name);
+                }
             }
-            for name in [
-                "CreateIoCompletionPort",
-                "GetQueuedCompletionStatus",
-                "CancelIoEx",
-            ] {
-                self.add_system_import("kernel32.dll", name);
-            }
-        }
-        let resolver = lir.bodies().iter().any(|body| {
-            body.instructions.iter().any(|instruction| {
-                matches!(
-                    instruction.op,
-                    crate::lir::body::Op::RuntimeMachineCall(
-                        crate::runtime::RuntimeMachineOp::ResolverSymbol
-                    )
-                )
-            })
-        });
-        if resolver {
-            let library = if is_linux { "libc.so.6" } else { "ws2_32.dll" };
-            for symbol in ["getaddrinfo", "freeaddrinfo"] {
-                self.add_system_import(library, symbol);
-            }
-            if is_linux {
-                for symbol in Self::THREAD_SYMBOLS {
+            if resolver {
+                let library = if is_linux { "libc.so.6" } else { "ws2_32.dll" };
+                for symbol in ["getaddrinfo", "freeaddrinfo"] {
                     self.add_system_import(library, symbol);
                 }
-            }
-        }
-        let environment = lir.bodies().iter().any(|body| {
-            body.instructions.iter().any(|instruction| {
-                matches!(
-                    instruction.op,
-                    crate::lir::body::Op::RuntimeMachineCall(
-                        crate::runtime::RuntimeMachineOp::EnvironmentSymbol
-                    )
-                )
-            })
-        });
-        if environment {
-            if is_linux {
-                if !self.imports.iter().any(|import| {
-                    import.name == "environ"
-                        && import.library == "libc.so.6"
-                        && import.kind == NativeImportKind::Data
-                }) {
-                    self.imports
-                        .push(NativeImport::data("libc.so.6", "environ"));
-                }
-                for &name in &crate::x64::fs_native::environment::LINUX_SYMBOLS[1..] {
-                    self.add_system_import("libc.so.6", name);
-                }
-                for name in Self::THREAD_SYMBOLS {
-                    self.add_system_import("libc.so.6", name);
-                }
-            } else {
-                for &name in crate::x64::fs_native::environment::WINDOWS_SYMBOLS {
-                    self.add_system_import("kernel32.dll", name);
+                if is_linux {
+                    for symbol in Self::THREAD_SYMBOLS {
+                        self.add_system_import(library, symbol);
+                    }
                 }
             }
-        }
-        let process = lir.bodies().iter().any(|body| {
-            body.instructions.iter().any(|instruction| {
-                matches!(
-                    instruction.op,
-                    crate::lir::body::Op::RuntimeMachineCall(
-                        crate::runtime::RuntimeMachineOp::ProcessWorker
-                            | crate::runtime::RuntimeMachineOp::ProcessCall
-                    )
-                )
-            })
-        });
-        if process {
-            if is_linux {
-                for name in Self::THREAD_SYMBOLS {
-                    self.add_system_import("libc.so.6", name);
-                }
-            } else {
-                for &name in crate::x64::fs_native::process::WINDOWS_SYMBOLS {
-                    self.add_system_import("kernel32.dll", name);
+            if environment {
+                if is_linux {
+                    if !self.imports.iter().any(|import| {
+                        import.name == "environ"
+                            && import.library == "libc.so.6"
+                            && import.kind == NativeImportKind::Data
+                    }) {
+                        self.imports
+                            .push(NativeImport::data("libc.so.6", "environ"));
+                    }
+                    for &name in &crate::x64::fs_native::environment::LINUX_SYMBOLS[1..] {
+                        self.add_system_import("libc.so.6", name);
+                    }
+                    for name in Self::THREAD_SYMBOLS {
+                        self.add_system_import("libc.so.6", name);
+                    }
+                } else {
+                    for &name in crate::x64::fs_native::environment::WINDOWS_SYMBOLS {
+                        self.add_system_import("kernel32.dll", name);
+                    }
                 }
             }
+            if process {
+                if is_linux {
+                    for name in Self::THREAD_SYMBOLS {
+                        self.add_system_import("libc.so.6", name);
+                    }
+                } else {
+                    for &name in crate::x64::fs_native::process::WINDOWS_SYMBOLS {
+                        self.add_system_import("kernel32.dll", name);
+                    }
+                }
+            }
+            if is_linux && !self.imports.is_empty() && self.interpreter.is_none() {
+                self.interpreter = target.descriptor().linux_interpreter.map(str::to_owned);
+            }
         }
-        if is_linux && !self.imports.is_empty() && self.interpreter.is_none() {
-            self.interpreter = target.descriptor().linux_interpreter.map(str::to_owned);
+        if let Some(key) = cache_key {
+            let mut cache = STDLIB_CACHE
+                .get_or_init(|| std::sync::Mutex::new(Vec::new()))
+                .lock()
+                .expect("native_link 标准库缓存锁中毒");
+            if !cache.iter().any(|(k, _)| *k == key) {
+                while cache.len() >= 2 {
+                    cache.remove(0);
+                }
+                cache.push((key, self.imports.clone()));
+            }
         }
         self
     }
@@ -269,7 +297,7 @@ impl NativeLink {
                 .any(|name| {
                     world
                         .glues()
-                        .is_bound_symbol(&crate::x64::mangle::mangle_runtime(name))
+                        .is_bound_symbol(crate::x64::mangle::runtime_cached(name))
                 })
         {
             return Ok(());

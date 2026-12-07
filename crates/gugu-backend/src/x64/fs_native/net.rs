@@ -1,6 +1,7 @@
 //! 非阻塞 socket 与 poller 的薄边界；调度、取消和资源状态保留在 Gugu。
 use super::*;
 
+#[cfg(test)]
 pub(crate) fn required(fragments: &[crate::x64::codegen::FragmentPayload], glue: &str) -> bool {
     let target = RelocTarget::Lir(mangle::runtime_symbol(glue));
     fragments.iter().any(|fragment| {

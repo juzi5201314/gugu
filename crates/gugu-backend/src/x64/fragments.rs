@@ -130,6 +130,15 @@ fn finish(builder: Builder) -> Encoded {
 /// 固定内部边界：入口 `rsp` 指向 return PC，`r14 = CoroutineSlot*`，`r15 = LogicalProcessor*`，
 /// `r11` 是候选低水位。除 `r11`/`rsp` 外不写入口寄存器，也不读写候选以下的用户栈。
 pub fn morestack_entry_code() -> MorestackEntryCode {
+    morestack_entry_code_ref().clone()
+}
+
+pub(crate) fn morestack_entry_code_ref() -> &'static MorestackEntryCode {
+    static CODE: std::sync::OnceLock<MorestackEntryCode> = std::sync::OnceLock::new();
+    CODE.get_or_init(build_morestack_entry_code)
+}
+
+fn build_morestack_entry_code() -> MorestackEntryCode {
     let scratch = field_offset(offset_of!(CoroutineCold, morestack_scratch));
     let return_pc = scratch + field_offset(offset_of!(MorestackScratch, return_pc));
     let gprs = scratch + field_offset(offset_of!(MorestackScratch, gpr));
@@ -440,6 +449,15 @@ impl ProcessExitCode {
 /// 用户 main 返回后记录退出值、清除当前协程，再以内部 ABI
 /// （rax=system context、rbx=hot、rcx=processor）跳入独立 restore 入口。
 pub fn main_return_code() -> MainReturnCode {
+    main_return_code_ref().clone()
+}
+
+pub(crate) fn main_return_code_ref() -> &'static MainReturnCode {
+    static CODE: std::sync::OnceLock<MainReturnCode> = std::sync::OnceLock::new();
+    CODE.get_or_init(build_main_return_code)
+}
+
+fn build_main_return_code() -> MainReturnCode {
     let return_value = field_offset(offset_of!(MorestackMailbox, return_value));
     let system_context = field_offset(offset_of!(MorestackMailbox, system_context));
     let processor = field_offset(offset_of!(MorestackMailbox, processor));
@@ -516,7 +534,9 @@ pub fn main_return_code() -> MainReturnCode {
 
 /// 契约携带的 morestack 与 main 返回片段必须与本编码器的产物逐字节一致。
 pub fn verify_coroutine_code(contract: &CoroutineRuntimeContract) -> Result<(), RawModelError> {
-    if contract.morestack != morestack_entry_code() || contract.main_return != main_return_code() {
+    if &contract.morestack != morestack_entry_code_ref()
+        || &contract.main_return != main_return_code_ref()
+    {
         return Err(RawModelError::new(
             "协程契约的 morestack 或 main 返回片段与 backend 编码器产物不一致",
         ));
@@ -1852,10 +1872,30 @@ pub const PLATFORM_OPS_WITH_CODE: [PlatformOp; 4] = [
 
 /// 目标平台的全部登记片段；一个 blob 可带多个入口（context 片段）。
 pub fn registered_fragments(target: TargetName) -> Vec<FragmentBlob> {
+    registered_fragments_ref(target).to_vec()
+}
+
+/// 进程级缓存的登记机器片段切片，零重复汇编与零复制供内部消费者借用。
+pub(crate) fn registered_fragments_ref(target: TargetName) -> &'static [FragmentBlob] {
+    static LINUX: std::sync::OnceLock<Vec<FragmentBlob>> = std::sync::OnceLock::new();
+    static WINDOWS: std::sync::OnceLock<Vec<FragmentBlob>> = std::sync::OnceLock::new();
+    static MACOS: std::sync::OnceLock<Vec<FragmentBlob>> = std::sync::OnceLock::new();
+    let cell = match target {
+        TargetName::X86_64Linux => &LINUX,
+        TargetName::X86_64Windows => &WINDOWS,
+        TargetName::X86_64Macos => &MACOS,
+        TargetName::Aarch64Linux | TargetName::Aarch64Macos => {
+            unreachable!("aarch64 目标不进入 x64 登记片段")
+        }
+    };
+    cell.get_or_init(|| build_registered_fragments(target))
+}
+
+fn build_registered_fragments(target: TargetName) -> Vec<FragmentBlob> {
     let context = ContextSwitchCode::fixed();
-    let morestack = morestack_entry_code();
+    let morestack = morestack_entry_code_ref();
     let exit = ProcessExitCode::fixed(target);
-    let main_return = main_return_code();
+    let main_return = main_return_code_ref();
     let report = ReportWriteCode::fixed(target);
     let mut blobs = vec![
         FragmentBlob {
@@ -1899,7 +1939,7 @@ pub fn registered_fragments(target: TargetName) -> Vec<FragmentBlob> {
         FragmentBlob {
             alignment: FRAGMENT_ALIGNMENT,
             domain: FragmentDomain::Runtime,
-            bytes: morestack.bytes,
+            bytes: morestack.bytes.clone(),
             entries: vec![FragmentEntry {
                 glue: "morestack_or_poll",
                 offset: 0,
@@ -1919,7 +1959,7 @@ pub fn registered_fragments(target: TargetName) -> Vec<FragmentBlob> {
         FragmentBlob {
             alignment: FRAGMENT_ALIGNMENT,
             domain: FragmentDomain::Runtime,
-            bytes: main_return.bytes,
+            bytes: main_return.bytes.clone(),
             entries: vec![FragmentEntry {
                 glue: "main_return",
                 offset: 0,

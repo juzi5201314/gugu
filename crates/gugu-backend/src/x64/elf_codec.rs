@@ -103,8 +103,13 @@ pub fn rt0_bytes(params_disp: i32, initialize_environment: bool) -> Vec<u8> {
 }
 
 pub(super) fn absorb_archive(request: &mut LinkRequest) -> Result<(), String> {
-    let packed = pack_archive(&[]);
-    extract_archive(&packed, &[])?;
+    static SELF_CHECK: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
+    SELF_CHECK
+        .get_or_init(|| {
+            let packed = pack_archive(&[]);
+            extract_archive(&packed, &[]).map(|_| ())
+        })
+        .clone()?;
     if request.archive.is_empty() {
         return Ok(());
     }

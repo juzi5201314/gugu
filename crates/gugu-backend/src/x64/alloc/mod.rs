@@ -264,7 +264,7 @@ fn run(
     let resumable = live::resumable_slots(body, &selected, &live);
     let mut slots = slots::assign(&mut values, &resumable)?;
     let request = parallel::Request::new(body, &selected, &live, &values)?;
-    // 第一遍解析只为判定是否需要 16 字节 copy scratch；布局完成后按真实偏移再解一次。
+    // 第一遍解析判定是否需要 16 字节 copy scratch；无需 scratch 时直接复用结果。
     let probe = request.resolve(None)?;
     let frame = frame::layout(
         body,
@@ -274,7 +274,11 @@ fn run(
         &mut slots,
         probe.uses_scratch,
     )?;
-    let groups = request.resolve(frame.scratch_offset())?;
+    let groups = if probe.uses_scratch {
+        request.resolve(frame.scratch_offset())?
+    } else {
+        probe
+    };
     let rewritten = rewrite::rewrite(
         body,
         selected.blocks,

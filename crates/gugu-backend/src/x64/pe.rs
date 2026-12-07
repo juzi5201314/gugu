@@ -4,16 +4,21 @@
 //! `kernel32.dll` 与 `ntdll.dll`。绝对地址进入 `IMAGE_REL_BASED_DIR64`；
 //! PC 相对在写出前修完。rt0 在调用前留出 32 字节 shadow space。
 
-use super::codegen::{BlobRelocation, BlobRelocationKind, FragmentPayload, X64World};
+use super::codegen::{BlobRelocation, BlobRelocationKind, X64World};
+use super::fast_key::{FastSymMap, FastSymSet, HashMap32};
 use super::fragments;
 use super::inst::{RelocKind, RelocTarget};
 use super::mangle;
 use crate::runtime::entry;
-use std::collections::{BTreeMap, BTreeSet};
+use foldhash::{HashMap, HashSet};
+use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::mem::offset_of;
 
 #[path = "pe_exports.rs"]
 mod exports;
+
+pub(super) type SymbolMap<'a> = FastSymMap<Cow<'a, str>, u64>;
 
 const IMAGE_BASE: u64 = 0x0000_0001_4000_0000;
 /// 类型描述符记录的宿主 section；`Symbol::TypeDescriptor` 的地址由它派生。
@@ -156,9 +161,9 @@ pub struct PeRequest {
     pub blob_relocations: Vec<BlobRelocation>,
 }
 
-struct Section {
+struct Section<'a> {
     name: String,
-    bytes: Vec<u8>,
+    bytes: Cow<'a, [u8]>,
     characteristics: u32,
     rva: u64,
     raw: u64,
@@ -169,174 +174,484 @@ struct RipSite {
     target: String,
 }
 
-/// 链接一个已编码片段世界。
+enum ExtraCodeItem {
+    Export(usize),
+    Registered(usize),
+}
+
+/// 链接一个已编码片段世界（零拷贝借用路径，直接从 `X64World` 布局并修补 PE32+ 镜像）。
 pub fn link_world(
     world: &X64World,
     types: &[u8],
     meta: &[u8],
     native_link: &crate::NativeLink,
 ) -> Result<PeImage, String> {
-    let mut symbols = Vec::new();
-    for fragment in &world.fragments {
-        symbols.push(symbol_from_fragment(fragment)?);
-    }
+    let (type_records_off, type_names_off) = world.type_pool_offsets(types)?;
+    let registered = fragments::registered_fragments_ref(world.target);
+    let required_mask = world.fs_native_mask;
+    let mut active_registered: Vec<(Cow<'static, str>, &fragments::FragmentBlob)> =
+        Vec::with_capacity(registered.len());
+    let mut need_bcrypt = world.has_bcrypt_iat;
     for export in &world.native_exports {
-        symbols.push(ObjectSymbol {
-            name: format!("~gugu_export_{}", export.name),
-            bytes: export.bytes.clone(),
-            aliases: vec![(export.name.clone(), 0)],
-            relocs: export
-                .relocations
-                .iter()
-                .map(|reloc| ObjectReloc {
-                    offset: reloc.offset,
-                    kind: RelocKindCode::PcRel32,
-                    target: reloc_name(&reloc.target),
-                    addend: reloc.addend,
-                })
-                .collect(),
-        });
+        if !need_bcrypt {
+            need_bcrypt = export.relocations.iter().any(|reloc| {
+                matches!(
+                    &reloc.target,
+                    RelocTarget::Lir(crate::lir::body::Symbol::External { name, .. })
+                        if name == "__gugu_iat_BCryptGenRandom"
+                )
+            });
+        }
     }
-    for blob in fragments::registered_fragments(world.target) {
-        if !super::fs_native::required(&world.fragments, &blob) {
+    for blob in registered {
+        if !super::fs_native::is_required(blob, required_mask) {
             continue;
         }
-        symbols.push(symbol_from_machine_fragment(&blob)?);
-    }
-    let readonly = vec![
-        (
-            world.metadata.stackmap_name.clone(),
-            world.metadata.stackmap_section.clone(),
-        ),
-        (
-            world.metadata.unwind_name.clone(),
-            world.metadata.unwind_section.clone(),
-        ),
-        (
-            world.metadata.source_name.clone(),
-            world.metadata.source_section.clone(),
-        ),
-        (".gugutyp".to_owned(), types.to_vec()),
-        (".ggmeta".to_owned(), meta.to_vec()),
-    ];
-    link(&PeRequest {
-        entry: world.entry_symbol.clone(),
-        cage_bytes: world.cage_bytes,
-        symbols,
-        readonly,
-        constants: world
-            .constants
-            .iter()
-            .cloned()
-            .chain(world.native_exports.iter().map(|export| {
-                (
-                    format!("~gugu_unwind_{}", export.name),
-                    export.unwind.clone(),
+        let first = blob
+            .entries
+            .first()
+            .ok_or_else(|| "登记片段缺少入口符号".to_owned())?;
+        for reloc in &blob.relocations {
+            if reloc.kind != RelocKind::PcRel32 {
+                return Err(format!("登记片段 `{}` 只允许 PC 相对修补点", first.glue));
+            }
+            if !need_bcrypt
+                && matches!(
+                    &reloc.target,
+                    RelocTarget::Lir(crate::lir::body::Symbol::External { name, .. })
+                        if name == "__gugu_iat_BCryptGenRandom"
                 )
-            }))
-            .collect(),
-        dll: false,
-        imports: native_link.imports.clone(),
-        bound_glues: world.glues().bound_symbols(),
-        type_descriptors: world.type_symbols(types)?,
-        globals: world.globals.iter().cloned().collect(),
-        blob_relocations: world.blob_relocations.clone(),
-    })
-}
-
-fn symbol_from_fragment(fragment: &FragmentPayload) -> Result<ObjectSymbol, String> {
-    let mut relocs = Vec::new();
-    for reloc in &fragment.relocations {
-        relocs.push(ObjectReloc {
-            offset: reloc.offset,
-            kind: match reloc.kind {
-                RelocKind::PcRel32 => RelocKindCode::PcRel32,
-                RelocKind::Abs64 => RelocKindCode::Abs64,
-                RelocKind::Rva32 => RelocKindCode::Rva32,
-            },
-            target: reloc_name(&reloc.target),
-            addend: reloc.addend,
-        });
-    }
-    Ok(ObjectSymbol {
-        name: fragment.symbol.clone(),
-        bytes: fragment.bytes.clone(),
-        relocs,
-        aliases: match mangle::mangle_instance(&fragment.instance) {
-            instance if instance != fragment.symbol => vec![(instance, 0)],
-            _ => Vec::new(),
-        },
-    })
-}
-
-/// 登记机器片段作为一个代码符号；入口名与别名指向同一字节串。
-fn symbol_from_machine_fragment(blob: &fragments::FragmentBlob) -> Result<ObjectSymbol, String> {
-    let (first, rest) = blob
-        .entries
-        .split_first()
-        .ok_or_else(|| "登记片段缺少入口符号".to_owned())?;
-    let mut relocs = Vec::new();
-    for reloc in &blob.relocations {
-        if reloc.kind != RelocKind::PcRel32 {
-            return Err(format!("登记片段 `{}` 只允许 PC 相对修补点", first.glue));
+            {
+                need_bcrypt = true;
+            }
         }
-        relocs.push(ObjectReloc {
-            offset: reloc.offset,
-            kind: RelocKindCode::PcRel32,
-            target: reloc_name(&reloc.target),
-            addend: reloc.addend,
+        let name = match blob.domain {
+            fragments::FragmentDomain::Runtime => Cow::Borrowed(mangle::runtime_cached(first.glue)),
+            fragments::FragmentDomain::Glue => Cow::Owned(blob.domain.mangle(first.glue)),
+        };
+        active_registered.push((name, blob));
+    }
+
+    let imports = imports_from(&native_link.imports, need_bcrypt)?;
+    let iat_map = build_iat_map(&imports);
+    archive_ready()?;
+
+    let estimated = world.fragments.len()
+        + world.native_exports.len()
+        + active_registered.len()
+        + world.constants.len()
+        + world.globals.len()
+        + 64;
+    let rt0_start_name = mangle::runtime_cached("rt0_start");
+    let rt0_start_bound = world.glues().is_bound_symbol(rt0_start_name);
+    let (mut text, mut defined, mut sites) = assemble_prefix(rt0_start_bound, estimated)?;
+    let mut defined_instances: HashMap32<u64> =
+        HashMap32::with_capacity_and_hasher(world.fragments.len(), Default::default());
+
+    for crate::NativeImport {
+        name: symbol, kind, ..
+    } in &native_link.imports
+    {
+        if *kind != crate::NativeImportKind::Function {
+            continue;
+        }
+        if defined.contains_key(symbol.as_str()) {
+            return Err(format!("导入符号 {symbol} 与镜像保留符号重名"));
+        }
+        defined.insert(Cow::Borrowed(symbol.as_str()), text.len() as u64);
+        sites.push(rip(
+            &mut text,
+            &[0xff, 0x25],
+            &format!("__gugu_iat_{symbol}"),
+        ));
+    }
+
+    // O(N) 归并布局：直接归并已排序的 `world.sorted_fragment_order` 与少量 export/登记片段。
+    let export_sym_names: Vec<String> = world
+        .native_exports
+        .iter()
+        .map(|export| format!("~gugu_export_{}", export.name))
+        .collect();
+    let mut extras: Vec<(&str, ExtraCodeItem)> =
+        Vec::with_capacity(export_sym_names.len() + active_registered.len());
+    for (idx, name) in export_sym_names.iter().enumerate() {
+        extras.push((name.as_str(), ExtraCodeItem::Export(idx)));
+    }
+    for (idx, (name, _)) in active_registered.iter().enumerate() {
+        extras.push((name.as_ref(), ExtraCodeItem::Registered(idx)));
+    }
+    extras.sort_unstable_by(|left, right| left.0.cmp(right.0));
+
+    let fragment_off = align_up(text.len() as u64, 16)?;
+    pad_to(&mut text, fragment_off as usize);
+    let mut frag_offs = vec![0_u64; world.fragments.len()];
+    let mut export_offs = vec![0_u64; world.native_exports.len()];
+    let mut reg_offs = vec![0_u64; active_registered.len()];
+    let mut rva_cursor = 0_u64;
+    let mut fi = 0_usize;
+    let mut ei = 0_usize;
+    let frag_order = &world.sorted_fragment_order;
+    while fi < frag_order.len() || ei < extras.len() {
+        let take_frag = if fi < frag_order.len() && ei < extras.len() {
+            world.fragments[frag_order[fi] as usize].symbol.as_str() <= extras[ei].0
+        } else {
+            fi < frag_order.len()
+        };
+        rva_cursor = align_up(rva_cursor, 16)?;
+        let off = fragment_off + rva_cursor;
+        if take_frag {
+            let frag_idx = frag_order[fi] as usize;
+            fi += 1;
+            let fragment = &world.fragments[frag_idx];
+            if defined
+                .insert(Cow::Borrowed(fragment.symbol.as_str()), off)
+                .is_some()
+            {
+                return Err(format!("符号 {} 重复定义", fragment.symbol));
+            }
+            defined_instances.insert(fragment.instance, off);
+            if !world.fragment_facts[frag_idx].is_instance_symbol {
+                let alias = mangle::mangle_instance(&fragment.instance);
+                if defined.insert(Cow::Owned(alias.clone()), off).is_some() {
+                    return Err(format!("符号 {alias} 重复定义"));
+                }
+            }
+            frag_offs[frag_idx] = off;
+            rva_cursor = rva_cursor.saturating_add((fragment.bytes.len() as u64).max(1));
+        } else {
+            let (name, item) = &extras[ei];
+            ei += 1;
+            match *item {
+                ExtraCodeItem::Export(idx) => {
+                    let export = &world.native_exports[idx];
+                    if defined.insert(Cow::Borrowed(*name), off).is_some() {
+                        return Err(format!("符号 {name} 重复定义"));
+                    }
+                    if defined
+                        .insert(Cow::Borrowed(export.name.as_str()), off)
+                        .is_some()
+                    {
+                        return Err(format!("符号 {} 重复定义", export.name));
+                    }
+                    export_offs[idx] = off;
+                    rva_cursor = rva_cursor.saturating_add((export.bytes.len() as u64).max(1));
+                }
+                ExtraCodeItem::Registered(idx) => {
+                    let (_, blob) = active_registered[idx];
+                    if defined.insert(Cow::Borrowed(*name), off).is_some() {
+                        return Err(format!("符号 {name} 重复定义"));
+                    }
+                    for entry in &blob.entries[1..] {
+                        let alias = match blob.domain {
+                            fragments::FragmentDomain::Runtime => {
+                                Cow::Borrowed(mangle::runtime_cached(entry.glue))
+                            }
+                            fragments::FragmentDomain::Glue => {
+                                Cow::Owned(blob.domain.mangle(entry.glue))
+                            }
+                        };
+                        if defined.contains_key(alias.as_ref()) {
+                            return Err(format!("符号 {alias} 重复定义"));
+                        }
+                        defined.insert(alias, off + u64::from(entry.offset));
+                    }
+                    reg_offs[idx] = off;
+                    rva_cursor = rva_cursor.saturating_add((blob.bytes.len() as u64).max(1));
+                }
+            }
+        }
+    }
+    pad_to(&mut text, (fragment_off + rva_cursor) as usize);
+    let Some(&entry_off) = defined.get(world.entry_symbol.as_str()) else {
+        return Err(format!("入口符号 {} 不存在", world.entry_symbol));
+    };
+    defined.insert(Cow::Borrowed("__gugu_user_entry"), entry_off);
+
+    // 零拷贝借用只读命名节（仅在被 blob_relocations 回填时按需写时复制）。
+    let mut named_inputs: [(&str, &[u8]); 5] = [
+        (
+            world.metadata.stackmap_name.as_str(),
+            world.metadata.stackmap_section.as_slice(),
+        ),
+        (
+            world.metadata.unwind_name.as_str(),
+            world.metadata.unwind_section.as_slice(),
+        ),
+        (
+            world.metadata.source_name.as_str(),
+            world.metadata.source_section.as_slice(),
+        ),
+        (".gugutyp", types),
+        (".ggmeta", meta),
+    ];
+    named_inputs.sort_by(|left, right| left.0.cmp(right.0));
+    let mut named = Vec::with_capacity(5);
+    for (name, bytes) in named_inputs {
+        if name.len() > 8 {
+            return Err(format!("节名 {name} 超过 8 字节"));
+        }
+        if bytes.is_empty() {
+            continue;
+        }
+        named.push(Section {
+            name: name.to_owned(),
+            bytes: Cow::Borrowed(bytes),
+            characteristics: RDATA_CHARS,
+            rva: 0,
+            raw: 0,
         });
     }
-    let aliases = rest
-        .iter()
-        .map(|entry| (blob.domain.mangle(entry.glue), entry.offset))
-        .collect();
-    Ok(ObjectSymbol {
-        name: blob.domain.mangle(first.glue),
-        bytes: blob.bytes.clone(),
-        relocs,
-        aliases,
-    })
-}
 
-fn reloc_name(target: &RelocTarget) -> String {
-    match target {
-        RelocTarget::Lir(symbol) => mangle::mangle_symbol(symbol),
-        RelocTarget::Cold(_) => "__gugu_cold_trap".to_owned(),
-        RelocTarget::CageControl => "__gugu_cage_control".to_owned(),
+    let mut rdata = Vec::new();
+    let mut rdata_at: SymbolMap<'_> = SymbolMap::default();
+    let import_at = append_imports(&mut rdata, &imports)?;
+    append_standins(&mut rdata, &mut rdata_at)?;
+
+    let mut const_offs: Vec<u64> = Vec::with_capacity(world.constants.len());
+    for (_, bytes) in &world.constants {
+        let offset = align_up(
+            u64::try_from(rdata.len()).map_err(|_| "常量偏移溢出".to_owned())?,
+            16,
+        )?;
+        let offset_usize = usize::try_from(offset).map_err(|_| "常量偏移超出宿主".to_owned())?;
+        rdata.resize(offset_usize, 0);
+        rdata.extend_from_slice(bytes);
+        const_offs.push(offset);
     }
+    let mut export_unwind_entries: Vec<(String, u64)> =
+        Vec::with_capacity(world.native_exports.len());
+    for export in &world.native_exports {
+        let offset = align_up(
+            u64::try_from(rdata.len()).map_err(|_| "常量偏移溢出".to_owned())?,
+            16,
+        )?;
+        let offset_usize = usize::try_from(offset).map_err(|_| "常量偏移超出宿主".to_owned())?;
+        rdata.resize(offset_usize, 0);
+        rdata.extend_from_slice(&export.unwind);
+        export_unwind_entries.push((format!("~gugu_unwind_{}", export.name), offset));
+    }
+
+    let (mut data, reserved) = data_with_reserved_iter(
+        iat_template(&imports),
+        world.globals.len(),
+        world.globals.iter().map(|(k, v)| (k.as_str(), *v)),
+    )?;
+    let cage = crate::runtime::cage_control::CageControlRecord::boot_bytes(world.cage_bytes);
+    let at = reserved.cage as usize;
+    data[at..at + cage.len()].copy_from_slice(&cage);
+
+    let mut sections = Vec::with_capacity(named.len() + 6);
+    sections.push(section(".text", text, TEXT_CHARS));
+    sections.append(&mut named);
+    sections.push(section(".rdata", rdata, RDATA_CHARS));
+    sections.push(section(".data", data, DATA_CHARS));
+    sections.push(section(".pdata", Vec::new(), RDATA_CHARS));
+    sections.push(section(".reloc", Vec::new(), RELOC_CHARS));
+    sections.push(section(".edata", Vec::new(), RDATA_CHARS));
+    assign_rvas(&mut sections)?;
+    let text_rva = rva_of(&sections, ".text")?;
+    let fragment_rva = text_rva + fragment_off;
+    fill_pdata(&mut sections, fragment_rva)?;
+    assign_rvas(&mut sections)?;
+    let rdata_rva = rva_of(&sections, ".rdata")?;
+    let data_rva = rva_of(&sections, ".data")?;
+
+    let mut const_rvas: Vec<u64> = Vec::with_capacity(world.constants.len());
+    for ((name, _), &offset) in world.constants.iter().zip(&const_offs) {
+        let rva = rdata_rva + offset;
+        const_rvas.push(rva);
+        defined.insert(Cow::Borrowed(name.as_str()), rva);
+        rdata_at.insert(Cow::Borrowed(name.as_str()), offset);
+    }
+    for (name, offset) in &export_unwind_entries {
+        defined.insert(Cow::Borrowed(name.as_str()), rdata_rva + *offset);
+        rdata_at.insert(Cow::Borrowed(name.as_str()), *offset);
+    }
+
+    let mut sorted_exports: Vec<(&str, usize)> = world
+        .native_exports
+        .iter()
+        .map(|export| (export.name.as_str(), export.bytes.len()))
+        .collect();
+    sorted_exports.sort_unstable_by_key(|(name, _)| *name);
+    exports::unwind_from(&sorted_exports, &mut sections, &defined, text_rva)?;
+
+    let cage_control_rva = data_rva + reserved.cage;
+    defined.insert(Cow::Borrowed("__gugu_cage_control"), cage_control_rva);
+    defined.insert(
+        Cow::Borrowed("__gugu_initial_slot"),
+        data_rva + reserved.slot,
+    );
+    defined.insert(
+        Cow::Borrowed("__gugu_runtime_state"),
+        data_rva + reserved.state,
+    );
+    defined.insert(
+        Cow::Borrowed("__gugu_callback_control"),
+        data_rva + reserved.state + entry::state::CALLBACK,
+    );
+    let mailbox = mangle::runtime_cached("morestack_mailbox");
+    defined.insert(Cow::Borrowed(mailbox), data_rva + reserved.state);
+    defined.insert(
+        Cow::Borrowed("__gugu_rt0_payload"),
+        data_rva + reserved.payload,
+    );
+    let mut global_rvas = Vec::with_capacity(reserved.blocks.len());
+    for (name, offset) in reserved.blocks {
+        let rva = data_rva + offset;
+        global_rvas.push(rva);
+        if defined.insert(name.clone(), rva).is_some() {
+            return Err(format!("静态块 {name} 与已有符号重名"));
+        }
+    }
+    defined.insert(Cow::Borrowed("__gugu_fragments_base"), fragment_rva);
+
+    let mut readonly_names: Vec<String> = Vec::new();
+    for sec in &sections {
+        if matches!(
+            sec.name.as_str(),
+            ".text" | ".rdata" | ".data" | ".pdata" | ".reloc" | ".edata"
+        ) || sec.bytes.is_empty()
+        {
+            continue;
+        }
+        readonly_names.push(sec.name.clone());
+    }
+    for name in &readonly_names {
+        let rva = rva_of(&sections, name)?;
+        if defined.insert(Cow::Owned(name.clone()), rva).is_some() {
+            return Err(format!("只读 blob {name} 与已有符号重名"));
+        }
+    }
+
+    let has_type_symbols = !world.type_descriptors.is_empty()
+        || type_records_off.is_some()
+        || type_names_off.is_some();
+    let type_section_rva = if has_type_symbols {
+        rva_of(&sections, TYPE_SECTION_NAME)?
+    } else {
+        0
+    };
+    let blob_abs64 = apply_world_blob_relocations(
+        world,
+        type_section_rva,
+        type_records_off,
+        type_names_off,
+        &export_unwind_entries,
+        &readonly_names,
+        &mut sections,
+        &defined,
+    )?;
+    fill_imports(&mut sections, rdata_rva, data_rva, import_at, &imports)?;
+    patch_rip(
+        &mut sections,
+        text_rva,
+        rdata_rva,
+        data_rva,
+        &defined,
+        &rdata_at,
+        &sites,
+        &iat_map,
+    )?;
+
+    let mut abs64 = patch_world_fragments(
+        world,
+        &frag_offs,
+        &export_sym_names,
+        &export_offs,
+        &active_registered,
+        &reg_offs,
+        &mut sections,
+        text_rva,
+        data_rva,
+        type_section_rva,
+        type_records_off,
+        type_names_off,
+        cage_control_rva,
+        &defined,
+        &defined_instances,
+        &const_rvas,
+        &global_rvas,
+        &export_unwind_entries,
+        &iat_map,
+    )?;
+    abs64.extend(blob_abs64);
+    let reloc = reloc_bytes(&abs64)?;
+    if let Some(sec) = sections.iter_mut().find(|item| item.name == ".reloc") {
+        sec.bytes = Cow::Owned(reloc);
+    }
+    assign_rvas(&mut sections)?;
+    let text_rva = rva_of(&sections, ".text")?;
+    let rdata_rva = rva_of(&sections, ".rdata")?;
+    let data_rva = rva_of(&sections, ".data")?;
+    fill_entry_from(
+        &mut sections,
+        world.entry_symbol.as_str(),
+        rt0_start_bound,
+        &defined,
+        &rdata_at,
+        rdata_rva,
+        data_rva,
+    )?;
+    let export_rva = rva_of(&sections, ".edata")?;
+    *section_bytes(&mut sections, ".edata")? =
+        exports::directory_from(&sorted_exports, &defined, export_rva, text_rva)?;
+    let bytes = write_image_from(false, &sections, import_at, &imports)?;
+    let fp = fingerprint(&bytes);
+    Ok(PeImage {
+        bytes,
+        kind: "exe".to_owned(),
+        entry_rva: u32::try_from(text_rva).map_err(|_| "入口 RVA 超出 u32".to_owned())?,
+        reloc_count: u32::try_from(abs64.len()).unwrap_or(u32::MAX),
+        import_dlls: imports.len() as u32,
+        fingerprint: fp,
+    })
 }
 
 /// 把代码和逻辑节收成 PE32+。
 pub fn link(request: &PeRequest) -> Result<PeImage, String> {
-    link_inner(request).map(|(image, _)| image)
+    let named = named_sections(request)?;
+    link_inner_with_sections(request, named).map(|(image, _)| image)
 }
 
 /// 与 [`link`] 相同，但一并返回符号 RVA 目录；测试据此断言参数块与保留区契约。
 #[cfg(any(test, feature = "test-support"))]
 pub fn link_with_layout(request: &PeRequest) -> Result<(PeImage, BTreeMap<String, u64>), String> {
-    link_inner(request)
+    let named = named_sections(request)?;
+    let (image, defined) = link_inner_with_sections(request, named)?;
+    let map = defined
+        .into_iter()
+        .map(|(k, v)| (k.into_owned(), v))
+        .collect();
+    Ok((image, map))
 }
 
 type Imports<'a> = Vec<(&'a str, Vec<&'a str>)>;
 
 /// `.text` 字节、已定义符号偏移与待修补的 RIP 相对站点。
-type TextSection = (Vec<u8>, BTreeMap<String, u64>, Vec<RipSite>);
+type TextSection<'a> = (Vec<u8>, SymbolMap<'a>, Vec<RipSite>);
 
 fn imports_for(request: &PeRequest) -> Result<Imports<'_>, String> {
+    let need_bcrypt = request
+        .symbols
+        .iter()
+        .flat_map(|symbol| &symbol.relocs)
+        .any(|relocation| relocation.target == "__gugu_iat_BCryptGenRandom");
+    imports_from(&request.imports, need_bcrypt)
+}
+
+fn imports_from(
+    extra_imports: &[crate::NativeImport],
+    need_bcrypt: bool,
+) -> Result<Imports<'_>, String> {
     let mut imports: Imports<'_> = IMPORTS
         .iter()
         .map(|(library, symbols)| (*library, symbols.to_vec()))
         .collect();
-    if request
-        .symbols
-        .iter()
-        .flat_map(|symbol| &symbol.relocs)
-        .any(|relocation| relocation.target == "__gugu_iat_BCryptGenRandom")
-    {
+    if need_bcrypt {
         imports.push(("bcrypt.dll", vec!["BCryptGenRandom"]));
     }
-    let mut names: BTreeMap<&str, &str> = imports
+    let mut names: HashMap<&str, &str> = imports
         .iter()
         .flat_map(|(library, symbols)| symbols.iter().map(move |symbol| (*symbol, *library)))
         .collect();
@@ -344,7 +659,7 @@ fn imports_for(request: &PeRequest) -> Result<Imports<'_>, String> {
         library,
         name: symbol,
         kind,
-    } in &request.imports
+    } in extra_imports
     {
         if library.is_empty()
             || symbol.is_empty()
@@ -385,13 +700,32 @@ fn imports_for(request: &PeRequest) -> Result<Imports<'_>, String> {
     Ok(imports)
 }
 
-fn link_inner(request: &PeRequest) -> Result<(PeImage, BTreeMap<String, u64>), String> {
+fn build_iat_map<'a>(imports: &Imports<'a>) -> HashMap<&'a str, u64> {
+    let mut map: HashMap<&'a str, u64> = HashMap::default();
+    let mut cursor = 0_u64;
+    for (_, symbols) in imports {
+        for &item in symbols {
+            map.entry(item).or_insert(cursor);
+            cursor += 8;
+        }
+        cursor += 8;
+    }
+    map
+}
+
+fn link_inner_with_sections<'a>(
+    request: &'a PeRequest,
+    mut named: Vec<Section<'static>>,
+) -> Result<(PeImage, SymbolMap<'a>), String> {
     let imports = imports_for(request)?;
+    let iat_map = build_iat_map(&imports);
     archive_ready()?;
+    let estimated = request.symbols.len() + request.constants.len() + request.globals.len() + 64;
     let (mut text, mut defined, mut sites) = assemble_prefix(
         request
             .bound_glues
-            .contains(&mangle::mangle_runtime("rt0_start")),
+            .contains(mangle::runtime_cached("rt0_start")),
+        estimated,
     )?;
     for crate::NativeImport {
         name: symbol, kind, ..
@@ -400,10 +734,10 @@ fn link_inner(request: &PeRequest) -> Result<(PeImage, BTreeMap<String, u64>), S
         if *kind != crate::NativeImportKind::Function {
             continue;
         }
-        if defined.contains_key(symbol) {
+        if defined.contains_key(symbol.as_str()) {
             return Err(format!("导入符号 {symbol} 与镜像保留符号重名"));
         }
-        defined.insert(symbol.clone(), text.len() as u64);
+        defined.insert(Cow::Borrowed(symbol.as_str()), text.len() as u64);
         sites.push(rip(
             &mut text,
             &[0xff, 0x25],
@@ -411,16 +745,15 @@ fn link_inner(request: &PeRequest) -> Result<(PeImage, BTreeMap<String, u64>), S
         ));
     }
     let fragment_off = place_fragments(request, &mut text, &mut defined)?;
-    if !defined.contains_key(&request.entry) {
+    if !defined.contains_key(request.entry.as_str()) {
         return Err(format!("入口符号 {} 不存在", request.entry));
     }
-    let mut named = named_sections(request)?;
     let mut rdata = Vec::new();
-    let mut rdata_at = BTreeMap::new();
+    let mut rdata_at: SymbolMap<'a> = SymbolMap::default();
     let import_at = append_imports(&mut rdata, &imports)?;
     append_standins(&mut rdata, &mut rdata_at)?;
     // 常量数据块：追加到 `.rdata` 并按符号登记（符号名不受节名 8 字节限制）。
-    let mut const_at = Vec::with_capacity(request.constants.len());
+    let mut const_at: Vec<(&'a str, u64)> = Vec::with_capacity(request.constants.len());
     for (name, bytes) in &request.constants {
         let offset = align_up(
             u64::try_from(rdata.len()).map_err(|_| "常量偏移溢出".to_owned())?,
@@ -429,13 +762,13 @@ fn link_inner(request: &PeRequest) -> Result<(PeImage, BTreeMap<String, u64>), S
         let offset = usize::try_from(offset).map_err(|_| "常量偏移超出宿主".to_owned())?;
         rdata.resize(offset, 0);
         rdata.extend_from_slice(bytes);
-        const_at.push((name.clone(), offset as u64));
+        const_at.push((name.as_str(), offset as u64));
     }
     let (mut data, reserved) = data_with_reserved(iat_template(&imports), &request.globals)?;
     let cage = crate::runtime::cage_control::CageControlRecord::boot_bytes(request.cage_bytes);
     let at = reserved.cage as usize;
     data[at..at + cage.len()].copy_from_slice(&cage);
-    let mut sections = Vec::new();
+    let mut sections = Vec::with_capacity(named.len() + 6);
     sections.push(section(".text", text, TEXT_CHARS));
     sections.append(&mut named);
     sections.push(section(".rdata", rdata, RDATA_CHARS));
@@ -451,43 +784,63 @@ fn link_inner(request: &PeRequest) -> Result<(PeImage, BTreeMap<String, u64>), S
     assign_rvas(&mut sections)?;
     let rdata_rva = rva_of(&sections, ".rdata")?;
     let data_rva = rva_of(&sections, ".data")?;
-    for (name, offset) in &const_at {
-        defined.insert(name.clone(), rdata_rva + offset);
-        rdata_at.insert(name.clone(), *offset);
+    for &(name, offset) in &const_at {
+        defined.insert(Cow::Borrowed(name), rdata_rva + offset);
+        rdata_at.insert(Cow::Borrowed(name), offset);
     }
     exports::unwind(request, &mut sections, &defined, text_rva)?;
     // 保留可写区在 `.data` 内，紧随 IAT；地址按 RVA 登记，供参数块与重定位使用。
-    defined.insert("__gugu_cage_control".to_owned(), data_rva + reserved.cage);
-    defined.insert("__gugu_initial_slot".to_owned(), data_rva + reserved.slot);
-    defined.insert("__gugu_runtime_state".to_owned(), data_rva + reserved.state);
     defined.insert(
-        "__gugu_callback_control".to_owned(),
+        Cow::Borrowed("__gugu_cage_control"),
+        data_rva + reserved.cage,
+    );
+    defined.insert(
+        Cow::Borrowed("__gugu_initial_slot"),
+        data_rva + reserved.slot,
+    );
+    defined.insert(
+        Cow::Borrowed("__gugu_runtime_state"),
+        data_rva + reserved.state,
+    );
+    defined.insert(
+        Cow::Borrowed("__gugu_callback_control"),
         data_rva + reserved.state + entry::state::CALLBACK,
     );
     // mailbox 是 runtime 状态区首部的别名：morestack 与返回哨兵片段都按这个符号打补丁。
     defined.insert(
-        mangle::mangle_runtime("morestack_mailbox"),
+        Cow::Borrowed(mangle::runtime_cached("morestack_mailbox")),
         data_rva + reserved.state,
     );
-    defined.insert("__gugu_rt0_payload".to_owned(), data_rva + reserved.payload);
+    defined.insert(
+        Cow::Borrowed("__gugu_rt0_payload"),
+        data_rva + reserved.payload,
+    );
     // 静态块与 ELF 同构：符号地址指向块首，值槽在 +8。
-    for (name, offset) in &reserved.blocks {
+    for (name, offset) in reserved.blocks {
         if defined.insert(name.clone(), data_rva + offset).is_some() {
             return Err(format!("静态块 {name} 与已有符号重名"));
         }
     }
-    defined.insert("__gugu_fragments_base".to_owned(), fragment_rva);
+    defined.insert(Cow::Borrowed("__gugu_fragments_base"), fragment_rva);
     // 独立命名只读节本身也是可重定位 blob 目标；节名就是符号名。
-    for (name, bytes) in &request.readonly {
-        if bytes.is_empty() {
+    let mut readonly_names: Vec<String> = Vec::new();
+    for section in &sections {
+        if matches!(
+            section.name.as_str(),
+            ".text" | ".rdata" | ".data" | ".pdata" | ".reloc" | ".edata"
+        ) || section.bytes.is_empty()
+        {
             continue;
         }
+        readonly_names.push(section.name.clone());
+    }
+    for name in &readonly_names {
         let rva = rva_of(&sections, name)?;
-        if defined.insert(name.clone(), rva).is_some() {
+        if defined.insert(Cow::Owned(name.clone()), rva).is_some() {
             return Err(format!("只读 blob {name} 与已有符号重名"));
         }
     }
-    let blob_abs64 = apply_blob_relocations(request, &mut sections, &defined)?;
+    let blob_abs64 = apply_blob_relocations(request, &readonly_names, &mut sections, &defined)?;
     fill_imports(&mut sections, rdata_rva, data_rva, import_at, &imports)?;
     patch_rip(
         &mut sections,
@@ -497,7 +850,7 @@ fn link_inner(request: &PeRequest) -> Result<(PeImage, BTreeMap<String, u64>), S
         &defined,
         &rdata_at,
         &sites,
-        &imports,
+        &iat_map,
     )?;
     let mut abs64 = patch_fragments(
         request,
@@ -505,12 +858,12 @@ fn link_inner(request: &PeRequest) -> Result<(PeImage, BTreeMap<String, u64>), S
         text_rva,
         data_rva,
         &defined,
-        &imports,
+        &iat_map,
     )?;
     abs64.extend(blob_abs64);
     let reloc = reloc_bytes(&abs64)?;
     if let Some(section) = sections.iter_mut().find(|item| item.name == ".reloc") {
-        section.bytes = reloc;
+        section.bytes = Cow::Owned(reloc);
     }
     assign_rvas(&mut sections)?;
     let text_rva = rva_of(&sections, ".text")?;
@@ -528,8 +881,9 @@ fn link_inner(request: &PeRequest) -> Result<(PeImage, BTreeMap<String, u64>), S
     *section_bytes(&mut sections, ".edata")? =
         exports::directory(request, &defined, export_rva, text_rva)?;
     let bytes = write_image(request, &sections, import_at, &imports)?;
+    let fp = fingerprint(&bytes);
     let image = PeImage {
-        bytes: bytes.clone(),
+        bytes,
         kind: if request.dll {
             "cdylib".to_owned()
         } else {
@@ -538,27 +892,31 @@ fn link_inner(request: &PeRequest) -> Result<(PeImage, BTreeMap<String, u64>), S
         entry_rva: u32::try_from(text_rva).map_err(|_| "入口 RVA 超出 u32".to_owned())?,
         reloc_count: u32::try_from(abs64.len()).unwrap_or(u32::MAX),
         import_dlls: imports.len() as u32,
-        fingerprint: fingerprint(&bytes),
+        fingerprint: fp,
     };
     Ok((image, defined))
 }
 
-fn section(name: &str, bytes: Vec<u8>, characteristics: u32) -> Section {
+fn section(name: &str, bytes: Vec<u8>, characteristics: u32) -> Section<'static> {
     Section {
         name: name.to_owned(),
-        bytes,
+        bytes: Cow::Owned(bytes),
         characteristics,
         rva: 0,
         raw: 0,
     }
 }
 
-fn assemble_prefix(runtime_entry: bool) -> Result<TextSection, String> {
+fn assemble_prefix<'a>(
+    runtime_entry: bool,
+    estimated_symbols: usize,
+) -> Result<TextSection<'a>, String> {
     let mut text = Vec::new();
-    let mut defined = BTreeMap::new();
+    let mut defined: SymbolMap<'a> =
+        SymbolMap::with_capacity_and_hasher(estimated_symbols, Default::default());
     let mut sites = Vec::new();
-    defined.insert("_start".to_owned(), 0);
-    defined.insert("__gugu_image_base".to_owned(), 0);
+    defined.insert(Cow::Borrowed("_start"), 0);
+    defined.insert(Cow::Borrowed("__gugu_image_base"), 0);
     text.extend_from_slice(&[0x48, 0x83, 0xec, 0x28]);
     sites.push(rip(&mut text, &[0x4c, 0x8d, 0x35], "__gugu_initial_slot"));
     sites.push(rip(&mut text, &[0x4c, 0x8d, 0x3d], "__gugu_processor"));
@@ -588,11 +946,7 @@ fn assemble_prefix(runtime_entry: bool) -> Result<TextSection, String> {
         text.extend_from_slice(&[0x48, 0x8b, 0x56, 0x48, 0x48, 0x01, 0xda]);
         text.extend_from_slice(&[0x48, 0x89, 0x82, 0x88, 0x00, 0x00, 0x00]);
         text.extend_from_slice(&[0x48, 0x89, 0xf0]);
-        sites.push(rip(
-            &mut text,
-            &[0xe8],
-            &mangle::mangle_runtime("rt0_start"),
-        ));
+        sites.push(rip(&mut text, &[0xe8], mangle::runtime_cached("rt0_start")));
         text.extend_from_slice(&[0x49, 0x89, 0xc5]);
         // bit 0 仅标记启动环境编码；释放必须使用 GetEnvironmentStringsW 返回的原始指针。
         text.extend_from_slice(&[0x49, 0x83, 0xe4, 0xfe]);
@@ -617,7 +971,7 @@ fn assemble_prefix(runtime_entry: bool) -> Result<TextSection, String> {
     sites.push(rip(&mut text, &[0xff, 0x15], "__gugu_iat_ExitProcess"));
     text.push(0xcc);
     let handler = text.len() as u64;
-    defined.insert("__gugu_handler".to_owned(), handler);
+    defined.insert(Cow::Borrowed("__gugu_handler"), handler);
     text.extend_from_slice(&[
         0x48, 0x83, 0xec, 0x28, 0x48, 0xc7, 0xc1, 0xff, 0xff, 0xff, 0xff,
     ]);
@@ -628,16 +982,16 @@ fn assemble_prefix(runtime_entry: bool) -> Result<TextSection, String> {
         "__gugu_iat_NtTerminateProcess",
     ));
     text.push(0xcc);
-    defined.insert("__gugu_cold_trap".to_owned(), text.len() as u64);
+    defined.insert(Cow::Borrowed("__gugu_cold_trap"), text.len() as u64);
     text.extend_from_slice(&[0x0f, 0x0b]);
-    defined.insert("__gugu_rt0_params".to_owned(), text.len() as u64);
+    defined.insert(Cow::Borrowed("__gugu_rt0_params"), text.len() as u64);
     text.extend(std::iter::repeat_n(
         0,
         usize::try_from(crate::runtime::entry::rt0_params::BYTES).expect("参数块字节数"),
     ));
-    defined.insert("__gugu_stub_ret".to_owned(), text.len() as u64);
+    defined.insert(Cow::Borrowed("__gugu_stub_ret"), text.len() as u64);
     text.push(0xc3);
-    defined.insert("__gugu_stub_abort".to_owned(), text.len() as u64);
+    defined.insert(Cow::Borrowed("__gugu_stub_abort"), text.len() as u64);
     text.extend_from_slice(&[0xb9, 0x01, 0x00, 0x00, 0x00, 0x48, 0x83, 0xec, 0x28]);
     sites.push(rip(&mut text, &[0xff, 0x15], "__gugu_iat_ExitProcess"));
     text.push(0xcc);
@@ -654,13 +1008,15 @@ fn rip(text: &mut Vec<u8>, opcode: &[u8], target: &str) -> RipSite {
     }
 }
 
-fn place_fragments(
-    request: &PeRequest,
+fn place_fragments<'a>(
+    request: &'a PeRequest,
     text: &mut Vec<u8>,
-    defined: &mut BTreeMap<String, u64>,
+    defined: &mut SymbolMap<'a>,
 ) -> Result<u64, String> {
     let mut order: Vec<usize> = (0..request.symbols.len()).collect();
-    order.sort_by(|&left, &right| request.symbols[left].name.cmp(&request.symbols[right].name));
+    order.sort_unstable_by(|&left, &right| {
+        request.symbols[left].name.cmp(&request.symbols[right].name)
+    });
     let cursor = align_up(text.len() as u64, 16)?;
     pad_to(text, cursor as usize);
     let fragment_off = cursor;
@@ -668,14 +1024,17 @@ fn place_fragments(
     for index in order {
         rva_cursor = align_up(rva_cursor, 16)?;
         let symbol = &request.symbols[index];
-        if defined.contains_key(&symbol.name) {
+        if defined.contains_key(symbol.name.as_str()) {
             return Err(format!("符号 {} 重复定义", symbol.name));
         }
-        defined.insert(symbol.name.clone(), fragment_off + rva_cursor);
+        defined.insert(
+            Cow::Borrowed(symbol.name.as_str()),
+            fragment_off + rva_cursor,
+        );
         for (alias, offset) in &symbol.aliases {
             if defined
                 .insert(
-                    alias.clone(),
+                    Cow::Borrowed(alias.as_str()),
                     fragment_off + rva_cursor + u64::from(*offset),
                 )
                 .is_some()
@@ -687,16 +1046,18 @@ fn place_fragments(
         rva_cursor = rva_cursor.saturating_add(span);
     }
     pad_to(text, (fragment_off + rva_cursor) as usize);
-    if let Some(entry) = defined.get(&request.entry).copied() {
-        defined.insert("__gugu_user_entry".to_owned(), entry);
+    if let Some(entry) = defined.get(request.entry.as_str()).copied() {
+        defined.insert(Cow::Borrowed("__gugu_user_entry"), entry);
     }
     Ok(fragment_off)
 }
 
-fn named_sections(request: &PeRequest) -> Result<Vec<Section>, String> {
-    let mut blobs = request.readonly.clone();
+fn take_named_sections(
+    readonly: &mut Vec<(String, Vec<u8>)>,
+) -> Result<Vec<Section<'static>>, String> {
+    let mut blobs = std::mem::take(readonly);
     blobs.sort_by(|left, right| left.0.cmp(&right.0));
-    let mut sections = Vec::new();
+    let mut sections = Vec::with_capacity(blobs.len());
     for (name, bytes) in blobs {
         if name.len() > 8 {
             return Err(format!("节名 {name} 超过 8 字节"));
@@ -704,9 +1065,20 @@ fn named_sections(request: &PeRequest) -> Result<Vec<Section>, String> {
         if bytes.is_empty() {
             continue;
         }
-        sections.push(section(&name, bytes, RDATA_CHARS));
+        sections.push(Section {
+            name,
+            bytes: Cow::Owned(bytes),
+            characteristics: RDATA_CHARS,
+            rva: 0,
+            raw: 0,
+        });
     }
     Ok(sections)
+}
+
+fn named_sections(request: &PeRequest) -> Result<Vec<Section<'static>>, String> {
+    let mut blobs = request.readonly.clone();
+    take_named_sections(&mut blobs)
 }
 
 fn import_hint_bytes(imports: &Imports<'_>) -> usize {
@@ -733,15 +1105,15 @@ fn append_imports(rdata: &mut Vec<u8>, imports: &Imports<'_>) -> Result<usize, S
     Ok(at)
 }
 
-fn append_standins(rdata: &mut Vec<u8>, at: &mut BTreeMap<String, u64>) -> Result<(), String> {
+fn append_standins<'a>(rdata: &mut Vec<u8>, at: &mut SymbolMap<'a>) -> Result<(), String> {
     let limit = align_up(rdata.len() as u64, 16)?;
     pad_to(rdata, limit as usize);
     rdata.extend(std::iter::repeat_n(0xff, 128));
-    at.insert("__gugu_stack_limit".to_owned(), limit);
+    at.insert(Cow::Borrowed("__gugu_stack_limit"), limit);
     let processor = align_up(rdata.len() as u64, 16)?;
     pad_to(rdata, processor as usize);
     rdata.extend(std::iter::repeat_n(0xff, 4096));
-    at.insert("__gugu_processor".to_owned(), processor);
+    at.insert(Cow::Borrowed("__gugu_processor"), processor);
     Ok(())
 }
 
@@ -754,21 +1126,22 @@ fn iat_template(imports: &Imports<'_>) -> Vec<u8> {
 }
 
 /// 保留可写区在 `.data` 内的偏移。
-struct ReservedData {
+struct ReservedData<'a> {
     cage: u64,
     slot: u64,
     state: u64,
     payload: u64,
     /// 静态块名 → `.data` 内偏移，与 ELF 的保留区放置同构。
-    blocks: std::collections::BTreeMap<String, u64>,
+    blocks: Vec<(Cow<'a, str>, u64)>,
 }
 
 /// 回填只读 blob 内的符号引用。`Rva` 写镜像 RVA；`Absolute` 写 `IMAGE_BASE + RVA`
 /// 并把槽登记进 `.reloc`，使 Windows 重定位后仍是可解引用的代码/数据地址。
 fn apply_blob_relocations(
     request: &PeRequest,
-    sections: &mut [Section],
-    defined: &std::collections::BTreeMap<String, u64>,
+    readonly_names: &[String],
+    sections: &mut [Section<'_>],
+    defined: &SymbolMap<'_>,
 ) -> Result<Vec<u64>, String> {
     if request.blob_relocations.is_empty() {
         return Ok(Vec::new());
@@ -779,28 +1152,22 @@ fn apply_blob_relocations(
     } else {
         rva_of(sections, TYPE_SECTION_NAME)?
     };
-    let mailbox = mangle::mangle_runtime("morestack_mailbox");
-    let data_symbols: BTreeSet<&str> = request
-        .constants
-        .iter()
-        .map(|(name, _)| name.as_str())
-        .chain(request.globals.keys().map(String::as_str))
-        .chain(
-            request
-                .readonly
-                .iter()
-                .filter(|(_, bytes)| !bytes.is_empty())
-                .map(|(name, _)| name.as_str()),
-        )
-        .chain([
-            "__gugu_cage_control",
-            "__gugu_initial_slot",
-            "__gugu_runtime_state",
-            "__gugu_rt0_payload",
-            "__gugu_callback_control",
-            mailbox.as_str(),
-        ])
-        .collect();
+    let mailbox = mangle::runtime_cached("morestack_mailbox");
+    let mut data_symbols: HashSet<&str> = HashSet::with_capacity_and_hasher(
+        request.constants.len() + request.globals.len() + readonly_names.len() + 8,
+        Default::default(),
+    );
+    data_symbols.extend(request.constants.iter().map(|(name, _)| name.as_str()));
+    data_symbols.extend(request.globals.keys().map(String::as_str));
+    data_symbols.extend(readonly_names.iter().map(String::as_str));
+    data_symbols.extend([
+        "__gugu_cage_control",
+        "__gugu_initial_slot",
+        "__gugu_runtime_state",
+        "__gugu_rt0_payload",
+        "__gugu_callback_control",
+        mailbox,
+    ]);
     let mut abs64 = Vec::new();
     for relocation in &request.blob_relocations {
         if !relocation.offset.is_multiple_of(8) {
@@ -811,7 +1178,7 @@ fn apply_blob_relocations(
                 type_section_rva + offset
             } else {
                 let target = *defined
-                    .get(&relocation.symbol)
+                    .get(relocation.symbol.as_str())
                     .ok_or_else(|| format!("blob 重定位符号 {} 没有地址", relocation.symbol))?;
                 if data_symbols.contains(relocation.symbol.as_str()) {
                     target
@@ -820,7 +1187,7 @@ fn apply_blob_relocations(
                 }
             };
         let base = *defined
-            .get(&relocation.blob)
+            .get(relocation.blob.as_str())
             .ok_or_else(|| format!("blob 重定位缺少 {} 地址", relocation.blob))?;
         let at = base
             .checked_add(relocation.offset)
@@ -835,7 +1202,103 @@ fn apply_blob_relocations(
                 BlobRelocationKind::Rva => target_rva,
                 BlobRelocationKind::Absolute => IMAGE_BASE.wrapping_add(target_rva),
             };
-            section.bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+            section.bytes.to_mut()[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+            if relocation.kind == BlobRelocationKind::Absolute {
+                abs64.push(at);
+            }
+            patched = true;
+            break;
+        }
+        if !patched {
+            return Err(format!("blob 重定位 {} 越过已布局节", relocation.blob));
+        }
+    }
+    Ok(abs64)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "零拷贝 blob 重定位需要世界描述符、类型段偏移与节表"
+)]
+fn apply_world_blob_relocations(
+    world: &X64World,
+    type_section_rva: u64,
+    type_records_off: Option<u64>,
+    type_names_off: Option<u64>,
+    export_unwind_entries: &[(String, u64)],
+    readonly_names: &[String],
+    sections: &mut [Section<'_>],
+    defined: &SymbolMap<'_>,
+) -> Result<Vec<u64>, String> {
+    if world.blob_relocations.is_empty() {
+        return Ok(Vec::new());
+    }
+    let text_rva = rva_of(sections, ".text")?;
+    let mailbox = mangle::runtime_cached("morestack_mailbox");
+    let mut data_symbols: HashSet<&str> = HashSet::with_capacity_and_hasher(
+        world.constants.len()
+            + export_unwind_entries.len()
+            + world.globals.len()
+            + readonly_names.len()
+            + 8,
+        Default::default(),
+    );
+    data_symbols.extend(world.constants.iter().map(|(name, _)| name.as_str()));
+    data_symbols.extend(export_unwind_entries.iter().map(|(name, _)| name.as_str()));
+    data_symbols.extend(world.globals.iter().map(|(name, _)| name.as_str()));
+    data_symbols.extend(readonly_names.iter().map(String::as_str));
+    data_symbols.extend([
+        "__gugu_cage_control",
+        "__gugu_initial_slot",
+        "__gugu_runtime_state",
+        "__gugu_rt0_payload",
+        "__gugu_callback_control",
+        mailbox,
+    ]);
+    let type_records_sym = mangle::type_records_symbol();
+    let type_names_sym = mangle::type_names_symbol();
+    let mut abs64 = Vec::new();
+    for relocation in &world.blob_relocations {
+        if !relocation.offset.is_multiple_of(8) {
+            return Err("blob 重定位偏移未对齐到 8 字节".to_owned());
+        }
+        let sym = relocation.symbol.as_str();
+        let target_rva = if let Some(off) = type_records_off.filter(|_| sym == type_records_sym) {
+            type_section_rva + off
+        } else if let Some(off) = type_names_off.filter(|_| sym == type_names_sym) {
+            type_section_rva + off
+        } else if let Ok(idx) = world
+            .type_descriptors
+            .binary_search_by(|(name, _)| name.as_str().cmp(sym))
+        {
+            type_section_rva + world.type_descriptors[idx].1
+        } else {
+            let target = *defined
+                .get(sym)
+                .ok_or_else(|| format!("blob 重定位符号 {sym} 没有地址"))?;
+            if data_symbols.contains(sym) {
+                target
+            } else {
+                text_rva + target
+            }
+        };
+        let base = *defined
+            .get(relocation.blob.as_str())
+            .ok_or_else(|| format!("blob 重定位缺少 {} 地址", relocation.blob))?;
+        let at = base
+            .checked_add(relocation.offset)
+            .ok_or_else(|| "blob 重定位地址溢出".to_owned())?;
+        let mut patched = false;
+        for section in sections.iter_mut() {
+            if at < section.rva || at + 8 > section.rva + section.bytes.len() as u64 {
+                continue;
+            }
+            let offset = usize::try_from(at - section.rva).map_err(|_| "blob 偏移超出宿主")?;
+            let value = match relocation.kind {
+                BlobRelocationKind::Rva => target_rva,
+                BlobRelocationKind::Absolute => IMAGE_BASE.wrapping_add(target_rva),
+            };
+            section.bytes.to_mut()[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
             if relocation.kind == BlobRelocationKind::Absolute {
                 abs64.push(at);
             }
@@ -851,26 +1314,41 @@ fn apply_blob_relocations(
 
 /// `.data` 内容：IAT 之后是按 64/8 对齐的保留可写区（初始槽、runtime 状态区、启动载荷、静态块），
 /// 全部零初始化。
-fn data_with_reserved(
+fn data_with_reserved<'a>(
     iat: Vec<u8>,
-    globals: &std::collections::BTreeMap<String, u64>,
-) -> Result<(Vec<u8>, ReservedData), String> {
+    globals: &'a std::collections::BTreeMap<String, u64>,
+) -> Result<(Vec<u8>, ReservedData<'a>), String> {
+    data_with_reserved_iter(
+        iat,
+        globals.len(),
+        globals.iter().map(|(k, v)| (k.as_str(), *v)),
+    )
+}
+
+fn data_with_reserved_iter<'a, I>(
+    iat: Vec<u8>,
+    global_count: usize,
+    globals: I,
+) -> Result<(Vec<u8>, ReservedData<'a>), String>
+where
+    I: IntoIterator<Item = (&'a str, u64)>,
+{
     let slot = align_up(iat.len() as u64, 64)?;
     let state = align_up(slot + entry::INITIAL_SLOT_BYTES, 64)?;
     let payload = align_up(state + entry::RUNTIME_STATE_BYTES, 8)?;
     let cage = align_up(payload + entry::Rt0Payload::bytes(), 16)?;
     let mut end = cage + u64::from(crate::runtime::cage_control::CageControlRecord::byte_len());
-    let mut blocks = std::collections::BTreeMap::new();
+    let mut blocks = Vec::with_capacity(global_count + 1);
     for (name, bytes) in globals {
         end = align_up(end, 16)?;
-        blocks.insert(name.clone(), end);
+        blocks.push((Cow::Borrowed(name), end));
         end = end
-            .checked_add(*bytes)
+            .checked_add(bytes)
             .ok_or_else(|| "静态块偏移溢出".to_owned())?;
     }
     // Windows 信号回调邮箱：SetConsoleCtrlHandler 回调无上下文，经该单元找到 ctl 页。
     end = align_up(end, 16)?;
-    blocks.insert("__gugu_signal_mailbox".to_owned(), end);
+    blocks.push((Cow::Borrowed("__gugu_signal_mailbox"), end));
     end += 16;
     let mut data = iat;
     data.resize(
@@ -894,10 +1372,31 @@ fn data_with_reserved(
 /// PE 不自举重定位表、也没有 mprotect 收尾，对应的 word 保持 0；参数块与保留区里的地址都是
 /// RVA，入口 stub 把加载基址写进载荷的 bias 字段后，runtime 用它折算运行时地址。
 fn fill_entry(
-    sections: &mut [Section],
+    sections: &mut [Section<'_>],
     request: &PeRequest,
-    defined: &BTreeMap<String, u64>,
-    rdata_at: &BTreeMap<String, u64>,
+    defined: &SymbolMap<'_>,
+    rdata_at: &SymbolMap<'_>,
+    rdata_rva: u64,
+    data_rva: u64,
+) -> Result<(), String> {
+    let rt0_start = mangle::runtime_cached("rt0_start");
+    fill_entry_from(
+        sections,
+        request.entry.as_str(),
+        request.bound_glues.contains(rt0_start),
+        defined,
+        rdata_at,
+        rdata_rva,
+        data_rva,
+    )
+}
+
+fn fill_entry_from(
+    sections: &mut [Section<'_>],
+    entry_symbol: &str,
+    rt0_start_bound: bool,
+    defined: &SymbolMap<'_>,
+    rdata_at: &SymbolMap<'_>,
     rdata_rva: u64,
     data_rva: u64,
 ) -> Result<(), String> {
@@ -910,22 +1409,22 @@ fn fill_entry(
             .ok_or_else(|| format!("缺少 .rdata 符号 {name}"))
     };
     let text_rva = rva_of(sections, ".text")?;
-    let rt0_start = mangle::mangle_runtime("rt0_start");
+    let rt0_start = mangle::runtime_cached("rt0_start");
     let mut words = [0_u64; rt0_params::WORDS];
-    words[rt0_params::ENTRY] = text_rva + defined[&request.entry];
+    words[rt0_params::ENTRY] = text_rva + defined[entry_symbol];
     words[rt0_params::BOOT_R14] = defined["__gugu_initial_slot"];
     words[rt0_params::PROCESSOR] = rdata("__gugu_processor")?;
     words[rt0_params::RT0_START] = defined
-        .get(&rt0_start)
+        .get(rt0_start)
         .copied()
-        .filter(|_| request.bound_glues.contains(&rt0_start))
+        .filter(|_| rt0_start_bound)
         .map_or(0, |offset| text_rva + offset);
     words[rt0_params::PAYLOAD_VA] = defined["__gugu_rt0_payload"];
     words[rt0_params::PAYLOAD_LEN] = Rt0Payload::bytes();
     words[rt0_params::INITIAL_SLOT] = defined["__gugu_initial_slot"];
     words[rt0_params::RUNTIME_STATE] = defined["__gugu_runtime_state"];
     words[rt0_params::COROUTINE_ENTER] = defined
-        .get(&mangle::mangle_runtime("coroutine_enter"))
+        .get(mangle::runtime_cached("coroutine_enter"))
         .map_or(0, |offset| text_rva + offset);
     // `defined` 里 `.text` 符号是节内偏移，`.data` 保留区是 RVA。
     let params =
@@ -937,8 +1436,15 @@ fn fill_entry(
         put_u64_at(text, params + index * 8, *word)?;
     }
     let stackmap_rva = rva_of(sections, ".gugustk")?;
-    let stackmap_len = u64::try_from(section_bytes(sections, ".gugustk")?.len())
-        .map_err(|_| "栈图长度溢出".to_owned())?;
+    let stackmap_len = u64::try_from(
+        sections
+            .iter()
+            .find(|section| section.name == ".gugustk")
+            .ok_or_else(|| "节 .gugustk 缺失".to_owned())?
+            .bytes
+            .len(),
+    )
+    .map_err(|_| "栈图长度溢出".to_owned())?;
     let (unwind_rva, unwind_len) = sections
         .iter()
         .find(|section| section.name == ".xdata")
@@ -986,7 +1492,7 @@ fn fill_entry(
         (
             offset_of!(Rt0Payload, main_return),
             defined
-                .get(&mangle::mangle_runtime("main_return"))
+                .get(mangle::runtime_cached("main_return"))
                 .map_or(words[rt0_params::ENTRY], |offset| text_rva + offset),
         ),
         (offset_of!(Rt0Payload, stackmap), stackmap_rva),
@@ -1009,7 +1515,7 @@ fn fill_entry(
     Ok(())
 }
 
-fn assign_rvas(sections: &mut [Section]) -> Result<(), String> {
+fn assign_rvas(sections: &mut [Section<'_>]) -> Result<(), String> {
     let header = header_size(sections.len())?;
     let mut rva = align_up(header, SECTION_ALIGN)?;
     let mut raw = header;
@@ -1028,7 +1534,7 @@ fn header_size(section_count: usize) -> Result<u64, String> {
     align_up(bytes as u64, FILE_ALIGN)
 }
 
-fn rva_of(sections: &[Section], name: &str) -> Result<u64, String> {
+fn rva_of(sections: &[Section<'_>], name: &str) -> Result<u64, String> {
     sections
         .iter()
         .find(|section| section.name == name)
@@ -1041,20 +1547,20 @@ fn rva_of(sections: &[Section], name: &str) -> Result<u64, String> {
     reason = "RIP 修补需要各节 RVA、符号表与导入表"
 )]
 fn patch_rip(
-    sections: &mut [Section],
+    sections: &mut [Section<'_>],
     text_rva: u64,
     rdata_rva: u64,
     data_rva: u64,
-    defined: &BTreeMap<String, u64>,
-    rdata_at: &BTreeMap<String, u64>,
+    defined: &SymbolMap<'_>,
+    rdata_at: &SymbolMap<'_>,
     sites: &[RipSite],
-    imports: &Imports<'_>,
+    iat_map: &HashMap<&str, u64>,
 ) -> Result<(), String> {
     let text = section_bytes(sections, ".text")?;
     for site in sites {
         let target = if let Some(offset) = rdata_at.get(site.target.as_str()) {
             rdata_rva + offset
-        } else if let Some(offset) = iat_offset(site.target.as_str(), imports) {
+        } else if let Some(offset) = iat_offset(site.target.as_str(), iat_map) {
             data_rva + offset
         } else if let Some(offset) = defined.get(site.target.as_str()) {
             match site.target.as_str() {
@@ -1072,31 +1578,24 @@ fn patch_rip(
     Ok(())
 }
 
-fn section_bytes<'a>(sections: &'a mut [Section], name: &str) -> Result<&'a mut Vec<u8>, String> {
+fn section_bytes<'a>(
+    sections: &'a mut [Section<'_>],
+    name: &str,
+) -> Result<&'a mut Vec<u8>, String> {
     sections
         .iter_mut()
         .find(|section| section.name == name)
-        .map(|section| &mut section.bytes)
+        .map(|section| section.bytes.to_mut())
         .ok_or_else(|| format!("节 {name} 缺失"))
 }
 
-fn iat_offset(name: &str, imports: &Imports<'_>) -> Option<u64> {
+fn iat_offset(name: &str, iat_map: &HashMap<&str, u64>) -> Option<u64> {
     let symbol = name.strip_prefix("__gugu_iat_")?;
-    let mut cursor = 0_u64;
-    for (_, symbols) in imports {
-        for item in symbols {
-            if *item == symbol {
-                return Some(cursor);
-            }
-            cursor += 8;
-        }
-        cursor += 8;
-    }
-    None
+    iat_map.get(symbol).copied()
 }
 
 fn fill_imports(
-    sections: &mut [Section],
+    sections: &mut [Section<'_>],
     rdata_rva: u64,
     data_rva: u64,
     import_at: usize,
@@ -1134,13 +1633,7 @@ fn import_bytes(
         .sum();
     let hint = import_hint_bytes(imports);
     let mut region = vec![0_u8; desc + ilt + hint];
-    let mut iat = vec![
-        0_u8;
-        imports
-            .iter()
-            .map(|(_, symbols)| (symbols.len() + 1) * 8)
-            .sum()
-    ];
+    let mut iat = vec![0_u8; ilt];
     let mut hint_at = desc + ilt;
     let mut ilt_at = desc;
     let mut iat_at = 0_usize;
@@ -1182,15 +1675,377 @@ fn import_bytes(
     Ok((region, iat))
 }
 
-fn patch_fragments(
-    request: &PeRequest,
-    sections: &mut [Section],
+struct WorldPeResolveCtx<'a> {
+    world: &'a X64World,
     text_rva: u64,
     data_rva: u64,
-    defined: &BTreeMap<String, u64>,
-    imports: &Imports<'_>,
+    type_section_rva: u64,
+    type_records_rva: Option<u64>,
+    type_names_rva: Option<u64>,
+    cold_trap_rva: u64,
+    cage_control_rva: u64,
+    stub_abort_rva: u64,
+    mailbox: &'static str,
+    defined: &'a SymbolMap<'a>,
+    defined_instances: &'a HashMap32<u64>,
+    type_descriptor_rvas: Option<&'a HashMap32<u64>>,
+    global_rva_map: Option<&'a HashMap32<u64>>,
+    const_rvas: &'a [u64],
+    global_rvas: &'a [u64],
+    data_symbols: &'a FastSymSet<&'a str>,
+    iat_map: &'a HashMap<&'a str, u64>,
+}
+
+#[inline]
+fn resolve_world_pe_named(name: &str, ctx: &WorldPeResolveCtx<'_>) -> Result<u64, String> {
+    if let Some(&val) = ctx.defined.get(name) {
+        if name == ctx.mailbox
+            || matches!(
+                name,
+                "__gugu_cage_control"
+                    | "__gugu_initial_slot"
+                    | "__gugu_runtime_state"
+                    | "__gugu_rt0_payload"
+                    | "__gugu_callback_control"
+            )
+            || (!ctx.data_symbols.is_empty() && ctx.data_symbols.contains(name))
+        {
+            return Ok(val);
+        }
+        return Ok(ctx.text_rva + val);
+    }
+    if ctx.world.glues().is_bound_symbol(name) {
+        return Err(format!("runtime glue {name} 绑定在镜像内没有定义"));
+    }
+    Ok(ctx.stub_abort_rva)
+}
+
+#[inline]
+fn resolve_world_pe_target<'a>(
+    target: &'a RelocTarget,
+    data_rewrite: &[u32],
+    ctx: &WorldPeResolveCtx<'_>,
+    scratch: &mut String,
+    last_ext: &mut Option<(&'a str, u64)>,
+) -> Result<u64, String> {
+    use crate::lir::body::Symbol;
+    match target {
+        RelocTarget::Cold(_) => Ok(ctx.cold_trap_rva),
+        RelocTarget::CageControl => Ok(ctx.cage_control_rva),
+        RelocTarget::Lir(symbol) => match symbol {
+            Symbol::Instance(key) => {
+                if let Some(&off) = ctx.defined_instances.get(key) {
+                    return Ok(ctx.text_rva + off);
+                }
+                resolve_world_pe_named(mangle::mangle_symbol_into(symbol, scratch), ctx)
+            }
+            Symbol::FunctionAdapter {
+                target,
+                has_environment,
+            } => {
+                let key = crate::lir::function_adapter::key(target, *has_environment);
+                if let Some(&off) = ctx.defined_instances.get(&key) {
+                    return Ok(ctx.text_rva + off);
+                }
+                resolve_world_pe_named(mangle::mangle_symbol_into(symbol, scratch), ctx)
+            }
+            Symbol::Data(local) => {
+                let global = super::codegen::remap_data(data_rewrite, *local);
+                if let Some(&pos) = ctx.world.const_blob_index.get(global as usize) {
+                    return Ok(ctx.const_rvas[pos as usize]);
+                }
+                let name = mangle::const_symbol(global);
+                resolve_world_pe_named(&name, ctx)
+            }
+            Symbol::TypeDescriptor(key) => {
+                if let Some(map) = ctx.type_descriptor_rvas {
+                    if let Some(&rva) = map.get(key) {
+                        return Ok(rva);
+                    }
+                } else if let Some(offset) = ctx.world.type_descriptor_offset(key) {
+                    return Ok(ctx.type_section_rva + offset);
+                }
+                resolve_world_pe_named(mangle::mangle_symbol_into(symbol, scratch), ctx)
+            }
+            Symbol::TypeRecords => match ctx.type_records_rva {
+                Some(rva) => Ok(rva),
+                None => resolve_world_pe_named(mangle::type_records_symbol(), ctx),
+            },
+            Symbol::TypeNames => match ctx.type_names_rva {
+                Some(rva) => Ok(rva),
+                None => resolve_world_pe_named(mangle::type_names_symbol(), ctx),
+            },
+            Symbol::External { name, .. } => {
+                let name = name.as_str();
+                if let Some((prev, rva)) = *last_ext
+                    && prev == name
+                {
+                    return Ok(rva);
+                }
+                let rva = if name.starts_with("__gugu_iat_") {
+                    let offset = iat_offset(name, ctx.iat_map)
+                        .ok_or_else(|| format!("Windows 导入槽 {name} 未登记进 IAT"))?;
+                    ctx.data_rva + offset
+                } else {
+                    resolve_world_pe_named(name, ctx)?
+                };
+                *last_ext = Some((name, rva));
+                Ok(rva)
+            }
+            Symbol::Global { key, .. } => {
+                if let Some(map) = ctx.global_rva_map {
+                    if let Some(&rva) = map.get(key) {
+                        return Ok(rva);
+                    }
+                } else if let Some(pos) = ctx.world.global_index(key) {
+                    return Ok(ctx.global_rvas[pos]);
+                }
+                resolve_world_pe_named(mangle::mangle_symbol_into(symbol, scratch), ctx)
+            }
+            Symbol::Vtable {
+                interface,
+                concrete,
+            } => {
+                if let Some(pos) = ctx.world.vtable_const_index(interface, concrete) {
+                    return Ok(ctx.const_rvas[pos]);
+                }
+                resolve_world_pe_named(mangle::mangle_symbol_into(symbol, scratch), ctx)
+            }
+        },
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "零拷贝 PE 代码段修补需要符号偏移表、节表与快速索引表"
+)]
+fn patch_world_fragments(
+    world: &X64World,
+    frag_offs: &[u64],
+    export_sym_names: &[String],
+    export_offs: &[u64],
+    active_registered: &[(Cow<'static, str>, &fragments::FragmentBlob)],
+    reg_offs: &[u64],
+    sections: &mut [Section<'_>],
+    text_rva: u64,
+    data_rva: u64,
+    type_section_rva: u64,
+    type_records_off: Option<u64>,
+    type_names_off: Option<u64>,
+    cage_control_rva: u64,
+    defined: &SymbolMap<'_>,
+    defined_instances: &HashMap32<u64>,
+    const_rvas: &[u64],
+    global_rvas: &[u64],
+    export_unwind_entries: &[(String, u64)],
+    iat_map: &HashMap<&str, u64>,
 ) -> Result<Vec<u64>, String> {
-    let mut seen = BTreeSet::new();
+    let text = section_bytes(sections, ".text")?;
+    let mailbox = mangle::runtime_cached("morestack_mailbox");
+    let data_symbols: FastSymSet<&str> = world
+        .constants
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .chain(export_unwind_entries.iter().map(|(name, _)| name.as_str()))
+        .chain(world.globals.iter().map(|(name, _)| name.as_str()))
+        .collect();
+    let type_descriptor_rvas: Option<HashMap32<u64>> = if world.type_descriptor_keys.len() > 8 {
+        let mut map = HashMap32::with_capacity_and_hasher(
+            world.type_descriptor_keys.len(),
+            Default::default(),
+        );
+        for (&key, &(_, off)) in world
+            .type_descriptor_keys
+            .iter()
+            .zip(&world.type_descriptors)
+        {
+            map.insert(key, type_section_rva + off);
+        }
+        Some(map)
+    } else {
+        None
+    };
+    let global_rva_map: Option<HashMap32<u64>> = if world.global_keys.len() > 8 {
+        let mut map =
+            HashMap32::with_capacity_and_hasher(world.global_keys.len(), Default::default());
+        for (&key, &rva) in world.global_keys.iter().zip(global_rvas) {
+            map.insert(key, rva);
+        }
+        Some(map)
+    } else {
+        None
+    };
+    let ctx = WorldPeResolveCtx {
+        world,
+        text_rva,
+        data_rva,
+        type_section_rva,
+        type_records_rva: type_records_off.map(|off| type_section_rva + off),
+        type_names_rva: type_names_off.map(|off| type_section_rva + off),
+        cold_trap_rva: text_rva + defined["__gugu_cold_trap"],
+        cage_control_rva,
+        stub_abort_rva: text_rva + defined["__gugu_stub_abort"],
+        mailbox,
+        defined,
+        defined_instances,
+        type_descriptor_rvas: type_descriptor_rvas.as_ref(),
+        global_rva_map: global_rva_map.as_ref(),
+        const_rvas,
+        global_rvas,
+        data_symbols: &data_symbols,
+        iat_map,
+    };
+
+    let mut abs64 = Vec::new();
+    let mut scratch = String::with_capacity(96);
+    for (frag_idx, fragment) in world.fragments.iter().enumerate() {
+        patch_world_code_item(
+            text,
+            frag_offs[frag_idx],
+            fragment.symbol.as_str(),
+            &fragment.bytes,
+            &fragment.relocations,
+            false,
+            world.data_rewrite(frag_idx),
+            &ctx,
+            &mut scratch,
+            &mut abs64,
+        )?;
+    }
+    for (exp_idx, export) in world.native_exports.iter().enumerate() {
+        patch_world_code_item(
+            text,
+            export_offs[exp_idx],
+            export_sym_names[exp_idx].as_str(),
+            &export.bytes,
+            &export.relocations,
+            true,
+            &[],
+            &ctx,
+            &mut scratch,
+            &mut abs64,
+        )?;
+    }
+    for (reg_idx, (name, blob)) in active_registered.iter().enumerate() {
+        patch_world_code_item(
+            text,
+            reg_offs[reg_idx],
+            name.as_ref(),
+            &blob.bytes,
+            &blob.relocations,
+            true,
+            &[],
+            &ctx,
+            &mut scratch,
+            &mut abs64,
+        )?;
+    }
+    Ok(abs64)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "单遍拷贝与修补单个 PE 代码片段需要片段元信息、解析上下文与复写缓冲"
+)]
+fn patch_world_code_item(
+    text: &mut [u8],
+    base: u64,
+    name: &str,
+    bytes: &[u8],
+    relocations: &[super::inst::Relocation],
+    force_pc_rel32: bool,
+    data_rewrite: &[u32],
+    ctx: &WorldPeResolveCtx<'_>,
+    scratch: &mut String,
+    abs64: &mut Vec<u64>,
+) -> Result<(), String> {
+    let start = usize::try_from(base).map_err(|_| "符号偏移越界".to_owned())?;
+    let end = start
+        .checked_add(bytes.len())
+        .ok_or_else(|| format!("符号 {name} 超出镜像"))?;
+    if end > text.len() {
+        return Err(format!("符号 {name} 超出镜像"));
+    }
+    text[start..end].copy_from_slice(bytes);
+    let mut prev_offset: Option<u32> = None;
+    let mut extra_seen: Option<HashSet<u32>> = None;
+    let mut last_ext: Option<(&str, u64)> = None;
+    for (idx, reloc) in relocations.iter().enumerate() {
+        let offset = reloc.offset;
+        if let Some(ref mut seen) = extra_seen {
+            if !seen.insert(offset) {
+                let slot = base + u64::from(offset);
+                return Err(format!("重定位槽 {slot:#x} 重复"));
+            }
+        } else if let Some(prev) = prev_offset {
+            if offset == prev {
+                let slot = base + u64::from(offset);
+                return Err(format!("重定位槽 {slot:#x} 重复"));
+            }
+            if offset < prev {
+                let mut seen =
+                    HashSet::with_capacity_and_hasher(relocations.len(), Default::default());
+                for earlier in &relocations[..idx] {
+                    seen.insert(earlier.offset);
+                }
+                if !seen.insert(offset) {
+                    let slot = base + u64::from(offset);
+                    return Err(format!("重定位槽 {slot:#x} 重复"));
+                }
+                extra_seen = Some(seen);
+            }
+        }
+        prev_offset = Some(offset);
+
+        let kind = if force_pc_rel32 {
+            RelocKind::PcRel32
+        } else {
+            reloc.kind
+        };
+        let width = match kind {
+            RelocKind::PcRel32 | RelocKind::Rva32 => 4,
+            RelocKind::Abs64 => 8,
+        };
+        if offset as usize + width > bytes.len() {
+            return Err(format!("重定位超出符号 {name}"));
+        }
+        let slot = base + u64::from(offset);
+        let target_rva =
+            resolve_world_pe_target(&reloc.target, data_rewrite, ctx, scratch, &mut last_ext)?;
+        let at = usize::try_from(slot).map_err(|_| "重定位槽越界".to_owned())?;
+        match kind {
+            RelocKind::PcRel32 => {
+                let disp = pc_rel32(ctx.text_rva + slot, target_rva, reloc.addend)?;
+                text[at..at + 4].copy_from_slice(&disp.to_le_bytes());
+            }
+            RelocKind::Abs64 => {
+                let value = IMAGE_BASE
+                    .wrapping_add(target_rva)
+                    .wrapping_add(reloc.addend as u64);
+                text[at..at + 8].copy_from_slice(&value.to_le_bytes());
+                abs64.push(ctx.text_rva + slot);
+            }
+            RelocKind::Rva32 => {
+                let value = u32::try_from(target_rva.wrapping_add(reloc.addend as u64))
+                    .map_err(|_| "RVA 超出 u32".to_owned())?;
+                text[at..at + 4].copy_from_slice(&value.to_le_bytes());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn patch_fragments(
+    request: &PeRequest,
+    sections: &mut [Section<'_>],
+    text_rva: u64,
+    data_rva: u64,
+    defined: &SymbolMap<'_>,
+    iat_map: &HashMap<&str, u64>,
+) -> Result<Vec<u64>, String> {
+    let total_relocs: usize = request.symbols.iter().map(|s| s.relocs.len()).sum();
+    let mut seen: HashSet<u64> =
+        HashSet::with_capacity_and_hasher(total_relocs, Default::default());
     let mut abs64 = Vec::new();
     // 类型描述符落在真实 `.gugutyp` 记录上：地址是 section RVA 加记录偏移，属于数据而非文本。
     let type_section_rva = if request.type_descriptors.is_empty() {
@@ -1199,8 +2054,8 @@ fn patch_fragments(
         rva_of(sections, TYPE_SECTION_NAME)?
     };
     let text = section_bytes(sections, ".text")?;
-    let mailbox = mangle::mangle_runtime("morestack_mailbox");
-    let data_symbols: BTreeSet<&str> = request
+    let mailbox = mangle::runtime_cached("morestack_mailbox");
+    let data_symbols: HashSet<&str> = request
         .constants
         .iter()
         .map(|(name, _)| name.as_str())
@@ -1211,12 +2066,12 @@ fn patch_fragments(
             "__gugu_runtime_state",
             "__gugu_rt0_payload",
             "__gugu_callback_control",
-            mailbox.as_str(),
+            mailbox,
         ])
         .collect();
     for symbol in &request.symbols {
         let base = *defined
-            .get(&symbol.name)
+            .get(symbol.name.as_str())
             .ok_or_else(|| format!("符号 {} 没有地址", symbol.name))?;
         let start = usize::try_from(base).map_err(|_| "符号偏移越界".to_owned())?;
         let end = start
@@ -1240,7 +2095,7 @@ fn patch_fragments(
                 return Err(format!("重定位槽 {slot:#x} 重复"));
             }
             let target_rva = if reloc.target.starts_with("__gugu_iat_") {
-                let offset = iat_offset(&reloc.target, imports)
+                let offset = iat_offset(&reloc.target, iat_map)
                     .ok_or_else(|| format!("Windows 导入槽 {} 未登记进 IAT", reloc.target))?;
                 data_rva + offset
             } else if let Some(offset) = request.type_descriptors.get(reloc.target.as_str()) {
@@ -1280,7 +2135,7 @@ fn patch_fragments(
 
 fn resolve_target(
     name: &str,
-    defined: &BTreeMap<String, u64>,
+    defined: &SymbolMap<'_>,
     bound: &std::collections::BTreeSet<String>,
 ) -> Result<u64, String> {
     if let Some(offset) = defined.get(name) {
@@ -1292,27 +2147,34 @@ fn resolve_target(
     Ok(defined["__gugu_stub_abort"])
 }
 
+#[inline(always)]
 fn pc_rel32(from: u64, to: u64, addend: i64) -> Result<i32, String> {
+    #[cold]
+    fn overflow_err(msg: &'static str) -> String {
+        msg.to_owned()
+    }
+    #[cold]
+    fn range_err(disp: i64) -> String {
+        format!("PC 相对位移 {disp} 超出 i32")
+    }
     let next = i64::try_from(from)
         .ok()
         .and_then(|value| value.checked_add(4))
-        .ok_or_else(|| "PC 溢出".to_owned())?;
-    let target = i64::try_from(to).map_err(|_| "目标地址溢出".to_owned())?;
+        .ok_or_else(|| overflow_err("PC 溢出"))?;
+    let target = i64::try_from(to).map_err(|_| overflow_err("目标地址溢出"))?;
     let disp = target
         .checked_sub(next)
         .and_then(|value| value.checked_add(addend))
-        .ok_or_else(|| "PC 相对位移溢出".to_owned())?;
-    i32::try_from(disp).map_err(|_| format!("PC 相对位移 {disp} 超出 i32"))
+        .ok_or_else(|| overflow_err("PC 相对位移溢出"))?;
+    i32::try_from(disp).map_err(|_| range_err(disp))
 }
 
-fn fill_pdata(sections: &mut [Section], fragment_rva: u64) -> Result<(), String> {
-    let parsed = sections
-        .iter()
-        .find(|section| section.name == ".xdata")
-        .map(|section| (section.rva, section.bytes.clone()));
-    let Some((xdata_rva, blob)) = parsed else {
+fn fill_pdata(sections: &mut [Section<'_>], fragment_rva: u64) -> Result<(), String> {
+    let Some(xdata_index) = sections.iter().position(|section| section.name == ".xdata") else {
         return Ok(());
     };
+    let xdata_rva = sections[xdata_index].rva;
+    let blob: &[u8] = &sections[xdata_index].bytes;
     if blob.len() < 48 || &blob[..8] != b"GUGUUN01" {
         return Err("展开节缺少 GUGUUN01".to_owned());
     }
@@ -1326,7 +2188,7 @@ fn fill_pdata(sections: &mut [Section], fragment_rva: u64) -> Result<(), String>
     if info_base > blob.len() {
         return Err("展开平台尾越界".to_owned());
     }
-    let mut pdata = Vec::new();
+    let mut pdata = Vec::with_capacity(count as usize * 12);
     for index in 0..count as usize {
         let at = pdata_at + index * 12;
         let begin = u32::from_le_bytes(blob[at..at + 4].try_into().unwrap_or([0; 4]));
@@ -1371,7 +2233,16 @@ fn reloc_bytes(slots: &[u64]) -> Result<Vec<u8>, String> {
 
 fn write_image(
     request: &PeRequest,
-    sections: &[Section],
+    sections: &[Section<'_>],
+    import_at: usize,
+    imports: &Imports<'_>,
+) -> Result<Vec<u8>, String> {
+    write_image_from(request.dll, sections, import_at, imports)
+}
+
+fn write_image_from(
+    dll: bool,
+    sections: &[Section<'_>],
     import_at: usize,
     imports: &Imports<'_>,
 ) -> Result<Vec<u8>, String> {
@@ -1395,7 +2266,7 @@ fn write_image(
         u16::try_from(section_count).map_err(|_| "PE 节数量越界")?,
     )?;
     put_u16_at(&mut file, 84, 240)?;
-    let characteristics = if request.dll { 0x2022 } else { 0x0022 };
+    let characteristics = if dll { 0x2022 } else { 0x0022 };
     put_u16_at(&mut file, 86, characteristics)?;
     put_u16_at(&mut file, 88, 0x20b)?;
     let text = sections
@@ -1445,7 +2316,7 @@ fn write_image(
 
 fn write_directories(
     file: &mut [u8],
-    sections: &[Section],
+    sections: &[Section<'_>],
     import_at: usize,
     imports: &Imports<'_>,
 ) -> Result<(), String> {
@@ -1496,7 +2367,7 @@ fn put_directory(file: &mut [u8], at: usize, rva: u64, size: u64) -> Result<(), 
     Ok(())
 }
 
-fn reject_section(section: &Section) -> Result<(), String> {
+fn reject_section(section: &Section<'_>) -> Result<(), String> {
     let execute = section.characteristics & 0x2000_0000 != 0;
     let write = section.characteristics & 0x8000_0000 != 0;
     reject_writable_executable(write, execute)
@@ -1511,9 +2382,13 @@ pub fn reject_writable_executable(write: bool, execute: bool) -> Result<(), Stri
 }
 
 fn archive_ready() -> Result<(), String> {
-    let packed = pack_coff_archive(&[]);
-    extract_coff_archive(&packed, &[])?;
-    Ok(())
+    static SELF_CHECK: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
+    SELF_CHECK
+        .get_or_init(|| {
+            let packed = pack_coff_archive(&[]);
+            extract_coff_archive(&packed, &[]).map(|_| ())
+        })
+        .clone()
 }
 
 /// 写出确定性的 COFF archive：时间戳、uid、gid 为 0。

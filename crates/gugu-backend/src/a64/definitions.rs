@@ -51,6 +51,29 @@ fn darwin_vm_fragment(op: PlatformOp) -> Option<fragments::Fragment> {
 /// 哨兵/调度/平台 glue 的片段定义；调用点统一经 `__gugu_runtime_*` 符号到达。
 /// `coroutine_enter` 不是 glue：rt0 目录按地址引用它，符号名仍走同一命名空间便于镜像消费。
 pub fn runtime_definitions(platform: Platform, linux: LinuxFeatures) -> Vec<Definition> {
+    runtime_definitions_cached(platform, linux).to_vec()
+}
+
+pub(crate) fn runtime_definitions_cached(
+    platform: Platform,
+    linux: LinuxFeatures,
+) -> &'static [Definition] {
+    static CACHE: [std::sync::OnceLock<Vec<Definition>>; 9] =
+        [const { std::sync::OnceLock::new() }; 9];
+    let slot = match platform {
+        Platform::Darwin => 8,
+        Platform::Linux => {
+            usize::from(linux.foreign)
+                | (usize::from(linux.resolver) << 1)
+                | (usize::from(linux.environment) << 2)
+        }
+    };
+    CACHE[slot]
+        .get_or_init(|| build_runtime_definitions(platform, linux))
+        .as_slice()
+}
+
+fn build_runtime_definitions(platform: Platform, linux: LinuxFeatures) -> Vec<Definition> {
     let foreign = platform == Platform::Darwin || linux.foreign;
     let switch = rt("context_switch");
     let context = fragments::context_switch();

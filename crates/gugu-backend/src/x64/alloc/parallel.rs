@@ -85,14 +85,19 @@ pub struct Resolution {
 }
 
 impl Resolution {
-    /// 取某个点位的解析结果。
+    /// 取某个点位的解析结果；`groups` 按 `point` 严格升序排列（末尾为 `PROLOGUE_POINT`）。
     pub fn point(&self, point: u32) -> Option<&ResolvedGroup> {
-        self.groups.iter().find(|group| group.point == point)
+        self.groups
+            .binary_search_by_key(&point, |group| group.point)
+            .ok()
+            .map(|index| &self.groups[index])
     }
 
     /// 取 prologue 参数组。
     pub fn prologue(&self) -> Option<&ResolvedGroup> {
-        self.point(PROLOGUE_POINT)
+        self.groups
+            .last()
+            .filter(|group| group.point == PROLOGUE_POINT)
     }
 }
 
@@ -136,24 +141,28 @@ impl Request {
         let mut prologue_site = None;
         for block in &selected.blocks {
             let mut visit = |kind: SiteKind, lowered: &Lowered| -> Result<(), AllocError> {
-                let entries = live::site_plan(lowered)?;
-                let points = live
-                    .sites
-                    .get(site_index as usize)
-                    .ok_or_else(|| AllocError::new("点位表缺少站点"))?;
-                for (offset, entry) in entries.iter().enumerate() {
-                    let Some(pairs) = &entry.pairs else {
-                        continue;
-                    };
-                    let point =
-                        points.points.start + u32::try_from(offset).expect("点位偏移适配 u32");
-                    let (moves, materializations) = group_moves(pairs, values)?;
-                    groups.push(PendingGroup {
-                        site: site_index,
-                        point,
-                        moves,
-                        materializations,
-                    });
+                if !lowered.copy_groups.is_empty() {
+                    let entries = live::site_plan(lowered)?;
+                    let points = live
+                        .sites
+                        .get(site_index as usize)
+                        .ok_or_else(|| AllocError::new("点位表缺少站点"))?;
+                    for (offset, entry) in entries.iter().enumerate() {
+                        let Some(pairs) = &entry.pairs else {
+                            continue;
+                        };
+                        let point =
+                            points.points.start + u32::try_from(offset).expect("点位偏移适配 u32");
+                        let (moves, materializations) = group_moves(pairs, values)?;
+                        groups.push(PendingGroup {
+                            site: site_index,
+                            point,
+                            moves,
+                            materializations,
+                        });
+                    }
+                } else if (site_index as usize) >= live.sites.len() {
+                    return Err(AllocError::new("点位表缺少站点"));
                 }
                 if kind == SiteKind::Prologue {
                     prologue_site = Some(site_index);

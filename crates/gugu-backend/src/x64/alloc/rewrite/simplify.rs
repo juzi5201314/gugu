@@ -22,6 +22,9 @@ fn eliminate(
     spill_offsets: &[u32],
     region: &mut Option<Range<u32>>,
 ) -> u32 {
+    if spill_offsets.is_empty() || sequence.instructions.len() < 2 {
+        return 0;
+    }
     let old = std::mem::take(&mut sequence.instructions);
     let mut boundaries = vec![0; old.len() + 1];
     let mut targets = vec![false; old.len() + 1];

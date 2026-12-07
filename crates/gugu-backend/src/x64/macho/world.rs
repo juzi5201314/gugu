@@ -139,17 +139,21 @@ impl WorldImage {
         self.request.entry = self.section("__rt0", Segment::Text, 16, SectionContent::Code(rt0));
         self.code_sites
             .extend(sites.into_iter().map(|site| (self.request.entry, site)));
-        let mut symbols = world
-            .fragments
-            .iter()
-            .map(elf::symbol_from_fragment)
-            .collect::<Result<Vec<_>, _>>()?;
-        for fragment in fragments::registered_fragments(world.target) {
-            if fs_native::required(&world.fragments, &fragment) {
-                symbols.push(elf::symbol_from_machine_fragment(&fragment)?);
+        let registered = fragments::registered_fragments_ref(world.target);
+        let required_mask = world.fs_native_mask;
+        let mut symbols = Vec::with_capacity(world.fragments.len() + registered.len());
+        for (index, fragment) in world.fragments.iter().enumerate() {
+            symbols.push(elf::symbol_from_fragment(
+                fragment,
+                world.data_rewrite(index),
+            )?);
+        }
+        for fragment in registered {
+            if fs_native::is_required(fragment, required_mask) {
+                symbols.push(elf::symbol_from_machine_fragment(fragment)?);
             }
         }
-        symbols.sort_by(|left, right| left.name.cmp(&right.name));
+        symbols.sort_unstable_by(|left, right| left.name.cmp(&right.name));
         let base = self.section(
             "__text",
             Segment::Text,
@@ -338,7 +342,7 @@ impl WorldImage {
     }
 
     fn patch_code(&mut self, layout: &macho::Layout, world: &X64World) -> Result<(), String> {
-        let bound = world.glues().bound_symbols();
+        let glues = world.glues();
         for (base, site) in &self.code_sites {
             let at = Location {
                 offset: base.offset + u64::from(site.offset),
@@ -348,7 +352,7 @@ impl WorldImage {
                 result @ Ok(_) => result,
                 Err(_)
                     if site.target.starts_with("__gugu_runtime_")
-                        && !bound.contains(&site.target) =>
+                        && !glues.is_bound_symbol(&site.target) =>
                 {
                     self.addr("__gugu_stub_abort")
                 }

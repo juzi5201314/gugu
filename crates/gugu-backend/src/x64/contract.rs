@@ -11,7 +11,6 @@ use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
-use crate::hash::hash_domain;
 use crate::target::{CpuBaseline, CpuFeature};
 
 use super::table;
@@ -110,22 +109,52 @@ pub struct EncoderContract {
 }
 
 impl EncoderContract {
+    /// 进程级缓存的已校验编码器契约：描述符表与 revision 为编译期常量，按 `CpuBaseline` 仅构建校验一次。
+    pub(crate) fn cached(baseline: CpuBaseline) -> Result<&'static Self, BackendError> {
+        static X86_64_V1: std::sync::OnceLock<Result<EncoderContract, BackendError>> =
+            std::sync::OnceLock::new();
+        static ARMV8_A: std::sync::OnceLock<Result<EncoderContract, BackendError>> =
+            std::sync::OnceLock::new();
+        let cell = match baseline {
+            CpuBaseline::X86_64V1 => &X86_64_V1,
+            CpuBaseline::Armv8A => &ARMV8_A,
+        };
+        cell.get_or_init(|| {
+            let contract = Self::build_uncached(baseline);
+            contract.verify()?;
+            Ok(contract)
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+    }
+
     /// 按当前描述符表构建契约。
     pub fn build(baseline: CpuBaseline) -> Self {
+        match Self::cached(baseline) {
+            Ok(contract) => contract.clone(),
+            Err(_) => Self::build_uncached(baseline),
+        }
+    }
+
+    fn build_uncached(baseline: CpuBaseline) -> Self {
         let forms: Vec<FormEntry> = table::FORMS
             .iter()
             .enumerate()
-            .map(|(index, form)| FormEntry {
-                id: u16::try_from(index).expect("form 数量适配 u16"),
-                mnemonic: form.mnemonic.to_owned(),
-                operands: form
-                    .operands
-                    .iter()
-                    .map(|kind| kind.name())
-                    .collect::<Vec<_>>()
-                    .join(","),
-                feature: form.feature.name().to_owned(),
-                poll_cost: form.poll_cost.get(),
+            .map(|(index, form)| {
+                let mut operands = String::new();
+                for (pos, kind) in form.operands.iter().enumerate() {
+                    if pos > 0 {
+                        operands.push(',');
+                    }
+                    operands.push_str(kind.name());
+                }
+                FormEntry {
+                    id: u16::try_from(index).expect("form 数量适配 u16"),
+                    mnemonic: form.mnemonic.to_owned(),
+                    operands,
+                    feature: form.feature.name().to_owned(),
+                    poll_cost: form.poll_cost.get(),
+                }
             })
             .collect();
         let catalog_fingerprint = catalog_fingerprint(&forms);
@@ -156,6 +185,7 @@ impl EncoderContract {
         if self.forms.len() != table::FORMS.len() {
             return Err(BackendError::new("form 目录长度与描述符表不一致"));
         }
+        let mut operands_buf = String::with_capacity(32);
         for (index, (entry, form)) in self.forms.iter().zip(table::FORMS.iter()).enumerate() {
             if usize::from(entry.id) != index {
                 return Err(BackendError::new("form 目录编号与表下标不一致"));
@@ -163,13 +193,14 @@ impl EncoderContract {
             if entry.mnemonic != form.mnemonic {
                 return Err(BackendError::new("form 目录助记符与描述符表不一致"));
             }
-            let operands: String = form
-                .operands
-                .iter()
-                .map(|kind| kind.name())
-                .collect::<Vec<_>>()
-                .join(",");
-            if entry.operands != operands {
+            operands_buf.clear();
+            for (pos, kind) in form.operands.iter().enumerate() {
+                if pos > 0 {
+                    operands_buf.push(',');
+                }
+                operands_buf.push_str(kind.name());
+            }
+            if entry.operands != operands_buf {
                 return Err(BackendError::new("form 目录操作数形状与描述符表不一致"));
             }
             if !(1..=POLL_COST_MAX).contains(&entry.poll_cost)
@@ -202,9 +233,26 @@ impl EncoderContract {
     ///
     /// 与其他契约一致：规范字节里 `fingerprint` 字段清零后求域哈希，因此指纹可由内容重算。
     pub fn compute_fingerprint(&self) -> [u8; 32] {
-        let mut canonical = self.clone();
-        canonical.fingerprint = [0; 32];
-        hash_domain(ENCODER_DOMAIN, &canonical.canonical_bytes())
+        #[derive(Serialize)]
+        struct CanonicalRef<'a> {
+            schema: u32,
+            revision: u32,
+            lowering_revision: u32,
+            baseline: CpuBaseline,
+            forms: &'a [FormEntry],
+            catalog_fingerprint: [u8; 32],
+            fingerprint: [u8; 32],
+        }
+        let view = CanonicalRef {
+            schema: self.schema,
+            revision: self.revision,
+            lowering_revision: self.lowering_revision,
+            baseline: self.baseline,
+            forms: &self.forms,
+            catalog_fingerprint: self.catalog_fingerprint,
+            fingerprint: [0; 32],
+        };
+        crate::canonical::hash_domain(ENCODER_DOMAIN, &view).expect("编码器契约编码")
     }
 
     /// 返回契约指纹。

@@ -157,6 +157,46 @@ pub fn record(
     .map_err(|_| super::error("A64 内建机器片段不能编码"))
 }
 
+/// 进程内仅驻留 1 份当前活跃 A64 函数表分区的解码缓存，避免跨目标内存叠加。
+const A64_PARTITION_CACHE_CAPACITY: usize = 1;
+
+pub(super) struct A64PartitionSlots {
+    slots: Box<[std::sync::OnceLock<std::sync::Arc<RecordedFragment>>]>,
+}
+
+struct A64PinnedMeta {
+    goal: gugu_base::OptimizationGoal,
+    fingerprint: [u8; 32],
+    a64_ptr: usize,
+    a64_len: usize,
+    lir_ptr: usize,
+    lir_len: usize,
+}
+
+struct CachedA64Partition {
+    entries: Vec<A64PinnedMeta>,
+    _pin: Box<dyn std::any::Any + Send + Sync>,
+    slots: std::sync::Arc<A64PartitionSlots>,
+}
+
+fn a64_partition_cache() -> &'static std::sync::Mutex<Vec<CachedA64Partition>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<Vec<CachedA64Partition>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(Vec::new()))
+}
+
+fn same_a64_partition(pinned: &[A64PinnedMeta], entries: &[RuntimeFunctionArtifactV1]) -> bool {
+    pinned.len() == entries.len()
+        && pinned.iter().zip(entries).all(|(a, b)| {
+            a.goal == b.optimization_goal
+                && a.fingerprint == b.fingerprint
+                && a.a64_len == b.a64.len()
+                && a.a64_ptr == b.a64.as_ptr() as usize
+                && a.lir_len == b.lir.len()
+                && a.lir_ptr == b.lir.as_ptr() as usize
+        })
+}
+
 /// 本次编译的可安装分区；实例索引和安装位来自同一个冻结 LIR world。
 #[derive(Clone, Copy)]
 pub struct Functions<'a> {
@@ -194,8 +234,54 @@ impl<'a> Functions<'a> {
         })
     }
 
-    pub(super) fn decode(
+    pub(super) fn partition_cache(&self) -> Option<std::sync::Arc<A64PartitionSlots>> {
+        if self.entries.is_empty() {
+            return None;
+        }
+        let mut cache = a64_partition_cache().lock().expect("a64 函数表缓存锁中毒");
+        if let Some(existing) = cache
+            .iter()
+            .find(|entry| same_a64_partition(&entry.entries, self.entries))
+        {
+            return Some(std::sync::Arc::clone(&existing.slots));
+        }
+        while cache.len() >= A64_PARTITION_CACHE_CAPACITY {
+            cache.remove(0);
+        }
+        let slots = std::sync::Arc::new(A64PartitionSlots {
+            slots: (0..self.entries.len())
+                .map(|_| std::sync::OnceLock::new())
+                .collect::<Vec<_>>()
+                .into_boxed_slice(),
+        });
+        let pinned_bytes: Vec<_> = self
+            .entries
+            .iter()
+            .map(|entry| (entry.a64.clone(), entry.lir.clone()))
+            .collect();
+        let pinned_meta = self
+            .entries
+            .iter()
+            .map(|entry| A64PinnedMeta {
+                goal: entry.optimization_goal,
+                fingerprint: entry.fingerprint,
+                a64_ptr: entry.a64.as_ptr() as usize,
+                a64_len: entry.a64.len(),
+                lir_ptr: entry.lir.as_ptr() as usize,
+                lir_len: entry.lir.len(),
+            })
+            .collect();
+        cache.push(CachedA64Partition {
+            entries: pinned_meta,
+            _pin: Box::new(pinned_bytes),
+            slots: std::sync::Arc::clone(&slots),
+        });
+        Some(slots)
+    }
+
+    pub(super) fn decode_with_cache(
         &self,
+        cache: Option<&A64PartitionSlots>,
         body: &Body,
         bindings: &RuntimeBindings,
         symbols: &[(Symbol, String)],
@@ -214,40 +300,49 @@ impl<'a> Functions<'a> {
             return Err(super::error("A64 安装 body 与冻结 LIR 不符")
                 .with_location(super::body_location(body)));
         }
-        let entry = self
+        let slot_index = self
             .installed
-            .entry(self.entries, &body.instance)
+            .entry_index(&body.instance)
             .ok_or_else(|| super::error("LIR 已安装实例不在 A64 内建函数表中"))?;
+        let entry = &self.entries[slot_index];
         if entry.a64.is_empty() {
             return Ok(None);
         }
         if !recordable(body) {
             return Err(super::error("A64 内建机器片段依赖当前类型宇宙编号"));
         }
+        if let Some(cell) = cache.and_then(|cache| cache.slots.get(slot_index)) {
+            if let Some(recorded) = cell.get() {
+                return materialize_recorded(recorded, body, bindings, symbols).map(Some);
+            }
+            let recorded: RecordedFragment = crate::canonical::from_slice(&entry.a64)
+                .map_err(|_| super::error("内建函数表的 A64 层不能解码"))?;
+            let arc = std::sync::Arc::new(recorded);
+            let _ = cell.set(std::sync::Arc::clone(&arc));
+            return materialize_recorded(&arc, body, bindings, symbols).map(Some);
+        }
         decode_recorded(&entry.a64, body, bindings, symbols).map(Some)
     }
 }
 
-pub(super) fn decode_recorded(
-    bytes: &[u8],
+fn materialize_recorded(
+    recorded: &RecordedFragment,
     body: &Body,
     bindings: &RuntimeBindings,
     symbols: &[(Symbol, String)],
 ) -> Result<ImageFragment, Error> {
-    let recorded: RecordedFragment = crate::canonical::from_slice(bytes)
-        .map_err(|_| super::error("内建函数表的 A64 层不能解码"))?;
     if recorded.target != body.target {
         return Err(super::error("内建函数表的 A64 层目标与当前 body 不符"));
     }
     let relocations = recorded
         .relocations
-        .into_iter()
+        .iter()
         .map(|site| {
-            let target = match site.target {
-                Target::Symbol(name) => name,
+            let target = match &site.target {
+                Target::Symbol(name) => name.clone(),
                 Target::Data(index) => symbols
                     .iter()
-                    .find(|(symbol, _)| *symbol == Symbol::Data(index))
+                    .find(|(symbol, _)| *symbol == Symbol::Data(*index))
                     .map(|(_, name)| name.clone())
                     .ok_or_else(|| super::error("A64 内建机器片段的局部常量没有 world 绑定"))?,
                 Target::Morestack => bindings.morestack_or_poll.clone(),
@@ -275,11 +370,22 @@ pub(super) fn decode_recorded(
         })
         .collect::<Result<_, Error>>()?;
     Ok(ImageFragment {
-        symbol: recorded.symbol,
-        bytes: recorded.bytes,
+        symbol: recorded.symbol.clone(),
+        bytes: recorded.bytes.clone(),
         relocations,
-        metadata: recorded.metadata,
+        metadata: recorded.metadata.clone(),
     })
+}
+
+pub(super) fn decode_recorded(
+    bytes: &[u8],
+    body: &Body,
+    bindings: &RuntimeBindings,
+    symbols: &[(Symbol, String)],
+) -> Result<ImageFragment, Error> {
+    let recorded: RecordedFragment = crate::canonical::from_slice(bytes)
+        .map_err(|_| super::error("内建函数表的 A64 层不能解码"))?;
+    materialize_recorded(&recorded, body, bindings, symbols)
 }
 
 #[cfg(test)]

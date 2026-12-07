@@ -1,7 +1,7 @@
 //! PE 导出目录与 C 入口异常展开表；名称和地址取自同一已链接符号表。
 use super::*;
 
-fn exports(request: &PeRequest) -> Vec<(&str, &ObjectSymbol)> {
+fn exports(request: &PeRequest) -> Vec<(&str, usize)> {
     let mut exports: Vec<_> = request
         .symbols
         .iter()
@@ -9,7 +9,7 @@ fn exports(request: &PeRequest) -> Vec<(&str, &ObjectSymbol)> {
             symbol
                 .name
                 .strip_prefix("~gugu_export_")
-                .map(|name| (name, symbol))
+                .map(|name| (name, symbol.bytes.len()))
         })
         .collect();
     exports.sort_unstable_by_key(|(name, _)| *name);
@@ -18,11 +18,20 @@ fn exports(request: &PeRequest) -> Vec<(&str, &ObjectSymbol)> {
 
 pub(super) fn directory(
     request: &PeRequest,
-    defined: &BTreeMap<String, u64>,
+    defined: &SymbolMap<'_>,
     base: u64,
     text_rva: u64,
 ) -> Result<Vec<u8>, String> {
     let exports = exports(request);
+    directory_from(&exports, defined, base, text_rva)
+}
+
+pub(super) fn directory_from(
+    exports: &[(&str, usize)],
+    defined: &SymbolMap<'_>,
+    base: u64,
+    text_rva: u64,
+) -> Result<Vec<u8>, String> {
     if exports.is_empty() {
         return Ok(Vec::new());
     }
@@ -40,7 +49,7 @@ pub(super) fn directory(
     put_u32_at(&mut bytes, 28, rva(40)?)?;
     put_u32_at(&mut bytes, 32, rva(40 + count * 4)?)?;
     put_u32_at(&mut bytes, 36, rva(40 + count * 8)?)?;
-    for (index, (name, _)) in exports.into_iter().enumerate() {
+    for (index, &(name, _)) in exports.iter().enumerate() {
         let address = u32::try_from(text_rva + defined[name]).map_err(|_| "导出函数 RVA 越界")?;
         put_u32_at(&mut bytes, 40 + index * 4, address)?;
         let offset = bytes.len();
@@ -55,15 +64,28 @@ pub(super) fn directory(
 
 pub(super) fn unwind(
     request: &PeRequest,
-    sections: &mut [Section],
-    defined: &BTreeMap<String, u64>,
+    sections: &mut [Section<'_>],
+    defined: &SymbolMap<'_>,
     text_rva: u64,
 ) -> Result<(), String> {
+    let exports = exports(request);
+    unwind_from(&exports, sections, defined, text_rva)
+}
+
+pub(super) fn unwind_from(
+    exports: &[(&str, usize)],
+    sections: &mut [Section<'_>],
+    defined: &SymbolMap<'_>,
+    text_rva: u64,
+) -> Result<(), String> {
+    if exports.is_empty() {
+        return Ok(());
+    }
     let pdata = section_bytes(sections, ".pdata")?;
-    for (name, symbol) in exports(request) {
+    for &(name, byte_len) in exports {
         let begin = text_rva + defined[name];
-        let info = defined[&format!("~gugu_unwind_{name}")];
-        for address in [begin, begin + symbol.bytes.len() as u64, info] {
+        let info = defined[format!("~gugu_unwind_{name}").as_str()];
+        for address in [begin, begin + byte_len as u64, info] {
             pdata.extend_from_slice(
                 &u32::try_from(address)
                     .map_err(|_| "原生展开 RVA 越界")?
