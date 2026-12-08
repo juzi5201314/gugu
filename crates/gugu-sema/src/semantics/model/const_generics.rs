@@ -9,11 +9,75 @@ impl ArrayLength {
                 _ => self.clone(),
             },
             Self::Known(_) => self.clone(),
+            Self::Arithmetic(op, operands) => {
+                let value = Self::Arithmetic(
+                    *op,
+                    Box::new((
+                        operands.0.substitute(bindings),
+                        operands.1.substitute(bindings),
+                    )),
+                );
+                value.known().map(Self::Known).unwrap_or(value)
+            }
         }
     }
 }
 
 impl Model<'_> {
+    pub(super) fn const_arithmetic(
+        &self,
+        module: usize,
+        expression: ExprId,
+        params: &BTreeMap<String, Ty>,
+    ) -> Result<ArrayLength, Diagnostic> {
+        use crate::array_length::ConstOp;
+        let expression = self.unparenthesized_expression(module, expression);
+        let node = &self.modules[module].arena.exprs[expression.0 as usize];
+        if !self.has_const_parameter(module, expression, params) {
+            let value = self.constant_int_with_context(module, expression, &[])?;
+            let magnitude = ArrayLength::Known(
+                u64::try_from(value.unsigned_abs())
+                    .map_err(|_| self.error_at(&node.span, "comptime 整数超出范围"))?,
+            );
+            return Ok(if value < 0 {
+                ArrayLength::Arithmetic(ConstOp::Sub, Box::new((ArrayLength::Known(0), magnitude)))
+            } else {
+                magnitude
+            });
+        }
+        match node.kind {
+            ExprKind::Path(path) => {
+                if let Some(Ty::Const(value)) = params.get(&self.path(module, path).join("::")) {
+                    return Ok(value.clone());
+                }
+            }
+            ExprKind::Binary { op, lhs, rhs } => {
+                if let Some(op) = ConstOp::from_binary(op) {
+                    return Ok(ArrayLength::Arithmetic(
+                        op,
+                        Box::new((
+                            self.const_arithmetic(module, lhs, params)?,
+                            self.const_arithmetic(module, rhs, params)?,
+                        )),
+                    ));
+                }
+            }
+            ExprKind::Unary {
+                op: UnOp::Neg,
+                expr,
+            } => {
+                return Ok(ArrayLength::Arithmetic(
+                    ConstOp::Sub,
+                    Box::new((
+                        ArrayLength::Known(0),
+                        self.const_arithmetic(module, expr, params)?,
+                    )),
+                ));
+            }
+            _ => {}
+        }
+        Err(self.error_at(&node.span, "comptime 泛型实参中的参数表达式必须是整数算术"))
+    }
     pub(in super::super) fn unparenthesized_expression(
         &self,
         module: usize,

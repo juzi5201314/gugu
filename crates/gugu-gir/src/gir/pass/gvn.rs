@@ -350,17 +350,7 @@ fn encode_rvalue_key(rvalue: &Rvalue, key: &mut Vec<u8>) {
         Rvalue::Repeat { operand, count } => {
             key.push(4);
             operand_key(key, operand);
-            match count {
-                crate::hir::ArrayLength::Known(value) => {
-                    key.push(0);
-                    key.extend_from_slice(&value.to_le_bytes());
-                }
-                crate::hir::ArrayLength::Param((owner, index)) => {
-                    key.push(1);
-                    key.extend_from_slice(&owner.0.to_le_bytes());
-                    key.extend_from_slice(&index.to_le_bytes());
-                }
-            }
+            crate::canonical::encode_into(key, count).expect("常量长度规范编码");
         }
         Rvalue::Discriminant(place) => place_key(key, 5, *place),
         Rvalue::Len(place) => place_key(key, 6, *place),

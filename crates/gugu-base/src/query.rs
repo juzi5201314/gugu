@@ -86,7 +86,7 @@ pub enum QueryKind {
 /// action/query record 不得复用。
 ///
 /// revision 4：`Span` 的规范编码去掉会话局部表身份，旧 payload 不再可复用。
-pub const QUERY_REGISTRY_REVISION: u32 = 7;
+pub const QUERY_REGISTRY_REVISION: u32 = 8;
 
 impl QueryKind {
     /// 返回 kind 的稳定 ASCII 名。

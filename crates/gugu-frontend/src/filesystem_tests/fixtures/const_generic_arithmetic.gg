@@ -1,0 +1,34 @@
+use std.io.{println}
+
+fn fib[comptime n: int]() int {
+    if n < 2 { return n }
+    fib::[n - 1]() + fib::[n - 2]()
+}
+
+fn number[comptime n: int]() int { n }
+fn arithmetic[comptime n: int]() int {
+    number::[(n + 2) * 3 / 2 % 7]()
+}
+fn recursive[comptime n: int](value: int) int {
+    if n == 0 { return value }
+    recursive::[n - 1](value + 2)
+}
+struct Marker {}
+impl Print for Marker {
+    fn print(self: &Self, out: &Formatter) { out.write_str("ok") }
+}
+fn formatted[comptime n: int](flag: bool, width: int) int {
+    defer println(f"{n:0width$}")
+    let marker = Marker {}
+    println(f"{marker}:{n:0width$}")
+    if n == 0 { return if flag { 7 } else { 8 } }
+    formatted::[n - 1](flag, width)
+}
+const EARLY: int = fib::[10]()
+fn main() {
+    println(fib::[10]())
+    println(EARLY)
+    println(arithmetic::[4]())
+    println(recursive::[3](5))
+    println(formatted::[1](true, 2))
+}

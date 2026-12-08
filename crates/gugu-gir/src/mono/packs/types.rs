@@ -8,6 +8,10 @@ impl Expander<'_, '_> {
         use crate::semantics::model::ArrayLength;
         match length {
             ArrayLength::Known(value) => Ok(hir::ArrayLength::Known(*value)),
+            ArrayLength::Arithmetic(op, operands) => Ok(hir::ArrayLength::Arithmetic(
+                *op,
+                Box::new((self.length(&operands.0)?, self.length(&operands.1)?)),
+            )),
             ArrayLength::Param(_) => self
                 .module
                 .types
@@ -19,7 +23,7 @@ impl Expander<'_, '_> {
                     };
                     (self.context.semantic_type(hir::TypeId(index as u32)).ok()
                         == Some(&Ty::Const(length.clone())))
-                    .then_some(*value)
+                    .then_some(value.clone())
                 })
                 .ok_or_else(|| invalid("comptime 参数没有 HIR 身份")),
         }

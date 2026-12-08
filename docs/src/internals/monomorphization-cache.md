@@ -18,6 +18,11 @@
 与类型实参区分。实例绑定同时替换数组的符号长度、局部注解与参数值读取；进入具体
 GIR 布局前所有数组长度必须成为 `Known`。名义类型身份包含其 comptime 实参，
 因此同一元素类型、不同长度的实例具有不同的类型身份与布局。
+函数泛型实参的参数算术以带稳定参数身份的常量表达式树进入 HIR，替换后规约成同一 `Known` 值。
+实例边收集与具体 GIR 共用实例展开：先折叠由 comptime 参数确定的条件及已退出块的后续语句，
+再清理不可达表达式、dispatch 与检查，避免终止实例继续求值负实参或添加递归边。
+运行时条件保留全部分支；类型检查仍在参数化函数体上进行。该编码扩展将 canonical revision
+更新为 7、query registry revision 更新为 8，旧物化表与缓存不得复用。
 
 编译采用两个互补层次：
 
@@ -46,7 +51,7 @@ runtime/std 源在 compiler build-time 由 `gugu-runtime-builder` 固化为 targ
 
 加载端由 `gugu_gir` 的 `prefix::BuiltinPrefix` 安装 `prebuilt`，它按层拆成两段：`BuiltinPrefix` 先核对容器 schema 与各派生层 revision，再交给 sema 层的 `SemaPrefix` 解码 `names`/`identities`/`hir.module`/`early.constants`/`checked.semantics`，同时通过 sema 的解析前缀解码器加载 `source.parsed`，再解码 GIR 层的 `record.types`、`gir.bodies` 与 `mono.instances`。名称解析、宏展开、类型检查、comptime 与 HIR 降级只接收 `SemaPrefix`，不感知 GIR 层表；`semantics::check` 只产出 sema 层结果（`SemaWorld`），冻结之后的 `gir → mono → late → analysis → placement → summary` 编排由 `gugu_gir` 的 `pipeline::derive` 承接，GIR 层表从 `BuiltinPrefix` 注入。每张表先重算表内容摘要与表内摘要比对，然后校验表结构（定义编号稠密、稳定键唯一、位置落在内建前缀内），最后把表里的源码位置按当前 `SourceMap` 重建为会话局部 `Span`——`source.parsed` 的持久 Span 只保存文件下标、字节区间与展开下标，名称与导入表仍沿用包含路径、行列的默认 Span 编码；源码表身份按内容派生并在重建时绑定当前 `SourceMap`，会话局部编号不会进入持久摘要。物化模块与物化源单元占据文件 ID 与模块表前缀（artifact 顺序），未物化的内建源（探针源）与用户模块依次追加；安装后 `verify_installed` 钉住这一位次，位置错位即报 compiler invariant。定义编号的排序键是「物化块优先、模块编号、模块内候选登记顺序」，`Definition.module` 因此单调不减（`Module::verify` 校验），定义表按模块连续排列——这是分块安装与裁剪能够按区间切段的位置前提。身份表按同一前缀安装：定义候选先按「内建模块的定义在前、用户模块在后」稳定重排（判定只看模块归属，不看是否被物化覆盖，因此构建期派生与用户编译给出同一顺序），块内保持登记顺序，装载前逐项核对现算身份与物化前缀，不符即失败；物化前缀的内容身份进入 `LowerHir` 查询键，而世界身份（`input_fingerprint` 及其派生）仍只由源码与依赖决定，两条加载路径必须给出同一种编号无关指纹，该不变量由 `numbering_stability` 用真实语料逐项比对。HIR 片段按同一前缀接管：解码后立即跑完整结构 verifier，`types`/`definitions`/`aggregates`/`interfaces`/`implementations`/`opaques`/`owners`/`initialization`/`linkage` 整段装入，类型驻留表用片段内容预置，用户侧复用同一批 `TypeId` 只追加新类型；各侧表只对边界之后的用户定义补算，物化路径跳过内建块的降级，现算路径按「内建块先完成、用户定义整体追加」的两段顺序补齐。owner 的 `input_fingerprint` 是 owner 级缓存的输入身份，装载时按当前世界重算，不搬运构建期世界的值。契约记录的类型目录（`record.types`）在内建 `linkage` 未被裁剪时同样直取物化表，七个 runtime layout verifier 仍在构造 raw model 时逐字段校验它。generic GIR body 表（`gir.bodies`）按 owner 顺序整段安装：装载时逐条核对 `owner` 与 `owner_key` 并跑 `gir::verify`，用户 owner 仍走 `BuildGenericGir` 查询并按 owner 指纹校验缓存结果。物化块不参与派生这一点是可观测事实，不只是输出等价：内建 owner 从不注册 `BuildGenericGir` cell，由 `materialized_block_skips_builtin_derivation` 用 cell 统计钉住。早期常量表（`early.constants`）同样整段接管：comptime 只对未被物化覆盖的模块求值，用户定义的结果按定义序追加；comptime 的 query key 折叠物化前缀身份，两条加载路径不会互相复用缓存。类型检查表（`checked.semantics`）同样整段安装：内建 body 的推断结果取自前缀，用户模块照旧现算后按定义序追加；内建隐藏类型在检查用户 body **之前**就要就位（用户推断会读到它们），初始化计划的内建条目同样取自前缀、用户条目由本次计划按定义序追加。类型检查的查询键只由世界身份决定，不折叠前缀身份——两条加载路径的输出完全相同，把前缀折进键会让依赖指纹带着模式差异流进下游内容指纹。原先设想的「把 `Model` 内建条目改由 `prebuilt.hir` 构造」这条路已核实不成立：`model::Nominal` 携带 `params`（泛型参数名）与 `model::Representation`，而 `hir::Aggregate` 只有 `variants`/`representation`，逆向构造会丢参数名。缺少 `prebuilt`、revision 或摘要不符、结构校验失败都不会回退到源码派生：内建块只有这一条加载路径。
 
-版本策略：物化表与缓存 payload 的编码形态变更时，`canonical::REVISION` 与 `QUERY_REGISTRY_REVISION` 一起递增，旧 artifact 与旧 action/query record 全部失效；只在语义等价、payload 形状不变的前提下才允许共用记录。新增解析与单态化物化表后，二者分别为 6 与 7；`LowerHir` 为 23，`GIR_REVISION` 为 13，`BuildGenericGir` 为 31，`InstantiateGir` 为 15。各层 revision（`checked.semantics`、`early.constants`、`gir.body`、`gir.build`）只在对应派生规则改变时递增。
+版本策略：物化表与缓存 payload 的编码形态变更时，`canonical::REVISION` 与 `QUERY_REGISTRY_REVISION` 一起递增，旧 artifact 与旧 action/query record 全部失效；只在语义等价、payload 形状不变的前提下才允许共用记录。当前二者分别为 7 与 8；`LowerHir` 为 23，`GIR_REVISION` 为 13，`BuildGenericGir` 为 31，`InstantiateGir` 为 15。各层 revision（`checked.semantics`、`early.constants`、`gir.body`、`gir.build`）只在对应派生规则改变时递增。
 
 按 import 闭包裁剪内建模块在本实现中不成立，已按计划 5.4 的收缩规则移除裁剪逻辑并保留分块 schema。实测依据：裁掉未引用模块的 `hir.owners`、`checked.bodies`、`early.constants`、`gir_bodies` 后，`identity::collect` 的边界断言（现算内建定义数必须等于物化前缀定义数）报出 1386 对 1388——`checked.bodies` 与 `hir.owners` 是身份表与模型派生的输入，不是纯派生成分，删条目会改变编号空间；`gir_bodies` 与 owner 下标一一对齐，单独剪会让装载期 `gir_body(index)` 错位；`early.constants` 可按 `ConstKey.module` 独立过滤，但只此一项收益不足以抵消重映射风险。因此安装路径仍整块安装内建块，分块清单（`blocks` 的定义/owner 区间）在装载期照常校验，作为后续裁剪的位置前提保留。
 

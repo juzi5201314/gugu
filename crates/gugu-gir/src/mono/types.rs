@@ -137,13 +137,7 @@ impl MonoContext<'_> {
         &self,
         length: &hir::ArrayLength,
     ) -> Result<crate::semantics::model::ArrayLength, Diagnostic> {
-        use crate::semantics::model::ArrayLength;
-        match length {
-            hir::ArrayLength::Known(value) => Ok(ArrayLength::Known(*value)),
-            hir::ArrayLength::Param((owner, index)) => {
-                Ok(ArrayLength::Param(self.parameter_name(*owner, *index)?))
-            }
-        }
+        length.try_map(&mut |(owner, index)| self.parameter_name(*owner, *index))
     }
 
     pub fn semantic_trait(&self, interface: &hir::TraitRef) -> Result<TraitRef, Diagnostic> {

@@ -756,12 +756,15 @@ impl<'a> Model<'a> {
             GenericArg::Type(ty) => &self.modules[module].arena.tys[ty.0 as usize].span,
             GenericArg::Expr(expr) => &self.modules[module].arena.exprs[expr.0 as usize].span,
         };
-        self.form_arg(
-            module,
-            argument,
-            &self.parameters_at(module, span),
-            &mut Vec::new(),
-        )
+        let params = self.parameters_at(module, span);
+        if let GenericArg::Expr(expression) = argument
+            && self.has_const_parameter(module, expression, &params)
+        {
+            return self
+                .const_arithmetic(module, expression, &params)
+                .map(Ty::Const);
+        }
+        self.form_arg(module, argument, &params, &mut Vec::new())
     }
     pub(super) fn form_inner(
         &self,

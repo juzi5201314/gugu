@@ -2312,7 +2312,7 @@ fn lang_item_identity(segments: &[&str]) -> Option<String> {
     }
 }
 
-fn in_type(value: ConstantValue, ty: &Ty) -> ConstantValue {
+pub fn in_type(value: ConstantValue, ty: &Ty) -> ConstantValue {
     match (value, ty) {
         (ConstantValue::Float(bits), Ty::Float(32)) => {
             ConstantValue::Float32((f64::from_bits(bits) as f32).to_bits())
@@ -2333,7 +2333,7 @@ fn in_type(value: ConstantValue, ty: &Ty) -> ConstantValue {
     }
 }
 
-fn evaluate(op: BinOp, a: ConstantValue, b: ConstantValue) -> Option<ConstantValue> {
+pub fn evaluate(op: BinOp, a: ConstantValue, b: ConstantValue) -> Option<ConstantValue> {
     Some(match (a, b) {
         (ConstantValue::Type(a), ConstantValue::Type(b)) => match op {
             BinOp::Eq => ConstantValue::Bool(a == b),

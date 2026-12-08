@@ -6,14 +6,10 @@ impl Builder<'_, '_> {
         length: &super::super::model::ArrayLength,
         owner: hir::DefId,
     ) -> Result<hir::ArrayLength, Diagnostic> {
-        use super::super::model::ArrayLength;
-        match length {
-            ArrayLength::Known(value) => Ok(hir::ArrayLength::Known(*value)),
-            ArrayLength::Param(name) => self
-                .parameter(owner, name)
-                .map(hir::ArrayLength::Param)
-                .ok_or_else(|| self.error(owner, "comptime 参数没有稳定声明身份")),
-        }
+        length.try_map(&mut |name| {
+            self.parameter(owner, name)
+                .ok_or_else(|| self.error(owner, "comptime 参数没有稳定声明身份"))
+        })
     }
     pub(super) fn type_id(
         &mut self,

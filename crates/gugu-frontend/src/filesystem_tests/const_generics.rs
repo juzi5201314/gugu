@@ -592,3 +592,48 @@ fn const_generics_negative_diagnostics_arrays_and_patterns() {
         "不支持参数算术",
     );
 }
+
+#[test]
+fn const_generic_arithmetic_terminates_recursive_instances() {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/const_generic_arithmetic.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    assert_eq!(
+        run_stdout(&compiled, "main"),
+        b"55\n55\n2\n11\nok:01\nok:00\n00\n01\n7\n"
+    );
+}
+
+#[test]
+fn const_generic_arithmetic_reports_invalid_instantiated_arguments() {
+    for (expression, message) in [
+        ("n - 1", "必须是非负整数"),
+        ("n / 0", "算术无效"),
+        ("n << 64", "算术无效"),
+    ] {
+        let source = include_str!("fixtures/const_generic_arithmetic_invalid.gg")
+            .replace("EXPRESSION", expression);
+        let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+            "main.gg",
+            source,
+            TargetName::X86_64Linux,
+        ));
+        assert!(!compiled.is_success(), "{expression}");
+        assert!(
+            compiled
+                .diagnostics()
+                .items()
+                .iter()
+                .any(|diagnostic| diagnostic.message().contains(message)),
+            "{expression}: {:?}",
+            compiled.diagnostics().items()
+        );
+    }
+}

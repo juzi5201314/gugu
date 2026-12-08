@@ -91,7 +91,7 @@ fn array_init_loop_positive_contracts() {
         .find_map(|expression| match &expression.kind {
             hir::ExprKind::For {
                 initializations, ..
-            } => initializations.first().map(|plan| plan.length),
+            } => initializations.first().map(|plan| plan.length.clone()),
             _ => None,
         })
         .unwrap();

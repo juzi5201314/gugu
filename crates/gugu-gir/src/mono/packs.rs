@@ -1,4 +1,4 @@
-//! Pack bodies are checked parametrically and expanded before instance edge collection.
+//! 参数化函数体在收集实例边前展开类型包，并折叠可确定的常量分支。
 use super::keys::MonoContext;
 use crate::{
     Diagnostic, hir,
@@ -6,6 +6,7 @@ use crate::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
+mod constants;
 mod rebase;
 mod types;
 use rebase::{Map, children, descendant, dispatches, shift};
@@ -41,7 +42,15 @@ pub fn expand(
         return Ok(None);
     };
     let source = &context.module.owners[index];
-    if !source.expressions.iter().any(|expr| matches!(expr.kind, hir::ExprKind::For { pattern, .. } if element(context.module, source.patterns[pattern.index()].ty).is_some())) { return Ok(None) }
+    let has_constants = bindings.values().any(|ty| matches!(ty, Ty::Const(_)))
+        && source.expressions.iter().any(|expression| {
+            matches!(expression.kind, hir::ExprKind::If { condition, .. }
+                if constants::constant(context, source, condition, bindings).is_some())
+        });
+    let has_packs = source.expressions.iter().any(|expr| matches!(expr.kind, hir::ExprKind::For { pattern, .. } if element(context.module, source.patterns[pattern.index()].ty).is_some()));
+    if !has_constants && !has_packs {
+        return Ok(None);
+    }
     let mut module = context.module.clone();
     let expressions = source.expressions.len();
     let locals = source.locals.len();
@@ -101,6 +110,9 @@ impl Expander<'_, '_> {
         map: &Map,
         bindings: &BTreeMap<String, Ty>,
     ) -> Result<(), Diagnostic> {
+        if self.specialize_branch(source, map, bindings)? {
+            return Ok(());
+        }
         let expression = &self.source.expressions[source.index()];
         if let hir::ExprKind::For {
             pattern,

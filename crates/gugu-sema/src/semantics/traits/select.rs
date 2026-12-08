@@ -521,6 +521,15 @@ impl Model<'_> {
     ) -> Result<Ty, Diagnostic> {
         let recur = |ty: &Ty, stack: &mut ProofStack| self.normalize_inner(ty, assumptions, stack);
         Ok(match ty {
+            Ty::Const(value @ super::super::model::ArrayLength::Arithmetic(..)) => {
+                match value.evaluate().map_err(|message| self.error(0, message))? {
+                    Some(value) => Ty::Const(super::super::model::ArrayLength::Known(
+                        u64::try_from(value)
+                            .map_err(|_| self.error(0, "comptime 泛型实参必须是非负整数"))?,
+                    )),
+                    None => ty.clone(),
+                }
+            }
             Ty::Projection(..) => {
                 if stack.projections.contains(ty) {
                     return Err(self.error(0, "关联类型形成循环"));

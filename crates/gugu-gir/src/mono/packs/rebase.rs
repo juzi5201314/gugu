@@ -352,15 +352,7 @@ pub(super) fn children(o: &hir::Owner, id: hir::ExprId) -> Vec<hir::ExprId> {
             statements, tail, ..
         } => {
             for s in &o.statement_ids[statements.start as usize..statements.end as usize] {
-                match &o.statements[s.index()].kind {
-                    hir::StatementKind::Let {
-                        value, otherwise, ..
-                    } => out.extend(value.iter().chain(otherwise).copied()),
-                    hir::StatementKind::Assign { place, value, .. } => out.extend([*place, *value]),
-                    hir::StatementKind::Defer(d) => out.push(o.cleanup[*d as usize].body),
-                    hir::StatementKind::Expression(e) => out.push(*e),
-                    _ => {}
-                }
+                out.extend(statement_children(o, *s));
             }
             out.extend(tail)
         }
@@ -433,4 +425,21 @@ pub(super) fn children(o: &hir::Owner, id: hir::ExprId) -> Vec<hir::ExprId> {
         _ => {}
     }
     out
+}
+
+pub(super) fn statement_children(
+    owner: &hir::Owner,
+    statement: hir::StmtId,
+) -> impl Iterator<Item = hir::ExprId> + use<> {
+    // 每种语句最多有两个直接子表达式；固定数组避免遍历时逐语句分配。
+    let children = match &owner.statements[statement.index()].kind {
+        hir::StatementKind::Let {
+            value, otherwise, ..
+        } => [*value, *otherwise],
+        hir::StatementKind::Assign { place, value, .. } => [Some(*place), Some(*value)],
+        hir::StatementKind::Defer(cleanup) => [Some(owner.cleanup[*cleanup as usize].body), None],
+        hir::StatementKind::Expression(expression) => [Some(*expression), None],
+        _ => [None, None],
+    };
+    children.into_iter().flatten()
 }
