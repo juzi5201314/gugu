@@ -2,8 +2,23 @@ use super::{CompileRequest, Compiler, TargetName};
 
 #[test]
 fn opaque_return_and_alias_instantiate_print_and_iteration() {
-    let output = super::printing::output(include_str!("fixtures/opaque_returns.gg"), &[]);
-    let stdout: Vec<u8> = output
+    verify_opaque_returns(TargetName::X86_64Linux);
+}
+
+#[test]
+fn opaque_return_and_alias_reach_windows_image() {
+    verify_opaque_returns(TargetName::X86_64Windows);
+}
+
+fn verify_opaque_returns(target: TargetName) {
+    let output = Compiler::shared().compile_full_for_test(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/opaque_returns.gg"),
+        target,
+    ));
+    assert!(output.is_success(), "{:?}", output.diagnostics().items());
+    assert!(output.image_plan().is_some(), "不透明类型必须完成镜像生成");
+    let stdout: Vec<u8> = super::printing::invoke_compiled(&output, "main", &[], 262144)
         .into_iter()
         .flat_map(|(fd, bytes)| {
             assert_eq!(fd, 1);

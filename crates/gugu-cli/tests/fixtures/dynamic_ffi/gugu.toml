@@ -1,0 +1,9 @@
+[package]
+owner = "local"
+name = "ffi"
+version = "0.1.0"
+publish = false
+
+[[bin]]
+name = "ffidemo"
+path = "src/main.gg"

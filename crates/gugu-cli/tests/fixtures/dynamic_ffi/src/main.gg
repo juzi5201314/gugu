@@ -1,0 +1,8 @@
+//! 通过普通 ForeignBridge 调用用户登记的动态库符号。
+use std.io.{println}
+
+unsafe extern "C" fn abs(value: i32) i32
+
+fn main() {
+    println(unsafe { abs(i32(-7)) })
+}

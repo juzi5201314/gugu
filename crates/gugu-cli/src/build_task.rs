@@ -767,3 +767,50 @@ impl BuildTaskOutput {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gugu_compiler::EMBEDDED_ARTIFACTS;
+
+    #[test]
+    fn dynamic_library_record_reaches_linux_image_without_explicit_interpreter() {
+        let record = parse_record(
+            include_str!("../tests/fixtures/dynamic_ffi/build.record"),
+            Path::new("/unused/out"),
+        );
+        assert!(record.errors.is_empty());
+        let build = BuildTaskOutput {
+            defines: record.defines,
+            modules: Vec::new(),
+            imports: record.imports,
+        };
+        let link = build.native_link();
+        assert_eq!(link.imports, [NativeImport::library("libc.so.6")]);
+        assert!(link.interpreter.is_none(), "构建记录不指定宿主解释器");
+        let output = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS).compile_full_for_test(
+            CompileRequest::single_file(
+                "main.gg",
+                include_str!("../tests/fixtures/dynamic_ffi/src/main.gg"),
+                TargetName::X86_64Linux,
+            )
+            .with_native_link(link),
+        );
+        assert!(output.is_success(), "{:?}", output.diagnostics().items());
+        let plan = output.image_plan().expect("用户动态导入必须生成镜像");
+        assert_eq!(plan.linux_image_kind(), "dynamic-pie");
+        assert_eq!(plan.linux_interpreter(), "/lib64/ld-linux-x86-64.so.2");
+        for name in ["libc.so.6", "abs"]
+            .into_iter()
+            .chain(NativeLink::THREAD_SYMBOLS)
+        {
+            let symbol = format!("{name}\0");
+            assert!(
+                plan.linux_image()
+                    .windows(symbol.len())
+                    .any(|bytes| bytes == symbol.as_bytes()),
+                "动态镜像缺少 {name}"
+            );
+        }
+    }
+}

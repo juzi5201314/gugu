@@ -1,0 +1,6 @@
+//! 登记用户动态库，不依赖其它内建系统服务。
+use std.build.{link_library}
+
+fn main() {
+    link_library("dynamic", "libc.so.6", "")
+}
