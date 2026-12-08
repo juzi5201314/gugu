@@ -44,6 +44,22 @@ struct Doctest {
     program: bool,
 }
 
+fn owns_test_module(entry: &str, path: &str) -> bool {
+    if path == entry {
+        return true;
+    }
+    let entry = std::path::Path::new(entry);
+    let directory = if entry
+        .file_name()
+        .is_some_and(|name| name == "main.gg" || name == "mod.gg")
+    {
+        entry.parent().expect("入口有父目录").to_path_buf()
+    } else {
+        entry.with_extension("")
+    };
+    std::path::Path::new(path).starts_with(directory)
+}
+
 /// 收集标记项与 doctest，生成 manifest 与 doctest 模块；返回入口应指向的文件 ID。
 ///
 /// 仅在 `cfg.harness()` 域生成入口；自定义 main 的 test/bench 不收集用例。
@@ -51,6 +67,7 @@ pub fn apply(
     modules: &mut Vec<ParsedModule>,
     source_map: &mut SourceMap,
     cfg: &CfgContext,
+    entry: &str,
 ) -> Result<Option<SourceFileId>, Vec<Diagnostic>> {
     if !cfg.harness() {
         return Ok(None);
@@ -68,16 +85,16 @@ pub fn apply(
         {
             continue;
         }
-        let Some(source) = source_map
-            .snapshot(module.file.source)
-            .map(|snapshot| snapshot.content().to_owned())
-        else {
+        let Some(source) = source_map.snapshot(module.file.source) else {
             continue;
         };
+        if cfg.isolated_harness() && !owns_test_module(entry, source.logical_path()) {
+            continue;
+        }
         collect_module(
             module,
             index,
-            &source,
+            source.content(),
             &mut cases,
             &mut benches,
             &mut doctests,

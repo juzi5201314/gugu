@@ -1,0 +1,8 @@
+#[test]
+fn adds() { std.test.assert(1 + 1 == 2) }
+#[test]
+#[should_panic]
+fn panics() { panic("预期失败") }
+#[test]
+#[ignore]
+fn skipped() { panic("不应执行") }

@@ -176,6 +176,61 @@ fn project_targets_use_the_requested_harness_domain() {
 }
 
 #[test]
+fn test_targets_collect_only_their_own_cases() {
+    use gugu_compiler::{Project, TargetKind};
+    let directory =
+        std::env::temp_dir().join(format!("gugu-isolated-harness-{}", std::process::id()));
+    let root = directory.as_path();
+    std::fs::create_dir_all(root.join("tests")).unwrap();
+    std::fs::write(
+        root.join("gugu.toml"),
+        "[package]\nname = \"suite\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    for (name, source) in [
+        ("basic", include_str!("../fixtures/harness_basic.gg")),
+        ("failing", include_str!("../fixtures/harness_failing.gg")),
+    ] {
+        std::fs::write(root.join(format!("tests/{name}.gg")), source).unwrap();
+    }
+    std::fs::create_dir_all(root.join("tests/nested")).unwrap();
+    for name in ["main", "helper"] {
+        std::fs::write(
+            root.join(format!("tests/nested/{name}.gg")),
+            include_str!("../fixtures/harness_failing.gg"),
+        )
+        .unwrap();
+    }
+    let project = Project::discover(root).unwrap();
+    let package = project.current_package().unwrap();
+    let compiler = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS);
+    for target in package
+        .targets()
+        .iter()
+        .filter(|target| target.kind() == TargetKind::Test)
+    {
+        let output = compiler.compile_sema_for_test(CompileRequest::project_target(
+            package,
+            target,
+            "suite",
+            TargetName::X86_64Windows,
+            vec![],
+            Default::default(),
+        ));
+        assert!(output.is_success(), "{:?}", output.diagnostics().items());
+        let names = names_table(&generated(&output, "__gugu_harness"));
+        let expected = match target.name() {
+            "basic" => vec!["basic.adds", "basic.panics", "basic.skipped"],
+            "failing" => vec!["failing.fails"],
+            "nested" => vec!["nested.helper.fails", "nested.main.fails"],
+            name => panic!("意外 target：{name}"),
+        };
+        assert_eq!(names, expected, "{}", target.name());
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn non_test_domain_drops_marked_items() {
     // 非测试构建中 #[test]/#[bench] 项按 cfg 规则裁除：不收集、不生成 manifest。
     let output = compile_to_lir(CompileRequest::single_file(

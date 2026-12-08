@@ -351,6 +351,10 @@ impl CompileRequest {
                 test: package_target.kind() == TargetKind::Test,
                 bench: package_target.kind() == TargetKind::Bench,
                 harness: package_target.harness(),
+                isolate_harness: matches!(
+                    package_target.kind(),
+                    TargetKind::Test | TargetKind::Bench
+                ),
                 custom_cfg: BTreeMap::new(),
                 generated_modules: Vec::new(),
                 build_task: package_target.kind() == TargetKind::Build,
@@ -441,6 +445,7 @@ enum CompileInput {
         bench: bool,
         /// test/bench target 是否生成内建 harness。
         harness: bool,
+        isolate_harness: bool,
         custom_cfg: BTreeMap<String, Option<String>>,
         /// build task 经 `emit_module` 生成的模块：`generated.<name>` 的内容。
         generated_modules: Vec<(String, String)>,
@@ -1867,6 +1872,7 @@ fn load_input(input: CompileInput, target: TargetName) -> Result<LoadedInput, Lo
             test,
             bench,
             harness,
+            isolate_harness,
             custom_cfg,
             generated_modules,
             build_task,
@@ -1891,6 +1897,7 @@ fn load_input(input: CompileInput, target: TargetName) -> Result<LoadedInput, Lo
                     custom_cfg,
                 )
                 .with_harness(harness)
+                .with_isolated_harness(isolate_harness)
             },
             external_packages,
             generated_modules,

@@ -47,6 +47,7 @@ pub struct CfgContext {
     bench: bool,
     /// 是否生成内建 harness；关闭时仍保留 test/bench 的 cfg 与依赖解析域。
     harness: bool,
+    isolate_harness: bool,
     custom: BTreeMap<String, Option<String>>,
 }
 
@@ -66,6 +67,7 @@ impl CfgContext {
             test,
             bench,
             harness: true,
+            isolate_harness: false,
             custom,
         }
     }
@@ -74,6 +76,16 @@ impl CfgContext {
     pub fn with_harness(mut self, harness: bool) -> Self {
         self.harness = harness;
         self
+    }
+
+    /// 独立 test/bench target 只收集入口所属的测试，库测试仍收集源码根。
+    pub fn with_isolated_harness(mut self, isolated: bool) -> Self {
+        self.isolate_harness = isolated;
+        self
+    }
+
+    pub fn isolated_harness(&self) -> bool {
+        self.isolate_harness
     }
 
     pub fn target_only(target: TargetName) -> Self {
@@ -110,6 +122,10 @@ impl CfgContext {
             map.insert(
                 "harness".to_owned(),
                 if self.harness { "1" } else { "0" }.to_owned(),
+            );
+            map.insert(
+                "harness-isolated".to_owned(),
+                if self.isolate_harness { "1" } else { "0" }.to_owned(),
             );
         }
         for (key, value) in &self.custom {

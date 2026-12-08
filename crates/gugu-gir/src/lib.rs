@@ -481,7 +481,7 @@ fn check_sources(
     expansion_inputs.macros.extend(suffix_inputs.macros);
     // harness 域：收集测试/bench 与 doctest，生成 `__gugu_harness` 模块并把入口指向它。
     // doctest 模块按展开登记，其诊断回锚到文档围栏所在行。
-    let harness_entry = harness::apply(&mut modules, source_map, cfg)
+    let harness_entry = harness::apply(&mut modules, source_map, cfg, entry)
         .map_err(|errors| expand::reanchor_errors(errors, source_map))?;
     let entry_file = match harness_entry {
         Some(file) => file,
