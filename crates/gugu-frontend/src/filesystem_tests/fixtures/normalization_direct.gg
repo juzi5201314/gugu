@@ -1,0 +1,13 @@
+use std.io.{println}
+use std.text.{NormalizationForm}
+
+fn main() {
+    let source = "héllo"
+    let normalized = source.normalize(NormalizationForm.NFC)
+    println(normalized.len())
+    println(normalized == source)
+    let decomposed = source.normalize(NormalizationForm.NFD)
+    println(decomposed.len())
+    println(decomposed.normalize(NormalizationForm.NFC) == source)
+    println(source == "héllo")
+}

@@ -60,3 +60,40 @@ fn main() {
         check(input, form, expected);
     }
 }
+
+#[test]
+fn direct_string_normalization_preserves_values() {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/normalization_direct.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    let output: Vec<u8> = super::printing::invoke_compiled(&compiled, "main", &[], 262144)
+        .into_iter()
+        .flat_map(|(fd, bytes)| {
+            assert_eq!(fd, 1);
+            bytes
+        })
+        .collect();
+    assert_eq!(output, b"6\ntrue\n7\ntrue\ntrue\n");
+}
+
+#[test]
+fn direct_string_normalization_reaches_windows_image() {
+    let compiled = Compiler::shared().compile_full_for_test(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/normalization_direct.gg"),
+        TargetName::X86_64Windows,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    assert!(compiled.image_plan().is_some());
+}
