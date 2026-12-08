@@ -13,7 +13,7 @@
 | `std.io`/`std.path`/`std.fs` | `print`/`println`、路径、文件系统 |
 | `std.net`/`std.process`/`std.env`/`std.time` | socket、进程、环境、时间 |
 | `std.random`/`std.math` | 随机数、数学 |
-| `std.sync`/`std.resource` | 锁、`OnceLock`/`Lazy`、`CancelSource`、资源租约 |
+| `std.sync`/`std.resource` | 锁与守卫、`Condvar`、`OnceLock`/`Lazy`、`Atomic`/`Ordering`/`fence`、取消与资源租约 |
 | `std.mem`/`std.ptr` | `pin`、内存原语（`std.ptr` 仅 unsafe） |
 | `std.ffi`/`std.panic` | FFI 支持、panic 拦截（`catch`） |
 | `std.runtime`/`std.signal` | 运行时控制 facade、信号订阅 |
@@ -29,6 +29,8 @@
 ```text
 std.io.print / println / eprint / eprintln
 std.test.assert / assert_eq / assert_ne
+std.sync.Mutex / MutexGuard / RwLock / RwReadGuard / RwWriteGuard / Condvar
+std.sync.Atomic / Ordering / fence
 std.sync.CancelSource / CancelToken / OnceLock / Lazy
 std.fmt.Formatter            // new / finish / write_str / write_char / pad / pad_integral
 std.fmt.Formatter            // debug_struct / debug_tuple / debug_list / debug_set / debug_map
@@ -37,6 +39,8 @@ std.mem.pin
 std.panic.catch
 std.fs.open -> Result[File, std.fs.Error]
 ```
+
+锁与守卫、一次性初始化和原子操作的完整签名及内存序约束见[并发与调度](../spec/concurrency.md)。`Mutex.lock()`、`RwLock.read()`、`RwLock.write()` 分别返回对应守卫；读守卫用 `snapshot()` 取语义副本，写守卫用 `get()` 取得可写引用。条件变量接收 `&MutexGuard[T]`，典型用法是在条件循环中调用 `cond.wait(&guard)`，返回后继续通过原守卫读取受保护值。
 
 `print` / `println` 按参数顺序连接 `Print` 文本，不插入分隔符，写 stdout；`eprint` / `eprintln` 写 stderr。两个 `*println` 版本追加换行，包括空参数调用。短写继续写剩余字节；错误或零写入时静默停止。
 

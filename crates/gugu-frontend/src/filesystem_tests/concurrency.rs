@@ -251,6 +251,44 @@ fn mutex_copies_and_guards_share_the_protected_value() {
 }
 
 #[test]
+fn condvar_wait_in_async_reacquires_and_releases_the_guard() {
+    use super::harness::{put, word};
+    let protocol = super::process::protocol_source(
+        TargetName::X86_64Linux,
+        include_str!("fixtures/condvar_wait.gg"),
+    );
+    let mut harness = protocol.harness();
+    let mut memory = vec![0; 262144];
+    harness.current = 128;
+    put(&mut memory, 128 + 16, 131072);
+    put(&mut memory, 256 + 16, 131072);
+    put(&mut memory, 131072 + 4048, 196608);
+    harness.call_hook = Some(channel_calls);
+    harness.machine_hook = Some(super::printing::capture);
+    harness.park_hook = Some(|harness, memory| {
+        // 等待者已释放锁并登记；切换到通知者，恢复后继续使用原守卫。
+        assert_eq!(word(memory, 196608), 0);
+        harness.current = 256;
+        harness.run_scheduled(1, memory);
+        harness.current = 128;
+        assert_eq!(harness.woken, [128]);
+    });
+    harness.invoke("main.gg", "main", &[], &mut memory);
+    let output: Vec<u8> = harness
+        .calls
+        .iter()
+        .flat_map(|(fd, bytes)| {
+            assert_eq!(*fd, 1);
+            bytes.iter().map(|byte| *byte as u8)
+        })
+        .collect();
+    assert_eq!(output, b"7\n");
+    assert_eq!(harness.woken, [128], "必须经过条件变量的登记和通知");
+    assert_eq!(word(&memory, 196608), 0, "恢复后守卫仍能释放锁");
+    assert_eq!(word(&memory, 196608 + 32), 0, "不能遗留活动租约");
+}
+
+#[test]
 fn diverging_async_blocks_infer_never_or_the_expected_result() {
     let output = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",

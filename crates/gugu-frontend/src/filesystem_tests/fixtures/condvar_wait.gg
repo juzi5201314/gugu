@@ -1,0 +1,37 @@
+//! 条件变量在子协程中等待，通知后继续使用并释放同一守卫。
+use std.io.{println}
+use std.sync.{Mutex, Condvar}
+
+fn waiter(lock: Mutex[int], cond: Condvar, ready: chan[()]) {
+    let guard = lock.lock()
+    ready.send(())
+    while *guard.get() == 0 {
+        cond.wait(&guard)
+    }
+    println(*guard.get())
+    guard.unlock()
+}
+
+fn notifier(lock: Mutex[int], cond: Condvar, ready: chan[()]) {
+    _ = ready.recv()
+    lock.with_lock(fn(value: &int) {
+        *value = 7
+        cond.notify_one()
+    })
+}
+
+fn main() {
+    let lock = Mutex::new(0)
+    let cond = Condvar::new()
+    let ready = chan[()](1)
+    let waiting = async waiter(lock, cond, ready)
+    let notifying = async notifier(lock, cond, ready)
+    match waiting.wait() {
+        Ok(_) => (),
+        Err(_) => panic("条件变量等待失败"),
+    }
+    match notifying.wait() {
+        Ok(_) => (),
+        Err(_) => panic("条件变量通知失败"),
+    }
+}

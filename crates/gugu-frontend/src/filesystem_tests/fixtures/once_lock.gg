@@ -3,7 +3,7 @@ use std.panic.{catch}
 
 #[used]
 fn initialized() int {
-    let cell = OnceLock[int]::new()
+    let cell: OnceLock[int] = OnceLock::new()
     let alias = cell
     match cell.get() { Some(_) => return 0, None => {} }
     match cell.set(7) { Err(_) => return 0, Ok(_) => {} }

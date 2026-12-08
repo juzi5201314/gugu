@@ -7,6 +7,11 @@ fn atomic_scalar_widths_preserve_values_and_share_storage_x64() {
 }
 
 #[test]
+fn atomic_scalar_widths_preserve_values_and_share_storage_windows() {
+    atomic_scalar_widths_preserve_values_and_share_storage(TargetName::X86_64Windows);
+}
+
+#[test]
 fn atomic_scalar_widths_preserve_values_and_share_storage_a64() {
     atomic_scalar_widths_preserve_values_and_share_storage(TargetName::Aarch64Macos);
 }
