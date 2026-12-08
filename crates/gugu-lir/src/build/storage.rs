@@ -162,7 +162,11 @@ impl Builder<'_> {
                 self.layout(result_ty).key,
             ));
             self.sret = Some(
-                self.entry_parameter(ValueType::pointer(Provenance::Foreign), (u32::MAX - 1, 0)),
+                // sret 可指向调用方栈槽或协程结果对象，须在 safepoint 更新内部指针。
+                self.entry_parameter(
+                    ValueType::pointer(Provenance::GcInterior),
+                    (u32::MAX - 1, 0),
+                ),
             );
         } else {
             self.body.signature.results = self

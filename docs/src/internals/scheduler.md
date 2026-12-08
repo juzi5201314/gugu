@@ -99,6 +99,8 @@ CoroutineCold {
 
 `join_state` 位于 cold+368，内联结果占 cold+376..392；cold+392 的租约计数不能用于等待者。独立 `join_waiter` 位于 cold+512，文件请求仍复用 cold+272..368，因此请求错误不会发布 Join 完成，登记 Join 也不会破坏目标协程的请求链。`subtree_group`/`panic_result` 位于 cold+536/+544；`CoroutineCold` 总长仍为 576 B。主协程启动区由冷记录实际大小推导为 768 B，panic 六字记录从 704 开始，返回原因与 coordinator 分别位于 752/760；机器片段和镜像侧必须消费一致布局。
 
+spawn 第四参低三位保持结果根种类编码，位 3 表示入口使用隐藏 sret。此时 LIR 按完整结果类型分配受管载荷对象，在参数包首个整数车道写入该对象指针并登记精确根，其余环境和实参车道按内部 ABI 后移；sret 入口参数作为内部指针参与 safepoint 更新。`prepare_child` 复制包后在 cold+376 保存包地址，`finish_hot` 从包首车道取回可能已被 GC 更新的结果指针，将参数包根替换为结果根，不用无结果意义的返回寄存器覆盖它。Join/select 经 `take_result` 按描述符复制完整载荷并将资源租约移交到接收槽，结果不受 16 字节直接返回槽限制。此 ABI 变化推进 LIR world/query schema，使旧参数包不能命中缓存。
+
 benchmark 包装器返回 `&BenchSample`，生成入口使用 `Join[&BenchSample]`。完整六字段样本通过既有引用逃逸分析进入托管对象；协程只返回单个 Direct 指针，完成到 Join 交付之间复用结果动态根，交付后由运行器栈根保活。benchmark 函数只返回 unit，失败来自 `Join.wait()` 的 panic 或子树未处理 panic，不再额外包装恒为 Ok 的大聚合 Result。
 
 a64 沿用同一 cold 表与状态区偏移，但三处约定不同：A64Context 为 152 B 不能内联进 cold+8 的 48 B `context` 字段，a64 的 cold+8 改为保存指向该协程 `A64ControlBlock` context 区（block+0）的指针，`switch_out`/`resume` 经指针取 context 区。状态区 +0 的 `A64MorestackMailbox`（72 B）只存指针：scratch@+32、mutator_context@+40、system_context@+48、return_value@+56、processor@+64——不借用 CoroutineCold 的 join_state 等字段区，main 协程的控制块与 worker 系统 context 由 rt0 放进独立保留页（context@+0、scratch@+152、内嵌 mailbox@+360、系统 context@+512），内嵌 mailbox 按 `a64_bind_control` 契约绑定。新协程（含 main）不用 x64 的栈顶 `main_return` 哨兵：`ret` 读 LR 不弹栈，rt0 把 context.pc 设为参数块 `COROUTINE_ENTER`（word 13）的运行时地址、栈顶放 `[code, pack]`，经 `coroutine_enter` 片段 `blr` 进入；main 返回时由片段写 mailbox.return_value（state+56）与 reason=2。
@@ -332,6 +334,8 @@ result写入Release，恢复coroutine以Acquire取得后读取。一个wait gene
 ## `select` 提交
 
 镜像内 `channel.select_commit` 在阻塞恢复后、返回胜出编号前逐项撤去当前协程的登记：Join 清除匹配的 `join_waiter`，channel 从相应队列摘除该协程的所有 wait-node，保留其它等待者及其 FIFO 顺序。`timeout` 的 timer 分支胜出后，operation 的迟到完成因此不能把已经结束的主协程重新放进 runnable 队列。
+
+阻塞前将 `wait_word` 置为 case 数量这一越界哨兵。通道交付写回实际 case 编号；Join 完成只唤醒等待者，因此恢复时仍为哨兵就按源码顺序重新提交已完成的 Join，复制完整 Ok 载荷或传播 Panic 句柄及状态。不得把未写入的结果槽当作成功返回，也不得把 Join 唤醒误认为第 0 个 case。
 
 GIR lowering 为每个当前 `select` 的候选保存其结果 place、模式和分支 body，按排除 default 后的候选序号生成 ready 分派。操作数求值完成后，才把当前候选连续追加到 owner 的 case 池；操作数中嵌套的 `select` 拥有独立范围。不得在整函数的 case 表中用局部 arm 编号查找首个匹配，否则后续和嵌套 `select` 会读到别次操作的结果。
 

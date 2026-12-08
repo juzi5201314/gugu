@@ -1,6 +1,92 @@
 use super::{CompileRequest, Compiler, TargetName, harness::Harness};
 use crate::lir::body::{CallTarget, RuntimeCall};
 
+fn async_results(target: TargetName) {
+    let output = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/async_results.gg"),
+        target,
+    ));
+    assert!(output.is_success(), "{:?}", output.diagnostics().items());
+    let mut harness = Harness::new(&output);
+    harness.call_hook = Some(async_result_calls);
+    let mut memory = vec![0; 262144];
+    assert!(
+        harness
+            .invoke("main.gg", "main", &[], &mut memory)
+            .is_empty()
+    );
+    assert_eq!(harness.calls.len(), 4);
+    assert_ne!(
+        harness.calls[0].1[0] & crate::runtime::COROUTINE_RESULT_SRET,
+        0
+    );
+    assert_ne!(
+        harness.calls[1].1[0] & crate::runtime::COROUTINE_RESULT_SRET,
+        0
+    );
+    assert_eq!(harness.calls[2].1[0], 0);
+    assert_ne!(
+        harness.calls[3].1[0] & crate::runtime::COROUTINE_RESULT_SRET,
+        0
+    );
+}
+
+#[test]
+fn async_results_x64_linux() {
+    async_results(TargetName::X86_64Linux);
+}
+
+#[test]
+fn async_results_a64_linux() {
+    async_results(TargetName::Aarch64Linux);
+}
+
+#[test]
+fn async_results_x64_windows() {
+    async_results(TargetName::X86_64Windows);
+}
+
+fn async_result_calls(
+    harness: &mut Harness<'_>,
+    target: &CallTarget,
+    args: &[u64],
+    memory: &mut Vec<u8>,
+) -> Option<Vec<u64>> {
+    use super::harness::{put, word};
+    match target {
+        CallTarget::Runtime(RuntimeCall::Spawn) => {
+            let body = harness.function_body(args[0]);
+            let parameters: Vec<_> = (0..body.signature.parameters.len())
+                .map(|lane| word(memory, args[1] + lane as u64 * 8))
+                .collect();
+            let indirect = args[3] & crate::runtime::COROUTINE_RESULT_SRET != 0;
+            assert_eq!(indirect, body.signature.sret.is_some());
+            let output = if indirect {
+                assert_eq!(args[2] & 7, 1, "sret 对象由参数包精确根保活");
+                assert_ne!(parameters[0], 0);
+                parameters[0]
+            } else {
+                harness.allocate(memory, crate::runtime::COROUTINE_RESULT_BYTES as usize)
+            };
+            let values = harness.run(body, &parameters, memory);
+            if !indirect {
+                for (lane, value) in values.into_iter().enumerate() {
+                    put(memory, output + lane as u64 * 8, value);
+                }
+            }
+            harness.calls.push((0, vec![args[3]]));
+            Some(vec![output])
+        }
+        CallTarget::Runtime(RuntimeCall::JoinWait) => {
+            let bytes = args[2] as usize;
+            memory.copy_within(args[0] as usize..args[0] as usize + bytes, args[1] as usize);
+            Some(vec![1])
+        }
+        _ => None,
+    }
+}
+
 #[test]
 fn synchronization_constructors_accept_static_initializers() {
     let output = Compiler::shared().compile_to_lir(CompileRequest::single_file(

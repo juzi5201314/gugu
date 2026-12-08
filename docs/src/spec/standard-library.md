@@ -24,6 +24,8 @@ std.build         std.hint
 
 `std` 的私有实现模块由工具链随 compiler 内建源树注入，与用户源码走同一条解析、cfg 与检查路径。它们不是可导入的 package API：只有 `std` 内部的模块可以互相引用，非 `std` 模块导入 `std.runtime` 的私有子模块、`std.platform` 等实现模块一律按保留名拒绝（`E0031`）；公开的 `std.runtime` facade 可以正常导入。用户源码占用内建逻辑路径同样是 `E0031`。
 
+拒绝规则同样适用于模块别名、花括号导入私有子模块、`pub use` 再导出及不经过 `use` 的完整路径调用；`unsafe` 不授予私有模块访问权限。内建来源以工具链登记为准，不能通过伪装模块名取得。
+
 ## 平台范围与内存账本 {#platform-ranges-ledger}
 
 `std.platform` 是 `std` 的私有实现模块，向 runtime、collector 与调度器提供平台范围原语。它们绑定 IR 原语，只能在 `unsafe` 块内调用（`E0041`），且不接受类型实参：
@@ -297,6 +299,8 @@ fn string.lines(self: &Self) impl IntoIter
 ```
 
 严格 decode 在第一个非法序列处返回包含 byte/code-unit offset 的 EncodingError；lossy decode 以 U+FFFD 替换每个 maximal invalid subsequence。大小写转换采用 Unicode 17.0.0 的完整、与 locale 无关的映射，允许一个 scalar 映射为多个 scalar；小写转换包含 Final_Sigma 上下文规则，case_fold 采用默认完整折叠，不启用 Turkic 特例。三者返回新值，不修改接收者。
+
+UTF-16 编解码不附加或删除 BOM，也不把 U+0000 当作终止符；非 BMP scalar 编码为高、低代理各一个 code unit。严格解码报告首个未配对 surrogate 的 code-unit offset；宽松解码每个未配对 surrogate 替换一个 U+FFFD，保留其后的合法代理对。空输入解码为空 string，空 string 编码为空 Vec。
 
 graphemes 按 UAX #29 返回 extended grapheme cluster，words 按同版本的默认 word boundary 返回全部分段（包括空白和标点），均返回 COW string 快照。lines 按 Unicode 强制换行边界切分，保留终止符，CR LF 作为一个终止符；LF、CR、VT、FF、NEL、LS、PS 均结束当前行，不在末尾终止符后额外产生空行。空 string 的 graphemes/words 为空迭代器，lines 产生一个空行。三种迭代器都固定创建时的文本快照，后续修改原 string 不改变结果。
 
@@ -710,6 +714,8 @@ Linux 与 macOS 原生序列是字节，分隔符是 `0x2F`。`from_bytes` 原�
 
 Windows 原生序列是 UTF-16 code unit，分隔符是 `0x005C` 与 `0x002F`。`from_string` 按 UTF-16 编码且拒绝输入中的 U+0000。`from_units` 拒绝 lone surrogate 与 U+0000，失败 `offset` 是 code unit 序号。`from_bytes` 在 Windows 先按严格 UTF-8 解码，失败返回 `UnicodeError` 而不是 `io.Error`。`to_units` 返回 UTF-16 code unit，补充平面的 scalar 保留为高、低代理项对；不追加 NUL 终止符。`to_string` 拒绝 lone surrogate。所有目标的 `to_units` 都返回独立的 `Vec[u16]`，修改结果不改变原值；空值返回空 Vec。
 
+传给 Windows 文件系统的 `\\?\C:\…` 与 `\\?\UNC\server\share\…` 扩展长度路径在 UTF-16 边界将 `/` 转为 `\`，保留完整绝对根和 Unicode 内容，不修改原 Path 的文本快照。普通路径保持原分隔符，由 Win32 按普通路径规则解析。因而以 `/文件名` 拼接 `build.out_dir()` 的结果仍可交给 `std.fs`。
+
 `is_absolute`：Linux 与 macOS 以 `/` 开头；Windows 以盘符加冒号加分隔符（`C:\`、`C:/`）或两个分隔符开头。其余都是 relative。`join`：`child` 为 absolute 时返回 `child` 的副本；否则父路径为空直接返回 child，父路径已以分隔符结尾时直接拼接，否则插入一个原生分隔符（Linux 与 macOS `/`，Windows `\`）。
 
 `components` 按分隔符切分，保留空组件，不删除 `.` 或 `..`；首尾与连续分隔符各保留对应的空组件，空路径产生一个空组件。返回独立的 `Vec[OsString]`，替换或增删组件不改变原路径，各组件保留原生编码。`parent` 去掉最后一个组件及其前导分隔符；结果为空或原路径没有分隔符时返回 `None`。根路径（Linux 与 macOS `/`，Windows `C:\` 或 `\\server`）的 parent 是 `None`。`file_name` 是最后一个非空组件；没有时 `None`。`extension` 是最后一个组件里最后一个 `.` 之后的部分，且点不能是组件首字符；无点、点在首字符或点在末尾都返回 `None`。`file_stem` 是去掉该扩展名及点后的部分。
@@ -1102,6 +1108,8 @@ Duration 提供 `new(seconds:uint, nanoseconds:u32)`（归一化十亿以上的�
 
 Instant 的比较和相减只对同一进程产生的值定义；不同进程或反序列化值不能互相比较。`instant.elapsed()` 测量从 `instant` 表示的时刻到本次调用采样时刻的时长；接收者晚于本次采样时刻时，结果饱和为零。测量两个已保存时刻 `t1` 到 `t2` 的间隔使用 `t2 - t1`；`t1.elapsed()` 的终点是调用时刻，不是先前保存的 `t2`。Instant 实现 `Eq` 与 `Ord`；`Instant - Instant` 输出 `Duration`，右操作数晚于左操作数时饱和为零时长。SystemTime 的 duration_since 在 earlier 晚于当前值时返回 ClockWentBackward，不把墙钟回拨伪装成负 Duration。Duration 不含时区、日历或闰秒；Gregorian 日历和 leap second 不进入稳定语义。sleep(0) 立即返回，正 duration 至少等待该时长；sleep_cancel 被取消时返回 Cancelled，取消不会撤销已经完成的等待。timeout 是带 CancelToken 的操作组合器：`operation` 在新建协程上运行并取得一个新建的 `CancelToken`；deadline 到期时线性化为取消该 token 并返回 `Err(TimedOut)`，在同一时间窗内已经线性化完成的 operation 仍返回其 `Ok` 结果。operation panic 时该 panic 传播给 `timeout` 的调用方；在 `Panic` 字段结构接入前，传播使用固定 message。超时不强制终止外部资源：被取消的协程在自己的取消观察点结束，`timeout` 不等待它收尾，调用方必须使用操作自身的取消契约。
 
+立即完成的 operation 同样经 Join 交付完整的 `T` 值，包括整数和 string；不得将成功载荷清零或截断。该要求也适用于操作读取捕获文本的情况。
+
 ## 运行时控制与信号订阅
 
 `std.runtime` 只公开进程级 runtime 控制和观测，不公开调度队列、GC 元数据、协程栈图或 runtime 私有 TLS。启动环境变量、状态转换、资源耗尽和报告格式见[运行时与运维语义](runtime.md)。
@@ -1203,6 +1211,8 @@ fn root_publish[T](place: T, value: T)
 `std.signal` 把普通 OS 终止通知显式交给用户。没有订阅者时遵循目标 OS 默认动作；订阅不会自动取消根协程、触发 panic 或等待其它用户协程。fatal signal、`SIGKILL`、`SIGSTOP` 和 Windows 不可拦截的同步 fault 不在订阅集合中。
 
 `subscribe` 与 `subscribe_with_capacity` 都支持完整模块路径调用及项导入。空信号列表返回 `InvalidSignal`，零容量返回 `InvalidCapacity`，这些参数错误在访问宿主信号接口前报告；有效订阅尚无事件时 `try_recv()` 返回 `Empty`。
+
+Linux 与 Windows 上成功订阅返回的句柄均持有活动资源租约；复制句柄后共享订阅状态，显式重复 `close()` 幂等，不能在构造返回时提前结束租约。
 
 ```text
 enum Signal {

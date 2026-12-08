@@ -23,6 +23,7 @@ mod runtime;
 mod signal;
 #[cfg(feature = "slow-tests")]
 mod src;
+mod std_privacy;
 #[cfg(feature = "slow-tests")]
 mod text;
 #[cfg(feature = "slow-tests")]

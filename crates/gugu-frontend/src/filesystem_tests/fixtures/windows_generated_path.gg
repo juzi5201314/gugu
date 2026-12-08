@@ -1,0 +1,20 @@
+use std.path.{Path, native_bytes}
+use std.text.{Bytes}
+use std.test.{assert}
+
+fn generated_path(base: &string) Bytes {
+    let generated = *base + "/generated猫😀.gg"
+    let path = Path::from_string(generated)
+    assert(path.is_absolute())
+    let encoded = match native_bytes(path) {
+        Ok(bytes) => bytes,
+        Err(_) => panic("生成路径无法编码"),
+    }
+    assert(path.to_string_lossy() == generated)
+    encoded
+}
+
+fn main() {
+    let base = "\\\\?\\C:\\工程\\target\\out"
+    _ = generated_path(&base)
+}

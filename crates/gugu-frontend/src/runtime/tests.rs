@@ -2375,6 +2375,17 @@ fn coroutine_pack_layout_matches_the_scheduler_mirror() {
         u64::try_from(pack::COROUTINE_PACK_BYTES).expect("字节数适配 u64"),
     );
     assert_eq!(
+        source_uint_constant(super::RUNTIME_SCHEDULER_SOURCE, "COROUTINE_RESULT_SRET"),
+        pack::COROUTINE_RESULT_SRET,
+    );
+    assert_eq!(
+        source_uint_constant(
+            super::RUNTIME_SCHEDULER_SOURCE,
+            "COROUTINE_COLD_RESULT_BYTES"
+        ),
+        pack::COROUTINE_RESULT_BYTES,
+    );
+    assert_eq!(
         pack::COROUTINE_PACK_BYTES % pack::COROUTINE_PACK_ALIGN,
         0,
         "包长必须按参数包对齐整除，复制点才能整包搬运"

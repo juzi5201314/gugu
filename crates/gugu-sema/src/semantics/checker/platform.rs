@@ -8,6 +8,9 @@ use super::super::model::PlatformIntrinsic;
 use super::super::output::PlatformOperation;
 use super::*;
 
+#[cfg(test)]
+mod tests;
+
 impl Checker<'_, '_> {
     pub(super) fn platform_call(
         &mut self,
@@ -30,6 +33,14 @@ impl Checker<'_, '_> {
             .model
             .external_path(self.module, &self.model.path(self.module, path))?;
         let kind = PlatformIntrinsic::from_path(&path)?;
+        if !self.model.modules[self.module].builtin {
+            self.error(
+                DiagnosticCode::ReservedName,
+                "`std.platform` 是 std 的私有实现模块，不是 package API",
+                self.arena().exprs[callee.0 as usize].span.clone(),
+            );
+            return Some(Ty::Error);
+        }
         let type_args = if type_args.len != 0 {
             type_args
         } else {

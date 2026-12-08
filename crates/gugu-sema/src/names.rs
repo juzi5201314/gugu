@@ -684,7 +684,7 @@ fn collect_imports(
                 &exact,
                 &folded,
                 &builtin,
-                &module.path,
+                module.builtin,
                 module.package.as_deref(),
                 item.span.clone(),
                 diagnostics,
@@ -714,6 +714,21 @@ fn collect_imports(
                         }
                         let member = &module.arena.use_items[index];
                         let name = module.tokens.intern.get_str(member.name).to_owned();
+                        if !module.builtin {
+                            let member_path = format!("{}.{name}", path.join("."));
+                            if private_builtin_module(&member_path)
+                                && (member_path == "std.platform" || builtin.contains(&member_path))
+                            {
+                                diagnostics.push(Diagnostic::error(
+                                    DiagnosticCode::ReservedName,
+                                    format!(
+                                        "`{member_path}` 是 std 的私有实现模块，不是 package API"
+                                    ),
+                                    Some(member.span.clone()),
+                                ));
+                                continue;
+                            }
+                        }
                         let alias = member.alias.map_or_else(
                             || name.clone(),
                             |symbol| module.tokens.intern.get_str(symbol).to_owned(),
@@ -752,6 +767,8 @@ fn path_text(module: &ParsedModule, path_id: super::ast::PathId) -> Vec<String> 
 
 pub(crate) fn private_builtin_module(path: &str) -> bool {
     path == "std.prelude"
+        || path == "std.platform"
+        || path.starts_with("std.platform.")
         || path.starts_with("std.runtime.")
         || path == "runtime"
         || path.starts_with("runtime.")
@@ -767,25 +784,24 @@ fn classify_module(
     exact: &BTreeMap<&str, ModuleId>,
     folded: &BTreeMap<String, ModuleId>,
     builtin: &BTreeSet<String>,
-    importer: &str,
+    importer_builtin: bool,
     package: Option<&crate::modules::PackageScope>,
     span: Span,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Option<ModuleTarget> {
     let joined = path.join(".");
-    // 公开的 `std.option` 等模块是 package API。`std.prelude`、`std.runtime.*` 与
-    // `runtime.*` 仍是私有实现。未登记的 `std.*` 路径仍然按依赖别名处理。
+    if private_builtin_module(&joined) && !importer_builtin {
+        diagnostics.push(Diagnostic::error(
+            DiagnosticCode::ReservedName,
+            format!("`{joined}` 是 std 的私有实现模块，不是 package API"),
+            Some(span),
+        ));
+        return None;
+    }
+    // 公开标准库模块是 package API；未登记的公开路径继续按依赖别名解析。
     if let Some(&module) = exact.get(joined.as_str())
         && builtin.contains(&joined)
     {
-        if private_builtin_module(&joined) && !importer.starts_with("std.") && importer != "std" {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::ReservedName,
-                format!("`{joined}` 是 std 的私有实现模块，不是 package API"),
-                Some(span),
-            ));
-            return None;
-        }
         return Some(ModuleTarget::Local(module));
     }
     if let Some(package) = package

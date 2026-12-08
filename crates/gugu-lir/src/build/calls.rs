@@ -197,7 +197,11 @@ impl Builder<'_> {
                 let values = if let Some(sret) = self.sret {
                     let source = self.computed_address(value)?;
                     let ty = self.gir.signature.result.0;
-                    self.copy_memory(sret, source, ty)?;
+                    // sret 是调用方提供的未初始化结果槽，完成时直接移交值，不能再次发布副本。
+                    let bytes = self.layout(ty).layout.expect("sret 结果布局").size;
+                    if bytes != 0 {
+                        self.emit(Op::Memmove { bytes }, &[sret, source], &[]);
+                    }
                     if self.layout(ty).passing.has_resource() {
                         let descriptor = self.descriptor(ty);
                         self.runtime(RuntimeCall::ValueForget, &[source, descriptor], &[])?;

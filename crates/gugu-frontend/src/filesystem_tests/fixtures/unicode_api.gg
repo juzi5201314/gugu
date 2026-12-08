@@ -1,0 +1,49 @@
+//! Unicode 大小写、分段快照与 UTF-16 码元边界回归。
+use std.text.{utf16_decode, utf16_decode_lossy, utf16_encode}
+use std.test.{assert}
+
+fn main() {
+    let source = "Straße İ ΟΣ"
+    assert(source.to_uppercase() == "STRASSE İ ΟΣ")
+    assert(source.to_lowercase() == "straße i\u{307} ος")
+    assert(source.case_fold() == "strasse i\u{307} οσ")
+    assert(source == "Straße İ ΟΣ")
+    let text = "a\u{301}🇨🇳\r\n"
+    let graphemes = text.graphemes()
+    text.clear()
+    assert(graphemes.next() == Some("a\u{301}"))
+    assert(graphemes.next() == Some("🇨🇳"))
+    assert(graphemes.next() == Some("\r\n"))
+    assert(graphemes.next() == None)
+    let words = "can't 12.5".words()
+    assert(words.next() == Some("can't"))
+    assert(words.next() == Some(" "))
+    assert(words.next() == Some("12.5"))
+    assert(words.next() == None)
+    let lines = "a\r\nb\u{2028}".lines()
+    assert(lines.next() == Some("a\r\n"))
+    assert(lines.next() == Some("b\u{2028}"))
+    assert(lines.next() == None)
+    let units: [u16; 13] = [0, 65, 233, 0xD83D, 0xDE00, 0xD800, 0xDC00, 0xFEFF, 0xD7FF, 0xE000, 0xFFFF, 0xDBFF, 0xDFFF]
+    let decoded = "\0Aé😀𐀀\u{feff}\u{d7ff}\u{e000}\u{ffff}\u{10ffff}"
+    match utf16_decode(units[..]) {
+        Ok(value) => assert(value == decoded),
+        Err(_) => panic("合法 UTF-16 被拒绝"),
+    }
+    assert(utf16_decode_lossy(units[..]) == decoded)
+    let encoded = utf16_encode(decoded)
+    assert(encoded.len() == units.len())
+    for index in 0..units.len() { assert(encoded[index] == units[index]) }
+    let invalid: [u16; 8] = [65, 0xD800, 66, 0xDC00, 0xD800, 0xD83D, 0xDE00, 0xDFFF]
+    match utf16_decode(invalid[..]) {
+        Ok(_) => panic("非法 UTF-16 被接受"),
+        Err(error) => assert(error.offset == 1),
+    }
+    assert(utf16_decode_lossy(invalid[..]) == "A�B��😀�")
+    assert(utf16_decode_lossy(units[..0]) == "")
+    match utf16_decode(units[..0]) {
+        Ok(value) => assert(value == ""),
+        Err(_) => panic("空 UTF-16 被拒绝"),
+    }
+    assert(utf16_encode("").is_empty())
+}

@@ -37,3 +37,41 @@ fn path_collections_preserve_native_units_and_empty_components_windows() {
 fn path_collections_preserve_native_units_and_empty_components_macos() {
     assert_path_collections(TargetName::Aarch64Macos);
 }
+
+#[test]
+fn windows_generated_paths_normalize_separators_at_native_boundary() {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/windows_generated_path.gg"),
+        TargetName::X86_64Windows,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    let mut harness = Harness::new(&compiled);
+    let mut memory = vec![0; 262144];
+    for (base, separator) in [
+        (r"C:\工程\target\out", '/'),
+        (r"\\?\C:\工程\target\out", '\\'),
+        (r"\\?\UNC\server\share\out", '\\'),
+    ] {
+        let result = harness.text(
+            super::named(&compiled, "generated_path"),
+            base,
+            &[],
+            &mut memory,
+        );
+        let expected: Vec<u8> = format!("{base}{separator}generated猫😀.gg\0")
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let start = result[0] as usize;
+        assert_eq!(
+            &memory[start..start + result[1] as usize],
+            expected,
+            "{base}"
+        );
+    }
+}

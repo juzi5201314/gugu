@@ -43,6 +43,38 @@ fn linux_subscription_returns_a_live_shared_resource_lease() {
     assert!(h.allocations.is_empty(), "退出必须归还订阅队列和信号控制页");
 }
 
+#[test]
+fn windows_subscription_returns_a_live_shared_resource_lease() {
+    let protocol = super::process::protocol_source(
+        TargetName::X86_64Windows,
+        include_str!("fixtures/signal_subscription.gg"),
+    );
+    let mut h = protocol.harness();
+    let mut memory = vec![0; 262144];
+    h.current = 128;
+    put(&mut memory, h.current + 16, 131072);
+    h.bridge_hook = Some(|h, args, _| {
+        assert_eq!(args, &[21, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        h.calls.push((21, vec![]));
+        vec![7, 0]
+    });
+    h.machine_hook = Some(|_, op, args, memory| {
+        assert_eq!(op, crate::runtime::RuntimeMachineOp::SignalInstall);
+        assert_eq!(args[1], 7);
+        put(memory, args[0] + 64, args[1]);
+        vec![1]
+    });
+    assert_eq!(
+        h.invoke("main.gg", "invalid_subscription", &[], &mut memory),
+        [0]
+    );
+    assert!(h.calls.is_empty());
+    assert_eq!(h.invoke("main.gg", "subscription", &[], &mut memory), [0]);
+    assert_eq!(h.calls, [(21, vec![])]);
+    assert_eq!(h.invoke(SIGNAL, "pending", &[], &mut memory), [0]);
+    assert!(h.close_requests.is_empty(), "信号资源不能走文件关闭队列");
+}
+
 #[expect(clippy::ptr_arg, reason = "签名需与 native_hook 一致")]
 fn subscription_native(h: &mut Harness<'_>, op: u64, _: u64, memory: &mut Vec<u8>) {
     let args = &h.calls.last().unwrap().1;

@@ -79,6 +79,8 @@ pub const COROUTINE_COLD_RESULT_PUBLISHED_BIT: uint = 2
 /// 即 Direct=1、Interior=2、Handle=3、Compressed=4、StackInterior=5）。
 pub const COROUTINE_COLD_RESULT_KIND_SHIFT: uint = 3
 pub const COROUTINE_COLD_RESULT_KIND_MASK: uint = 7
+/// spawn 第四参的 sret 标志；在 payload_state 中随结果根种类整体左移三位。
+pub const COROUTINE_RESULT_SRET: uint = 8
 /// 冷记录里结果字槽的偏移；结束写、Join 取，`take_result` 是该字的唯读取入口。
 pub const COROUTINE_COLD_COMPLETION_OFFSET: uint = 368
 pub const COROUTINE_COLD_RESULT_OFFSET: uint = 376
@@ -95,10 +97,7 @@ pub const COROUTINE_COLD_PANIC_DETACHED: uint = 3
 pub const COROUTINE_COLD_BYTES: uint = 576
 /// 协程本地槽表地址；与 `CoroutineCold.coroutine_locals` 的偏移一致。
 pub const COROUTINE_COLD_LOCALS_OFFSET: uint = 400
-/// 结果区的字节数：子协程返回 ABI 只携带两个机器字，结果槽的上界就是它。
-///
-/// 超过该上界的载荷需要子侧装箱（结果字退化成指向带描述符载荷对象的引用），属显式迁移缺口；
-/// `take_result` 遇到越界只按 fatal 处理，不静默截断。
+/// 直接返回结果区的字节数；sret 结果字保存完整受管载荷对象的指针。
 pub const COROUTINE_COLD_RESULT_BYTES: uint = 16
 
 fn proc_of(hot: uint) uint = word(hot + 16)
@@ -554,6 +553,10 @@ fn prepare_child(processor: uint, code: uint, env: uint, trace: uint, result_kin
             store_word(pack + copied, word(env + copied))
             copied = copied + 8
         }
+        if result_kind & COROUTINE_RESULT_SRET != 0 {
+            // 参数包根在 GC 移动时更新结果对象指针，完成时再从包中取回。
+            store_word(cold + COROUTINE_COLD_RESULT_OFFSET, pack)
+        }
         // 复制完成后、入队之前登记：子协程自持的包是它全部入参的唯一真相。
         // spawn 参数包的 trace 描述就是 lane map：3 位一个车道，0 非根，n+1 是根种类 n。
         dynamic_root_publish(processor, slot, pack, trace, COROUTINE_PACK_LANES, DYNAMIC_ROOT_KIND_SPAWN_PAYLOAD)
@@ -676,6 +679,13 @@ pub fn finish_hot(hot: uint, value: uint, second: uint) {
     let group = word(cold + COROUTINE_COLD_SUBTREE_GROUP_OFFSET)
     if group != 0 { store_word(group, word(group) - 1) }
     let state = word(cold + COROUTINE_COLD_PAYLOAD_STATE_OFFSET)
+    let indirect = state & (COROUTINE_RESULT_SRET << COROUTINE_COLD_RESULT_KIND_SHIFT)
+    if indirect != 0 {
+        store_word(cold + COROUTINE_COLD_RESULT_OFFSET, word(word(cold + COROUTINE_COLD_RESULT_OFFSET)))
+    } else {
+        store_word(cold + COROUTINE_COLD_RESULT_OFFSET, value)
+        store_word(cold + COROUTINE_COLD_RESULT_OFFSET + 8, second)
+    }
     if state & COROUTINE_COLD_SPAWN_PUBLISHED_BIT != 0 {
         dynamic_root_retire(processor, hot)
     }
@@ -684,12 +694,10 @@ pub fn finish_hot(hot: uint, value: uint, second: uint) {
     let kind = (state >> COROUTINE_COLD_RESULT_KIND_SHIFT) & COROUTINE_COLD_RESULT_KIND_MASK
     if kind != 0 {
         dynamic_root_publish(processor, hot, cold + COROUTINE_COLD_RESULT_OFFSET, kind, 1, DYNAMIC_ROOT_KIND_RESULT)
-        store_word(cold + COROUTINE_COLD_PAYLOAD_STATE_OFFSET, (state & COROUTINE_COLD_SPAWN_PUBLISHED_BIT) | kind << COROUTINE_COLD_RESULT_KIND_SHIFT | COROUTINE_COLD_RESULT_PUBLISHED_BIT)
+        store_word(cold + COROUTINE_COLD_PAYLOAD_STATE_OFFSET, (state & COROUTINE_COLD_SPAWN_PUBLISHED_BIT) | indirect | kind << COROUTINE_COLD_RESULT_KIND_SHIFT | COROUTINE_COLD_RESULT_PUBLISHED_BIT)
     } else {
-        store_word(cold + COROUTINE_COLD_PAYLOAD_STATE_OFFSET, state & COROUTINE_COLD_SPAWN_PUBLISHED_BIT)
+        store_word(cold + COROUTINE_COLD_PAYLOAD_STATE_OFFSET, (state & COROUTINE_COLD_SPAWN_PUBLISHED_BIT) | indirect)
     }
-    store_word(cold + COROUTINE_COLD_RESULT_OFFSET, value)
-    store_word(cold + COROUTINE_COLD_RESULT_OFFSET + 8, second)
     store_word(cold + COROUTINE_COLD_COMPLETION_OFFSET, 1)
     let joiner = word(cold + COROUTINE_COLD_JOIN_WAITER_OFFSET)
     if joiner != 0 { ready_hot(joiner) }
@@ -733,8 +741,13 @@ pub fn take_result(hot: uint, dst: uint, descriptor: uint) {
     }
     if dst == 0 { return }
     let bytes = value_size(descriptor)
-    if bytes > COROUTINE_COLD_RESULT_BYTES { fail() }
-    copy_bytes(dst, cold + COROUTINE_COLD_RESULT_OFFSET, bytes)
+    let indirect = state & (COROUTINE_RESULT_SRET << COROUTINE_COLD_RESULT_KIND_SHIFT) != 0
+    if !indirect && bytes > COROUTINE_COLD_RESULT_BYTES { fail() }
+    let source = if indirect { word(cold + COROUTINE_COLD_RESULT_OFFSET) } else { cold + COROUTINE_COLD_RESULT_OFFSET }
+    copy_bytes(dst, source, bytes)
+    if indirect { unsafe {
+        std.runtime.value.value_forget(std.mem.transmute[uint, *()](source), std.mem.transmute[uint, *()](descriptor))
+    } }
 }
 
 /// 测试 harness 子树记账：组记录两车道 {pending, panics}，分配在当前处理器堆游标上。

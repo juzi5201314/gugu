@@ -308,6 +308,9 @@ impl<'a> Harness<'a> {
             });
         u64::try_from(index + 1).unwrap()
     }
+    pub(super) fn function_body(&self, address: u64) -> &'a Body {
+        self.bodies[&self.functions[usize::try_from(address).unwrap() - 1]]
+    }
     pub(super) fn run_scheduled(&mut self, index: usize, memory: &mut Vec<u8>) {
         let (key, args) = self.scheduled[index].take().expect("任务只执行一次");
         assert!(

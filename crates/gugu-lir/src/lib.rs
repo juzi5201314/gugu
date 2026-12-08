@@ -39,7 +39,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 /// LIR query 与 world 的 schema，与 body revision 同步。
-pub const SCHEMA: u32 = 39;
+pub const SCHEMA: u32 = 40;
 
 /// 非语义进程内缓存句柄包装：不进入序列化，不参与 `World` 内容相等比较。
 #[derive(Clone, Default)]

@@ -52,7 +52,7 @@ GIR 和 LIR 分别以一个函数、闭包、初始化器或编译器生成 glue
 - `signature`：规范化参数、返回类型和 effect；
 - `source_scopes`：可恢复到 HIR span 的内联作用域树；
 - `flags`：是否可 panic、可 suspend、可分配、含 unsafe 或属于 runtime glue；
-- `revision`：GIR 的结构版本由 `GIR_REVISION` 固定；当前 LIR 为 35，concrete GIR schema 为 9，LIR build schema 为 37。
+- `revision`：GIR 的结构版本由 `GIR_REVISION` 固定；当前 LIR 为 36，concrete GIR schema 为 9，LIR build schema 为 40。
 
 HIR 聚合与具体 GIR 布局按声明顺序保存枚举判别值，稳定类型键包含这张表。语义 GIR 的变体编号仍为稠密下标；LIR 在写入 tag 时映射到 repr 值，读取判别值、比较与根初始化时恢复该编号。128 位 repr 的高字为符号扩展，因为语言判别值必须是 `int`；低 64 位足以唯一辨认变体。
 
@@ -167,6 +167,8 @@ view lease阻止同一容器的结构性写入、rehash、树旋转或 backing r
 
 语言级普通赋值在具体类型已知后必须展开成所需 `ValueAction`/`ResourceAction` 和最终 `Assign`；优化器只能在证明不改变观察结果时删除动作。向 GC 可达对象的引用字段写入必须成为 `GcWrite`，不能退化为裸 `Assign`。
 
+COW 死复制消除只对未取址且未标记 `pinned_storage` 的局部槽应用局部活跃性证明。被闭包捕获的 string 即使没有显式局部读取，也会经环境中的 cell 访问，必须保留初始化快照；GIR pipeline revision 8 使旧的消除结果失效。
+
 资源捕获沿用 `Resource` placement 的受管 cell：闭包环境保存该 cell 的精确根，创建者与闭包共享同一槽。`pinned_storage` 阻止词法退出释放捕获槽，收集器在 cell 不可达时通过 descriptor 结束其租约。`Spawn(Body)` 的环境使用 direct cell，发布前对资源捕获执行 `ResourceTransfer` 标记控制页为 shared；此动作不增加租约，任务执行完也不提前释放仍可达的捕获槽。单态化需求收集在 `Spawn` 处登记 `resource_transfer` 源入口，使该隐含调用与显式 GIR 调用进入同一可达闭包。
 
 `Nop` 只在 pass 保留 source location 时临时存在；离开 GIR 优化管线前必须删除。
@@ -246,7 +248,8 @@ Range 原生循环按迭代对象的类型识别，不依赖 HIR 是否仍是区
 完成复制后立即结束 RHS 自有临时租约；调用结果只在正常后继记为已写入，不能因未记录而漏释放。
 
 栈根表是 enum 变体的并集，初始全零可追踪不表示以后能无条件追踪标量载荷。
-LIR query/world schema 为 37、body revision 为 35，包含逐根动态字节地址、C 聚合自然对齐、零大小 dyn 载荷分配、scoped callback 的 view 参数车道，以及按协程定位的 static、切片模式下标、整数 repr 判别值、受管静态槽的根登记调用、通道结果的分支构造和 Any 恢复的直接降级。
+LIR query/world schema 为 40、body revision 为 36，包含逐根动态字节地址、C 聚合自然对齐、零大小 dyn 载荷分配、scoped callback 的 view 参数车道、函数句柄入口适配及协程 sret 参数包定位，以及按协程定位的 static、切片模式下标、整数 repr 判别值、受管静态槽的根登记调用、通道结果的分支构造和 Any 恢复的直接降级。
+受管 sret 入口参数按内部指针追踪，以覆盖调用方栈槽和协程结果对象；C 回调适配器中的原生参数包仍保持 Foreign 来源，不通过 pointer cast 提升追踪权限。
 
 `try_send` / `try_recv` 的 Result 按 runtime 状态分别构造成功与失败变体。成功时才复制接收载荷，失败时才写错误判别字；不能把两个变体依次写入同一联合载荷槽，也不能在失败时读取尚未交付的接收临时槽。
 

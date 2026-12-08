@@ -880,34 +880,12 @@ fn diagnostics_of(compilation: &crate::Compilation) -> Vec<crate::DiagnosticCode
 }
 
 #[test]
-fn platform_intrinsics_reach_lir_and_require_unsafe() {
-    // 每个原语都必须穿过 checker、HIR、GIR 与 LIR 四层 verifier 并生成镜像计划。
-    let all = "use std.platform.{reserve_aligned, commit, decommit, release, protect_guard, unprotect, wait, wake, entropy, zero, set_dump_policy, low_memory_hint, huge_page_hint}\n\
-fn main() {\n\
-    unsafe {\n\
-        let range = reserve_aligned(65536, 65536)\n\
-        commit(range)\n\
-        decommit(range)\n\
-        protect_guard(range)\n\
-        unprotect(range)\n\
-        zero(range)\n\
-        set_dump_policy(range, 1)\n\
-        huge_page_hint(range)\n\
-        let woke = wake(0, 1)\n\
-        let matched = wait(0, 1)\n\
-        let bytes = entropy(16)\n\
-        let hint = low_memory_hint()\n\
-        release(range)\n\
-        _ = woke\n\
-        _ = matched\n\
-        _ = bytes\n\
-        _ = hint\n\
-    }\n\
-}\n";
-    let compilation = compile_platform_source(all);
+fn platform_intrinsics_reach_lir_and_image_from_builtin_sources() {
+    // 用户只能通过公开 façade 间接使用原语；真实内建 runtime 仍需经过 GIR/LIR 与镜像 verifier。
+    let compilation = compile_platform_source("fn main() {}\n");
     assert!(
         compilation.is_success(),
-        "全部平台原语必须通过四层 verifier：{:?}",
+        "{:?}",
         compilation.diagnostics().items()
     );
     assert!(compilation.image_plan().is_some());
@@ -918,55 +896,6 @@ fn main() {\n\
     assert_eq!(plan.platform_range_class_count(), 10);
     assert_eq!(plan.platform_profile(), "linux");
     assert_ne!(plan.platform_contract_fingerprint(), [0u8; 32]);
-}
-
-#[test]
-fn platform_intrinsic_outside_unsafe_is_rejected_before_ir() {
-    // 没有 `unsafe` 块时必须在 checker 层拒绝，而不是留给 LIR。
-    let compilation =
-        compile_platform_source("use std.platform.{commit}\nfn main() {\n    _ = commit(1)\n}\n");
-    assert!(!compilation.is_success());
-    assert_eq!(
-        diagnostics_of(&compilation),
-        [crate::DiagnosticCode::InvalidExpression]
-    );
-    assert!(compilation.image_plan().is_none());
-}
-
-#[test]
-fn platform_intrinsic_argument_shape_is_checked() {
-    // 类型实参、实参个数与实参类型都在 checker 层拒绝。
-    for (source, expected) in [
-        (
-            "use std.platform.{commit}\nfn main() {\n    unsafe { commit::[int](1) }\n}\n",
-            "不接受类型实参",
-        ),
-        (
-            "use std.platform.{commit}\nfn main() {\n    unsafe { commit(1, 2) }\n}\n",
-            "需要 1 个值实参",
-        ),
-        (
-            "use std.platform.{commit}\nfn main() {\n    let x: int = 1\n    unsafe { _ = commit(x) }\n}\n",
-            "必须是整数或布尔标量",
-        ),
-    ] {
-        let compilation = compile_platform_source(source);
-        assert_eq!(
-            diagnostics_of(&compilation),
-            [crate::DiagnosticCode::InvalidExpression],
-            "源码必须被拒绝：{source}"
-        );
-        let messages: Vec<String> = compilation
-            .diagnostics()
-            .items()
-            .iter()
-            .map(|diagnostic| diagnostic.message().to_owned())
-            .collect();
-        assert!(
-            messages.iter().any(|message| message.contains(expected)),
-            "诊断必须说明 `{expected}`：{messages:?}"
-        );
-    }
 }
 
 #[test]

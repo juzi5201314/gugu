@@ -13,6 +13,72 @@ pub(super) fn run_runtime_contracts() {
     callback_completion_follows_root_and_stack_retirement();
 }
 
+#[test]
+fn coroutine_sret_result_survives_completion_and_join() {
+    let mut harness = runtime_harness();
+    harness.block_budget = 2048;
+    let mut memory = vec![0; 131072];
+    let storage = 16384;
+    let cold = storage + 128;
+    let node = storage + 960;
+    for (address, value) in [
+        (HOT + 16, PROCESSOR),
+        (PROCESSOR + 4008, node),
+        (PROCESSOR + 4032, 1),
+        (PROCESSOR + 4064, ROOT_TABLE),
+        (ROOT_TABLE, 8),
+        (node + 8, storage),
+        (storage, 16),
+        (storage + 48, cold),
+        (storage + 80, 65536),
+        (storage + 88, 4096),
+        (cold + 528, storage),
+        (PROCESSOR + 3848, 4096),
+        (NODE, 12000),
+        (NODE + 8, 0x1234),
+    ] {
+        put(&mut memory, address, value);
+    }
+    let sret = crate::runtime::COROUTINE_RESULT_SRET | 1;
+    assert_eq!(
+        harness.run(
+            "scheduler",
+            "prepare_child",
+            &[PROCESSOR, 0xfeed, NODE, 1, sret, 1],
+            &mut memory
+        ),
+        [storage]
+    );
+    let pack = storage + 704;
+    assert_eq!(word(&memory, pack), 12000);
+    assert_eq!(word(&memory, pack + 8), 0x1234, "隐藏参数不能覆盖环境车道");
+    // 模拟 GC 更新参数包根，完成路径必须读取最新地址。
+    put(&mut memory, pack, 12128);
+    put(&mut memory, 12128, 123);
+    put(&mut memory, 12136, 456);
+    put(&mut memory, 12144, 789);
+    harness.run(
+        "scheduler",
+        "finish_hot",
+        &[storage, 0xdead, 0xbeef],
+        &mut memory,
+    );
+    assert_eq!(word(&memory, cold + 368), 1);
+    assert_eq!(word(&memory, cold + 376), 12128);
+    assert_eq!(word(&memory, ROOT_TABLE + 8), 1, "结果根接替参数包根");
+    put(&mut memory, NODE, 24);
+    harness.run(
+        "scheduler",
+        "take_result",
+        &[storage, NODE + 32, NODE],
+        &mut memory,
+    );
+    assert_eq!(word(&memory, NODE + 32), 123);
+    assert_eq!(word(&memory, NODE + 40), 456);
+    assert_eq!(word(&memory, NODE + 48), 789);
+    assert_eq!(word(&memory, ROOT_TABLE + 8), 0);
+}
+
 fn callback_storage_reuses_retired_records_and_pressure_releases_mapping() {
     let mut harness = runtime_harness();
     harness.block_budget = 2048;

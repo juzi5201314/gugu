@@ -431,7 +431,10 @@ fn glob_matches(root: &Path, pattern: &str) -> Vec<PathBuf> {
 fn emit_path(out_dir: &Path, recorded: &str) -> Option<PathBuf> {
     use std::path::Component;
     let mut cleaned = PathBuf::new();
-    for component in Path::new(recorded).components() {
+    // 扩展长度路径的 components 不把 `/` 视为分隔符，与 std.path 的原生边界保持一致。
+    #[cfg(windows)]
+    let recorded = recorded.replace('/', "\\");
+    for component in Path::new(&recorded).components() {
         match component {
             Component::ParentDir => {
                 if !cleaned.pop() {
@@ -574,7 +577,10 @@ pub(crate) fn run_build_task(
         return Ok(None);
     };
     let host = TargetName::host().unwrap_or(target);
-    let dir = build_dir(workspace_root, options, package);
+    let dir =
+        std::path::absolute(build_dir(workspace_root, options, package)).map_err(|error| {
+            emit_cli_error(format, &format!("无法解析 build task 绝对路径: {error}"));
+        })?;
     let out_dir = dir.join("out");
     let record_path = dir.join("record");
     let inputs_path = dir.join("inputs");
@@ -772,6 +778,41 @@ impl BuildTaskOutput {
 mod tests {
     use super::*;
     use gugu_compiler::EMBEDDED_ARTIFACTS;
+
+    #[test]
+    fn generated_module_records_preserve_paths_and_reject_parent_escape() {
+        let base = Path::new("target/build/demo/out");
+        let record = parse_record(
+            "emit\tgenerated\ttarget/build/demo/out/nested/../generated.gg\n",
+            base,
+        );
+        assert!(record.errors.is_empty());
+        assert_eq!(record.emits.len(), 1);
+        assert_eq!(record.emits[0].0, "generated");
+        assert_eq!(Path::new(&record.emits[0].1), base.join("generated.gg"));
+        for path in [
+            "target/build/demo/out/../escaped.gg",
+            "target/build/demo/outside/file.gg",
+        ] {
+            assert!(emit_path(base, path).is_none());
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_generated_module_records_preserve_verbatim_drive_and_unc_roots() {
+        for base in [r"\\?\C:\工程\target\out", r"\\?\UNC\server\share\out"] {
+            let path = format!("{base}/nested/../generated猫😀.gg");
+            let record = parse_record(&format!("emit\tgenerated\t{path}\n"), Path::new(base));
+            assert!(record.errors.is_empty(), "{:?}", record.errors);
+            assert_eq!(
+                Path::new(&record.emits[0].1),
+                Path::new(base).join("generated猫😀.gg")
+            );
+            assert!(Path::new(&record.emits[0].1).is_absolute());
+            assert!(emit_path(Path::new(base), &format!("{base}/../escaped.gg")).is_none());
+        }
+    }
 
     #[test]
     fn dynamic_library_record_reaches_linux_image_without_explicit_interpreter() {

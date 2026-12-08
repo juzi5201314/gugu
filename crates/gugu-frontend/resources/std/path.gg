@@ -411,11 +411,14 @@ pub fn native_bytes(path: Path) Result[Bytes, io.Error] {
     if has_nul(bytes) { return Err(io.Error::InvalidInput) }
     let data = unsafe { alloc_bytes((path.value.len() + 1) * 2) }
     let source = unsafe { bytes.as_slice() }
+    let extended = source.len() >= 4 && source[0] == 92 && source[1] == 92 && source[2] == 63 && source[3] == 92
     let index = 0
     let out = 0
     while index < source.len() {
         let width = encoded_width(source[index])
         let scalar = decode_scalar(source, index, width)
+        // Win32 扩展长度路径不自动转换斜杠；只在原生边界规范化，保留 Path 原值。
+        if extended && scalar == 47 { scalar = 92 }
         if scalar >= 65536 {
             scalar = scalar - 65536
             let high = 55296 + (scalar >> 10)

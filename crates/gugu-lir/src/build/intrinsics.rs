@@ -7,8 +7,9 @@ use crate::body::{
 use crate::gir::placement::PlacementKind;
 use crate::runtime::{
     COROUTINE_PACK_ALIGN, COROUTINE_PACK_BYTES, COROUTINE_PACK_FLOAT_LANES,
-    COROUTINE_PACK_INTEGER_LANES, COROUTINE_PACK_TRACE_NONE, coroutine_pack_float_offset,
-    coroutine_pack_integer_offset, coroutine_pack_trace_code, coroutine_pack_trace_shift,
+    COROUTINE_PACK_INTEGER_LANES, COROUTINE_PACK_TRACE_NONE, COROUTINE_RESULT_SRET,
+    coroutine_pack_float_offset, coroutine_pack_integer_offset, coroutine_pack_trace_code,
+    coroutine_pack_trace_shift,
 };
 use crate::{gir::body as g, hir};
 
@@ -903,26 +904,26 @@ impl Builder<'_> {
             let value = self.operand(operand)?;
             lanes.extend(self.computed_values(value)?);
         }
-        // 子协程结果字在 ABI 上是一个字：结果类型含根车道时它指向带描述符的载荷对象，因此
-        // 当结果类型含根车道时，结束后的结果字必须按该车道的根种类登记，供 Join 取走前扫描。
+        // 根种类与 sret 标志随入口 ABI 一同交给调度器。
         let result_kind = self.spawn_result_kind(ty)?;
         self.spawn_call(code, &lanes, ty, result_kind)
     }
 
-    /// spawn 结果字里根的 lane map 编码；结果类型不含根车道时为 0。
-    ///
-    /// 复用帧存储的同一套分类（`Builder::roots`）：结果字是载荷对象的引用，取该类型的第一个根
-    /// 车道种类即可（Direct 的判别值是 0，所以这里必须用 lane map 编码 `n + 1` 才不会与
-    /// 「不含根」混淆），载荷对象内部形状由它自带的描述符决定。
+    fn spawn_result_type(&self, ty: u32) -> Result<Option<u32>, Diagnostic> {
+        match self.kind(ty) {
+            TypeKind::Join(payload) => Ok(Some(*payload)),
+            _ => self.ok_payload(ty),
+        }
+    }
+
+    /// sret 结果字指向带描述符的完整载荷对象，直接返回仍按首车道根种类登记。
     fn spawn_result_kind(&self, ty: u32) -> Result<u64, Diagnostic> {
-        // 协程句柄的具体类型直接给出结果载荷类型；其它形态退回按 Result 形聚合体拆解。
-        let payload = match self.kind(ty) {
-            TypeKind::Join(payload) => *payload,
-            _ => match self.ok_payload(ty)? {
-                Some(payload) => payload,
-                None => return Ok(0),
-            },
+        let Some(payload) = self.spawn_result_type(ty)? else {
+            return Ok(0);
         };
+        if self.indirect_abi(payload) {
+            return Ok(COROUTINE_RESULT_SRET | coroutine_pack_trace_code(0));
+        }
         Ok(self
             .roots(payload)
             .first()
@@ -952,9 +953,23 @@ impl Builder<'_> {
             );
             self.store(slot, zero, 8, false);
         }
-        let mut gpr = 0usize;
-        let mut xmm = 0usize;
+        // sret 载荷跨父子协程存活，复用带类型描述符的分配路径和参数包根。
+        let indirect = result_kind & COROUTINE_RESULT_SRET != 0;
         let mut trace = COROUTINE_PACK_TRACE_NONE;
+        if indirect {
+            let payload = self.spawn_result_type(ty)?.expect("sret 必有结果类型");
+            let bytes = self.layout(payload).layout.expect("结果布局").size;
+            let placement = if self.layout(payload).passing.has_resource() {
+                PlacementKind::Resource
+            } else {
+                PlacementKind::LocalHeap
+            };
+            let result = self.allocate(payload, bytes, placement, None)?;
+            self.store(blob, result, 8, false);
+            trace = self.lane_trace(&self.machine_type(result), 0);
+        }
+        let mut gpr = usize::from(indirect);
+        let mut xmm = 0usize;
         for lane in lanes {
             let kind = self.machine_type(*lane);
             if matches!(kind.ty, Type::F32 | Type::F64) {

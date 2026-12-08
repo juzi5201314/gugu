@@ -1,0 +1,29 @@
+//! async 的直接调用与捕获闭包都必须保留完整返回值。
+use std.test.{assert}
+
+fn text() string = "quick"
+fn aggregate() (string, string, int) = ("large", "payload", 321)
+
+fn main() {
+    let seed = "captured"
+    let captured = async { seed }
+    match captured.wait() {
+        Ok(value) => assert(value == "captured"),
+        Err(_) => panic("捕获闭包意外失败"),
+    }
+    let direct = async text()
+    match direct.wait() {
+        Ok(value) => assert(value == "quick"),
+        Err(_) => panic("文本返回意外失败"),
+    }
+    let scalar = async { 99 }
+    match scalar.wait() {
+        Ok(value) => assert(value == 99),
+        Err(_) => panic("标量返回意外失败"),
+    }
+    let large = async aggregate()
+    match large.wait() {
+        Ok(value) => assert(value == ("large", "payload", 321)),
+        Err(_) => panic("大聚合返回意外失败"),
+    }
+}

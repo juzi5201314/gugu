@@ -1,0 +1,15 @@
+//! timeout 成功分支必须完整返回整数和文本。
+use std.time.{Duration, timeout}
+use std.test.{assert}
+use std.io.{println}
+
+fn main() {
+    match timeout(Duration::from_secs(10), fn(_token) { "quick" }) {
+        Ok(value) => { assert(value == "quick"); println(value) },
+        Err(_) => panic("立即完成的操作不应超时"),
+    }
+    match timeout(Duration::from_secs(10), fn(_token) { 99 }) {
+        Ok(value) => { assert(value == 99); println(value) },
+        Err(_) => panic("立即完成的操作不应超时"),
+    }
+}

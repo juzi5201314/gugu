@@ -130,12 +130,13 @@ fn remove_dead_copies(editor: &mut Editor) -> Result<bool, Diagnostic> {
             let dead = {
                 let statement = editor.statement(index);
                 let is_dead = match &statement.kind {
-                    // `CowSnapshot` 的写入目标是 `Assign` 的 local，可安全按活跃性删除；
+                    // 被捕获或取址的槽可经别名读取，局部活跃性不足以证明复制无用。
                     // `ValueAction::Copy` 同时承担初始化语义，删除会破坏初始化数据流。
                     StatementKind::Assign(place, Rvalue::CowSnapshot(source))
                         if place.is_local() && place.local != source.local =>
                     {
-                        !live.contains(place.local)
+                        let local = &editor.body().locals[place.local.index()];
+                        !local.pinned_storage && !local.address_taken && !live.contains(place.local)
                     }
                     _ => false,
                 };

@@ -11,6 +11,18 @@ const RECORDS: u64 = 8192;
 const CHANNEL: u64 = 8448;
 const OTHER_CHANNEL: u64 = 8704;
 
+#[test]
+fn timeout_public_api_reaches_windows_image() {
+    let output =
+        super::Compiler::shared().compile_full_for_test(super::CompileRequest::single_file(
+            "main.gg",
+            include_str!("fixtures/timeout_public.gg"),
+            super::TargetName::X86_64Windows,
+        ));
+    assert!(output.is_success(), "{:?}", output.diagnostics().items());
+    assert!(output.image_plan().is_some());
+}
+
 fn setup() -> (Harness<'static>, Vec<u8>) {
     static PROGRAM: std::sync::OnceLock<super::Compilation> = std::sync::OnceLock::new();
     let output = PROGRAM.get_or_init(|| {
@@ -47,6 +59,54 @@ fn setup() -> (Harness<'static>, Vec<u8>) {
 
 fn select(h: &mut Harness<'_>, memory: &mut Vec<u8>) -> Vec<u64> {
     h.invoke(CHANNEL_MODULE, "select_commit", &[RECORDS, 2, 0], memory)
+}
+
+#[test]
+fn parked_select_copies_completed_join_payload_at_each_case_index() {
+    for index in [0, 1] {
+        let (mut h, mut memory) = setup();
+        let join = RECORDS + index * 64;
+        let channel = RECORDS + (1 - index) * 64;
+        for (address, value) in [
+            (join, 2),
+            (join + 8, CHILD),
+            (join + 32, 9216),
+            (join + 40, 9280),
+            (join + 48, 8),
+            (9280, 16),
+            (channel, 1),
+            (channel + 8, CHANNEL),
+        ] {
+            put(&mut memory, address, value);
+        }
+        h.park_hook = Some(|h, memory| {
+            assert_eq!(word(memory, CHILD_COLD + 512), HOT);
+            h.invoke(SCHEDULER, "finish_hot", &[CHILD, 123, 456], memory);
+        });
+        assert_eq!(select(&mut h, &mut memory), [index, 0]);
+        assert_eq!(word(&memory, 9224), 123);
+        assert_eq!(word(&memory, 9232), 456);
+        assert_eq!(word(&memory, CHILD_COLD + 512), 0);
+        assert_eq!(word(&memory, CHANNEL + 64), 0);
+    }
+}
+
+#[test]
+fn parked_select_preserves_join_panic_status_and_handle() {
+    let (mut h, mut memory) = setup();
+    put(&mut memory, RECORDS + 32, 9216);
+    put(&mut memory, RECORDS + 48, 8);
+    h.park_hook = Some(|h, memory| {
+        put(memory, CHILD_COLD + 544, 1);
+        h.invoke(SCHEDULER, "finish_hot", &[CHILD, 999, 0], memory);
+    });
+    // Join 的 panic 是胜出分支中的 Err 载荷，不是 select 自身的 send-on-closed 状态。
+    assert_eq!(select(&mut h, &mut memory), [0, 0]);
+    assert_eq!(word(&memory, 9216), 1);
+    assert_eq!(word(&memory, 9224), 999);
+    assert_eq!(word(&memory, CHILD_COLD + 544), 0);
+    assert_eq!(word(&memory, CHILD_COLD + 512), 0);
+    assert_eq!(word(&memory, CHANNEL + 64), 0);
 }
 
 #[test]

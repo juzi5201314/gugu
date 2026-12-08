@@ -422,6 +422,8 @@ pub fn select_commit(records: *(), count: uint, has_default: byte) (uint, uint) 
     }
     if has_default != 0 { return (1000000, 0) }
     let cursor: uint = 0
+    // 通道节点会写入胜出下标；Join 只唤醒，因此用越界哨兵区分唤醒来源。
+    store_word(current_hot() + 40, count)
     while cursor < count {
         let at = record(base, cursor)
         let op = word(at)
@@ -438,5 +440,15 @@ pub fn select_commit(records: *(), count: uint, has_default: byte) (uint, uint) 
     let hot = current_hot()
     let winner = word(hot + 40)
     unregister_select(base, count, hot)
+    if winner == count {
+        let join_index: uint = 0
+        while join_index < count {
+            if word(record(base, join_index)) == 2 && commit_case(base, join_index) == 1 {
+                return (join_index, 0)
+            }
+            join_index = join_index + 1
+        }
+        die()
+    }
     (winner, 0)
 }

@@ -1,5 +1,6 @@
 use std.text.normalization_tables as tables
 use std.text.unicode.{TextSegments, case_mapping, utf8_scalar_width, write_utf8_scalar}
+use std.vec.{Vec}
 
 pub struct UnicodeVersion { pub major: int, pub minor: int, pub patch: int }
 
@@ -327,6 +328,62 @@ pub fn utf8_decode_lossy(source: Bytes) string {
         }
     }
     unsafe { std.runtime.string_from_utf8_unchecked(data) }
+}
+
+// 非配对 surrogate 每次消耗一个 code unit，以保留后续合法代理对。
+fn utf16_scalar(source: &[u16], index: int) (uint, int) {
+    let first = uint(source[index])
+    if first < 0xD800 || first > 0xDFFF { return (first, 1) }
+    if first <= 0xDBFF && index + 1 < source.len() {
+        let second = uint(source[index + 1])
+        if second >= 0xDC00 && second <= 0xDFFF {
+            return (0x10000 + ((first - 0xD800) << 10) + second - 0xDC00, 2)
+        }
+    }
+    (0x110000, 1)
+}
+
+fn decode_utf16(source: &[u16], lossy: bool) Result[string, EncodingError] {
+    let length = 0
+    let index = 0
+    while index < source.len() {
+        let (scalar, width) = utf16_scalar(source, index)
+        if scalar == 0x110000 && !lossy { return Err(EncodingError { offset: index }) }
+        length = length + utf8_scalar_width(if scalar == 0x110000 { 0xFFFD } else { scalar })
+        index = index + width
+    }
+    let data = unsafe { alloc_bytes(length) }
+    index = 0
+    let out = 0
+    while index < source.len() {
+        let (scalar, width) = utf16_scalar(source, index)
+        let value = if scalar == 0x110000 { uint(0xFFFD) } else { scalar }
+        let bytes = utf8_scalar_width(value)
+        write_utf8_scalar(data, out, value, bytes)
+        out = out + bytes
+        index = index + width
+    }
+    Ok(unsafe { std.runtime.string_from_utf8_unchecked(data) })
+}
+
+pub fn utf16_decode(source: &[u16]) Result[string, EncodingError] = decode_utf16(source, false)
+pub fn utf16_decode_lossy(source: &[u16]) string {
+    match decode_utf16(source, true) {
+        Ok(value) => value,
+        Err(_) => unsafe { std.hint.unreachable() },
+    }
+}
+
+pub fn utf16_encode(source: string) Vec[u16] {
+    let result = Vec[u16]::new()
+    for value in source.chars() {
+        let scalar = uint(value)
+        if scalar >= 0x10000 {
+            result.push(u16(0xD800 + ((scalar - 0x10000) >> 10)))
+            result.push(u16(0xDC00 + ((scalar - 0x10000) & 0x3FF)))
+        } else { result.push(u16(scalar)) }
+    }
+    result
 }
 
 pub enum NormalizationForm { NFC, NFD, NFKC, NFKD }

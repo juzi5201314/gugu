@@ -107,3 +107,31 @@ fn unicode_conformance() {
     check_boundaries(include_str!("fixtures/GraphemeBreakTest.txt"), 0);
     check_boundaries(include_str!("fixtures/WordBreakTest.txt"), 1);
 }
+
+#[test]
+fn unicode_public_api_preserves_values_and_utf16_errors() {
+    let output = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/unicode_api.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(output.is_success(), "{:?}", output.diagnostics().items());
+    let mut harness = Harness::new(&output);
+    let mut memory = vec![0; 262144];
+    assert!(
+        harness
+            .invoke("main.gg", "main", &[], &mut memory)
+            .is_empty()
+    );
+}
+
+#[test]
+fn unicode_public_api_reaches_windows_image() {
+    let output = Compiler::shared().compile_full_for_test(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/unicode_api.gg"),
+        TargetName::X86_64Windows,
+    ));
+    assert!(output.is_success(), "{:?}", output.diagnostics().items());
+    assert!(output.image_plan().is_some());
+}

@@ -15,6 +15,11 @@ pub const COROUTINE_PACK_BYTES: usize = 208;
 /// 参数包要求的对齐：XMM 车道按 16 字节装载。
 pub const COROUTINE_PACK_ALIGN: usize = 16;
 
+/// 协程直接返回槽的字节数；sret 在此只保存完整载荷对象的指针。
+pub const COROUTINE_RESULT_BYTES: u64 = 16;
+/// spawn 第四参的低三位仍为结果根种类，第四位表示入口使用隐藏 sret 参数。
+pub const COROUTINE_RESULT_SRET: u64 = 1 << 3;
+
 /// 整数车道在包内的相对偏移。
 pub const fn coroutine_pack_integer_offset(lane: usize) -> usize {
     lane * COROUTINE_PACK_INTEGER_STRIDE

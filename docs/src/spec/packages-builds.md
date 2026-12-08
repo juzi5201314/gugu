@@ -310,6 +310,8 @@ fn run(executable: string, args: &[string], options: RunOptions) ProcessOutput
 
 构建信息通过这些类型化 API 传递，不解析 stdout 魔法指令。所有 `std.build` 调用共享一条按序追加的原生 action 记录：构建宿主在任务开始时写入 out_dir/host/target/features 头，每个 API 追加对应条目，宿主在任务结束时回收——因此 `std.build` 只能在 build task 上下文中调用，任务外调用（包括普通程序里的调用）一律 panic。`emit_module` 的文件必须位于 `out_dir()` 下，并以保留根 `generated.<name>` 加入当前 package；同名用户模块或重复 emit 是错误。`link_library` 的 kind 只能是 `"static"` 或 `"dynamic"`，最终仍由 Gugu 编译器写 ELF/PE，不调用系统链接器。`dynamic` 记录映射为纯装载依赖（ELF `DT_NEEDED`/PE 导入目录条目，不产生待解析符号）；`static` 需要归档搜索路径通道，本版本未接入，记录即构建错误。`link_search` 与 `link` 的 `path` 字段记录为元数据，链接器搜索路径在本版本未接入。`define_cfg*` 不能覆盖内置 cfg、feature 或另一不同值，并进入缓存 key。`run` 捕获 stdout/stderr，进程非零退出不会自动 panic，由 build.gg 根据 `code` 决定；无法启动进程则 panic。
 
+`out_dir()` 返回宿主绝对路径，包括调用者使用相对 `--target-dir` 的情况。返回值可直接拼接 `/generated.gg` 后构造 Path 写入，再以同一字符串调用 `emit_module`。Windows 的扩展长度盘符路径和 UNC 路径在文件访问与生成记录回收时采用相同的分隔符规则，保留原绝对根；词法归一仍须拒绝越出 out_dir 的路径。
+
 在 x86_64 Linux 上，回收 `link_library("dynamic", name, "")` 记录后，目标编译必须采用所选工具链的默认动态解释器，并为可达普通外调补齐线程桥接依赖；不要求构建记录提供解释器，也不要求程序使用 Resolver 或环境 API 来间接启用动态装载。首次执行与缓存复用同一记录时，这些链接语义一致。目标装载契约见[平台与 ABI 参考](platform-abi.md#executable-image-forms)。
 
 build.gg 首次构建必定执行。执行期间调用 `rerun_if_changed` / `rerun_if_env_changed` 记录下一次重跑条件；任一匹配输入变化、build.gg/清单/build 依赖变化、宿主/目标/feature 变化或 `rerun_always` 都使任务失效。一次成功执行没有登记任何 rerun 条件时，默认 package 归档范围内任一文件变化都重跑，与 Cargo build.rs 一致。
