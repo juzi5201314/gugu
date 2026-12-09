@@ -21,6 +21,44 @@ fn tcp_connect_local_preserves_public_call_and_resource_lifetimes() {
     assert_eq!(h.close_requests[0][1], 42);
 }
 
+#[test]
+fn udp_send_to_success_supports_string_interpolation_on_windows() {
+    let protocol = super::super::process::protocol_source(
+        TargetName::X86_64Windows,
+        include_str!("../fixtures/udp_send_to.gg"),
+    );
+    let mut h = protocol.harness();
+    let mut memory = vec![0; 262144];
+    setup(&mut h, &mut memory);
+    h.machine_hook = Some(super::super::printing::capture);
+    h.script.extend([(8, 10, 0), (27, 0, 997)]);
+    h.native_hook = Some(|_, op, request, memory| {
+        if op != 27 {
+            return;
+        }
+        let buffer = word(memory, request + 8);
+        assert_eq!((word(memory, request), word(memory, buffer)), (42, 4));
+        let data = word(memory, buffer + 8) as usize;
+        assert_eq!(&memory[data..data + 4], b"ping");
+        assert_eq!(word(memory, request + 48), 16);
+        let addr = word(memory, request + 40) as usize;
+        assert_eq!(&memory[addr..addr + 8], &[2, 0, 35, 40, 127, 0, 0, 1]);
+    });
+    h.park_hook = Some(|h, memory| {
+        let n = word(memory, CONTROL + 1232);
+        h.invoke(TRANSPORT, "service", &[], memory);
+        assert!(h.woken.is_empty(), "须等到 IOCP 交付发送结果");
+        h.invoke(TRANSPORT, "complete_windows", &[n, 4, 0], memory);
+    });
+    h.invoke("main.gg", "send", &[CELL], &mut memory);
+    assert!(h.script.is_empty());
+    assert_eq!(h.woken, [SLOT]);
+    assert_eq!(
+        h.calls.last().unwrap(),
+        &(1, b"sent=()\n".iter().copied().map(u64::from).collect())
+    );
+}
+
 fn connect_progress(h: &mut Harness<'_>, memory: &mut Vec<u8>) {
     let stage = word(memory, 384);
     put(memory, 384, stage + 1);

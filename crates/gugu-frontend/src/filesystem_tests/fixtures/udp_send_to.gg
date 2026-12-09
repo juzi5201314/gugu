@@ -1,0 +1,19 @@
+//! 校验 UDP 发送与成功载荷的格式化。
+use std.io.{println}
+use std.net.{UdpSocket, SocketAddr, Ipv4Addr, IpAddr, DatagramBindOptions}
+use std.text.{Bytes}
+
+fn send(socket: &UdpSocket) {
+    let target = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), 9000)
+    match socket.send_to(Bytes::from_string("ping"), target) {
+        Ok(sent) => println(f"sent={sent}"),
+        Err(_) => panic("UDP 发送失败"),
+    }
+}
+
+fn main() {
+    let target = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), 9000)
+    if let Ok(socket) = UdpSocket::bind(target, DatagramBindOptions::new()) {
+        send(&socket)
+    }
+}

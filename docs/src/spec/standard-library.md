@@ -946,7 +946,7 @@ fn UdpSocket.send_to(self: &Self, source: Bytes, target: SocketAddr)
     Result[(), io.Error]
 ```
 
-recv_from 每次消费恰好一个 datagram。若 destination 太小，len 等于实际写入长度且 truncated 为 true；尾部被丢弃，绝不静默伪装成完整报文。零长度 datagram 返回 len 0、truncated false。recv_packet 分配恰好容纳完整 datagram 的 Bytes；max_len 为调用方给出的分配上界，负值 panic，报文超过上界时消费该报文并返回 MessageTooLarge。send_to 要么提交整个 datagram 并返回成功，要么返回错误，不报告短写。UdpSocket 与 TcpStream 一样允许一个接收方向操作和一个发送方向操作并行，同方向请求按状态机到达顺序排队。
+recv_from 每次消费恰好一个 datagram。若 destination 太小，len 等于实际写入长度且 truncated 为 true；尾部被丢弃，绝不静默伪装成完整报文。零长度 datagram 返回 len 0、truncated false。recv_packet 分配恰好容纳完整 datagram 的 Bytes；max_len 为调用方给出的分配上界，负值 panic，报文超过上界时消费该报文并返回 MessageTooLarge。send_to 要么提交整个 datagram 并返回 `Ok(())`，要么返回错误，不报告字节数或短写。若将成功载荷用于默认字符串插值，按普通 unit 的 `Print` 规则输出 `()`。UdpSocket 与 TcpStream 一样允许一个接收方向操作和一个发送方向操作并行，同方向请求按状态机到达顺序排队。
 
 `recv` 与 `recv_cancel` 返回 `DatagramRecv { len, truncated }`；len 是写入 destination 的 byte 数，每次恰好消费一个来自 connected peer 的 datagram，截断与零长度报文规则和 recv_from 相同。connected UDP 不提供来源地址，因为 peer 已固定。
 
