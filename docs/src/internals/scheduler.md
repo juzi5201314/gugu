@@ -335,7 +335,7 @@ result写入Release，恢复coroutine以Acquire取得后读取。一个wait gene
 
 镜像内 `channel.select_commit` 在阻塞恢复后、返回胜出编号前逐项撤去当前协程的登记：Join 清除匹配的 `join_waiter`，channel 从相应队列摘除该协程的所有 wait-node，保留其它等待者及其 FIFO 顺序。`timeout` 的 timer 分支胜出后，operation 的迟到完成因此不能把已经结束的主协程重新放进 runnable 队列。
 
-阻塞前将 `wait_word` 置为 case 数量这一越界哨兵。通道交付写回实际 case 编号；Join 完成只唤醒等待者，因此恢复时仍为哨兵就按源码顺序重新提交已完成的 Join，复制完整 Ok 载荷或传播 Panic 句柄及状态。不得把未写入的结果槽当作成功返回，也不得把 Join 唤醒误认为第 0 个 case。
+阻塞前将 `wait_word` 置为 case 数量这一越界哨兵。通道交付写回实际 case 编号；Join 完成只唤醒等待者，因此恢复时仍为哨兵就按此次已生成的随机顺序重新提交已完成的 Join，复制完整 Ok 载荷或传播 Panic 句柄及状态。不得把未写入的结果槽当作成功返回，也不得把 Join 唤醒误认为第 0 个 case。
 
 GIR lowering 为每个当前 `select` 的候选保存其结果 place、模式和分支 body，按排除 default 后的候选序号生成 ready 分派。操作数求值完成后，才把当前候选连续追加到 owner 的 case 池；操作数中嵌套的 `select` 拥有独立范围。不得在整函数的 case 表中用局部 arm 编号查找首个匹配，否则后续和嵌套 `select` 会读到别次操作的结果。
 
@@ -345,7 +345,7 @@ GIR lowering 为每个当前 `select` 的候选保存其结果 place、模式和
 
 HIR把无 case且无 default的形式标为 `SelectPlan::Never`。scheduler对此不生成 source锁或随机取模，只通过专用 never wait记录把 coroutine置 Waiting；该记录没有普通 waker，何时因 runtime终止而不再执行只消费 `TerminationPlan`。只有至少一个非 default case时才进入下述算法。
 
-coroutine 的 `select_rng` 使用 xoshiro256++。一次 next固定为 `result = rotl(s0 + s3, 23) + s0`，再执行 `t = s1 << 17; s2 ^= s0; s3 ^= s1; s1 ^= s2; s0 ^= s3; s2 ^= t; s3 = rotl(s3, 45)`，全部 `u64` 环绕。初始32字节状态为 BLAKE3-256(`gugu-select-rng-v1`、OS entropy、CoroutineId、进程启动 nonce)；全零时把 `s0`置1。该状态不与 `std.random`共享。`uniform(n)` 固定使用 threshold rejection：`threshold = 0u64.wrapping_sub(n) % n`，重复取值直到 `x >= threshold`，返回 `x % n`；所有 rejection与 permutation生成都在锁外执行。
+当前镜像以每个协程冷记录的 `select_rng` 保存独立 xoshiro256++ 状态，与 `std.random` 仅共用算法。第一次遇到多候选选择时，以单调时钟和冷记录地址混合、经 SplitMix64 展开；选择过程中不访问阻塞熵源。随机有界采样使用 threshold rejection。单 worker 镜像在 case 记录的最后一字原地生成 Fisher–Yates 排列，按排列提交第一个就绪分支，未就绪时也按该顺序登记；返回的仍是原始分支下标。排列不分配额外内存且不改变源码操作数求值顺序。
 
 取得任何 source锁前，runtime按 `case_count` 准备 readiness scratch：case数不超过8时使用当前 processor 上 `SelectScratchCache` 的内联8个 `u64`；更大时按 size class或临时 extent取得 `ceil(case_count / 64)` 个 word，并把 handle 写入 `SelectTxn`。scratch不保存 managed pointer，cleanup后立即归还或进入不超过 `select_scratch_cache_bytes` 的 processor-local cache。case record还必须预留其临界写可能产生的 barrier entry；若当前 buffer不足，refill在锁外完成。
 

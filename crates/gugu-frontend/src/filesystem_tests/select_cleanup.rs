@@ -6,6 +6,7 @@ const SCHEDULER: &str = "std/runtime/scheduler.gg";
 const HOT: u64 = 128;
 const CHILD: u64 = 256;
 const CHILD_COLD: u64 = 512;
+const COLD: u64 = 1280;
 const PROCESSOR: u64 = 2048;
 const RECORDS: u64 = 8192;
 const CHANNEL: u64 = 8448;
@@ -41,6 +42,7 @@ fn setup() -> (Harness<'static>, Vec<u8>) {
     h.heap = 32768;
     for (at, value) in [
         (HOT + 16, PROCESSOR),
+        (HOT + 48, COLD),
         (CHILD + 16, PROCESSOR),
         (CHILD + 48, CHILD_COLD),
         (PROCESSOR + 4048, 16384),

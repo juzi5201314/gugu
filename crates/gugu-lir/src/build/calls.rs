@@ -1080,10 +1080,8 @@ impl Builder<'_> {
             self.store_record_word(base, origin + 40, desc_bits);
             let field_word = self.constant(field, Type::I64);
             self.store_record_word(base, origin + 48, field_word);
-            let closed = self.constant(u64::from(op == 1), Type::I64);
-            self.store_record_word(base, origin + 56, closed);
         } else {
-            for word in [32, 40, 48, 56] {
+            for word in [32, 40, 48] {
                 let zero = self.constant(0, Type::I64);
                 self.store_record_word(base, origin + word, zero);
             }
@@ -1117,5 +1115,5 @@ impl Builder<'_> {
     }
 }
 
-/// select case 记录的字节数：8 个 `uint`。
+/// select case 记录的字节数：前 7 个 `uint` 存候选，第 8 个供 runtime 保存排列下标。
 const SELECT_RECORD_BYTES: u64 = 64;

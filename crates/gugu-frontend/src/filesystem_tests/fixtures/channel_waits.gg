@@ -7,4 +7,8 @@ fn main() {
     _ = channel.recv()
     _ = channel.try_send(7)
     _ = sender.wait()
+    select {
+        let result = channel.recv() => { _ = result }
+        _ => {}
+    }
 }

@@ -1,5 +1,6 @@
 use std.runtime.heap.{copy_bytes, value_size}
 use std.runtime.scheduler.{dynamic_root_publish, dynamic_root_retire, park_current, ready_hot, take_result, COROUTINE_COLD_COMPLETION_OFFSET, COROUTINE_COLD_JOIN_WAITER_OFFSET, COROUTINE_COLD_PANIC_RESULT_OFFSET, COROUTINE_COLD_RESULT_OFFSET, DYNAMIC_ROOT_KIND_CHANNEL_SLOT}
+use std.runtime.entropy.{XoshiroState, xoshiro_seed, xoshiro_below}
 
 /* 等待源控制块的 Gugu 定义；与 compiler runtime layout query 逐字段交叉校验。
  * wait-node 只保存协程句柄、generation、case 和下标偏移，禁止裸栈指针。
@@ -345,6 +346,43 @@ pub fn join_panic(handle: uint) uint {
 
 fn record(base: uint, index: uint) uint = base + index * 64
 
+// 与 CoroutineCold.select_rng 的布局一致；每个协程有独立的四字状态。
+const SELECT_RNG_OFFSET: uint = 432
+// 每条记录的最后一字只存排列下标；其余字段始终保持源码顺序。
+fn order_slot(base: uint, cursor: uint) uint = record(base, cursor) + 56
+
+fn select_order(base: uint, count: uint) {
+    if count < 2 { return }
+    let cold = word(current_hot() + 48)
+    let rng = cold + SELECT_RNG_OFFSET
+    let state = XoshiroState { a: u64(word(rng)), b: u64(word(rng + 8)), c: u64(word(rng + 16)), d: u64(word(rng + 24)) }
+    if (state.a | state.b | state.c | state.d) == 0 {
+        state = xoshiro_seed(u64(unsafe { std.runtime.monotonic_nanos() } ^ cold))
+    }
+    let cursor: uint = 0
+    while cursor < count {
+        store_word(order_slot(base, cursor), cursor)
+        cursor = cursor + 1
+    }
+    while cursor > 1 {
+        let (other, next) = xoshiro_below(state, cursor)
+        state = next
+        cursor = cursor - 1
+        let left = order_slot(base, cursor)
+        let right = order_slot(base, other)
+        let index = word(left)
+        store_word(left, word(right))
+        store_word(right, index)
+    }
+    store_word(rng, uint(state.a))
+    store_word(rng + 8, uint(state.b))
+    store_word(rng + 16, uint(state.c))
+    store_word(rng + 24, uint(state.d))
+}
+
+fn ordered_case(base: uint, count: uint, cursor: uint) uint =
+    if count == 1 { 0 } else { word(order_slot(base, cursor)) }
+
 /// 胜出分支返回前撤去本轮全部等待；败选源稍后完成不得再次唤醒旧协程。
 fn unregister_select(base: uint, count: uint, hot: uint) {
     let index: uint = 0
@@ -413,25 +451,29 @@ pub fn select_commit(records: *(), count: uint, has_default: byte) (uint, uint) 
         park_current()
         return (0, 0)
     }
-    let index: uint = 0
-    while index < count {
+    select_order(base, count)
+    let cursor: uint = 0
+    while cursor < count {
+        let index = ordered_case(base, count, cursor)
         let status = commit_case(base, index)
         if status == 2 { return (index, 3) }
         if status == 1 { return (index, 0) }
-        index = index + 1
+        cursor = cursor + 1
     }
     if has_default != 0 { return (1000000, 0) }
-    let cursor: uint = 0
+    cursor = 0
+    let hot = current_hot()
     // 通道节点会写入胜出下标；Join 只唤醒，因此用越界哨兵区分唤醒来源。
-    store_word(current_hot() + 40, count)
+    store_word(hot + 40, count)
     while cursor < count {
-        let at = record(base, cursor)
+        let index = ordered_case(base, count, cursor)
+        let at = record(base, index)
         let op = word(at)
         let handle = word(at + 8)
         let queue = if op == 0 { handle + 56 } else { handle + 64 }
-        if op == 2 { store_word(word(handle + 48) + COROUTINE_COLD_JOIN_WAITER_OFFSET, current_hot()) }
+        if op == 2 { store_word(word(handle + 48) + COROUTINE_COLD_JOIN_WAITER_OFFSET, hot) }
         else {
-            let node = alloc_node(proc_of(current_hot()), current_hot(), word(at + 16), word(at + 32) + word(at + 48), cursor)
+            let node = alloc_node(proc_of(hot), hot, word(at + 16), word(at + 32) + word(at + 48), index)
             push_queue(queue, node)
         }
         cursor = cursor + 1
@@ -441,12 +483,13 @@ pub fn select_commit(records: *(), count: uint, has_default: byte) (uint, uint) 
     let winner = word(hot + 40)
     unregister_select(base, count, hot)
     if winner == count {
-        let join_index: uint = 0
-        while join_index < count {
-            if word(record(base, join_index)) == 2 && commit_case(base, join_index) == 1 {
-                return (join_index, 0)
+        cursor = 0
+        while cursor < count {
+            let index = ordered_case(base, count, cursor)
+            if word(record(base, index)) == 2 && commit_case(base, index) == 1 {
+                return (index, 0)
             }
-            join_index = join_index + 1
+            cursor = cursor + 1
         }
         die()
     }

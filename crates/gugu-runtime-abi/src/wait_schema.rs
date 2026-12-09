@@ -2,8 +2,8 @@
 //!
 //! 本段把等待源种类、wait-node 字段、FIFO 队列、select scratch class、`SelectTxn` 相位
 //! 与 winner 编码固定成带版本的对象，与 `scheduler_schema` 共用
-//! `build`/`verify`/`canonical_bytes`/`fingerprint`/`dump` 闭环。生产环境的
-//! `select_rng` 种子按 BLAKE3 从闭世界启动熵派生；确定性测试注入固定状态，禁止读 OS 熵。
+//! `build`/`verify`/`canonical_bytes`/`fingerprint`/`dump` 闭环。选择的随机状态
+//! 按协程独立保存；确定性测试向同一状态槽注入固定种子。
 
 use serde::{Deserialize, Serialize};
 use std::fmt::Write;

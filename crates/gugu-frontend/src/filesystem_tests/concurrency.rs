@@ -545,6 +545,11 @@ fn loop_bindings_have_distinct_capture_cells_x64() {
 }
 
 #[test]
+fn loop_bindings_have_distinct_capture_cells_windows() {
+    loop_bindings_have_distinct_capture_cells(TargetName::X86_64Windows);
+}
+
+#[test]
 fn loop_bindings_have_distinct_capture_cells_a64() {
     loop_bindings_have_distinct_capture_cells(TargetName::Aarch64Macos);
 }

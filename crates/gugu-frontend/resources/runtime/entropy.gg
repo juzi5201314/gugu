@@ -1,5 +1,43 @@
 use std.runtime.fs_platform.{native_call, raw_allocate, raw_free}
 
+pub struct XoshiroState { pub a: u64, pub b: u64, pub c: u64, pub d: u64 }
+
+fn rotate(value: u64, count: uint) u64 = (value << count) | (value >> (64 - count))
+
+fn splitmix(value: u64) u64 {
+    let mixed = (value ^ (value >> 30)) * 0xbf58476d1ce4e5b9
+    mixed = (mixed ^ (mixed >> 27)) * 0x94d049bb133111eb
+    mixed ^ (mixed >> 31)
+}
+
+pub fn xoshiro_seed(seed: u64) XoshiroState {
+    let increment: u64 = 0x9e3779b97f4a7c15
+    let a = seed + increment
+    let b = a + increment
+    let c = b + increment
+    let d = c + increment
+    XoshiroState { a: splitmix(a), b: splitmix(b), c: splitmix(c), d: splitmix(d) }
+}
+
+pub fn xoshiro_next(state: XoshiroState) (u64, XoshiroState) {
+    let result = rotate(state.a + state.d, 23) + state.a
+    let c = state.c ^ state.a
+    let d = state.d ^ state.b
+    (result, XoshiroState { a: state.a ^ d, b: state.b ^ c, c: c ^ (state.b << 17), d: rotate(d, 45) })
+}
+
+// 调度路径按值推进状态，不借用局部槽，也不分配普通堆内存。
+pub fn xoshiro_below(state: XoshiroState, bound: uint) (uint, XoshiroState) {
+    let threshold = (uint(0) - bound) % bound
+    let current = state
+    loop {
+        let (sample, next) = xoshiro_next(current)
+        let value = uint(sample)
+        if value >= threshold { return (value % bound, next) }
+        current = next
+    }
+}
+
 // 工作线程只接触这块 non-moving 临时缓冲区；调用完成后立即清零并归还。
 pub fn key() (uint, uint) {
     let buffer = raw_allocate(16)
