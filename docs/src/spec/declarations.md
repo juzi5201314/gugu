@@ -107,6 +107,8 @@ fn println[Ts: Print...](...args: Ts) { ... }
 
 `main` 无参数，不必 `pub`。返回类型是 `()` 或 `Result[(), E]`（`E` 实现 `Print`）。runtime 初始化之后调用。返回 `!` 非法。返回 `Err` 的语义见 [运行时](runtime.md)。
 
+`Result[(), E]` 的两个分支都按普通函数返回语义交付给程序入口；该规则不因目标平台或 `E` 的表示而改变。
+
 禁止函数按签名重载。方法上的额外类型参数写在名字后面：`fn convert[U](self) U`。
 
 `#[track_caller]`、`#[must_use]`、`#[naked]`、`#[cfg]` 和 FFI 调用属性见 [词法 · 属性](lexical.md) 与 [unsafe 与 intrinsic](unsafe.md)。用户态 `#[naked]` 函数必须是 `unsafe extern "C" fn`，体只能是一次 `asm(...)` 调用；从受管上下文调用时默认进入 `ForeignBridge[DirtyCpu]`。

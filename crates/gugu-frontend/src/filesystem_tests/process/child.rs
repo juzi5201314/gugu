@@ -3,12 +3,22 @@ use super::*;
 #[test]
 fn child_wait_and_live_leases_allow_natural_runtime_shutdown() {
     let output = protocol(TargetName::X86_64Linux);
+    check_natural_shutdown(&output, false);
+}
+
+#[test]
+fn windows_child_wait_and_live_leases_allow_natural_runtime_shutdown() {
+    let output = protocol(TargetName::X86_64Windows);
+    check_natural_shutdown(&output, true);
+}
+
+fn check_natural_shutdown(output: &Protocol, close_process_handle: bool) {
     for (waited, pipes) in [(true, false), (true, true), (false, false)] {
-        child_shutdown(&output, waited, pipes);
+        child_shutdown(output, waited, pipes, close_process_handle);
     }
 }
 
-fn child_shutdown(output: &Protocol, waited: bool, pipes: bool) {
+fn child_shutdown(output: &Protocol, waited: bool, pipes: bool, close_process_handle: bool) {
     let mut h = output.harness();
     let mut memory = vec![0; 524288];
     let processor = 262144;
@@ -46,6 +56,9 @@ fn child_shutdown(output: &Protocol, waited: bool, pipes: bool) {
     if pipes {
         h.script.extend([(2, 0, 0), (2, 0, 0)]);
     }
+    if close_process_handle {
+        h.script.push_back((2, 0, 0));
+    }
     h.invoke(
         "std/runtime/resource.gg",
         "shutdown",
@@ -73,9 +86,23 @@ fn child_shutdown(output: &Protocol, waited: bool, pipes: bool) {
         !h.calls.iter().any(|(op, _)| *op == 1),
         "自然退出不终止子进程"
     );
+    let mut closed: Vec<_> = h
+        .calls
+        .iter()
+        .filter_map(|(op, request)| (*op == 2).then(|| request[1]))
+        .collect();
+    closed.sort_unstable();
+    let mut expected = Vec::new();
+    if close_process_handle {
+        expected.push(71);
+    }
+    if pipes {
+        expected.extend(stdio);
+    }
+    assert_eq!(closed, expected, "每个本机句柄只关闭一次");
     assert_eq!(
-        h.calls.iter().filter(|(op, _)| *op == 2).count(),
-        if pipes { 3 } else { 0 }
+        h.invoke("std/runtime/report.gg", "exit_code", &[0], &mut memory),
+        [0]
     );
     assert_eq!(word(&memory, processor + 4016), 0);
     assert_eq!(word(&memory, processor + 4024), 0);

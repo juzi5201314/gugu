@@ -111,7 +111,7 @@ runtime 可以使用多于 `parallelism` 的 OS 线程处理阻塞系统调用�
 
 主协程尚未返回时也遵守相同规则：满 channel 的 `send`、空 channel 的 `recv` 即使没有其它就绪协程或外部等待源，也只保持等待，不触发 runtime invariant 终止。`Result[(), E]` 的入口结果必须完整交付后再决定退出类别；`Ok(())` 与 `Err(e)` 均遵守普通返回值的布局与清理规则，`Err(e)` 的错误文本按 `Print` 写入 stderr。
 
-`Child.detach()` 或最后一个 Child lease 释放后，子进程不受 Gugu 自然退出规则强制终止；runtime supervisor 只保留必要的 OS 观察能力并回收终止记录。显式 `Child.close()` 仍按[标准库](standard-library.md)的强制终止语义执行。
+`Child.detach()` 或最后一个 Child lease 释放后，子进程不受 Gugu 自然退出规则强制终止；runtime supervisor 只保留必要的 OS 观察能力并回收终止记录。自然退出时仍存活的 Child 租约按 detach 处理；`Child.wait()` 取得的子进程状态不会变成父进程的退出状态，也不要求随后显式 `close()`。显式 `Child.close()` 仍按[标准库](standard-library.md)的强制终止语义执行。
 
 自然退出必须完成仍存活的网络资源关闭，已显式关闭的 socket 不得再次关闭。Windows 的网络平台清理在 socket 关闭、未完成网络请求排空和轮询服务回收之后执行；TCP、UDP 或地址解析的成功使用不能使正常退出变为访问违例或失败。
 
