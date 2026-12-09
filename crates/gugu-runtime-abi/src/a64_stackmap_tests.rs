@@ -64,29 +64,39 @@ fn map_offset(bytes: &[u8]) -> usize {
 }
 
 #[test]
-fn architecture_tags_empty_world_and_legacy_v4_byte_anchor() {
-    let legacy = stackmap_codec::encode(&[], &[]).unwrap();
+fn architecture_tags_and_versioned_empty_world_bytes_are_canonical() {
+    let x64 = stackmap_codec::encode(&[], &[]).unwrap();
     let mut expected = vec![0; 80];
-    expected[..12].copy_from_slice(b"GUGUSM01\x04\x00\x08\x01");
+    expected[..12].copy_from_slice(b"GUGUSM01\x06\x00\x08\x01");
     for offset in [32, 40, 48] {
         expected[offset] = 72;
     }
     for offset in [56, 64, 72] {
         expected[offset] = 80;
     }
-    assert_eq!(legacy, expected);
+    assert_eq!(x64, expected);
     assert_eq!(
-        stackmap_codec::decode_tables(&legacy).unwrap().architecture,
+        stackmap_codec::decode_tables(&x64).unwrap().architecture,
         Arch::X86_64
     );
-    let empty = stackmap_codec::encode_for::<u32>(Arch::Aarch64, &[], &[]).unwrap();
-    assert_eq!(&empty[8..12], &[5, 0, 8, 1]);
-    assert_eq!(u32::from_le_bytes(empty[24..28].try_into().unwrap()), 183);
-    assert_eq!(stackmap_codec::decode(&empty).unwrap(), (0, 0, 0));
+    let a64 = stackmap_codec::encode_for::<u32>(Arch::Aarch64, &[], &[]).unwrap();
+    expected[8] = 7;
+    expected[24] = 183;
+    assert_eq!(a64, expected);
+    assert_eq!(stackmap_codec::decode(&a64).unwrap(), (0, 0, 0));
     assert_eq!(
-        stackmap_codec::decode_tables(&empty).unwrap().architecture,
+        stackmap_codec::decode_tables(&a64).unwrap().architecture,
         Arch::Aarch64
     );
+    for (mut bytes, versions) in [(x64, [4, 7]), (a64, [5, 6])] {
+        for version in versions {
+            bytes[8] = version;
+            assert!(
+                stackmap_codec::decode(&bytes).is_err(),
+                "拒绝旧版本或其他架构的版本：{version}"
+            );
+        }
+    }
     assert_eq!(Arch::Aarch64.register_bit(30), Some(1 << 30));
     assert_eq!(Arch::Aarch64.register_bit(31), None);
     assert_eq!(Arch::Aarch64.register_bit(255), None);
