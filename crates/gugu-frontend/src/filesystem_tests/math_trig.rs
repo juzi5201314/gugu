@@ -25,9 +25,10 @@ fn trigonometric_functions_match_mpfr_across_binary64_domain() {
             .collect();
         let arity = if function.starts_with("angle") { 2 } else { 1 };
         let result = harness.invoke("main.gg", function, &values[..arity], &mut memory);
-        let intervals = &values[arity..];
-        assert_eq!(result.len() * 2, intervals.len());
-        for (&actual, bounds) in result.iter().zip(intervals.chunks_exact(2)) {
+        let (intervals, remainder) = values[arity..].as_chunks::<2>();
+        assert!(remainder.is_empty());
+        assert_eq!(result.len(), intervals.len());
+        for (&actual, bounds) in result.iter().zip(intervals) {
             // 相邻浮点数包围真实值，比与 nearest 结果相差一个位型更严格；零保留完整符号位。
             assert!(
                 actual == bounds[0] || actual == bounds[1],

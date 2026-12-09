@@ -171,7 +171,7 @@ fn resolver_response(h: &mut Harness<'_>, args: &[u64], memory: &mut Vec<u8>) ->
     vec![0, 0]
 }
 
-fn resolver_address(h: &mut Harness<'_>, memory: &mut Vec<u8>, family6: u64, ipv6: bool) -> u64 {
+fn resolver_address(h: &mut Harness<'_>, memory: &mut [u8], family6: u64, ipv6: bool) -> u64 {
     let info = h.allocate(memory, 48);
     let address = h.allocate(memory, 32);
     let length = if ipv6 { 28 } else { 16 };

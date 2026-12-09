@@ -240,6 +240,7 @@ fn once_lock_and_lazy_publish_a_single_shared_value() {
     );
 }
 
+#[expect(clippy::ptr_arg, reason = "签名需与 call_hook 一致")]
 fn once_panic_calls(
     harness: &mut Harness<'_>,
     target: &CallTarget,

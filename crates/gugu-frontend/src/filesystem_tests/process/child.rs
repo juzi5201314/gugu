@@ -89,7 +89,8 @@ fn child_shutdown(output: &Protocol, waited: bool, pipes: bool, close_process_ha
     let mut closed: Vec<_> = h
         .calls
         .iter()
-        .filter_map(|(op, request)| (*op == 2).then(|| request[1]))
+        .filter(|(op, _)| *op == 2)
+        .map(|(_, request)| request[1])
         .collect();
     closed.sort_unstable();
     let mut expected = Vec::new();
