@@ -1527,25 +1527,35 @@ fn use_value(
     value_map[resolved.index()].ok_or_else(|| invalid("pass 删除了仍被使用的 LIR value"))
 }
 
-fn remap_op(op: Op, inst_map: &[Option<InstId>]) -> Result<Op, Diagnostic> {
-    Ok(match op {
-        Op::GcWriteBarrier { store } => Op::GcWriteBarrier {
-            store: inst_map
-                .get(store.index())
-                .copied()
-                .flatten()
-                .ok_or_else(|| invalid("写屏障引用了被删除的存储指令"))?,
-        },
-        Op::GcWriteBarrierReserved { store, permit } => Op::GcWriteBarrierReserved {
-            store: inst_map
-                .get(store.index())
-                .copied()
-                .flatten()
-                .ok_or_else(|| invalid("写屏障引用了被删除的存储指令"))?,
-            permit,
-        },
-        other => other,
-    })
+fn remap_op(mut op: Op, inst_map: &[Option<InstId>]) -> Result<Op, Diagnostic> {
+    if let Op::GcWriteBarrier { store }
+    | Op::GcWriteBarrierReserved { store, .. }
+    | Op::SharedFieldBarrier { store, .. }
+    | Op::SharedFieldBarrierReserved { store, .. } = &mut op
+    {
+        *store = inst_map
+            .get(store.index())
+            .copied()
+            .flatten()
+            .ok_or_else(|| invalid("写屏障引用了被删除的存储指令"))?;
+    }
+    Ok(op)
+}
+
+#[cfg(test)]
+#[test]
+fn remap_keeps_shared_barrier_token_and_permit_bound_to_renumbered_store() {
+    let token = 7;
+    let permit = crate::body::PermitId(2);
+    let op = Op::SharedFieldBarrierReserved {
+        store: InstId(1),
+        token,
+        permit,
+    };
+    let mapped = remap_op(op, &[None, Some(InstId(0))]).unwrap();
+    assert!(matches!(mapped, Op::SharedFieldBarrierReserved {
+        store: InstId(0), token: mapped_token, permit: mapped_permit,
+    } if mapped_token == token && mapped_permit == permit));
 }
 
 #[allow(clippy::too_many_arguments)]

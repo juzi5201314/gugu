@@ -494,6 +494,8 @@ LIR 构造后按下列顺序运行：
 
 任何 pass 都不得删除一个仍可能触发调度或 GC 的 safepoint，不得把 GC provenance 降为 `Raw` 以逃避栈图，也不得把 panic 条件变成未定义行为。浮点优化不使用 reassociation、`NaN` 假设、flush-to-zero 或 fast-math。
 
+编辑器物化优化后的指令时，必须为普通和预留版本的 `GcWriteBarrier`、`SharedFieldBarrier` 重映射其 `Store` 编号。共享访问 token 和预留 permit 保持原身份；屏障引用的 `Store` 不得被删除。
+
 `LowerTargetAbi` 当前是校验 pass：它断言调用/返回 ABI 形态（`by_value`/`sret` 参数编号、`ForeignCall` mode、`TailCall` 资格）与「无 i128/聚合普通 value、无无编码操作、`V128` lane 合法且无 pointer provenance、原子约束成立」，不写回新语义；后端指令选择阶段在同一位置替换为真正的 ABI lowering。
 
 `LegalizeX86_64` 已按 `x86_64-v1` 实现真正的机器合法化：它把 `IConst`/`FConst`/`Integer`/`Float`/`Compare`/`Convert`/`Vector`/`Select`/`TrapIf`/`Atomic`/`Fence`/`DecodeCompressedRef` 展开成后端指令表内的物理寄存器序列，逐条过 instruction verifier，并把结果整体交给编码器；目标没有基线序列的 operation（如 SSE2 之外的 `V128` 排序比较、浮点 `VReduceAdd`）是编译错误而不是回退路径。该 pass 只在 descriptor 的 CPU 基线下运行，序列、约束与 clobber 集合进入 codegen fragment。
