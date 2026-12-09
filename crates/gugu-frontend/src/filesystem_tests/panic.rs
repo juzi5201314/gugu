@@ -337,6 +337,66 @@ fn catch_runs_inner_defers_and_leaves_outer_scope_alive() {
 }
 
 #[test]
+fn channel_operation_failures_are_catchable_and_run_defers() {
+    let compiled = super::Compiler::shared()
+        .for_interpreter(&[])
+        .compile_to_lir(super::CompileRequest::single_file(
+            "main.gg",
+            include_str!("fixtures/channel_panic.gg"),
+            super::TargetName::X86_64Linux,
+        ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    let mut h = Harness::new(&compiled);
+    let mut memory = panic_memory();
+    h.heap = 49152;
+    h.current = HOT;
+    h.machine_hook = Some(machine);
+    put(&mut memory, HOT + 16, PROCESSOR);
+    put(&mut memory, PROCESSOR + 4080, STATE);
+    h.call_hook = Some(channel_panic_calls);
+    assert_eq!(h.invoke("main.gg", "probe", &[u64::MAX], &mut memory), [12]);
+    let expected = [
+        (9, b"channel capacity must not be negative".as_slice()),
+        (14, b"close on closed channel"),
+    ]
+    .map(|(line, message)| (line, message.iter().copied().map(u64::from).collect()));
+    assert_eq!(h.calls, expected);
+}
+
+fn channel_panic_calls(
+    h: &mut Harness<'_>,
+    target: &crate::lir::body::CallTarget,
+    args: &[u64],
+    memory: &mut Vec<u8>,
+) -> Option<Vec<u64>> {
+    use crate::lir::body::{CallTarget, RuntimeCall};
+    match target {
+        CallTarget::Runtime(RuntimeCall::Panic) => {
+            let &[message, len, path, path_len, line, _column] = args else {
+                panic!("通道 panic 必须传递消息与源码位置：{args:?}");
+            };
+            let bytes = &memory[message as usize..(message + len) as usize];
+            assert_eq!(
+                &memory[path as usize..(path + path_len) as usize],
+                b"main.gg"
+            );
+            h.calls
+                .push((line, bytes.iter().copied().map(u64::from).collect()));
+        }
+        CallTarget::Runtime(RuntimeCall::ChannelNew) => {
+            assert_eq!(args[0], 1, "负容量不得进入分配")
+        }
+        _ => {}
+    }
+    catch_calls(h, target, args, memory)
+        .or_else(|| super::concurrency::channel_calls(h, target, args, memory))
+}
+
+#[test]
 fn catch_unwinds_function_and_vtable_adapters_at_suspend_return_sites() {
     let compiled =
         super::Compiler::shared().compile_full_for_test(super::CompileRequest::single_file(

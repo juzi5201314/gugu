@@ -571,8 +571,8 @@ impl Builder<'_> {
             hir::Builtin::Is => intrinsic(IntrinsicOp::Is, operands, types),
             hir::Builtin::Downcast => intrinsic(IntrinsicOp::Downcast, operands, types),
             hir::Builtin::DowncastCopy => intrinsic(IntrinsicOp::DowncastCopy, operands, types),
-            hir::Builtin::Chan => intrinsic(IntrinsicOp::ChanNew, operands, types),
-            hir::Builtin::ChanClose => intrinsic(IntrinsicOp::ChanClose, operands, types),
+            hir::Builtin::Chan => self.make_channel(id, operands, types)?,
+            hir::Builtin::ChanClose => self.close_channel(id, operands)?,
             hir::Builtin::Len => {
                 if let Some(Operand::Copy(place)) = operands.first() {
                     Rvalue::Len(*place)
@@ -760,13 +760,7 @@ impl Builder<'_> {
         } else {
             self.panic_string("panic")
         };
-        let unwind = self.intern_plan(self.current_unwind(id), CleanupChain::Unwind)?;
-        let location = self.owner.expressions[id.index()].location;
-        self.terminate(Terminator::Panic {
-            payload,
-            location,
-            unwind,
-        });
+        self.terminate_panic(id, payload)?;
         Ok(None)
     }
 }
@@ -840,7 +834,7 @@ fn runtime_machine_op(
     })
 }
 
-fn intrinsic(op: IntrinsicOp, operands: Vec<Operand>, types: Vec<TypeId>) -> Rvalue {
+pub(super) fn intrinsic(op: IntrinsicOp, operands: Vec<Operand>, types: Vec<TypeId>) -> Rvalue {
     Rvalue::Intrinsic {
         op,
         operands,

@@ -58,6 +58,8 @@ runtime 提供弱公平而非 wall-clock 时间片：只要进程继续运行、
 - 在 `chan` 上阻塞只停当前协程，不长期占住承载它的操作系统线程；系统调用或 `ForeignBridge` 外调阻塞时，runtime 必须让其它线程继续利用可用逻辑处理器。`ForeignLeaf` 的 unsafe 契约禁止不可界定的阻塞；`DirtyCpu` 调用即使不等待也不占用逻辑处理器，但会消耗受限的 dirty CPU 执行额度。
 - `send` 与对应的 `recv`（含 `select` 选中的那对）建立 happens-before：发送方在 `send` 之前对载荷的写入，接收方在 `recv` 返回之后看得见。
 
+运行时负容量与重复关闭都是通道表达式产生的普通用户 panic：报告定位到该操作，遵循通常的展开、`defer` 与捕获规则。负容量不创建通道；重复关闭不再变更通道状态或唤醒等待者。
+
 channel 生产者与消费者的用法：
 
 ```gugu

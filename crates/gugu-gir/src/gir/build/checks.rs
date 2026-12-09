@@ -35,15 +35,41 @@ impl Builder<'_> {
                 operands,
             },
         );
+        self.require_true(id, flag, "runtime check failed")
+    }
+
+    pub(super) fn require_true(
+        &mut self,
+        id: ExprId,
+        flag: LocalId,
+        message: &str,
+    ) -> Result<(), Diagnostic> {
         let ok = self.fresh(false);
-        let fail = self.fresh(true);
+        let fail = self.panic_block(id, message)?;
         self.terminate(Terminator::SwitchInt {
             value: copy_of(flag),
             targets: vec![(1, ok)],
             otherwise: fail,
         });
-        self.switch_to(fail);
-        let payload = self.panic_string("runtime check failed");
+        self.switch_to(ok);
+        Ok(())
+    }
+
+    pub(super) fn panic_block(&mut self, id: ExprId, message: &str) -> Result<BlockId, Diagnostic> {
+        let saved = self.current;
+        let block = self.fresh(true);
+        self.switch_to(block);
+        let payload = self.panic_string(message);
+        self.terminate_panic(id, payload)?;
+        self.switch_to(saved);
+        Ok(block)
+    }
+
+    pub(super) fn terminate_panic(
+        &mut self,
+        id: ExprId,
+        payload: Operand,
+    ) -> Result<(), Diagnostic> {
         let unwind = self.intern_plan(self.current_unwind(id), CleanupChain::Unwind)?;
         let location = self.owner.expressions[id.index()].location;
         self.terminate(Terminator::Panic {
@@ -51,7 +77,6 @@ impl Builder<'_> {
             location,
             unwind,
         });
-        self.switch_to(ok);
         Ok(())
     }
 }

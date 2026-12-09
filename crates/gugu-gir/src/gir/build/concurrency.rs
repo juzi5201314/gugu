@@ -1,4 +1,4 @@
-use super::*;
+use super::{calls::intrinsic, *};
 
 struct ReadyArm {
     body: ExprId,
@@ -6,6 +6,42 @@ struct ReadyArm {
 }
 
 impl Builder<'_> {
+    pub(super) fn make_channel(
+        &mut self,
+        id: ExprId,
+        operands: Vec<Operand>,
+        types: Vec<TypeId>,
+    ) -> Result<Rvalue, Diagnostic> {
+        let valid = self.temp(self.primitives.bool_ty);
+        let zero = self.const_operand(self.int_ty(), ConstValue::Integer(0));
+        self.assign(
+            Place::local(valid),
+            Rvalue::Compare {
+                op: CompareOp::Ge,
+                left: operands[0].clone(),
+                right: zero,
+            },
+        );
+        self.require_true(id, valid, "channel capacity must not be negative")?;
+        Ok(intrinsic(IntrinsicOp::ChanNew, operands, types))
+    }
+
+    pub(super) fn close_channel(
+        &mut self,
+        id: ExprId,
+        operands: Vec<Operand>,
+    ) -> Result<Rvalue, Diagnostic> {
+        let closed = self.temp(self.primitives.bool_ty);
+        self.assign(
+            Place::local(closed),
+            intrinsic(IntrinsicOp::ChanClose, operands, Vec::new()),
+        );
+        self.require_true(id, closed, "close on closed channel")?;
+        Ok(Rvalue::Use(
+            self.const_operand(self.primitives.unit, ConstValue::Unit),
+        ))
+    }
+
     pub(super) fn emit_chan_send(
         &mut self,
         id: ExprId,
@@ -21,7 +57,7 @@ impl Builder<'_> {
         let Some(payload) = self.emit_expr(value)? else {
             return Ok(None);
         };
-        let cancelled = self.send_cancelled(id)?;
+        let cancelled = self.panic_block(id, "send on closed channel")?;
         let resume = self.fresh(false);
         let safepoint = self.safepoint(SafepointKind::Suspend, id);
         let sent = self.pass_arg(value, payload);
@@ -258,7 +294,9 @@ impl Builder<'_> {
         let ready = self.fresh(false);
         let join = self.fresh(false);
         let suspend = default.is_none().then(|| self.fresh(false));
-        let cancelled = has_send.then(|| self.send_cancelled(id)).transpose()?;
+        let cancelled = has_send
+            .then(|| self.panic_block(id, "send on closed channel"))
+            .transpose()?;
         let safepoint = self.safepoint(SafepointKind::Select, id);
         self.terminate(Terminator::SelectCommit {
             cases: start..self.select_cases.len() as u32,
@@ -328,22 +366,6 @@ impl Builder<'_> {
             self.terminate(Terminator::Unreachable);
         }
         Ok(())
-    }
-
-    fn send_cancelled(&mut self, id: ExprId) -> Result<BlockId, Diagnostic> {
-        let block = self.fresh(true);
-        let saved = self.current;
-        self.current = block;
-        let payload = self.panic_string("send on closed channel");
-        let unwind = self.intern_plan(self.current_unwind(id), CleanupChain::Unwind)?;
-        let location = self.owner.expressions[id.index()].location;
-        self.terminate(Terminator::Panic {
-            payload,
-            location,
-            unwind,
-        });
-        self.current = saved;
-        Ok(block)
     }
 
     fn safepoint(&mut self, kind: SafepointKind, id: ExprId) -> SafepointId {

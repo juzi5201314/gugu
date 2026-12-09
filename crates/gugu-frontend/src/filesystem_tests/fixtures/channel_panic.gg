@@ -1,0 +1,28 @@
+//! 校验通道操作失败沿普通 panic 路径展开。
+
+use std.panic.{catch}
+
+static CLEANUPS: int = 0
+
+fn fail_capacity(capacity: int) {
+    defer { CLEANUPS = CLEANUPS * 10 + 1 }
+    let _ = chan[int](capacity)
+}
+
+fn fail_close(channel: chan[int]) {
+    defer { CLEANUPS = CLEANUPS * 10 + 2 }
+    channel.close()
+}
+
+fn probe(capacity: int) int {
+    let negative = catch(fn() { fail_capacity(capacity) })
+    if let Ok(_) = negative { return 0 }
+    let channel = chan[int](1)
+    channel.close()
+    let repeated = catch(fn() { fail_close(channel) })
+    match repeated { Err(_) => CLEANUPS, Ok(_) => 0 }
+}
+
+fn main() {
+    if probe(-1) != 12 { panic("通道异常没有按顺序执行清理") }
+}

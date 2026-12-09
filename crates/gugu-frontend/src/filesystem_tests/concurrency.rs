@@ -424,7 +424,7 @@ fn never_wait_calls(
     }
 }
 
-fn channel_calls(
+pub(super) fn channel_calls(
     harness: &mut Harness<'_>,
     target: &CallTarget,
     args: &[u64],

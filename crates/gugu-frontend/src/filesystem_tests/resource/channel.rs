@@ -202,7 +202,14 @@ fn channel_close_wakes_every_queued_sender_and_receiver() {
         put(&mut memory, first + 48, second);
         put(&mut memory, second, hot + 64);
     }
-    harness.run("channel", "channel_close", &[CHANNEL], &mut memory);
+    assert_eq!(
+        harness.run("channel", "channel_close", &[CHANNEL], &mut memory),
+        [1]
+    );
+    assert_eq!(
+        harness.run("channel", "channel_close", &[CHANNEL], &mut memory),
+        [0]
+    );
     assert_eq!(harness.woken, [128, 192, 256, 320]);
     assert_eq!(word(&memory, CHANNEL + 56), 0);
     assert_eq!(word(&memory, CHANNEL + 64), 0);

@@ -744,11 +744,12 @@ impl Builder<'_> {
             let handle =
                 self.operand(operands.first().ok_or_else(|| invalid("close 缺少通道"))?)?;
             let handle = self.uint_bits(handle)?;
-            self.runtime(RuntimeCall::ChannelClose, &[handle], &[])?;
-            return Ok(Computed::Values {
-                ty,
-                values: Vec::new(),
-            });
+            let values = self.runtime(
+                RuntimeCall::ChannelClose,
+                &[handle],
+                &[ValueType::scalar(Type::I8)],
+            )?;
+            return Ok(Computed::Values { ty, values });
         }
         let element = match self.kind(ty) {
             TypeKind::Channel(element) => *element,

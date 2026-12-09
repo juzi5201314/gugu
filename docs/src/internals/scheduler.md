@@ -331,6 +331,8 @@ result写入Release，恢复coroutine以Acquire取得后读取。一个wait gene
 
 显式`yield`把Running转为`Runnable|ENQUEUED`并放到owner local queue tail，不用`run_next`或BatchInbox。这保证当前已有runnable至少有一次被选择机会。
 
+负容量由 GIR 在调用 `channel_new` 前检查。`channel_close` 在通道自身的线性化点尝试关闭并返回是否完成了首次关闭；重复关闭不改动队列。GIR 在失败分支沿通用 panic 路径展开，而不从无展开边的 raw runtime glue 抛出。
+
 ## `select` 提交
 
 镜像内 `channel.select_commit` 在阻塞恢复后、返回胜出编号前逐项撤去当前协程的登记：Join 清除匹配的 `join_waiter`，channel 从相应队列摘除该协程的所有 wait-node，保留其它等待者及其 FIFO 顺序。`timeout` 的 timer 分支胜出后，operation 的迟到完成因此不能把已经结束的主协程重新放进 runnable 队列。
