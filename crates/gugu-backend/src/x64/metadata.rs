@@ -255,8 +255,22 @@ fn build_impl<F: Borrow<FragmentPayload>>(
     let (unwind_functions, landings, saves) = unwind_tables(&prepared)?;
     let unwind_section = unwind::encode_slices(target, &unwind_functions, &landings, &saves, true)
         .map_err(|message| vec![invalid(&message)])?;
-    let (stackmap_section, stack_index, function_count, safepoint_count, map_count) =
+    let (mut stackmap_section, stack_index, function_count, safepoint_count, map_count) =
         encode_stackmap_direct(&prepared, &unwind_functions, raw, cache)?;
+    runtime::stackmap_codec::append_frame_names(
+        &mut stackmap_section,
+        prepared
+            .iter()
+            .filter(|item| item.has_safepoints)
+            .map(|item| {
+                if item.meta.landings().is_empty() {
+                    ""
+                } else {
+                    &item.body.name
+                }
+            }),
+    )
+    .map_err(|error| vec![invalid(error.message())])?;
     let (source_section, source_record_count) = source_section(&prepared, &stack_index, sources)?;
     let landing_count = consume_landings(&prepared)?;
     if let Some(cache) = cache {

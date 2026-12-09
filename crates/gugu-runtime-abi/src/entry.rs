@@ -44,11 +44,8 @@ pub mod rt0_params {
 
 /// 初始协程槽保留字节数；两个 writer 共用同一份预约。
 pub const INITIAL_SLOT_BYTES: u64 = 128;
-/// 状态区首部是邮箱和冷记录，随后为 panic/调度记录及独立回调控制区。
-pub const RUNTIME_STATE_BYTES: u64 = 128
-    + size_of::<super::coroutine::CoroutineCold>() as u64
-    + 64
-    + super::callback::CONTROL_BYTES as u64;
+/// 状态区为邮箱、冷记录、panic/调度记录、外部回调控制区及回溯缓冲区保留空间。
+pub const RUNTIME_STATE_BYTES: u64 = state::PANIC_TRACE + state::PANIC_TRACE_BYTES;
 
 /// runtime 状态区各槽偏移；rt0、调度器、片段、镜像 runtime 与 collector 共用这一份契约。
 ///
@@ -75,6 +72,11 @@ pub mod state {
     pub const COORDINATOR: u64 = REASON + 8;
     /// 外部回调控制区，独占 coordinator 后的 raw 字节。
     pub const CALLBACK: u64 = COORDINATOR + 8;
+    /// 当前展开的回溯缓冲区：已记帧数之后是镜像名称地址、长度和相对 PC 三字记录。
+    pub const PANIC_TRACE: u64 = CALLBACK + super::super::callback::CONTROL_BYTES as u64;
+    pub const PANIC_TRACE_CAPACITY: u64 = 32;
+    pub const PANIC_TRACE_FRAME_BYTES: u64 = 24;
+    pub const PANIC_TRACE_BYTES: u64 = 8 + PANIC_TRACE_CAPACITY * PANIC_TRACE_FRAME_BYTES;
     /// 状态区字节数。
     pub const BYTES: u64 = RUNTIME_STATE_BYTES;
 }
@@ -94,7 +96,8 @@ const _: () = {
     assert!(state::PANIC_MESSAGE + 48 <= state::REASON);
     assert!(state::REASON + 8 == state::COORDINATOR);
     assert!(state::COORDINATOR + 8 == state::CALLBACK);
-    assert!(state::CALLBACK + super::callback::CONTROL_BYTES as u64 == state::BYTES);
+    assert!(state::CALLBACK + super::callback::CONTROL_BYTES as u64 == state::PANIC_TRACE);
+    assert!(state::PANIC_TRACE + state::PANIC_TRACE_BYTES == state::BYTES);
 };
 
 /// rt0 交给镜像 runtime 的启动载荷；rt0 在其中写回加载偏移，其余字段由 writer 预置为链接期值。

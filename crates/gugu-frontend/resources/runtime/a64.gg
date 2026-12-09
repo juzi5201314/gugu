@@ -4,7 +4,7 @@
  * The image owner validates immutable map/CFA sections before publishing Rt0Payload.
  * Failure returns ROOT_NO_ENTRY; callers must discard the entire output on failure.
  */
-use std.runtime.roots.{gc_metadata_word, gc_metadata_lookup, gc_metadata_emit, ROOT_NO_ENTRY, ROOT_SCAN_HEADER_BYTES, ROOT_RECORD_BYTES}
+use std.runtime.roots.{gc_metadata_word, gc_metadata_lookup, gc_metadata_emit, ROOT_NO_ENTRY, ROOT_SCAN_HEADER_BYTES, ROOT_RECORD_BYTES, ROOT_SECTION_VERSION_WORD}
 
 #[repr(C)]
 pub struct A64Context {
@@ -109,7 +109,7 @@ fn store(address: uint, value: uint) {
 fn header(section: uint, length: uint) bool {
     let valid = section != 0 && length >= 72
     if valid {
-        valid = read(section) == 0x31304d5355475547 && read32(section + 8) == 0x01080005 && read32(section + 24) == 183 && read(section + 64) == length
+        valid = read(section) == 0x31304d5355475547 && read32(section + 8) == ROOT_SECTION_VERSION_WORD && read32(section + 24) == 183 && read(section + 64) == length
     }
     valid
 }

@@ -41,3 +41,46 @@ fn check_source_locations(target: TargetName) {
         "{target}"
     );
 }
+
+#[test]
+fn tracked_assert_delivers_all_location_lanes_on_windows() {
+    use crate::lir::body::{CallTarget, RuntimeCall};
+
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/track_caller_assert.gg"),
+        TargetName::X86_64Windows,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    let mut harness = Harness::new(&compiled);
+    harness.call_hook = Some(|_, target, args, memory| {
+        if !matches!(target, CallTarget::Runtime(RuntimeCall::Panic)) {
+            return None;
+        }
+        let &[message, len, file, file_len, line, column] = args else {
+            panic!("panic 入口必须交付完整的六个 ABI 车道：{args:?}");
+        };
+        assert_eq!(
+            &memory[message as usize..(message + len) as usize],
+            b"assertion failed"
+        );
+        assert_eq!((file_len, line, column), (7, 12, 5));
+        assert_eq!(
+            &memory[file as usize..(file + file_len) as usize],
+            b"main.gg"
+        );
+        std::panic::panic_any(super::root_trace::InterpretedPanic);
+    });
+    let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        harness.invoke("main.gg", "main", &[], &mut vec![0; 65536]);
+    }))
+    .expect_err("失败的 assert 必须进入 panic");
+    assert!(
+        failure.is::<super::root_trace::InterpretedPanic>(),
+        "{failure:?}"
+    );
+}

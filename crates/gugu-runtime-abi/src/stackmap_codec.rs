@@ -8,7 +8,8 @@
 use super::model::RawModelError;
 pub mod a64_unwind;
 use super::stackmap_schema::{
-    STACKMAP_ENDIAN, STACKMAP_MAGIC, STACKMAP_POINTER_SIZE, StackMapArchitecture,
+    AARCH64_SECTION_VERSION, STACKMAP_ENDIAN, STACKMAP_MAGIC, STACKMAP_POINTER_SIZE,
+    STACKMAP_SECTION_VERSION, StackMapArchitecture,
 };
 
 /// section header 的固定字节数：8+2+1+1+4*3+4*2+8*4 = 72。
@@ -248,6 +249,54 @@ pub fn encode_for<R: Copy + Into<u32>>(
     Ok(output)
 }
 
+/// 将回溯名称按已编码的函数表顺序附在根图之后。名称目录为 N+1 个 u32，
+/// 各项是相对字符串区起点的偏移，等长相邻偏移表示没有名称。
+pub fn append_frame_names<'a>(
+    bytes: &mut Vec<u8>,
+    mut names: impl Iterator<Item = &'a str>,
+) -> Result<(), RawModelError> {
+    let count = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+    let offset = bytes.len();
+    let start = offset + (count + 1) * 4;
+    let overflow = |_| RawModelError::new("栈图回溯名称表超出 u32 偏移范围");
+    let directory = u32::try_from(offset).map_err(overflow)?;
+    let count_error = || RawModelError::new("栈图函数表与回溯名称表数量不同");
+    bytes.resize(start, 0);
+    for index in 0..count {
+        bytes.extend_from_slice(names.next().ok_or_else(count_error)?.as_bytes());
+        let end = u32::try_from(bytes.len() - start).map_err(overflow)?;
+        let entry = offset + (index + 1) * 4;
+        bytes[entry..entry + 4].copy_from_slice(&end.to_le_bytes());
+    }
+    if names.next().is_some() {
+        return Err(count_error());
+    }
+    let len = bytes.len() as u64;
+    bytes[28..32].copy_from_slice(&directory.to_le_bytes());
+    bytes[64..72].copy_from_slice(&len.to_le_bytes());
+    Ok(())
+}
+
+fn verify_frame_names(bytes: &[u8], count: usize) -> Result<(), RawModelError> {
+    let invalid = || RawModelError::new("栈图回溯名称表越界或包含无效 UTF-8");
+    let start = (count + 1) * 4;
+    if start > bytes.len() || bytes[..4] != [0; 4] {
+        return Err(invalid());
+    }
+    let (index, data) = bytes.split_at(start);
+    let mut first = 0;
+    for entry in index[4..].as_chunks::<4>().0 {
+        let last = u32::from_le_bytes(*entry) as usize;
+        let name = data.get(first..last).ok_or_else(invalid)?;
+        std::str::from_utf8(name).map_err(|_| invalid())?;
+        first = last;
+    }
+    if first != data.len() {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
 /// 解码并验证一个完整 section；返回函数数、安全点数与 map 数。
 pub fn decode(bytes: &[u8]) -> Result<(u32, u32, u32), RawModelError> {
     let section = decode_tables(bytes)?;
@@ -272,9 +321,7 @@ fn verify_section(bytes: &[u8]) -> Result<(u32, u32, u32), RawModelError> {
     let function_count = u32::from_le_bytes(bytes[12..16].try_into().expect("计数字段"));
     let safepoint_count = u32::from_le_bytes(bytes[16..20].try_into().expect("计数字段"));
     let map_count = u32::from_le_bytes(bytes[20..24].try_into().expect("计数字段"));
-    if u32::from_le_bytes(bytes[28..32].try_into().expect("保留字段")) != 0 {
-        return Err(RawModelError::new("栈图 header 保留字段必须为 0"));
-    }
+    let names_offset = u32::from_le_bytes(bytes[28..32].try_into().expect("名称表偏移"));
     let functions_offset = u64::from_le_bytes(bytes[32..40].try_into().expect("偏移字段"));
     let safepoints_offset = u64::from_le_bytes(bytes[40..48].try_into().expect("偏移字段"));
     let map_index_offset = u64::from_le_bytes(bytes[48..56].try_into().expect("偏移字段"));
@@ -282,6 +329,14 @@ fn verify_section(bytes: &[u8]) -> Result<(u32, u32, u32), RawModelError> {
     let section_len = u64::from_le_bytes(bytes[64..72].try_into().expect("长度字段"));
     if section_len as usize != bytes.len() {
         return Err(RawModelError::new("栈图 section 长度与实际字节不一致"));
+    }
+    let maps_end = if names_offset == 0 {
+        section_len
+    } else {
+        u64::from(names_offset)
+    };
+    if maps_end > section_len {
+        return Err(RawModelError::new("栈图回溯名称表偏移越界"));
     }
     for offset in [
         functions_offset,
@@ -301,7 +356,7 @@ fn verify_section(bytes: &[u8]) -> Result<(u32, u32, u32), RawModelError> {
         && functions_end <= safepoints_offset
         && safepoints_end <= map_index_offset
         && index_end <= map_data_offset
-        && map_data_offset <= section_len)
+        && map_data_offset <= maps_end)
     {
         return Err(RawModelError::new("栈图表范围重叠或顺序非法"));
     }
@@ -438,7 +493,7 @@ fn verify_section(bytes: &[u8]) -> Result<(u32, u32, u32), RawModelError> {
         let base = (map_index_offset as usize) + index as usize * 8;
         let start = u64::from_le_bytes(bytes[base..base + 8].try_into().expect("索引字段"));
         let end = u64::from_le_bytes(bytes[base + 8..base + 16].try_into().expect("索引字段"));
-        if start < map_data_offset || end < start || end > section_len {
+        if start < map_data_offset || end < start || end > maps_end {
             return Err(RawModelError::new("map 索引范围越界"));
         }
         let record = &bytes[start as usize..end as usize];
@@ -450,8 +505,11 @@ fn verify_section(bytes: &[u8]) -> Result<(u32, u32, u32), RawModelError> {
     }
     let last = (map_index_offset as usize) + map_count as usize * 8;
     let end = u64::from_le_bytes(bytes[last..last + 8].try_into().expect("索引末项"));
-    if end != section_len {
+    if end != maps_end {
         return Err(RawModelError::new("map 索引末项不是数据末端"));
+    }
+    if names_offset != 0 {
+        verify_frame_names(&bytes[names_offset as usize..], function_count as usize)?;
     }
     Ok((function_count, safepoint_count, map_count))
 }
@@ -709,8 +767,8 @@ fn architecture_of(bytes: &[u8]) -> Result<StackMapArchitecture, RawModelError> 
     let version = u16::from_le_bytes(bytes[8..10].try_into().expect("version"));
     let tag = u32::from_le_bytes(bytes[24..28].try_into().expect("architecture"));
     match (version, tag) {
-        (4, 0) => Ok(StackMapArchitecture::X86_64),
-        (5, 183) => Ok(StackMapArchitecture::Aarch64),
+        (STACKMAP_SECTION_VERSION, 0) => Ok(StackMapArchitecture::X86_64),
+        (AARCH64_SECTION_VERSION, 183) => Ok(StackMapArchitecture::Aarch64),
         (1, _) => Err(RawModelError::new(
             "拒绝 version 1 记录：handle 与压缩引用表示已变化",
         )),

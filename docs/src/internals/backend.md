@@ -688,7 +688,7 @@ slot root 表、逐根初始化事件与 lifetime 坐标先校验，再复用 LI
 InitSlots。frame 在 locals 后为 root 表的每一项预留一个 byte，checked prologue 通过后、
 入口参数物化前清零一次。block 相对位置的 RootInit 按稳定事件顺序在对应指令前或末尾
 terminator 前写 byte；回边不经过清零代码。byte store 和大偏移物化仅使用 x16/x17。
-已静态初始化且 provenance 唯一的字使用 fixed bitmap；其余用 v5 TypedRoot 的 byte gate。
+已静态初始化且 provenance 唯一的字使用 fixed bitmap；其余用 TypedRoot 的 byte gate。
 入口块存在回边时，A64 保守使用 byte gate，不让回边的初始化事实证明第一次进入已初始化。
 这不改变共享 InitSlots/x64 的现行策略。init-byte 布局、事件推进和 local-root 放置从 x64
 提取到共享 metadata.rs；x64 继续使用原来的静态证明和序列化顺序。
@@ -698,7 +698,7 @@ terminator 前写 byte；回边不经过清零代码。byte store 和大偏移�
 Context、MorestackMailbox、MorestackScratch 现在由 runtime-abi 定义，fragments 复用同一
 布局。直接 managed 挂起调用必须带权威 Suspend 记录，输出 SuspendResume 图，仍通过共享
 pointer_spill 落槽。隔离入口、runtime target 调用、捕获参数、aggregate/sret 与 Invoke 不放宽。
-stack::a64::FrameMetadata::load 配对校验最终 v5 map/CFA，并对 code bias 做对齐与溢出检查；
+stack::a64::FrameMetadata::load 配对校验最终 A64 栈图与 CFA，并对 code bias 做对齐与溢出检查；
 Image::capture 只接受 stackless handoff 的完整已用区间、精确 user return PC 和已登记终止 PC。
 Context.pc 是 switch fragment 的恢复位置，不能拿它冒充用户栈图 PC；Morestack 从 scratch
 取得 return_pc、原 caller LR 和入口寄存器。复制逐帧消费 gate/StackInterior，修复结构性 FP
@@ -731,7 +731,7 @@ runtime 编译复用 lir::stackmap::anchors/LiveValues；从真实 operands 重�
 跨点活跃根必须覆盖选指后的 use 位置；刚由该调用定义、还没物化的 result 不进返回 PC 图。
 
 BL 后立即放 return label，再做 result copy；branch relaxation 后解析最终 PC。
-fragment.metadata.stackmaps 是 code_rva=0 的逐片段 v5 section，未注册为用户镜像。
+fragment.metadata.stackmaps 是 code_rva=0 的逐片段 A64 栈图，未注册为用户镜像。
 metadata.unwind 与其逐 PC 配对，序列化入口 CFA=SP/LR=x10、建帧后 CFA=SP+frame.size/
 LR=SP+record+8。Rust ABI decoder 校验两表 code range/frame/PC 完全一致，并从调用方
 提供的 frame/register snapshot 恢复 caller SP/PC；不是任意 prologue PC 的平台 EH 表。

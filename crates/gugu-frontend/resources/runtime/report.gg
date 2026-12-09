@@ -1,4 +1,4 @@
-// 致命报告只读取启动配置和静态字节，不依赖分配器或用户格式化逻辑。
+// 镜像内诊断不依赖普通分配器、异步 I/O 或用户格式化逻辑。
 static mode: uint = 0
 static failed_main: bool = false
 
@@ -33,3 +33,119 @@ pub fn allocation_failure() {
         std.runtime.process_exit(2)
     }
 }
+
+// 回溯缓冲区与正在展开的 panic 共用 runtime 状态区；只保存镜像地址，不持有用户栈或堆引用。
+const PANIC_TRACE_CAPACITY: uint = 32
+const PANIC_TRACE_FRAME_BYTES: uint = 24
+
+unsafe fn trace_word(address: uint) uint = unsafe {
+    std.ptr.read_unaligned[uint](std.mem.transmute[uint, *uint](address))
+}
+
+unsafe fn put_trace_word(address: uint, value: uint) { unsafe {
+    std.ptr.ptr_write[uint](std.mem.transmute[uint, *uint](address), value)
+} }
+
+pub fn note_frame(trace: uint, address: uint, size: uint, pc: uint) { unsafe {
+    let count = trace_word(trace)
+    if count == PANIC_TRACE_CAPACITY { return }
+    let entry = trace + 8 + count * PANIC_TRACE_FRAME_BYTES
+    put_trace_word(entry, address)
+    put_trace_word(entry + 8, size)
+    put_trace_word(entry + 16, pc)
+    put_trace_word(trace, count + 1)
+} }
+
+unsafe fn bytes_at(address: uint) *byte = unsafe { std.mem.transmute[uint, *byte](address) }
+
+unsafe fn advance(base: *byte, offset: uint) *byte = unsafe {
+    bytes_at(std.mem.transmute[*byte, uint](base) + offset)
+}
+
+fn write_literal(text: *byte) { unsafe {
+    let len: uint = 0
+    while std.ptr.ptr_read[byte](advance(text, len)) != 0 { len += 1 }
+    _ = std.runtime.report_write(2, text, len)
+} }
+
+unsafe fn write_json_string(value: *byte, len: uint) { unsafe {
+    let hex: [byte; 16] = [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102]
+    let index: uint = 0
+    while index < len {
+        let at = advance(value, index)
+        let ch = std.ptr.ptr_read[byte](at)
+        if ch == 34 { write_literal(c"\\\"") }
+        else if ch == 92 { write_literal(c"\\\\") }
+        else if ch < 32 {
+            write_literal(c"\\u00")
+            _ = std.runtime.report_write(2, std.ptr.addr_of(hex[int(uint(ch) / 16)]), 1)
+            _ = std.runtime.report_write(2, std.ptr.addr_of(hex[int(uint(ch) % 16)]), 1)
+        } else { _ = std.runtime.report_write(2, at, 1) }
+        index = index + 1
+    }
+} }
+
+/// 按固定栈缓冲区写出无符号十进制数，不触发 runtime 分配。
+fn write_uint(value: uint) { unsafe {
+    let buffer: [byte; 20] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let cursor = 20
+    let remaining = value
+    loop {
+        cursor = cursor - 1
+        buffer[cursor] = byte(48 + remaining % uint(10))
+        remaining = remaining / uint(10)
+        if remaining == 0 { break }
+    }
+    _ = std.runtime.report_write(2, std.ptr.addr_of(buffer[cursor]), uint(20 - cursor))
+} }
+
+fn write_frames(trace: uint, json: bool) { unsafe {
+    let count = trace_word(trace)
+    let index: uint = 0
+    while index < count {
+        let entry = trace + 8 + index * PANIC_TRACE_FRAME_BYTES
+        let address = trace_word(entry)
+        let size = trace_word(entry + 8)
+        if json {
+            if index != 0 { write_literal(c",") }
+            write_literal(c"\"")
+        } else { write_literal(c"  = ") }
+        if size == 0 {
+            write_literal(c"pc+")
+            write_uint(trace_word(entry + 16))
+        } else if json { write_json_string(bytes_at(address), size) }
+        else { _ = std.runtime.report_write(2, bytes_at(address), size) }
+        write_literal(if json { c"\"" } else { c"\n" })
+        index = index + 1
+    }
+} }
+
+pub fn unhandled_panic(message: *byte, len: uint, path: *byte, path_len: uint, line: uint, column: uint, trace: uint) { unsafe {
+    if mode != 1 {
+        write_literal(c"panic[unhandled-panic]: ")
+        _ = std.runtime.report_write(2, message, len)
+        write_literal(c"\n  --> ")
+        _ = std.runtime.report_write(2, path, path_len)
+        write_literal(c":")
+        write_uint(line)
+        write_literal(c":")
+        write_uint(column)
+        write_literal(c"\n")
+        write_frames(trace, false)
+        write_literal(c"termination[unhandled-panic]\n  = exit: program-failure (1)\n")
+    }
+    if mode != 0 {
+        write_literal(c"{\"schema\":\"gugu-runtime-report-v1\",\"event\":\"panic\",\"class\":\"program-failure\",\"reason\":\"unhandled-panic\",\"message\":\"")
+        write_json_string(message, len)
+        write_literal(c"\",\"location\":{\"file\":\"")
+        write_json_string(path, path_len)
+        write_literal(c"\",\"line\":")
+        write_uint(line)
+        write_literal(c",\"column\":")
+        write_uint(column)
+        write_literal(c"},\"backtrace\":[")
+        write_frames(trace, true)
+        write_literal(c"],\"exit_code\":1}\n")
+        write_literal(c"{\"schema\":\"gugu-runtime-report-v1\",\"event\":\"termination\",\"class\":\"program-failure\",\"reason\":\"unhandled-panic\",\"message\":null,\"location\":null,\"backtrace\":[],\"exit_code\":1}\n")
+    }
+} }

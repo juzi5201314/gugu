@@ -1,0 +1,13 @@
+//! 校验断言转发的调用点与普通实参。
+use std.src as src
+use std.test.{assert}
+
+#[track_caller]
+fn check(expected: int, actual: int) {
+    let location = src.caller()
+    assert(location.line > 0 && expected == actual)
+}
+
+fn main() {
+    check(1 + 1, 3)
+}

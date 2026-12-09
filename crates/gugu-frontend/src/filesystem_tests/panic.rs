@@ -10,8 +10,8 @@ use std::mem::offset_of;
 
 const CORE: &str = "std/runtime/core.gg";
 const STATE: u64 = 128;
-const HOT: u64 = 1024;
-const COLD: u64 = 1536;
+const HOT: u64 = 2048;
+const COLD: u64 = 3072;
 const GROUP: u64 = 2304;
 const PAYLOAD: u64 = 2560;
 const PROCESSOR: u64 = 8192;
@@ -19,6 +19,8 @@ const MESSAGE: u64 = 3000;
 const PATH: u64 = 3024;
 const BASE: u64 = 1048576;
 const PANIC_ARGS: [u64; 6] = [MESSAGE, 4, PATH, 7, 3, 5];
+const TRACE: u64 = STATE + crate::runtime::entry::state::PANIC_TRACE;
+const MAIN_RETURN: u64 = BASE + 0x1_0000_0000;
 
 #[derive(Debug)]
 struct RuntimeExit(u64);
@@ -34,6 +36,7 @@ fn machine(
         RuntimeMachineOp::ContextRestore => {
             assert_eq!(args, [STATE + 40, HOT, PROCESSOR]);
             assert_eq!(word(memory, STATE + 104), 0, "完成展开后必须允许后续 panic");
+            assert_eq!(word(memory, TRACE), 0, "展开结束时必须清理回溯");
             assert!(
                 memory[(STATE + 704) as usize..(STATE + 752) as usize]
                     .iter()
@@ -438,4 +441,135 @@ fn adapter_return_sites(compiled: &super::Compilation) -> Vec<(usize, u64, std::
     sites.sort_by_key(|(kind, pc, _)| (*kind, *pc));
     sites.dedup_by_key(|(kind, pc, _)| (*kind, *pc));
     sites
+}
+
+#[test]
+fn windows_unhandled_panic_reports_named_frames_in_call_order() {
+    let compiled =
+        super::Compiler::shared().compile_full_for_test(super::CompileRequest::single_file(
+            "main.gg",
+            include_str!("fixtures/panic_backtrace.gg"),
+            super::TargetName::X86_64Windows,
+        ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    let meta = &compiled.x64_world().unwrap().metadata;
+    let maps = &meta.stackmap_section;
+    let sites = panic_return_sites(maps);
+    for (format, mode) in [(1, 0), (1, 1), (2, 2)] {
+        let (output, status) =
+            run_unhandled_panic(&compiled, maps, &meta.unwind_section, sites, format, mode);
+        assert_eq!(status, 1);
+        let mut records = output
+            .lines()
+            .filter(|line| line.starts_with('{'))
+            .map(|line| {
+                serde_json::from_str::<serde_json::Value>(line)
+                    .expect("每个报告事件都是完整的一行 JSON")
+            });
+        let panic = records.next().unwrap();
+        assert_eq!(panic["event"], "panic");
+        assert_eq!(
+            panic["location"],
+            serde_json::json!({"file": "test.gg", "line": 3, "column": 5})
+        );
+        let expected = if mode == 0 {
+            serde_json::json!([])
+        } else {
+            serde_json::json!(["inner", "outer", "main"])
+        };
+        assert_eq!(panic["backtrace"], expected);
+        assert_eq!(records.next().unwrap()["event"], "termination");
+        assert!(records.next().is_none());
+        if format == 2 {
+            assert!(output.contains("  = inner\n  = outer\n  = main\n"));
+        }
+    }
+}
+
+fn panic_return_sites(maps: &[u8]) -> [u64; 3] {
+    let table = stackmap_codec::decode_tables(maps).unwrap();
+    let read32 = |offset| u32::from_le_bytes(maps[offset..offset + 4].try_into().unwrap()) as usize;
+    let directory = read32(28);
+    assert_ne!(directory, 0, "Windows 镜像必须保留帧名目录");
+    let names = directory + (table.functions.len() + 1) * 4;
+    [b"inner".as_slice(), b"outer", b"main"].map(|name| {
+        let id = (0..table.functions.len())
+            .find(|id| {
+                let entry = directory + id * 4;
+                &maps[names + read32(entry)..names + read32(entry + 4)] == name
+            })
+            .unwrap();
+        let function = &table.functions[id];
+        let start = function.safepoint_start as usize;
+        let end = start + function.safepoint_count as usize;
+        let point = table.safepoints[start..end]
+            .iter()
+            .find(|point| point.kind == 0)
+            .unwrap();
+        BASE + function.code_rva + u64::from(point.pc_offset)
+    })
+}
+
+fn run_unhandled_panic(
+    compiled: &super::Compilation,
+    maps: &[u8],
+    unwind: &[u8],
+    sites: [u64; 3],
+    format: u64,
+    mode: u64,
+) -> (String, u64) {
+    let mut h = Harness::new(compiled);
+    h.heap = 32768;
+    h.machine_hook = Some(|h, op, args, memory| match op {
+        RuntimeMachineOp::ProcessExit => std::panic::panic_any(RuntimeExit(args[0])),
+        _ => super::printing::capture(h, op, args, memory),
+    });
+    let mut memory = panic_memory();
+    let section = memory.len() as u64;
+    memory.extend_from_slice(maps);
+    let unwind_section = memory.len() as u64;
+    memory.extend_from_slice(unwind);
+    for (offset, value) in [
+        (48, section),
+        (64, maps.len() as u64),
+        (72, unwind_section),
+        (80, unwind.len() as u64),
+    ] {
+        put(&mut memory, PAYLOAD + offset, value);
+    }
+    put(&mut memory, HOT + 48, STATE + 128);
+    put(&mut memory, PAYLOAD + 40, MAIN_RETURN);
+    h.invoke(
+        "std/runtime/control.gg",
+        "init_diagnostics",
+        &[format, mode],
+        &mut memory,
+    );
+    let args: Vec<_> = PANIC_ARGS.into_iter().chain([sites[0], STATE]).collect();
+    assert_ne!(h.invoke(CORE, "panic_dispatch", &args, &mut memory), [0]);
+    assert_eq!(word(&memory, TRACE), u64::from(mode != 0));
+    for pc in sites[1..].iter().copied() {
+        assert_ne!(
+            h.invoke(CORE, "panic_continue", &[pc, STATE], &mut memory),
+            [0]
+        );
+    }
+    let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        h.invoke(CORE, "panic_continue", &[MAIN_RETURN, STATE], &mut memory)
+    }))
+    .expect_err("主协程展开后应以失败退出");
+    let status = failure.downcast_ref::<RuntimeExit>().unwrap().0;
+    let output = h
+        .calls
+        .iter()
+        .flat_map(|(fd, bytes)| {
+            assert_eq!(*fd, 2);
+            bytes.iter().map(|&byte| byte as u8)
+        })
+        .collect();
+    (String::from_utf8(output).unwrap(), status)
 }

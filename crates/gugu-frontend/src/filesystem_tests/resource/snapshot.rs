@@ -768,7 +768,8 @@ fn verified_morestack_entry_commits_and_publishes_larger_stack() {
     const FRAGMENT: u64 = 1048576;
     const HIGH: u64 = 1073807360;
     memory[512..520].copy_from_slice(b"GUGUSM01");
-    memory[520..524].copy_from_slice(&0x01080004u32.to_le_bytes());
+    let version = u32::from(crate::runtime::stackmap_schema::STACKMAP_SECTION_VERSION);
+    memory[520..524].copy_from_slice(&(0x01080000 | version).to_le_bytes());
     memory[524..528].copy_from_slice(&2u32.to_le_bytes());
     memory[528..532].copy_from_slice(&1u32.to_le_bytes());
     put(&mut memory, SECTION + 32, 72);

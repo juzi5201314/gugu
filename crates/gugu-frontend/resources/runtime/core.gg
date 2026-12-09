@@ -10,8 +10,11 @@ use std.runtime.resource as resource
 use std.runtime.network_service as network
 use std.runtime.process_context as process_context
 use std.runtime.control as control
-use std.runtime.roots.{ROOT_NO_ENTRY}
+use std.runtime.roots.{ROOT_NO_ENTRY, ROOT_SECTION_VERSION_WORD}
 use std.runtime.roots as roots
+
+// 与 entry::state::PANIC_TRACE 对齐：回调控制区之后是免分配的回溯缓冲区。
+const PANIC_TRACE_OFFSET: uint = 848
 
 /* Gugu runtime 源树的 bootstrap 编译单元。平台入口和 intrinsic 保持在明确边界内。
  *
@@ -559,15 +562,15 @@ unsafe fn fatal_stack() {
 }
 
 /// 运行期只消费编译器验证过的封闭元数据；任何缺失或越界都属于 fatal，不转用户 panic。
-unsafe fn checked_safepoint(section: uint, length: uint, fragment_base: uint, return_pc: uint, kind: uint) {
+unsafe fn checked_safepoint(section: uint, length: uint, fragment_base: uint, return_pc: uint, kind: uint) uint {
     unsafe {
         #[cfg(arch = "aarch64")]
-        if section == 0 || length < 72 || return_pc < fragment_base || word(section) != uint(0x31304d5355475547) || word32(section + 8) != uint(0x01080005) || word32(section + 24) != uint(183) || word(section + 64) != length {
+        if section == 0 || length < 72 || return_pc < fragment_base || word(section) != uint(0x31304d5355475547) || word32(section + 8) != ROOT_SECTION_VERSION_WORD || word32(section + 24) != uint(183) || word(section + 64) != length {
             fatal_runtime()
         }
         #[cfg(not(arch = "aarch64"))]
         {
-            if length < 72 || return_pc < fragment_base || word(section) != uint(0x31304d5355475547) || word32(section + 8) != uint(0x01080004) {
+            if length < 72 || return_pc < fragment_base || word(section) != uint(0x31304d5355475547) || word32(section + 8) != ROOT_SECTION_VERSION_WORD {
                 fatal_runtime()
             }
             let functions = word32(section + 12)
@@ -583,6 +586,7 @@ unsafe fn checked_safepoint(section: uint, length: uint, fragment_base: uint, re
         #[cfg(not(arch = "aarch64"))]
         let (function, point) = roots.gc_metadata_lookup_x64(section, return_pc - fragment_base, kind)
         if function == ROOT_NO_ENTRY || point == ROOT_NO_ENTRY { fatal_runtime() }
+        function
     }
 }
 
@@ -603,7 +607,7 @@ unsafe fn morestack_handle(section: uint, length: uint, fragment_base: uint, sta
         #[cfg(not(arch = "aarch64"))]
         let return_pc = word(cold + 64)
         if slot == 0 || cold == 0 { fatal_runtime() }
-        checked_safepoint(section, length, fragment_base, return_pc, 4)
+        _ = checked_safepoint(section, length, fragment_base, return_pc, 4)
         let high = word(slot + 80)
         let old = word(slot + 88)
         let rsp = word(state + 8)
@@ -628,79 +632,6 @@ unsafe fn morestack_handle(section: uint, length: uint, fragment_base: uint, sta
     }
 }
 
-/// 原始字节指针的字节偏移：Gugu 不提供指针算术，统一经机器字换算。
-unsafe fn offset_byte(base: *byte, delta: uint) *byte {
-    unsafe { std.mem.transmute[uint, *byte](std.mem.transmute[*byte, uint](base) + delta) }
-}
-
-/// 按 JSON 字符串规则写出字节，并转义引号、反斜杠和控制字符。
-unsafe fn write_json_string(value: *byte, len: uint) {
-    unsafe {
-        let quote = [92, 34]
-        let slash = [92, 92]
-        let unicode = [92, 117, 48, 48]
-        let hex: [byte; 16] = [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102]
-        let index: uint = 0
-        while index < len {
-            let byte = std.ptr.ptr_read[byte](offset_byte(value, index))
-            if byte == 34 {
-                _ = std.runtime.report_write(2, std.ptr.addr_of(quote[0]), 2)
-            } else if byte == 92 {
-                _ = std.runtime.report_write(2, std.ptr.addr_of(slash[0]), 2)
-            } else if byte < 32 {
-                let high = int(uint(byte) / uint(16))
-                let low = int(uint(byte) % uint(16))
-                _ = std.runtime.report_write(2, std.ptr.addr_of(unicode[0]), 4)
-                _ = std.runtime.report_write(2, std.ptr.addr_of(hex[high]), 1)
-                _ = std.runtime.report_write(2, std.ptr.addr_of(hex[low]), 1)
-            } else {
-                _ = std.runtime.report_write(2, offset_byte(value, index), 1)
-            }
-            index = index + 1
-        }
-    }
-}
-
-/// 按固定栈缓冲区写出无符号十进制数，不触发 runtime 分配。
-unsafe fn write_uint(value: uint) {
-    unsafe {
-        let digits: [byte; 10] = [48, 49, 50, 51, 52, 53, 54, 55, 56, 57]
-        let buffer: [byte; 20] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-        let cursor: int = 20
-        let remaining: uint = value
-        while remaining != 0 || cursor == 20 {
-            cursor = cursor - 1
-            buffer[cursor] = digits[int(remaining % uint(10))]
-            remaining = remaining / uint(10)
-        }
-        _ = std.runtime.report_write(2, std.ptr.addr_of(buffer[cursor]), uint(20 - cursor))
-    }
-}
-
-/// 写两行 `gugu-runtime-report-v1`：panic 记录包含消息与原始位置，随后写 termination 记录。
-unsafe fn write_panic_report(message: *byte, len: uint, path: *byte, path_len: uint, line: uint, column: uint) {
-    unsafe {
-        let head = c"{\"schema\":\"gugu-runtime-report-v1\",\"event\":\"panic\",\"class\":\"program-failure\",\"reason\":\"unhandled-panic\",\"message\":\""
-        let middle = c"\",\"location\":{\"file\":\""
-        let line_key = c"\",\"line\":"
-        let column_key = c",\"column\":"
-        let tail = c"},\"backtrace\":[],\"exit_code\":1}"
-        let termination = c"{\"schema\":\"gugu-runtime-report-v1\",\"event\":\"termination\",\"class\":\"program-failure\",\"reason\":\"unhandled-panic\",\"message\":null,\"location\":null,\"backtrace\":[],\"exit_code\":1}"
-        let newline = c"\n"
-        _ = std.runtime.report_write(2, head, 115)
-        write_json_string(message, len)
-        _ = std.runtime.report_write(2, middle, 22)
-        write_json_string(path, path_len)
-        _ = std.runtime.report_write(2, line_key, 9)
-        write_uint(line)
-        _ = std.runtime.report_write(2, column_key, 10)
-        write_uint(column)
-        _ = std.runtime.report_write(2, tail, 31)
-        _ = std.runtime.report_write(2, newline, 1)
-        _ = std.runtime.report_write(2, termination, 170)
-        _ = std.runtime.report_write(2, newline, 1)
-    }
-}
 
 /// a64 的 unwind blob 是 GUGUCF01 逐函数表拼接：blob 头 `{magic,函数数,arch=183}` +
 /// 每函数 `{first,end}` 偏移对；函数表头自带 `code_rva/code_size`，landing 记录接在
@@ -791,9 +722,11 @@ pub fn panic_continue(pc: uint, state: uint) uint { unsafe {
     let payload = word(state + 112)
     let bias = word(state + 120)
     let base = word(payload + 56) + bias
-    let landing = panic_landing(word(payload + 72) + bias, word(payload + 80), base, pc)
+    let main_return = word(payload + 40)
+    let landing = if main_return != 0 && pc == main_return + bias { uint(0) }
+        else { panic_landing(word(payload + 72) + bias, word(payload + 80), base, pc) }
     if landing != 0 {
-        checked_safepoint(word(payload + 48) + bias, word(payload + 64), base, pc, ROOT_NO_ENTRY)
+        note_panic_frame(state, word(payload + 48) + bias, word(payload + 64), base, pc, ROOT_NO_ENTRY)
         return landing
     }
     panic_unwind(std.mem.transmute[uint, *byte](word(state + 704)), word(state + 712),
@@ -814,7 +747,16 @@ unsafe fn panic_record(message: uint, len: uint, path: uint, path_len: uint, lin
     record
 } }
 
+unsafe fn note_panic_frame(state: uint, section: uint, length: uint, base: uint, pc: uint, kind: uint) { unsafe {
+    let function = checked_safepoint(section, length, base, pc, kind)
+    if control.backtrace() != 0 {
+        let (address, size) = roots.gc_metadata_frame_name(section, length, function)
+        std.runtime.report.note_frame(state + PANIC_TRACE_OFFSET, address, size, pc - base)
+    }
+} }
+
 unsafe fn panic_clear(state: uint) { unsafe {
+    store_word(state + PANIC_TRACE_OFFSET, 0)
     store_word(state + 704, 0)
     store_word(state + 712, 0)
     store_word(state + 720, 0)
@@ -844,7 +786,7 @@ pub fn panic_dispatch(message: *byte, len: uint, path: *byte, path_len: uint, li
         let bias = word(state + 120)
         let section = word(payload + 48) + bias
         let base = word(payload + 56) + bias
-        checked_safepoint(section, word(payload + 64), base, pc, 0)
+        note_panic_frame(state, section, word(payload + 64), base, pc, 0)
         let landing = panic_landing(word(payload + 72) + bias, word(payload + 80), base, pc)
         if landing == 0 { fatal_runtime() }
         let record = panic_record(std.mem.transmute[*byte, uint](message), len,
@@ -872,7 +814,7 @@ pub fn panic_unwind(message: *byte, len: uint, path: *byte, path_len: uint, line
         let hot = word(state)
         let cold = word(hot + 48)
         if cold == state + 128 {
-            write_panic_report(message, len, path, path_len, line, column)
+            std.runtime.report.unhandled_panic(message, len, path, path_len, line, column, state + PANIC_TRACE_OFFSET)
             std.runtime.process_exit(1)
         }
         let processor = word(state + 96)
@@ -890,7 +832,7 @@ pub fn panic_unwind(message: *byte, len: uint, path: *byte, path_len: uint, line
                 store_word(group + 8, word(group + 8) + 1)
                 store_word(cold + COROUTINE_COLD_PANIC_RESULT_OFFSET, COROUTINE_COLD_PANIC_GROUPED)
             } else {
-                write_panic_report(message, len, path, path_len, line, column)
+                std.runtime.report.unhandled_panic(message, len, path, path_len, line, column, state + PANIC_TRACE_OFFSET)
                 store_word(state + 768, word(state + 768) + 1)
                 store_word(cold + COROUTINE_COLD_PANIC_RESULT_OFFSET, COROUTINE_COLD_PANIC_DETACHED)
             }

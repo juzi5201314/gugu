@@ -14,9 +14,8 @@ use super::model::RawModelError;
 
 /// 栈图契约段的 schema 版本。
 pub const STACKMAP_SCHEMA: u32 = 1;
-/// 栈图 section 的主版本；decoder 拒收 v1（handle 与压缩引用表示变化）、v2（屏障
-/// runtime 调用缺少安全点记录）与 v3（map 记录没有逐根初始化条目）记录。
-pub const STACKMAP_SECTION_VERSION: u16 = 4;
+/// 栈图 section 的 x86_64 版本；此版本登记可选的 panic 帧名称表。
+pub const STACKMAP_SECTION_VERSION: u16 = 6;
 /// 栈图 section 魔数。
 pub const STACKMAP_MAGIC: &[u8; 8] = b"GUGUSM01";
 /// 栈图 section 指针宽度（字节）。
@@ -53,7 +52,7 @@ pub const REGISTER_NAMES: [&str; 15] = [
 /// 普通函数禁止占用的保留寄存器位。
 pub const RESERVED_REGISTER_BITS: u16 = (1 << 13) | (1 << 14);
 
-pub const AARCH64_SECTION_VERSION: u16 = 5;
+pub const AARCH64_SECTION_VERSION: u16 = 7;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StackMapArchitecture {

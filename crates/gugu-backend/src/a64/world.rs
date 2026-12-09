@@ -443,7 +443,10 @@ fn build_with_catalog(
             .map_err(|error| error.with_location(super::body_location(body)))?
         };
         requirements.extend(symbols);
-        metadata.insert(fragment.symbol.clone(), fragment.metadata);
+        metadata.insert(
+            fragment.symbol.clone(),
+            (fragment.metadata, body.name.as_str()),
+        );
         insert(
             &mut definitions,
             Definition {
@@ -550,7 +553,7 @@ fn section(segment: Segment, name: &str, content: SectionContent) -> Section {
 fn assemble(
     platform: Platform,
     definitions: BTreeMap<String, Definition>,
-    metadata: BTreeMap<String, metadata::Metadata>,
+    metadata: BTreeMap<String, (metadata::Metadata, &str)>,
     imports: &[NativeImport],
 ) -> Result<World, Error> {
     let start = Location {
@@ -582,13 +585,25 @@ fn assemble(
     }
     let functions = metadata
         .iter()
-        .map(|(name, meta)| crate::runtime::a64_binding::Function {
+        .map(|(name, (meta, _))| crate::runtime::a64_binding::Function {
             code_rva: world.symbols[name].offset,
             maps: &meta.stackmaps,
             unwind: &meta.unwind,
         })
         .collect::<Vec<_>>();
-    let metadata = crate::runtime::a64_binding::Sections::encode(&functions).map_err(fail)?;
+    let sections = crate::runtime::a64_binding::Sections::encode(&functions).map_err(fail)?;
+    // 代码由有序定义表顺次放置；元数据键序与最终栈图的 RVA 顺序相同。
+    debug_assert!(
+        functions
+            .windows(2)
+            .all(|pair| pair[0].code_rva < pair[1].code_rva)
+    );
+    let mut maps = sections.maps().to_vec();
+    crate::runtime::stackmap_codec::append_frame_names(
+        &mut maps,
+        metadata.values().map(|(_, name)| *name),
+    )
+    .map_err(fail)?;
     world.maps = Location {
         section: world.sections.len(),
         offset: 0,
@@ -596,7 +611,7 @@ fn assemble(
     world.sections.push(section(
         Segment::DataConst,
         "__gugu_maps",
-        SectionContent::Data(metadata.maps().to_vec()),
+        SectionContent::Data(maps),
     ));
     world.unwind = Location {
         section: world.sections.len(),
@@ -605,7 +620,7 @@ fn assemble(
     world.sections.push(section(
         Segment::DataConst,
         "__gugu_cfa",
-        SectionContent::Data(metadata.unwind().to_vec()),
+        SectionContent::Data(sections.unwind().to_vec()),
     ));
     Ok(world)
 }

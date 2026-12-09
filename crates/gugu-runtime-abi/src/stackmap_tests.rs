@@ -38,16 +38,12 @@ fn runtime_source_uses_the_current_section_header() {
         STACKMAP_POINTER_SIZE,
         STACKMAP_ENDIAN,
     ]);
-    let source = super::RUNTIME_CORE_SOURCE;
     let magic_literal = format!("uint(0x{magic:016x})");
-    let header_literal = format!("uint(0x{header:08x})");
+    assert!(super::RUNTIME_CORE_SOURCE.contains(&magic_literal));
+    let header_decl = format!("const ROOT_SECTION_VERSION_WORD: uint = 0x{header:08x}");
+    assert!(super::RUNTIME_ROOTS_SOURCE.contains(&header_decl));
     assert!(
-        source.contains(&magic_literal),
-        "runtime 源码必须校验当前魔数 {magic_literal}"
-    );
-    assert!(
-        source.contains(&header_literal),
-        "runtime 源码必须校验当前版本字 {header_literal}"
+        super::RUNTIME_CORE_SOURCE.contains("word32(section + 8) != ROOT_SECTION_VERSION_WORD")
     );
 }
 
@@ -297,14 +293,25 @@ fn codec_rejects_historical_section_versions() {
     let functions = vec![function(0x1000, 64)];
     let safepoints = vec![layout(0, 8, 0, 64, 0b001)];
     let mut bytes = encode(&functions, &safepoints).expect("编码合成布局");
-    // v1（handle 与压缩引用表示已变化）与 v2（屏障 runtime 调用没有安全点记录）都必须拒收。
-    for version in 1_u16..=2 {
+    for version in 1_u16..super::stackmap_schema::STACKMAP_SECTION_VERSION {
         bytes[8..10].copy_from_slice(&version.to_le_bytes());
         assert!(
             decode(&bytes).is_err(),
             "decoder 必须拒收 version {version}"
         );
     }
+}
+
+#[test]
+fn codec_validates_names_without_changing_the_root_maps() {
+    let functions = [function(0x1000, 64), function(0x2000, 64)];
+    let safepoints = [layout(0, 8, 0, 64, 0b001)];
+    let mut bytes = encode(&functions, &safepoints).unwrap();
+    let expected = decode(&bytes).unwrap();
+    super::stackmap_codec::append_frame_names(&mut bytes, ["内层", ""].into_iter()).unwrap();
+    assert_eq!(decode(&bytes).unwrap(), expected);
+    *bytes.last_mut().unwrap() = 0xff;
+    assert!(decode(&bytes).is_err(), "损坏的名称不能作为 UTF-8 报告");
 }
 
 #[test]

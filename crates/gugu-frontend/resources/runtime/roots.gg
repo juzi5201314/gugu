@@ -63,11 +63,11 @@ pub const SAFEPOINT_KIND_MORESTACK_ENTRY: uint = 4
 /// section 魔数 `GUGUSM01` 的小端字。
 pub const ROOT_SECTION_MAGIC: uint = 0x31304d5355475547
 /// section 头部的第二字：版本、指针宽度 8、小端 1，按小端打包成一个 u32；
-/// 栈图版本随架构：x64 为 4，a64 为 5（header tag 183 另占一字，由 codec 校验）。
+/// 栈图版本随架构：x64 为 6，a64 为 7（header tag 183 另占一字，由 codec 校验）。
 #[cfg(arch = "aarch64")]
-pub const ROOT_SECTION_VERSION_WORD: uint = 0x01080005
+pub const ROOT_SECTION_VERSION_WORD: uint = 0x01080007
 #[cfg(not(arch = "aarch64"))]
-pub const ROOT_SECTION_VERSION_WORD: uint = 0x01080004
+pub const ROOT_SECTION_VERSION_WORD: uint = 0x01080006
 /// section 头字节数。
 pub const ROOT_SECTION_HEADER_BYTES: uint = 72
 /// 函数记录字节数。
@@ -328,6 +328,18 @@ fn roots_safepoint_count(section: uint) uint = roots_word32(section + 16)
 fn roots_functions(section: uint) uint = section + roots_word(section + 32)
 fn roots_safepoints(section: uint) uint = section + roots_word(section + 40)
 fn roots_map_index(section: uint) uint = section + roots_word(section + 48)
+
+/// 按已验证的函数下标查找回溯名称；零长度表示镜像未登记该名称。
+pub fn gc_metadata_frame_name(section: uint, length: uint, function: uint) (uint, uint) {
+    let offset = roots_word32(section + 28)
+    let data = offset + (roots_function_count(section) + 1) * 4
+    if offset == 0 || data > length { return (0, 0) }
+    let entry = section + offset + function * 4
+    let first = roots_word32(entry)
+    let end = roots_word32(entry + 4)
+    if first >= end || end > length - data { return (0, 0) }
+    (section + data + first, end - first)
+}
 
 /// 二分查找包含 `code_offset`（相对代码段基址）的函数记录下标；没有匹配返回 `ROOT_NO_ENTRY`。
 ///

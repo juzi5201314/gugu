@@ -1,0 +1,12 @@
+//! 校验三个托管帧的 panic 回溯。
+fn inner() int {
+    panic("deep")
+}
+
+fn outer() int {
+    inner() + 1
+}
+
+fn main() {
+    let _ = outer()
+}

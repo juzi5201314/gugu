@@ -76,15 +76,11 @@ signal/APC handler不在任意PC直接扫描用户 stack。它只设置当前 pr
 原始 LR 在 x10；PollResume 按 CFA=SP+frame.size，原始 LR 在 SP+record+8 恢复。
 x29 指向 FP/LR record，但 poll 后不能假设 x29 的值有效，因此诊断使用 SP-based CFA。
 
-下表的 v4 寄存器编号仅适用于 x64，不能把 xN 强行解释为同号 x64 bit。4c.2a 的 Rust
-codec/walker 已支持下面的 A64 v5 契约；4c.2b.1 已接通标量根 spill、managed call 与 safepoint
-CFA。coroutine handoff 与镜像中的 Gugu runtime decoder 尚未切换到 A64，不承诺可运行用户镜像。
+下表的 x64 寄存器编号不适用于 A64；不能把 xN 解释为同号 x64 bit。
 
-### A64 v5 寄存器与布局
+### A64 寄存器与布局
 
-v5 header byte 24 的 u32 为架构 tag 183，byte 28 的 u32 仍为零。v4 隐式为 x64，
-两个保留字保持零；编码默认入口与 RuntimeRawContract 的 x64 指纹/输出字节不变。
-只接受 (version=4, tag=0) 与 (version=5, tag=183)，未知组合拒绝。
+header byte 24 的 u32 是架构 tag：x64 为 0，A64 为 183。只接受 `(version=6, tag=0)` 与 `(version=7, tag=183)`；旧版与未知组合拒绝。byte 28 的 u32 保存可选帧名称表偏移。
 
 A64 用五个 u32 register mask，xN 的位号就是 N（0..30）；SP/bit31 不编码。
 A64 函数的 has_stack_interior 标志包含 typed/gated 的 StackInterior 根，即使寄存器掩码和固定槽位图均为空；初始化字节只门控本次扫描，不消除函数的换栈修正义务。
@@ -93,8 +89,8 @@ CallReturn/PollResume/SuspendResume/ForeignBridge 的 mask 全零；MorestackEnt
 登记 x0-x8 参数根，slot_count=0 且无 typed root。非入口点的根槽与初始化字节必须在 frame 内。
 frame_size 是 16 的倍数，code RVA/size 与非零返回 PC 均须 4 字节对齐，PC 严格小于 code_size。
 
-v5 root record 头为 slot_count:u32 + 五个 u32 mask，共 24 字节，无额外保留字；其后五类
-slot bitmap、4 字节 padding、typed_count/typed root 与 v4 共用同一算法。v4 保持原 16 字节头。
+A64 root record 头为 slot_count:u32 + 五个 u32 mask，共 24 字节，无额外保留字；其后五类
+slot bitmap、4 字节 padding、typed_count/typed root 与 x64 共用同一算法。x64 保持原 16 字节头。
 DecodedSection 携带 architecture，mask 统一扩为内存中的 u32，不把 A64 截成 u16。
 scan_frame 按精确 return PC 找站点，分别扫描 frame words 与调用方提供的入口寄存器 scratch；
 两者复用原有五类 scan_roots、初始化门控、handle 与 compression 处理，寄存器结果 offset
@@ -166,7 +162,7 @@ Linux 放入 `.gugu.stackmap`，Windows 放入 `.gugustk`。section 内所有整
 
 4c.2b.2b.1 的直接 managed 挂起调用使用 LIR Suspend 与 kind=2 的 SuspendResume 图，
 跨点指针与调用实参继续强制落槽，结果不在返回位置提前成为根。Context 与 morestack
-scratch/mailbox 采用 runtime-abi 的权威布局。Rust copy 消费方配对解码每个函数的 v5/CFA
+scratch/mailbox 采用 runtime-abi 的权威布局。Rust copy 消费方配对解码每个函数的 A64 栈图与 CFA
 section，按加载 bias 定位精确返回 PC，要求 frame 覆盖整个已用区间且 FP 链与 Context 一致。
 它保存 typed gate 的判定，只修复 StackInterior 字和结构性 FP；普通 GPR、浮点位型、heap
 引用和 PC 不因数值像栈地址而改变。MorestackEntry 不是普通可复制 frame：顶层先保存 scratch
@@ -195,21 +191,20 @@ caller 的调用图；过大的叶帧必须报错。空帧叶同样不检查，�
 不允许用 register 根绕过调用/poll 的强制落槽要求。managed call 的 BL 返回标签必须位于
 结果物化之前；该调用新定义的结果不在该返回 PC 上被当作已有根。实参根登记 source spill，
 传出栈参数另登记实际 outgoing slot；pre-frame 入口的传入栈参数由 caller 图覆盖。
-自动生成的 checked entry 也有 v5 入口图，不依赖 LIR 必须保留 StackCheck marker。
+自动生成的 checked entry 也有 A64 入口图，不依赖 LIR 必须保留 StackCheck marker。
 
 逐片段 CFA 段 magic 为 GUGUCF01：固定 40 字节头依次为 magic:[u8;8]、arch:u32=183、
 code_size:u32、frame_size:u32、fp_offset:u32、code_rva:u64、count:u32、reserved:u32=0。
 每个 16 字节记录为 pc_offset:u32、cfa_offset:u32、lr:u32、flags:u32。
 flags=1 是 MorestackEntry（cfa=0、lr=10 表示 x10）；flags=0 为建帧后的站点
 （cfa=frame_size、lr=fp_offset+8 表示 SP-relative 字节偏移）。其他 flags 拒绝。
-PC 严格递增、4 字节对齐且在 code range 内；与 v5 map 的每个 PC/kind 必须一一匹配。
+PC 严格递增、4 字节对齐且在 code range 内；与 A64 栈图的每个 PC/kind 必须一一匹配。
 caller 恢复只接受精确返回 PC；缺失 snapshot 或 SP 溢出都报错，不读宿主地址。
 此格式是 safepoint walker 的记录，不是平台 EH unwind。上述分阶段 lowering 不选择目标。
 
 ### A64 生产元数据的数据绑定（4c.2b.2b.2）
 
-`runtime-abi::a64_binding::Sections` 消费已生成的逐函数 v5/CFA，按代码 RVA 排序、联合验证并
-合并为一个 v5 section；输入逐片段 RVA 必须为零。函数的 unwind_index 是同序 CFA 目录下标。
+`runtime-abi::a64_binding::Sections` 消费已生成的逐函数 A64 栈图和 CFA，按代码 RVA 排序、联合验证并合并为一个 section；输入逐片段 RVA 必须为零。函数的 unwind_index 是同序 CFA 目录下标。
 目录头为 `GUGUAD01` 八字节 magic、u32 函数数、u32 架构 183，随后有 count+1 个 u64
 section-relative offsets，后接不改格式的 GUGUCF01 表。首 offset 紧接目录，末 offset 是总长；
 相邻半开区间不得重叠或截断，每个表必须与对应函数的 frame、精确 PC 和 entry kind 一致。
@@ -241,14 +236,14 @@ Rt0Payload.main_return 的精确哨兵可结束，未知 helper 拒绝；帧迹�
 
 ```text
 magic:              [u8; 8] = "GUGUSM01"
-version:            u16 = 4 (x64) / 5 (A64)
+version:            u16 = 6 (x64) / 7 (A64)
 pointer_size:       u8 = 8
 endian:             u8 = 1
 function_count:     u32
 safepoint_count:    u32
 map_count:          u32
-architecture:       u32 = 0 (v4) / 183 (v5)
-reserved2:          u32 = 0
+architecture:       u32 = 0 (x64) / 183 (A64)
+frame_names_offset: u32 = 0（无名称表）或根图数据末端
 functions_offset:   u64
 safepoints_offset:  u64
 map_index_offset:   u64
@@ -256,7 +251,9 @@ map_data_offset:    u64
 section_len:        u64
 ```
 
-所有 offset 必须 8 字节对齐、位于 `section_len` 内且相应 table 不重叠。`map_index` 含 `map_count + 1` 个 `u64`，最后一个是 map data 末端，因而第 `i` 个 variable record 是半开范围 `[index[i], index[i + 1])`。
+四张根图表的起始 offset 必须 8 字节对齐、位于 `section_len` 内且相应 table 不重叠。`map_index` 含 `map_count + 1` 个 `u64`，最后一个是 map data 末端，因而第 `i` 个 variable record 是半开范围 `[index[i], index[i + 1])`。
+
+镜像在 root map 数据后附加可选帧名称表：按函数表顺序写入 `function_count + 1` 个 `u32` 偏移，之后是 UTF-8 名称字节。偏移相对名称字节区起点，相邻偏移相同表示没有名称。panic 展开复用精确返回 PC 的函数下标记录当前协程帧；报告不扫描猜测原始指针，也不需要宿主符号表。当前展开在 runtime 状态区的回溯缓冲记录最多 32 帧，缺名时写镜像片段相对 PC；捕获或结束展开时清理该计数。
 
 ### function record
 
@@ -291,7 +288,7 @@ reserved:           u16 = 0
 
 ### root map record
 
-v4 的每条 variable record 开头固定为（v5 的 mask/header 宽度见上文）：
+x64 的每条 variable record 开头固定为（A64 的 mask/header 宽度见上文）：
 
 ```text
 slot_count:             u32

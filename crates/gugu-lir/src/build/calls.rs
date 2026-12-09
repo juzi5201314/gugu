@@ -279,7 +279,8 @@ impl Builder<'_> {
                 隐藏实参（file 字符串按 ABI 展开为 ptr+len），普通 owner 折叠为
                 编译期常量。*/
                 if let Some([file, line, column]) = self.caller_location_params() {
-                    args.extend(self.local_values(file)?);
+                    let file = self.read_place(g::Place::local(file))?;
+                    args.extend(self.explicit_abi_values(file)?);
                     args.extend(self.local_values(line)?);
                     args.extend(self.local_values(column)?);
                 } else {
