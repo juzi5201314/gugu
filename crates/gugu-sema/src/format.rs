@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use super::ast::{AstArena, ExprKind, PatKind, TyKind};
 use super::lex;
 use super::parse;
 use super::token::{Token, TokenKind, Trivia, TriviaKind};
@@ -67,7 +68,13 @@ pub fn format_source(path: impl AsRef<Path>, source: &str) -> Result<String, For
             sources: Box::new(map),
         });
     }
-    Ok(render(snapshot.content(), &buffer.tokens, &buffer.trivia))
+    let prefixes = prefix_positions(&parsed.arena);
+    Ok(render(
+        snapshot.content(),
+        &buffer.tokens,
+        &buffer.trivia,
+        &prefixes,
+    ))
 }
 
 // 插值不可嵌套，词法、语法检查成功后，第一个 FStringEnd 就是该字面量的结束。
@@ -87,22 +94,51 @@ fn layout_tokens(tokens: &[Token]) -> impl Iterator<Item = Token> {
     })
 }
 
-fn render(source: &str, tokens: &[Token], trivia: &[Trivia]) -> String {
+// 同一记号可能是前缀、二元运算符或类型。排版沿用解析结果，不猜测左边的表达式是否结束。
+fn prefix_positions(arena: &AstArena) -> Vec<u32> {
+    let mut positions = Vec::new();
+    for expr in &arena.exprs {
+        if matches!(expr.kind, ExprKind::Unary { .. }) {
+            positions.push(expr.span.start());
+        }
+    }
+    for ty in &arena.tys {
+        if matches!(ty.kind, TyKind::Ref(_) | TyKind::Slice(_) | TyKind::Ptr(_)) {
+            positions.push(ty.span.start());
+        }
+    }
+    for pat in &arena.pats {
+        if matches!(pat.kind, PatKind::Ref(_) | PatKind::NegativeLiteral(_)) {
+            positions.push(pat.span.start());
+        }
+    }
+    positions.sort_unstable();
+    positions
+}
+
+fn is_prefix(token: &Token, positions: &[u32]) -> bool {
+    matches!(
+        token.kind,
+        TokenKind::Minus | TokenKind::Not | TokenKind::Tilde | TokenKind::And | TokenKind::Star
+    ) && positions.binary_search(&token.start).is_ok()
+}
+
+fn leading_trivia<'a>(token: &Token, trivia: &'a [Trivia]) -> &'a [Trivia] {
+    let start = usize::try_from(token.trivia_start).expect("trivia 下标可表示");
+    let end = start + usize::try_from(token.trivia_len).expect("trivia 长度可表示");
+    &trivia[start..end]
+}
+
+fn render(source: &str, tokens: &[Token], trivia: &[Trivia], prefixes: &[u32]) -> String {
     let mut output = String::with_capacity(source.len() + 16);
     let mut indent = 0usize;
     let mut groups = Vec::new();
-    let (mut before_previous, mut previous) = (None, None);
+    let mut previous = None;
+    let mut after_prefix = false;
     for token in layout_tokens(tokens) {
-        let start = usize::try_from(token.trivia_start).expect("trivia 下标可表示");
-        let end = start + usize::try_from(token.trivia_len).expect("trivia 长度可表示");
-        let mut line_start = write_leading(
-            &mut output,
-            source,
-            &trivia[start..end],
-            indent,
-            previous,
-            token.kind,
-        );
+        let leading = leading_trivia(&token, trivia);
+        let mut line_start =
+            write_leading(&mut output, source, leading, indent, previous, token.kind);
         if token.kind == TokenKind::Eof {
             break;
         }
@@ -116,7 +152,7 @@ fn render(source: &str, tokens: &[Token], trivia: &[Trivia]) -> String {
             output.push('\n');
             line_start = true;
         }
-        if !line_start && needs_space(before_previous, previous, token.kind) {
+        if !line_start && needs_space(previous, token.kind, after_prefix, leading) {
             output.push(' ');
         }
         write_indent(&mut output, indent, line_start);
@@ -132,7 +168,8 @@ fn render(source: &str, tokens: &[Token], trivia: &[Trivia]) -> String {
             }
             _ => {}
         }
-        (before_previous, previous) = (previous, Some(token.kind));
+        previous = Some(token.kind);
+        after_prefix = is_prefix(&token, prefixes);
     }
     if !output.ends_with('\n') {
         output.push('\n');
@@ -223,10 +260,18 @@ fn write_indent(output: &mut String, indent: usize, line_start: bool) {
 }
 
 fn needs_space(
-    before_previous: Option<TokenKind>,
     previous: Option<TokenKind>,
     current: TokenKind,
+    after_prefix: bool,
+    leading: &[Trivia],
 ) -> bool {
+    if after_prefix {
+        // 两个独立的 `&` 不能合并为逻辑与 `&&`，块注释之后也保留分隔。
+        return (previous == Some(TokenKind::And) && current == TokenKind::And)
+            || leading
+                .iter()
+                .any(|item| item.kind == TriviaKind::BlockComment);
+    }
     match (previous, current) {
         // 剩余模式中的 `..` 是独立项，保留逗号和 `@` 后的空格。
         (left, TokenKind::DotDot) => matches!(left, Some(TokenKind::Comma | TokenKind::At)),
@@ -253,43 +298,10 @@ fn needs_space(
             | TokenKind::Semi,
         ) => false,
         (_, TokenKind::LParen | TokenKind::LBracket) => {
-            if previous.is_some_and(|kind| unary_prefix(kind, before_previous)) {
-                false
-            } else {
-                !previous.is_some_and(permits_adjacent_delimiter)
-            }
+            !previous.is_some_and(permits_adjacent_delimiter)
         }
         _ => true,
     }
-}
-
-fn unary_prefix(kind: TokenKind, before: Option<TokenKind>) -> bool {
-    if matches!(kind, TokenKind::Not | TokenKind::Tilde) {
-        return true;
-    }
-    matches!(kind, TokenKind::Minus | TokenKind::And | TokenKind::Star)
-        && !before.is_some_and(ends_expression)
-}
-
-fn ends_expression(kind: TokenKind) -> bool {
-    matches!(
-        kind,
-        TokenKind::Ident
-            | TokenKind::Int
-            | TokenKind::Float
-            | TokenKind::Char
-            | TokenKind::ByteChar
-            | TokenKind::String
-            | TokenKind::ByteString
-            | TokenKind::CString
-            | TokenKind::RawString
-            | TokenKind::KwFalse
-            | TokenKind::KwTrue
-            | TokenKind::RParen
-            | TokenKind::RBracket
-            | TokenKind::RBrace
-            | TokenKind::Question
-    )
 }
 
 fn permits_adjacent_delimiter(kind: TokenKind) -> bool {
@@ -513,6 +525,70 @@ mod tests {
             format_source("main.gg", source).expect("格式化成功"),
             "fn main() {\n    let arr = [1, 2, 3]\n    match arr[0] {\n        1 => println(\"one\"), _ => println(\"other\")\n    }\n}\n"
         );
+    }
+
+    #[test]
+    fn prefix_operators_stay_tight_without_changing_binary_operators() {
+        assert_formats(&[
+            (
+                "fn main(){let a=1;let b=- a*2;let c=a- - b;_=c}",
+                "fn main() {\n    let a = 1;\n    let b = -a * 2;\n    let c = a - -b;\n    _ = c\n}\n",
+            ),
+            (
+                "fn main(){let x=! false&&true;_=x}",
+                "fn main() {\n    let x = !false && true;\n    _ = x\n}\n",
+            ),
+            (
+                "fn mask(n:int) int=~ n & 7",
+                "fn mask(n: int) int = ~n & 7\n",
+            ),
+            (
+                "fn main(){for n in - 3 .. - 1 {show(n)}}",
+                "fn main() {\n    for n in -3..-1 {\n        show(n)\n    }\n}\n",
+            ),
+            (
+                "fn choose(n:int) int=match n{- 3..0=>1,- 1=>2,_=>0}",
+                "fn choose(n: int) int = match n {\n    -3..0 => 1, -1 => 2, _ => 0\n}\n",
+            ),
+            (
+                "fn stop() ! = panic(\"stop\")",
+                "fn stop() ! = panic(\"stop\")\n",
+            ),
+            (
+                "fn main(){let left=3;let right=1;_=left & right}",
+                "fn main() {\n    let left = 3;\n    let right = 1;\n    _ = left & right\n}\n",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn prefix_spacing_preserves_comments_and_distinct_tokens() {
+        assert_formats(&[
+            (
+                "fn identity(x : & int) & int=x",
+                "fn identity(x: &int) &int = x\n",
+            ),
+            (
+                "fn main(){let n=5;let r=& & n;_=r}",
+                "fn main() {\n    let n = 5;\n    let r = & &n;\n    _ = r\n}\n",
+            ),
+            (
+                "fn main(){let n=1;let other=- /* 说明 */ n;_=other}",
+                "fn main() {\n    let n = 1;\n    let other = - /* 说明 */ n;\n    _ = other\n}\n",
+            ),
+            (
+                "fn keep(x: & & int) & & int=x",
+                "fn keep(x: & &int) & &int = x\n",
+            ),
+            (
+                "fn main(){let n=3;let s=f\"{ - n }\";_=s}",
+                "fn main() {\n    let n = 3;\n    let s = f\"{ - n }\";\n    _ = s\n}\n",
+            ),
+            (
+                "fn first(items: & [int]) int=items[0]",
+                "fn first(items: &[int]) int = items[0]\n",
+            ),
+        ]);
     }
 
     #[test]
