@@ -170,7 +170,11 @@ runtime 契约签名的记录目录不计入 executable mono/GIR/LIR body 数量
 
 ### `gugu tree`
 
-打印依赖树。`--depth <n>` 限制深度；`--duplicates` 只显示重复版本；`--invert <package>` 显示反向依赖。
+打印依赖树。`--depth <n>` 从根开始按依赖边数限制深度，`0` 只显示根。`--duplicates` 只显示重复版本。
+
+`gugu tree --invert <package>` 以指定包为根，逐层列出直接依赖上一层的包。若 `app` 依赖 `ui`，`ui` 又依赖 `core`，则 `gugu tree --invert core` 显示 `core → ui → app`；加上 `--depth 1` 只显示 `core → ui`。不会列出 `core` 自己的依赖或 `app` 的无关依赖。
+
+按锁图中的包名匹配，不用本地别名。同名的不同版本或来源各有一个根；同一包通过多个别名依赖同一目标时，在该目标下一次只列一个直接依赖方。根和依赖方按包身份排序。没有依赖方时仍显示根；找不到包名时退出码为 `2`。文本和 JSON 方向一致，反向查询中 `package-tree` 的 `dependencies` 数组表示直接依赖方。
 
 `--format json` 发布一个 `package-tree` 事件，payload 的 `roots` 数组按 text 树相同的根顺序排列。每个节点至少含 `name`、`version`、`source`、`repeated`、`truncated` 与 `dependencies`；`source.kind` 为 `path`、`git` 或 `registry`，并分别携带 `path`、`url`/`commit`/`tree` 或 `registry` 字段。`repeated` 标记此前已在同一棵树中出现过的节点，`truncated` 标记深度上限截断的节点。`json-diagnostic-short` 成功时不发布树结果，错误仍按诊断通道输出。
 

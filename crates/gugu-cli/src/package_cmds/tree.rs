@@ -1,0 +1,342 @@
+//! 依赖树是锁图的只读视图；文本与 JSON 按同一方向查询相邻包。
+use std::collections::{BTreeMap, BTreeSet};
+
+use gugu_compiler::{LockGraph, PackageId, PackageSource};
+use serde_json::json;
+
+use crate::{
+    GlobalArgs,
+    commands::{fail, format_of, load_project, parse_target_or_exit},
+    output::{OutputFormat, emit_event},
+};
+
+#[derive(Default)]
+struct Tree<'a> {
+    roots: Vec<&'a PackageId>,
+    children: BTreeMap<&'a PackageId, Vec<&'a PackageId>>,
+}
+
+impl<'a> Tree<'a> {
+    fn new(lock: &'a LockGraph, invert: Option<&str>) -> Result<Self, String> {
+        let mut tree = Self::default();
+        for package in &lock.packages {
+            let id = &package.id;
+            if let Some(name) = invert {
+                if id.name() == name {
+                    tree.roots.push(id);
+                }
+                for edge in &package.dependencies {
+                    tree.children.entry(&edge.package).or_default().push(id);
+                }
+            } else {
+                if matches!(id.source(), PackageSource::Path { .. }) {
+                    tree.roots.push(id);
+                }
+                let children = package
+                    .dependencies
+                    .iter()
+                    .map(|edge| &edge.package)
+                    .collect();
+                tree.children.insert(id, children);
+            }
+        }
+        if let Some(name) = invert {
+            if tree.roots.is_empty() {
+                return Err(format!("锁图中没有 package `{name}`"));
+            }
+            tree.roots.sort_unstable();
+            // 别名或依赖域不同，仍可能指向同一对包；反向视图只列一次直接依赖方。
+            for parents in tree.children.values_mut() {
+                parents.sort_unstable();
+                parents.dedup();
+            }
+        }
+        Ok(tree)
+    }
+
+    fn children(&self, package: &PackageId) -> &[&'a PackageId] {
+        self.children
+            .get(package)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+}
+
+fn print_tree(
+    tree: &Tree<'_>,
+    id: &PackageId,
+    depth: Option<u32>,
+    prefix: &str,
+    last: bool,
+    expanded: &mut BTreeSet<String>,
+    duplicates: bool,
+) {
+    let marker = if last { "└── " } else { "├── " };
+    println!("{prefix}{marker}{id}");
+    let key = id.to_string();
+    if expanded.contains(&key) && !duplicates {
+        return;
+    }
+    expanded.insert(key);
+    let next_depth = depth.map(|d| d.saturating_sub(1));
+    if matches!(depth, Some(0)) {
+        return;
+    }
+    let children = tree.children(id);
+    let child_prefix = format!("{prefix}{}   ", if last { " " } else { "│" });
+    let count = children.len();
+    for (index, child) in children.iter().enumerate() {
+        print_tree(
+            tree,
+            child,
+            next_depth,
+            &child_prefix,
+            index + 1 == count,
+            expanded,
+            duplicates,
+        );
+    }
+}
+
+fn package_source_json(source: &PackageSource) -> serde_json::Value {
+    match source {
+        PackageSource::Path { path } => json!({ "kind": "path", "path": path }),
+        PackageSource::Git { url, commit, tree } => json!({
+            "kind": "git",
+            "url": url,
+            "commit": commit,
+            "tree": tree,
+        }),
+        PackageSource::Registry { registry } => json!({
+            "kind": "registry",
+            "registry": registry,
+        }),
+    }
+}
+
+fn tree_json(
+    tree: &Tree<'_>,
+    id: &PackageId,
+    depth: Option<u32>,
+    expanded: &mut BTreeSet<String>,
+    duplicates: bool,
+) -> serde_json::Value {
+    let key = id.to_string();
+    let repeated = expanded.contains(&key);
+    expanded.insert(key);
+    let truncated = matches!(depth, Some(0));
+    let mut dependencies = Vec::new();
+    if !(repeated && !duplicates) && !truncated {
+        let next_depth = depth.map(|value| value.saturating_sub(1));
+        for child in tree.children(id) {
+            dependencies.push(tree_json(tree, child, next_depth, expanded, duplicates));
+        }
+    }
+    json!({
+        "name": id.name(),
+        "version": id.version().to_string(),
+        "source": package_source_json(id.source()),
+        "repeated": repeated,
+        "truncated": truncated,
+        "dependencies": dependencies,
+    })
+}
+
+pub(crate) fn run_tree(
+    depth: Option<u32>,
+    duplicates: bool,
+    invert: Option<&str>,
+    options: &GlobalArgs,
+) -> i32 {
+    let format = format_of(options);
+    let target = match parse_target_or_exit(options) {
+        Ok(target) => target,
+        Err(code) => return code,
+    };
+    let (context, _packages) = match load_project(options, target, false) {
+        Ok(value) => value,
+        Err(code) => return code,
+    };
+    let tree = match Tree::new(&context.lock, invert) {
+        Ok(tree) => tree,
+        Err(error) => return fail(format, 2, error),
+    };
+    match format {
+        OutputFormat::Text => {
+            for id in &tree.roots {
+                let mut expanded = BTreeSet::new();
+                print_tree(&tree, id, depth, "", true, &mut expanded, duplicates);
+            }
+        }
+        OutputFormat::Json => {
+            let roots = tree
+                .roots
+                .iter()
+                .map(|id| {
+                    let mut expanded = BTreeSet::new();
+                    tree_json(&tree, id, depth, &mut expanded, duplicates)
+                })
+                .collect::<Vec<_>>();
+            emit_event("package-tree", json!({ "roots": roots }));
+        }
+        OutputFormat::JsonDiagnosticShort => {}
+    }
+    0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lock_id(name: &str) -> PackageId {
+        PackageId::new(
+            name,
+            gugu_compiler::Version::new(1, 0, 0),
+            PackageSource::Path {
+                path: name.to_owned(),
+            },
+        )
+    }
+
+    fn lock_dependency(name: &str, package: PackageId) -> gugu_compiler::LockedDependency {
+        gugu_compiler::LockedDependency {
+            alias: name.to_owned(),
+            package,
+            domain: gugu_compiler::DependencyDomain::Normal,
+            target: None,
+            features: Vec::new(),
+            default_features: true,
+        }
+    }
+
+    #[test]
+    fn tree_json_preserves_depth_repeat_and_source_shape() {
+        let root = lock_id("root");
+        let child = lock_id("child");
+        let shared = lock_id("shared");
+        let lock = LockGraph {
+            version: 1,
+            packages: vec![
+                gugu_compiler::LockedPackage {
+                    id: root.clone(),
+                    checksum: None,
+                    dependencies: vec![
+                        lock_dependency("child", child.clone()),
+                        lock_dependency("shared", shared.clone()),
+                    ],
+                    features: Default::default(),
+                },
+                gugu_compiler::LockedPackage {
+                    id: child.clone(),
+                    checksum: None,
+                    dependencies: vec![lock_dependency("shared", shared.clone())],
+                    features: Default::default(),
+                },
+                gugu_compiler::LockedPackage {
+                    id: shared.clone(),
+                    checksum: None,
+                    dependencies: Vec::new(),
+                    features: Default::default(),
+                },
+            ],
+        };
+        let mut expanded = BTreeSet::new();
+        let view = Tree::new(&lock, None).unwrap();
+        let tree = tree_json(&view, &root, None, &mut expanded, false);
+        assert_eq!(tree["name"], "root");
+        assert_eq!(tree["version"], "1.0.0");
+        assert_eq!(tree["source"], json!({ "kind": "path", "path": "root" }));
+        assert_eq!(tree["dependencies"][0]["name"], "child");
+        assert_eq!(tree["dependencies"][1]["repeated"], true);
+        let mut expanded = BTreeSet::new();
+        let truncated = tree_json(&view, &root, Some(0), &mut expanded, false);
+        assert_eq!(truncated["truncated"], true);
+        assert_eq!(truncated["dependencies"].as_array().unwrap().len(), 0);
+    }
+
+    fn package(id: &PackageId, children: &[(&str, &PackageId)]) -> gugu_compiler::LockedPackage {
+        gugu_compiler::LockedPackage {
+            id: id.clone(),
+            checksum: None,
+            dependencies: children
+                .iter()
+                .map(|(alias, id)| lock_dependency(alias, (*id).clone()))
+                .collect(),
+            features: Default::default(),
+        }
+    }
+
+    #[test]
+    fn inverse_tree_follows_only_parent_edges_and_counts_depth_from_the_selected_package() {
+        let [app, left, right, leaf, extra, own] =
+            ["app", "left", "right", "leaf", "extra", "own"].map(lock_id);
+        let lock = LockGraph {
+            version: 1,
+            packages: vec![
+                package(
+                    &app,
+                    &[("left", &left), ("right", &right), ("extra", &extra)],
+                ),
+                package(&right, &[("leaf", &leaf)]),
+                package(&left, &[("alias", &leaf), ("again", &leaf)]),
+                package(&leaf, &[("own", &own)]),
+                package(&extra, &[]),
+                package(&own, &[]),
+            ],
+        };
+        let view = Tree::new(&lock, Some("leaf")).unwrap();
+        assert_eq!(view.roots, [&leaf]);
+        assert_eq!(view.children(&leaf), [&left, &right]);
+        assert_eq!(view.children(&left), [&app]);
+        assert_eq!(view.children(&right), [&app]);
+        assert!(view.children(&app).is_empty());
+        let render = |depth| tree_json(&view, &leaf, depth, &mut BTreeSet::new(), false);
+        let full = render(None);
+        assert_eq!(full["dependencies"][0]["dependencies"][0]["name"], "app");
+        assert_eq!(full["dependencies"][1]["dependencies"][0]["repeated"], true);
+        let direct = render(Some(1));
+        assert_eq!(direct["dependencies"][0]["truncated"], true);
+        assert_eq!(direct["dependencies"][0]["dependencies"], json!([]));
+        let root = render(Some(0));
+        assert_eq!(root["name"], "leaf");
+        assert_eq!(root["dependencies"], json!([]));
+        let top = Tree::new(&lock, Some("app")).unwrap();
+        assert_eq!(top.roots, [&app]);
+        assert!(top.children(&app).is_empty());
+        assert!(Tree::new(&lock, Some("alias")).is_err());
+        assert!(Tree::new(&lock, Some("missing")).is_err());
+    }
+
+    #[test]
+    fn inverse_tree_keeps_package_versions_and_sources_separate() {
+        let v1 = lock_id("core");
+        let v2 = PackageId::new(
+            "core",
+            gugu_compiler::Version::new(2, 0, 0),
+            v1.source().clone(),
+        );
+        let other = PackageId::new(
+            "core",
+            v1.version().clone(),
+            PackageSource::Path {
+                path: "other".to_owned(),
+            },
+        );
+        let [a, b] = ["a", "b"].map(lock_id);
+        let lock = LockGraph {
+            version: 1,
+            packages: vec![
+                package(&v2, &[]),
+                package(&other, &[]),
+                package(&v1, &[]),
+                package(&a, &[("first", &v1)]),
+                package(&b, &[("second", &v2)]),
+            ],
+        };
+        let view = Tree::new(&lock, Some("core")).unwrap();
+        assert_eq!(view.roots, [&v1, &other, &v2]);
+        assert_eq!(view.children(&v1), [&a]);
+        assert_eq!(view.children(&v2), [&b]);
+        assert!(view.children(&other).is_empty());
+    }
+}

@@ -2,20 +2,22 @@
 //!
 //! 与 `commands.rs` 共享项目装载与退出码约定。
 
+mod tree;
+pub(crate) use tree::run_tree;
+
 use std::{
-    collections::BTreeSet,
     env, fs,
     io::Read,
     path::{Path, PathBuf},
 };
 
-use gugu_compiler::{DependencyInput, DiagnosticCode, LockGraph, Project};
+use gugu_compiler::{DependencyInput, DiagnosticCode, Project};
 use serde_json::json;
 
 use crate::{
     GlobalArgs,
     commands::{discover, fail, format_of, load_project, parse_target_or_exit},
-    output::{OutputFormat, emit_event},
+    output::OutputFormat,
 };
 
 // ---------------------------------------------------------------------------
@@ -93,210 +95,8 @@ pub(crate) fn run_explain(code: &str, options: &GlobalArgs) -> i32 {
 }
 
 // ---------------------------------------------------------------------------
-// tree / update / vendor
+// update / vendor
 // ---------------------------------------------------------------------------
-
-fn lock_children<'a>(
-    lock: &'a LockGraph,
-    id: &gugu_compiler::PackageId,
-) -> Vec<&'a gugu_compiler::PackageId> {
-    lock.packages
-        .iter()
-        .find(|package| &package.id == id)
-        .map(|package| {
-            package
-                .dependencies
-                .iter()
-                .map(|dependency| &dependency.package)
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-fn print_tree(
-    lock: &LockGraph,
-    id: &gugu_compiler::PackageId,
-    depth: Option<u32>,
-    prefix: &str,
-    last: bool,
-    expanded: &mut BTreeSet<String>,
-    duplicates: bool,
-) {
-    let marker = if last { "└── " } else { "├── " };
-    println!("{prefix}{marker}{id}");
-    let key = id.to_string();
-    if expanded.contains(&key) && !duplicates {
-        return;
-    }
-    expanded.insert(key);
-    let next_depth = depth.map(|d| d.saturating_sub(1));
-    if matches!(depth, Some(0)) {
-        return;
-    }
-    let children = lock_children(lock, id);
-    let child_prefix = format!("{prefix}{}   ", if last { " " } else { "│" });
-    let count = children.len();
-    for (index, child) in children.into_iter().enumerate() {
-        print_tree(
-            lock,
-            child,
-            next_depth,
-            &child_prefix,
-            index + 1 == count,
-            expanded,
-            duplicates,
-        );
-    }
-}
-
-fn package_source_json(source: &gugu_compiler::PackageSource) -> serde_json::Value {
-    match source {
-        gugu_compiler::PackageSource::Path { path } => json!({ "kind": "path", "path": path }),
-        gugu_compiler::PackageSource::Git { url, commit, tree } => json!({
-            "kind": "git",
-            "url": url,
-            "commit": commit,
-            "tree": tree,
-        }),
-        gugu_compiler::PackageSource::Registry { registry } => json!({
-            "kind": "registry",
-            "registry": registry,
-        }),
-    }
-}
-
-fn tree_json(
-    lock: &LockGraph,
-    id: &gugu_compiler::PackageId,
-    depth: Option<u32>,
-    expanded: &mut BTreeSet<String>,
-    duplicates: bool,
-) -> serde_json::Value {
-    let key = id.to_string();
-    let repeated = expanded.contains(&key);
-    expanded.insert(key);
-    let truncated = matches!(depth, Some(0));
-    let mut dependencies = Vec::new();
-    if !(repeated && !duplicates) && !truncated {
-        let next_depth = depth.map(|value| value.saturating_sub(1));
-        for child in lock_children(lock, id) {
-            dependencies.push(tree_json(lock, child, next_depth, expanded, duplicates));
-        }
-    }
-    json!({
-        "name": id.name(),
-        "version": id.version().to_string(),
-        "source": package_source_json(id.source()),
-        "repeated": repeated,
-        "truncated": truncated,
-        "dependencies": dependencies,
-    })
-}
-
-fn emit_tree_json(
-    lock: &LockGraph,
-    roots: &[&gugu_compiler::PackageId],
-    depth: Option<u32>,
-    duplicates: bool,
-) {
-    let roots = roots
-        .iter()
-        .map(|id| {
-            let mut expanded = BTreeSet::new();
-            tree_json(lock, id, depth, &mut expanded, duplicates)
-        })
-        .collect::<Vec<_>>();
-    emit_event("package-tree", json!({ "roots": roots }));
-}
-
-fn output_tree(
-    format: OutputFormat,
-    lock: &LockGraph,
-    roots: &[&gugu_compiler::PackageId],
-    depth: Option<u32>,
-    duplicates: bool,
-) {
-    match format {
-        OutputFormat::Text => {
-            for id in roots {
-                let mut expanded = BTreeSet::new();
-                print_tree(lock, id, depth, "", true, &mut expanded, duplicates);
-            }
-        }
-        OutputFormat::Json => emit_tree_json(lock, roots, depth, duplicates),
-        OutputFormat::JsonDiagnosticShort => {}
-    }
-}
-
-pub(crate) fn run_tree(
-    depth: Option<u32>,
-    duplicates: bool,
-    invert: Option<&str>,
-    options: &GlobalArgs,
-) -> i32 {
-    let format = format_of(options);
-    let target = match parse_target_or_exit(options) {
-        Ok(target) => target,
-        Err(code) => return code,
-    };
-    let (context, _packages) = match load_project(options, target, false) {
-        Ok(value) => value,
-        Err(code) => return code,
-    };
-    let lock = &context.lock;
-    if let Some(name) = invert {
-        // --invert：只展示指定 package 及其反向依赖链（打印其祖先）。
-        let Some(needle) = lock
-            .packages
-            .iter()
-            .find(|package| package.id.name() == name)
-            .map(|package| package.id.clone())
-        else {
-            return fail(format, 2, format!("锁图中没有 package `{name}`"));
-        };
-        let roots = lock
-            .packages
-            .iter()
-            .filter(|package| package.id != needle && reaches(lock, &package.id, &needle))
-            .map(|package| &package.id)
-            .collect::<Vec<_>>();
-        output_tree(format, lock, &roots, depth, duplicates);
-        return 0;
-    }
-    // 只把 workspace 根作为树的根：以 Path source 出现在 packages 中的项。
-    let roots = lock
-        .packages
-        .iter()
-        .filter(|package| {
-            matches!(
-                package.id.source(),
-                gugu_compiler::PackageSource::Path { .. }
-            )
-        })
-        .map(|package| &package.id)
-        .collect::<Vec<_>>();
-    output_tree(format, lock, &roots, depth, duplicates);
-    0
-}
-
-fn reaches(
-    lock: &LockGraph,
-    from: &gugu_compiler::PackageId,
-    needle: &gugu_compiler::PackageId,
-) -> bool {
-    let mut stack = vec![from.clone()];
-    let mut seen = BTreeSet::new();
-    while let Some(id) = stack.pop() {
-        if &id == needle {
-            return true;
-        }
-        if !seen.insert(id.to_string()) {
-            continue;
-        }
-        stack.extend(lock_children(lock, &id).into_iter().cloned());
-    }
-    false
-}
 
 pub(crate) fn run_update(precise: Option<&str>, options: &GlobalArgs) -> i32 {
     if let Some(version) = precise {
@@ -909,74 +709,6 @@ mod tests {
         assert!(!glob_match("*.pem", "keys/cert.pem"));
         assert!(!glob_match("a*c", "ax"));
         assert!(glob_match("a*c", "axxxc"));
-    }
-
-    fn lock_id(name: &str) -> gugu_compiler::PackageId {
-        gugu_compiler::PackageId::new(
-            name,
-            gugu_compiler::Version::new(1, 0, 0),
-            gugu_compiler::PackageSource::Path {
-                path: name.to_owned(),
-            },
-        )
-    }
-
-    fn lock_dependency(
-        name: &str,
-        package: gugu_compiler::PackageId,
-    ) -> gugu_compiler::LockedDependency {
-        gugu_compiler::LockedDependency {
-            alias: name.to_owned(),
-            package,
-            domain: gugu_compiler::DependencyDomain::Normal,
-            target: None,
-            features: Vec::new(),
-            default_features: true,
-        }
-    }
-
-    #[test]
-    fn tree_json_preserves_depth_repeat_and_source_shape() {
-        let root = lock_id("root");
-        let child = lock_id("child");
-        let shared = lock_id("shared");
-        let lock = LockGraph {
-            version: 1,
-            packages: vec![
-                gugu_compiler::LockedPackage {
-                    id: root.clone(),
-                    checksum: None,
-                    dependencies: vec![
-                        lock_dependency("child", child.clone()),
-                        lock_dependency("shared", shared.clone()),
-                    ],
-                    features: Default::default(),
-                },
-                gugu_compiler::LockedPackage {
-                    id: child.clone(),
-                    checksum: None,
-                    dependencies: vec![lock_dependency("shared", shared.clone())],
-                    features: Default::default(),
-                },
-                gugu_compiler::LockedPackage {
-                    id: shared.clone(),
-                    checksum: None,
-                    dependencies: Vec::new(),
-                    features: Default::default(),
-                },
-            ],
-        };
-        let mut expanded = BTreeSet::new();
-        let tree = tree_json(&lock, &root, None, &mut expanded, false);
-        assert_eq!(tree["name"], "root");
-        assert_eq!(tree["version"], "1.0.0");
-        assert_eq!(tree["source"], json!({ "kind": "path", "path": "root" }));
-        assert_eq!(tree["dependencies"][0]["name"], "child");
-        assert_eq!(tree["dependencies"][1]["repeated"], true);
-        let mut expanded = BTreeSet::new();
-        let truncated = tree_json(&lock, &root, Some(0), &mut expanded, false);
-        assert_eq!(truncated["truncated"], true);
-        assert_eq!(truncated["dependencies"].as_array().unwrap().len(), 0);
     }
 
     #[test]

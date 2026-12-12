@@ -305,11 +305,13 @@ pub(crate) enum Command {
     },
     /// 打印依赖树。
     Tree {
+        /// 从根开始限制依赖层数，0 只显示根。
         #[arg(long)]
         depth: Option<u32>,
         #[arg(long)]
         duplicates: bool,
-        #[arg(long)]
+        /// 以指定包为根，逐层显示哪些包依赖它。
+        #[arg(long, value_name = "PACKAGE")]
         invert: Option<String>,
     },
     /// 生成 vendor 目录。
