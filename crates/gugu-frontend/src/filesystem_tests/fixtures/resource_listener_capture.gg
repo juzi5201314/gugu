@@ -5,7 +5,12 @@ use std.net.{TcpListener, Ipv4Addr, SocketAddr, IpAddr, BindOptions}
 fn accept_once(listener: TcpListener) {
     let job = async {
         match listener.accept() {
-            Ok((stream, peer)) => { _ = stream.close(); _ = peer }
+            Ok(pair) => {
+                let (stream, peer) = pair
+                let handler = async { stream.close() }
+                _ = peer
+                _ = handler.wait()
+            }
             Err(error) => { _ = error }
         }
     }
