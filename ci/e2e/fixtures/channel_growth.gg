@@ -1,0 +1,36 @@
+//! 缓冲通道的引用槽可以跨越两次根表扩容，并在出队后复用空位。
+use std.io.{println}
+
+fn take(mail: chan[&int], count: int) int {
+    let sum = 0
+    for i in 0..count {
+        _ = i
+        match mail.recv() {
+            Ok(value) => { sum += *value }
+            Err(_) => panic("closed"),
+        }
+    }
+    sum
+}
+
+fn main() {
+    let mail = chan[&int](600)
+    let first = 1
+    let second = 2
+    for i in 0..300 {
+        _ = i
+        _ = mail.send(&first)
+    }
+    first = 3
+    println(take(mail, 100))
+    for i in 0..400 {
+        _ = i
+        _ = mail.try_send(&second)
+    }
+    first = 5
+    second = 7
+    println(take(mail, 600))
+    _ = mail.send(&first)
+    first = 11
+    println(take(mail, 1))
+}

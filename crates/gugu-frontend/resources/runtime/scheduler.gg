@@ -117,14 +117,13 @@ fn proc_of(hot: uint) uint = word(hot + 16)
 /// 先登记未发布的稳定槽；初始化器写完完整值后再 release 置 initialized 位字。
 pub fn static_root_register(block: uint, kind: uint, count: uint) { unsafe {
     let processor = proc_of(std.runtime.current_slot())
-    reserve_static_roots(processor, count)
+    reserve_dynamic_roots(processor, DYNAMIC_ROOT_CAPACITY + count)
     dynamic_root_publish(processor, block, block, kind, 1, DYNAMIC_ROOT_KIND_STATIC_SLOT)
 } }
 
-/// 静态实例数量在闭世界中固定；首次登记时一次预留，保持原动态根预算不变。
-fn reserve_static_roots(processor: uint, count: uint) {
+/// 扩容不移动载荷或改变记录下标。旧表属于进程寿命的 raw 区；先复制、清零，再切换表指针。
+fn reserve_dynamic_roots(processor: uint, capacity: uint) {
     let table = dynamic_root_table(processor)
-    let capacity = DYNAMIC_ROOT_CAPACITY + count
     if word(table) >= capacity { return }
     let bytes = DYNAMIC_ROOT_TABLE_HEADER_BYTES + capacity * DYNAMIC_ROOT_RECORD_BYTES
     let old_bytes = DYNAMIC_ROOT_TABLE_HEADER_BYTES + word(table) * DYNAMIC_ROOT_RECORD_BYTES
@@ -184,29 +183,41 @@ fn dynamic_root_entry(table: uint, index: uint) uint {
 
 /// 发布一条动态根：身份必须唯一、载荷槽必须非空、条数至少 1。
 ///
-/// 表满与重复身份都是不变量错误：已发布的载荷绝不能被静默丢弃，调用方只能在复制完成后、入队
-/// 或发布之前调用。
+/// 重复身份是不变量错误。满表按倍数增长；调用方只能在复制完成后、入队或发布之前调用。
 pub fn dynamic_root_publish(processor: uint, identity: uint, slot: uint, descriptor: uint, count: uint, kind: uint) {
     if identity == 0 || slot == 0 || count == 0 { fail() }
     unsafe {
         let table = dynamic_root_table(processor)
         let capacity = word(table)
+        let live = word(table + DYNAMIC_ROOT_TABLE_COUNT_OFFSET)
+        if capacity == 0 || live > capacity { fail() }
         let free: uint = 0
         let index: uint = 0
-        while index < capacity {
+        // 保留首个空洞，同时检查所有已发布身份；稀疏表不能只扫描前 live 个槽。
+        let seen: uint = 0
+        while index < capacity && seen < live {
             let entry = dynamic_root_entry(table, index)
-            if word(entry) == identity { fail() }
-            if free == 0 && word(entry) == 0 { free = entry }
+            let owner = word(entry)
+            if owner == identity { fail() }
+            if owner != 0 { seen += 1 } else if free == 0 { free = entry }
             index = index + 1
         }
-        if free == 0 { fail() }
+        if seen != live { fail() }
+        if free == 0 {
+            if index == capacity {
+                reserve_dynamic_roots(processor, capacity * 2)
+                table = dynamic_root_table(processor)
+            }
+            free = dynamic_root_entry(table, index)
+            if free == 0 || word(free) != 0 { fail() }
+        }
         store_word(free, identity)
         store_word(free + DYNAMIC_ROOT_SLOT_OFFSET, slot)
         store_word(free + DYNAMIC_ROOT_DESCRIPTOR_OFFSET, descriptor)
         store_word(free + DYNAMIC_ROOT_COUNT_OFFSET, count)
         store_word(free + DYNAMIC_ROOT_KIND_OFFSET, kind)
         store_word(free + DYNAMIC_ROOT_FLAGS_OFFSET, DYNAMIC_ROOT_FLAG_INITIALIZED)
-        store_word(table + DYNAMIC_ROOT_TABLE_COUNT_OFFSET, word(table + DYNAMIC_ROOT_TABLE_COUNT_OFFSET) + 1)
+        store_word(table + DYNAMIC_ROOT_TABLE_COUNT_OFFSET, live + 1)
     }
 }
 
@@ -317,7 +328,7 @@ pub fn unregister_coroutine(processor: uint, hot: uint) uint {
 /// 当前已发布的动态根条数；收集器与探针从这里进入。
 pub fn dynamic_root_count(processor: uint) uint = word(dynamic_root_table(processor) + DYNAMIC_ROOT_TABLE_COUNT_OFFSET)
 
-/// 动态根表的固定容量（表首字）。
+/// 动态根表的当前容量（表首字）。
 ///
 /// 表是**稀疏**的：发布填第一个空槽、结清把该槽清零，所以存活记录并不集中在 `0..count`。
 /// 遍历方必须扫全表并按身份字跳过空槽，不能按 `0..count` 取下标。

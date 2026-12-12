@@ -20,7 +20,7 @@ pub const DYNAMIC_ROOT_TABLE_COUNT_OFFSET: usize = 8;
 /// 单条记录字节数。
 pub const DYNAMIC_ROOT_RECORD_BYTES: usize = 48;
 /// 基础动态根预算（条目数）；首次静态根登记另按闭世界数量预留，不占用这份预算。
-/// 发布时表满是不变量错误，绝不静默丢弃已发布载荷。
+/// 满表按倍数扩容，保留全部已发布载荷及其记录下标。
 pub const DYNAMIC_ROOT_CAPACITY: usize = 256;
 
 /// 记录内字段偏移。

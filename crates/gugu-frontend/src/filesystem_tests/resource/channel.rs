@@ -109,6 +109,62 @@ fn ring_gc_visits_only_the_active_variant_with_its_exact_root_kind() {
 }
 
 #[test]
+fn dynamic_roots_grow_without_losing_entries_and_reuse_sparse_slots() {
+    let mut harness = runtime_harness();
+    let mut memory = request_memory();
+    let table = 9216;
+    for (address, value) in [
+        (PROCESSOR + 4064, table),
+        (PROCESSOR + 4048, 10240),
+        (PROCESSOR + 4056, 16384),
+        (PROCESSOR + 3840, 16384),
+        (table, 2),
+    ] {
+        put(&mut memory, address, value);
+    }
+    for id in 1..=3 {
+        harness.run(
+            "scheduler",
+            "dynamic_root_publish",
+            &[PROCESSOR, id, id * 8, 1, 1, 0],
+            &mut memory,
+        );
+    }
+    let enlarged = word(&memory, PROCESSOR + 4064);
+    assert_ne!(enlarged, table);
+    assert_eq!(word(&memory, enlarged), 4);
+    assert_eq!(word(&memory, enlarged + 8), 3);
+    for id in 1..=3 {
+        let record = enlarged + 16 + (id - 1) * 48;
+        assert_eq!(word(&memory, record), id);
+        assert_eq!(word(&memory, record + 8), id * 8);
+    }
+    harness.run(
+        "scheduler",
+        "dynamic_root_retire",
+        &[PROCESSOR, 1],
+        &mut memory,
+    );
+    harness.run(
+        "scheduler",
+        "dynamic_root_publish",
+        &[PROCESSOR, 4, 32, 1, 1, 0],
+        &mut memory,
+    );
+    assert_eq!(word(&memory, enlarged + 16), 4);
+    assert_eq!(word(&memory, PROCESSOR + 4064), enlarged);
+    for id in 2..=4 {
+        harness.run(
+            "scheduler",
+            "dynamic_root_retire",
+            &[PROCESSOR, id],
+            &mut memory,
+        );
+    }
+    assert_eq!(word(&memory, enlarged + 8), 0);
+}
+
+#[test]
 fn buffered_channel_full_send_and_empty_receive_resume_after_peer_progress() {
     let output = channel_program(TargetName::X86_64Linux);
     let mut harness = ResourceHarness::new(&output);
