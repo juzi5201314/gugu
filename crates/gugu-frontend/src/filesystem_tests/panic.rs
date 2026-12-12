@@ -221,6 +221,35 @@ fn completed_panics_release_dispatch_state_for_later_coroutines() {
 }
 
 #[test]
+fn a64_child_panic_publishes_record_in_return_mailbox() {
+    use crate::runtime::coroutine::A64MorestackMailbox;
+    const RECORD: u64 = 16384;
+    const SYSTEM: u64 = 32768;
+    let (hir, bodies) = super::harness::runtime_bodies_for(super::TargetName::Aarch64Linux);
+    let mut h = Harness::from_bodies(hir, bodies);
+    h.machine_hook = Some(|h, op, args, memory| {
+        assert!(matches!(op, RuntimeMachineOp::ContextRestore));
+        h.calls.push((0, args.to_vec()));
+        let result = STATE + offset_of!(A64MorestackMailbox, return_value) as u64;
+        assert_eq!(word(memory, result), RECORD, "恢复系统栈前必须交付异常句柄");
+        assert_eq!(word(memory, STATE + 752), 2);
+        vec![]
+    });
+    let mut memory = panic_memory();
+    put(&mut memory, STATE + 48, SYSTEM);
+    put(&mut memory, STATE + 104, 1);
+    put(&mut memory, STATE + 704, RECORD + 48);
+    put(
+        &mut memory,
+        COLD + offset_of!(CoroutineCold, join_waiter) as u64,
+        HOT,
+    );
+    let args: Vec<_> = PANIC_ARGS.into_iter().chain([STATE]).collect();
+    assert_eq!(h.invoke(CORE, "panic_unwind", &args, &mut memory), [0]);
+    assert_eq!(h.calls, [(0, vec![SYSTEM, HOT, PROCESSOR])]);
+}
+
+#[test]
 fn panic_during_active_unwind_remains_fatal() {
     let (mut h, mut memory) = setup();
     dispatch(&mut h, &mut memory);

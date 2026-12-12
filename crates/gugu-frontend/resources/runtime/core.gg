@@ -16,6 +16,11 @@ use std.runtime.roots as roots
 
 // 与 entry::state::PANIC_TRACE 对齐：回调控制区之后是免分配的回溯缓冲区。
 const PANIC_TRACE_OFFSET: uint = 848
+// 与各架构 MorestackMailbox.return_value 对齐，正常返回和 panic 共用此槽。
+#[cfg(arch = "aarch64")]
+const RETURN_VALUE_OFFSET: uint = 56
+#[cfg(not(arch = "aarch64"))]
+const RETURN_VALUE_OFFSET: uint = 88
 
 /* Gugu runtime 源树的 bootstrap 编译单元。平台入口和 intrinsic 保持在明确边界内。
  *
@@ -336,17 +341,14 @@ pub fn rt0_start(params: *Rt0Params, bias: uint) uint {
             store_word(state + 32, a64_block + 160)
             store_word(state + 40, a64_block)
             store_word(state + 48, a64_block + 512)
-            store_word(state + 56, 0)
             store_word(a64_block + 384, slot)
             store_word(a64_block + 416, a64_block + 160)
             store_word(a64_block + 424, a64_block)
             store_word(a64_block + 432, a64_block + 512)
         }
         #[cfg(not(arch = "aarch64"))]
-        {
-            store_word(state + 32, cold)
-            store_word(state + 88, 0)
-        }
+        store_word(state + 32, cold)
+        store_word(state + RETURN_VALUE_OFFSET, 0)
         let processor_page = std.platform.reserve_aligned(startup_bytes, startup_align)
         if processor_page == 0 { fatal_runtime() }
         let processor_range = StackRangeDescriptor { base: processor_page, bytes: startup_bytes }
@@ -406,10 +408,7 @@ pub fn rt0_start(params: *Rt0Params, bias: uint) uint {
                 resume_main(state)
             }
             if reason == 2 {
-                #[cfg(arch = "aarch64")]
-                let finished_value = word(state + 56)
-                #[cfg(not(arch = "aarch64"))]
-                let finished_value = word(state + 88)
+                let finished_value = word(state + RETURN_VALUE_OFFSET)
                 finish_hot(word(state), finished_value, word(state + 16))
                 if live_count(processor_addr) == 0 { callback_gate(5) }
                 if resume_with_io(state, processor_addr) == 0 {
@@ -757,7 +756,7 @@ pub fn panic_unwind(message: *byte, len: uint, path: *byte, path_len: uint, line
         let processor = word(state + 96)
         // panic_dispatch 已将消息与位置复制进调度 bump 堆，记录自持内容且不受 GC 影响。
         let record = word(state + 704) - 48
-        store_word(state + 88, record)
+        store_word(state + RETURN_VALUE_OFFSET, record)
         store_word(state + 16, 0)
         store_word(cold + COROUTINE_COLD_PANIC_RESULT_OFFSET, COROUTINE_COLD_PANIC_WAITED)
         // 结果车道只保留 spawn 标记：Panic 句柄不是按 T 的根种类发布的载荷。
