@@ -37,9 +37,42 @@ fn check_source_locations(target: TargetName) {
         .collect();
     assert_eq!(
         String::from_utf8(output).unwrap(),
-        "main.gg:24:5\nmain.gg:10:47\nmain.gg\n23\n13\nmain.gg:25:15\n",
+        concat!(
+            "main.gg:24:5\nmain.gg:10:47\nmain.gg\n23\n13\nmain.gg:25:15\n",
+            "main.gg:28:5|12\nmain.gg:29:5|7\nmain.gg:30:5|8\n",
+            "main.gg:31:5|15\nmain.gg:32:11|16\n",
+        ),
         "{target}"
     );
+}
+
+#[test]
+fn tracked_indirect_calls_fail_before_codegen() {
+    for (source, line) in [
+        (include_str!("fixtures/track_caller_generic_value.gg"), 11),
+        (
+            include_str!("fixtures/track_caller_conditional_value.gg"),
+            8,
+        ),
+        (include_str!("fixtures/track_caller_erased_method.gg"), 15),
+        (include_str!("fixtures/track_caller_late_method.gg"), 12),
+    ] {
+        let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+            "main.gg",
+            source,
+            TargetName::X86_64Linux,
+        ));
+        let diagnostics = compiled.diagnostics().items();
+        assert!(!compiled.is_success());
+        assert!(
+            diagnostics.iter().any(|diagnostic| {
+                diagnostic.code() == crate::DiagnosticCode::InvalidExpression
+                    && diagnostic.message().contains("#[track_caller]")
+                    && diagnostic.span().is_some_and(|span| span.line() == line)
+            }),
+            "{diagnostics:?}"
+        );
+    }
 }
 
 #[test]

@@ -1,0 +1,16 @@
+//! 动态派发无法知道实现方法的隐藏位置参数。
+use std.io.{println}
+use std.src as src
+trait Measured {
+    fn position(self: &Self) int
+}
+struct Counter { n: int }
+impl Measured for Counter {
+    #[track_caller]
+    fn position(self: &Self) int = self.n + src.caller().line
+}
+fn run(v: dyn Measured) int = v.position()
+fn main() {
+    let c = Counter { n: 40 }
+    println(run(c) == 52)
+}

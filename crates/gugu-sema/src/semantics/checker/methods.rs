@@ -452,6 +452,7 @@ impl Checker<'_, '_> {
             }));
         let callable = match method.callable {
             Some(id) => self.instantiate_callable(
+                callee,
                 Ty::Callable(id, method.arguments, Box::new(method.signature)),
                 type_args,
                 span,

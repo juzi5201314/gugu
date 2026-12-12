@@ -9,7 +9,7 @@ use crate::{ast, hir};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const INSTANCE_SCHEMA: u32 = 15;
+pub const INSTANCE_SCHEMA: u32 = 16;
 
 /// 调用位点使用 owner 内的确定性编号，不把定义级 callee 当作实例身份。
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
@@ -275,9 +275,11 @@ fn collect_owner(
         })
         .collect::<Result<Vec<_>, _>>()?;
     for (index, resolved) in dispatches.iter().enumerate() {
-        if let Some(resolved) = resolved
-            && !has_comptime_parameters(context, resolved.definition)
-        {
+        let Some(resolved) = resolved else {
+            continue;
+        };
+        check_dispatch_tracking(context, owner, index, resolved.definition)?;
+        if !has_comptime_parameters(context, resolved.definition) {
             let site = CallSite::Dispatch(u32::try_from(index).expect("dispatch 编号不超过 u32"));
             add_callee(
                 context,
@@ -367,6 +369,41 @@ fn collect_owner(
         }
     }
     Ok(())
+}
+
+/// 具体 trait 实现可能到这里才选定。隐藏位置实参已在 HIR 形成，不能让无位置的
+/// 泛型派发或运算符调用直接跳到需要三个额外参数的入口。
+fn check_dispatch_tracking(
+    context: &MonoContext<'_>,
+    owner: &hir::Owner,
+    index: usize,
+    definition: hir::DefId,
+) -> Result<(), Diagnostic> {
+    let tracked = |id: hir::DefId| context.module.definitions[id.index()].track_caller;
+    let selected = tracked(definition);
+    let declared = owner.dispatches[index].function.is_some_and(tracked);
+    if !selected && !declared {
+        return Ok(());
+    }
+    let dispatch = u32::try_from(index).expect("dispatch 编号不超过 u32");
+    if selected
+        && declared
+        && owner.expressions.iter().any(|expression| {
+            matches!(
+                &expression.kind,
+                hir::ExprKind::Call { target: hir::CallTarget::Dispatch(id), .. }
+                    | hir::ExprKind::SpawnCall { target: hir::CallTarget::Dispatch(id), .. }
+                    if *id == dispatch
+            )
+        })
+    {
+        return Ok(());
+    }
+    Err(Diagnostic::error(
+        DiagnosticCode::InvalidExpression,
+        "#[track_caller] 方法要求在调用点直接确定目标，不能通过没有位置参数的派发调用",
+        Some(dispatch_location(owner, dispatch).span(context.sources)),
+    ))
 }
 
 fn dispatch_location(owner: &hir::Owner, dispatch: u32) -> &hir::Location {
@@ -784,10 +821,18 @@ fn collect_vtable(
             .and_then(|(parameters, _)| parameters.first())
             .is_some_and(|receiver| matches!(receiver, Ty::Ref(_)));
         if let Some(callable) = method.callable {
+            let definition = context.identities.function(callable);
+            if context.module.definitions[definition.index()].track_caller {
+                return Err(Diagnostic::error(
+                    DiagnosticCode::InvalidExpression,
+                    format!("#[track_caller] 方法 `{name}` 只能直接调用，不能擦除为 dyn 接口"),
+                    None,
+                ));
+            }
             let instance = add_callee(
                 context,
                 interner,
-                context.identities.function(callable),
+                definition,
                 &method.arguments,
                 Vec::new(),
                 None,

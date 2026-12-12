@@ -167,7 +167,7 @@ struct Location {
 fn caller() Location
 ```
 
-`file` 是与 `std.src.file()` 同一约定的逻辑路径，`line`/`column` 同为 1 基。在普通（非 `track_caller`）函数体内，`caller()` 折叠为该调用表达式自身的 `Location`——最近的 `track_caller` 边界就是 `caller()` 自身。对 `track_caller` 函数取址或经 fn 指针调用是错误：`track_caller` 只在直接调用上有定义。
+`file` 是与 `std.src.file()` 同一约定的逻辑路径，`line`/`column` 同为 1 基。在普通（非 `track_caller`）函数体内，`caller()` 折叠为该调用表达式自身的 `Location`——最近的 `track_caller` 边界就是 `caller()` 自身。对 `track_caller` 函数取址或经 fn 指针调用是错误：`track_caller` 只在直接调用上有定义。具名函数、显式泛型调用以及静态选定目标的点调用和 `::` 方法调用均可直接传递位置。单独保存 `f::[T]` 或先通过条件表达式选出函数再调用都不算直接调用。需要隐藏位置实参的方法也不能放入 `dyn` 的方法表，或用于调用点未预备位置的泛型派发、隐式运算符调用。
 
 `Location` 可以绑定到局部变量后读取字段；`track_caller` 不改变函数显式参数、局部变量及其字段的普通访问语义。多层 `track_caller` 直接调用继续传递最外层调用者的位置，而体内的 `file()` / `line()` / `column()` 仍报告各自表达式的物理位置。
 

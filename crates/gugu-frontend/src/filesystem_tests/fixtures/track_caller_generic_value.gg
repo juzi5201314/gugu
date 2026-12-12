@@ -1,0 +1,13 @@
+//! 不应通过显式类型实参绕过带位置的函数值限制。
+use std.src as src
+
+#[track_caller]
+fn locate[T](x: T) int {
+    _ = x
+    src.caller().line
+}
+
+fn main() {
+    let f = locate::[int]
+    _ = f(5)
+}

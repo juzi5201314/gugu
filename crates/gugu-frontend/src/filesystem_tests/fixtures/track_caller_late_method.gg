@@ -1,0 +1,16 @@
+//! 单态化才选定的实现不能读取调用方没有准备的位置实参。
+use std.io.{println}
+use std.src as src
+trait Measured {
+    fn position(self: &Self) int
+}
+struct Counter { n: int }
+impl Measured for Counter {
+    #[track_caller]
+    fn position(self: &Self) int = self.n + src.caller().line
+}
+fn run[T: Measured](v: &T) int = v.position()
+fn main() {
+    let c = Counter { n: 40 }
+    println(run(&c) == 52)
+}

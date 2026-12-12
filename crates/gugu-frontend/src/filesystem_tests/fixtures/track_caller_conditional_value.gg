@@ -1,0 +1,9 @@
+//! 间接求得的函数值不能携带隐藏位置。
+use std.src as src
+
+#[track_caller]
+fn locate() int = src.caller().line
+
+fn main() {
+    _ = (if true { locate } else { locate })()
+}

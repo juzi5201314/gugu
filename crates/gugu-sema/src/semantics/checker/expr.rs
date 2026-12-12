@@ -730,7 +730,7 @@ impl Checker<'_, '_> {
                         if path_arguments.len != 0 {
                             self.path_index(expression, &ty, path_arguments, !read, &p.span)
                         } else {
-                            self.instantiate_callable(ty, type_args, &p.span)
+                            self.instantiate_callable(expression, ty, type_args, &p.span)
                         }
                     }
                     Err(error) => {

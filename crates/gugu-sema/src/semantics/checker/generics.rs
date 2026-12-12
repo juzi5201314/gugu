@@ -26,6 +26,7 @@ impl Checker<'_, '_> {
     }
     pub(super) fn instantiate_callable(
         &mut self,
+        expression: ExprId,
         ty: Ty,
         arguments: AstRange<GenericArg>,
         span: &Span,
@@ -40,9 +41,12 @@ impl Checker<'_, '_> {
             }
             return ty;
         };
-        /* `#[track_caller]` 函数带调用点隐藏实参，函数值（指针/取址/传参）无法
-        转述它们：只在直接调用 callee 位置允许物化（`direct_callable`）。*/
-        if self.direct_callable == 0
+        // 只有调用的 callee 节点能接收隐藏实参。不能把权限传给求值中的子表达式，
+        // 也不能把独立的 f::[T] 当成调用；方法派发与普通路径共用这一判断。
+        let direct = self.call_site.is_some_and(|site| {
+            matches!(self.arena().exprs[site.0 as usize].kind, ExprKind::Call { callee, .. } if callee == expression)
+        });
+        if !direct
             && let Some(definition) = self.model.function_definition(id)
             && self.model.has_attribute(
                 definition.module,
@@ -248,8 +252,7 @@ impl Checker<'_, '_> {
         arguments: AstRange<GenericArg>,
         expected: Option<&Ty>,
     ) -> Ty {
-        self.direct_callable += 1;
-        let ty = if arguments.len == 0 {
+        if arguments.len == 0 {
             self.expression(expression, expected)
         } else if let ExprKind::Path(path) = self.arena().exprs[expression.0 as usize].kind {
             let ty = self.path_value(expression, path, None, expected, arguments);
@@ -262,9 +265,7 @@ impl Checker<'_, '_> {
                 self.arena().exprs[expression.0 as usize].span.clone(),
             );
             Ty::Error
-        };
-        self.direct_callable -= 1;
-        ty
+        }
     }
 
     fn bound_signature(&mut self, module: usize, bound: &BoundKind) -> Option<Ty> {

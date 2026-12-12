@@ -1,7 +1,7 @@
+//! 位置常量、直接方法、泛型转发及延迟调用的位置都应对应源码。
 use std.io.{println}
 use std.src as src
 use std.src.{column as source_column}
-
 #[track_caller]
 fn inner(offset: int) {
     let loc = src.caller()
@@ -24,4 +24,30 @@ fn main() {
     println(source_column())
     let loc = src.caller()
     println(loc.file, ":", loc.line, ":", loc.column)
+    let c = Counter { base: 7 }
+    c.report(2, 3)
+    relay(&c)
+    show::[int](8)
+    Counter::report(&c, 1, 3, 4)
+    defer c.report(9)
+}
+
+struct Counter { base: int }
+
+impl Counter {
+    #[track_caller]
+    fn report(self: &Self, ...values: &[int]) {
+        let sum = self.base
+        for v in values { sum += v }
+        show::[int](sum)
+    }
+}
+
+#[track_caller]
+fn relay(c: &Counter) { c.report() }
+
+#[track_caller]
+fn show[T: Print](value: T) {
+    let loc = src.caller()
+    println(loc.file, ":", loc.line, ":", loc.column, "|", value)
 }
