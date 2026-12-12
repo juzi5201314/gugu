@@ -1,0 +1,11 @@
+//! 单独验证多轮收集后的向量长度和末尾元素；仅供手工执行。
+use std.io.{println}
+
+fn main() {
+    let values = Vec::new()
+    for _ in 0..32000 {
+        values.push("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    }
+    println(values.len())
+    println(values[31999].len())
+}

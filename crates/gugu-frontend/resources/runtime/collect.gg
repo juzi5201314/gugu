@@ -20,7 +20,7 @@ use std.runtime.pin_layout as pinning
 use std.runtime.barrier as barrier
 use std.runtime.heap.{ARENA_CARDS_OFFSET, heap_large_table, LARGE_MAPPING_CAPACITY, LARGE_MAPPING_RECORD_BYTES, LARGE_MAPPING_STATE_ACTIVE, CONTROL_PINNED}
 use std.runtime.native_memory as mapping
-use std.runtime.heap.{heap_tlab_arena}
+use std.runtime.heap.{heap_tlab_arena, heap_grow_old}
 use std.runtime.heap.{heap_gc_coordinator, heap_gc_old_arena, heap_gc_large_record, heap_gc_push, heap_gc_region_mark, heap_gc_mark_object}
 use std.runtime.gc.{gc_config_arena_bytes, gc_config_block_bytes, gc_config_card_bytes, gc_config_granule_bytes, gc_config_line_bytes, gc_config_object_header_bytes, gc_config_tenure_age, GC_REQUEST_ALLOC, GC_REQUEST_KIND_OFFSET, GC_REQUEST_MAJOR, GC_REQUEST_PRESSURE, GC_REQUEST_POLL}
 use std.runtime.heap.{copy_bytes, heap_arena_create, heap_arena_of, heap_block_set_state, heap_block_state_word, heap_byte, heap_clear_block_cards, heap_clear_block_object_starts, heap_clear_object_start, heap_clear_page_cover, heap_fail, heap_mark_begin_arena, heap_mark_bit, heap_mark_end, heap_mark_object_start, heap_mark_page_cover, heap_metadata, heap_object_start, heap_open_block, heap_open_block_meta, heap_open_free_block_meta, heap_resolve_object, heap_set_line_state, heap_store_byte, heap_store_word, heap_store_word32, heap_word, heap_word32, header_control, header_type_index, ARENA_ALLOC_CURSOR_OFFSET, ARENA_LINE_LIVE_OFFSET, ARENA_NO_BLOCK, ARENA_OBJECT_START_OFFSET, BLOCK_RECORD_BYTES, BLOCK_STATE_ALLOCATING, BLOCK_STATE_FREE, CONTROL_AGE_MASK, CONTROL_AGE_SHIFT, CONTROL_FORWARDED, GENERATION_AGING, GENERATION_OLD, LARGE_MAPPING_TABLE_BYTES, LINE_FREE, LINE_OCCUPIED, REPRESENTATION_LOCAL_DIRECT}
@@ -184,15 +184,6 @@ pub fn gc_old_arena(coordinator: uint, address: uint) uint {
     heap_gc_old_arena(coordinator, address)
 }
 
-fn coordinator_grow_old(coordinator: uint, arena_bytes: uint, block_bytes: uint) uint {
-    let arena = heap_arena_create(arena_bytes, arena_bytes / block_bytes * BLOCK_RECORD_BYTES + LARGE_MAPPING_TABLE_BYTES)
-    let node = mapping.allocate(16)
-    heap_store_word(node, arena)
-    heap_store_word(node + 8, heap_word(coordinator + COORDINATOR_OLD_ARENAS_OFFSET))
-    heap_store_word(coordinator + COORDINATOR_OLD_ARENAS_OFFSET, node)
-    arena
-}
-
 /// 对象是否位于当前 nursery：arena 基址相同即视为 nursery（nursery 是纯分配区，不保存 old 对象）。
 fn coordinator_in_nursery(coordinator: uint, address: uint, arena_bytes: uint) uint {
     let inside = address != 0 && heap_arena_of(address, arena_bytes) == heap_word(coordinator + COORDINATOR_NURSERY_OFFSET)
@@ -245,7 +236,7 @@ fn coordinator_open_range(coordinator: uint, bytes: uint, align: uint) uint {
         }
         if block < blocks { break }
         if node == 0 {
-            old = coordinator_grow_old(coordinator, arena_bytes, block_bytes)
+            old = heap_grow_old(coordinator, arena_bytes, block_bytes)
             block = 0
             break
         }

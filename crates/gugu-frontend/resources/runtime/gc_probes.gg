@@ -69,9 +69,7 @@ pub fn large_mapping_probe() uint {
         if std.ptr.ptr_read[uint](pointer) != uint(1229782938247303441) { return 22 }
         let slot = std.runtime.current_slot()
         let processor = std.ptr.ptr_read[uint](std.mem.transmute[uint, *uint](slot + 16))
-        let config = std.runtime.gc_config()
-        let arena_bytes = gc_config_arena_bytes(config)
-        if heap_large_resolve(processor, payload + 39999, arena_bytes) != payload {
+        if heap_large_resolve(processor, payload + 39999) != payload {
             return 23
         } else {
             let _ = 0
@@ -102,7 +100,7 @@ pub fn allocation_probe() uint {
         let header = gc_config_object_header_bytes(config)
         let control = std.ptr.ptr_read[uint](std.mem.transmute[uint, *uint](large_aligned - header))
         if control & CONTROL_LARGE_OBJECT == uint(0) { return 38 } else { let _ = 0 }
-        if heap_large_resolve(processor, large_aligned, gc_config_arena_bytes(config)) != large_aligned {
+        if heap_large_resolve(processor, large_aligned) != large_aligned {
             return 39
         } else { let _ = 0 }
     }

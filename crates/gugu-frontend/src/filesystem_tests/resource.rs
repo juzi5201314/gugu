@@ -66,6 +66,7 @@ pub(super) struct ResourceHarness<'a> {
     clock: std::collections::VecDeque<u64>,
     block_budget: usize,
     on_callback: Option<CallbackHook>,
+    on_alloc_gc: Option<ResourceHook>,
     on_park: Option<ResourceHook>,
     on_close_wait: Option<ResourceHook>,
     depth: usize,
@@ -135,6 +136,7 @@ impl<'a> ResourceHarness<'a> {
             clock: std::collections::VecDeque::new(),
             block_budget: 256,
             on_callback: None,
+            on_alloc_gc: None,
             on_park: None,
             on_close_wait: None,
             depth: 0,
@@ -366,6 +368,10 @@ impl<'a> ResourceHarness<'a> {
             }
             super::Boundary::Machine(crate::runtime::RuntimeMachineOp::GcEnter) => {
                 assert_eq!(args[0], PROCESSOR + 3616);
+                if word(memory, args[0]) & 0xffffffff == 0 {
+                    self.on_alloc_gc.take().expect("未预期的分配回收请求")(self, memory);
+                    return vec![0];
+                }
                 assert_eq!(word(memory, args[0]) & 0xffffffff, 4);
                 assert_eq!(word(memory, PROCESSOR + 3912), 2);
                 self.pressure_entries += 1;
@@ -435,6 +441,11 @@ impl<'a> ResourceHarness<'a> {
         let body = *self.instances.get(instance).expect("调用目标");
         if self.is_body(body, "scheduler", "park_current") {
             self.on_park.take().expect("未登记 park 事件")(self, memory);
+            Vec::new()
+        } else if self.is_body(body, "barrier", "remember_transfer")
+            && (15360..self.next_global).contains(&args[0])
+        {
+            // 清理回调登记在测试全局区，早于 GC 对象图的安装，不属于 old arena。
             Vec::new()
         } else if self.is_body(body, "roots", "gc_types_section") {
             vec![

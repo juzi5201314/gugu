@@ -102,7 +102,9 @@ reset 或复用，两侧 owner 账本在接收方采纳后才一起移动。
 
 LocalHeap 的数据段按 `arena_bytes` 对齐；当前记录布局的 side metadata 为 55,576 字节，随后是每个 block 64 字节的 `HeapBlockRecord`，最后是独立的 `LargeMappingRecord` 表。表容量固定为 64，每条记录 48 字节：`base:u64`、`payload:u64`、`bytes:u64`、`generation:u32`、`state:u32`、`mapped_bytes:u64` 和 `mark_epoch:u64`。这些字段是 range identity、payload identity 与生命周期账本，不是可跨 safepoint 保存的用户引用；表不参加普通 block 的 object-start、mark 或 line-live 位图。
 
-请求的 `header + align - 1 + payload_bytes` 超过单个 Immix block，或 `align` 超过配置的 `large_align_limit` 时，分配器进入 LargeMapping slow path。它以平台页为最小粒度向上取整总范围，按 `max(align, page_bytes)` reserve 并 commit 整段，在 payload 前写入统一的 16 字节 object header、清零 payload，再以 release 顺序将记录状态置为 `ACTIVE`。`payload = align_up(base + header, mapping_align)`；header 的 `payload_size_or_forward` 保存实际 payload 字节数，不能以 block size 或类型静态 size 替代运行时请求。空间或记录槽不足走既有 runtime fatal，不截断、回退到普通 block 或返回伪造地址。
+请求的 `header + align - 1 + payload_bytes` 超过单个 Immix block，或 `align` 超过配置的 `large_align_limit` 时，分配器进入 LargeMapping slow path。它以平台页为最小粒度向上取整总范围，按 `max(align, page_bytes)` reserve 并 commit 整段，在 payload 前写入统一的 16 字节 object header、清零 payload，再以 release 顺序将记录状态置为 `ACTIVE`。`payload = align_up(base + header, mapping_align)`；header 的 `payload_size_or_forward` 保存实际 payload 字节数，不能以 block size 或类型静态 size 替代运行时请求。
+
+64 条记录只限制单个 arena。分配先查 nursery 和已有 old 目录，全部占用时发起一次分配回收请求，返回后重查空槽。若仍无空槽，复用 old 扩容路径登记新 arena。独立映射和共享对象的查询、清扫使用同一目录，不能按首张表的容量限制存活集，也不能把大对象截断或回退到普通 block。
 普通 block slow path 通过 `gc_refill_line(kind, payload_bytes, align, flags)` 取得已对齐 run 起点：先检查当前 TLAB 的 `cursor/limit`，只有请求放不下时才提交并打开下一个 block，同时回写 processor 的 TLAB。返回 0 只表示没有可用 block 或请求不能容纳；`gc_alloc_slow` 不得把它解释成可继续写入的伪地址。
 
 分配器不变量失败统一进入不分配的静态报告入口，按启动时的 text/json/both 配置输出后退出。
@@ -149,6 +151,7 @@ CallReturn 帧时传空寄存器保存区；合成 SuspendResume 寄存器根用
 `std.mem.pin` 先经 `pin_prepare` 在系统栈完成一次 minor 提升，调用方安全引用在精确根图内回写，之后才转换地址并执行 `pin_acquire`。old arena 内首地址与内部地址解析为同一个对象，16 字节记录保存 payload 与嵌套计数；4 KiB 登记页通过 coordinator+168 的双向链管理，空页立即归还共同 provider，不能计入文件小计。对象首次取得租约时置 `CONTROL_PINNED`，最后释放清位；major 在用户根之外扫描活动 pin 记录并追踪字段。标准库 defer 在正常返回和 panic 展开时各走一次 release；清理重新读取安全引用槽，禁止提前把根寿命折叠为整数。静态和协程栈已有非移动存储，继续由原安全引用保持生命周期；TurnRegion、LargeMapping 与 ordinary old 对象共用显式 pin 租约。需求统计依据冻结 HIR 中 `std/runtime/pinning.gg` 的定义身份解析实际 acquire/release 实例，统计优化后 LIR 的普通调用、Invoke 与 TailCall；同名用户函数不计入。无生成方、无执行入口的 GIR/LIR Pin/Unpin 伪操作已移除。
 
 minor 在重置 nursery 之前 flush 当前 owner 的 card staging，按脏卡片覆盖的完整 old 对象运行同一 descriptor trace，并将新复制对象加入既有工作列表直到闭合。已进入 old 存储的 aging 对象也必须登记新写的年轻引用。卡片只在覆盖对象扫描后清零，不能仅清 staging 后就宣称消费完成；固定对象图回归验证 pinned 容器的新字段经 minor 搬迁后仍保持值，容器本身地址不变。
+`ValueTransfer` 在复制受管聚合后，同样将普通 old 目标的首张卡片登记到 staging。一次复制不跨对象；扫描与该卡片相交的完整对象时，按当前变体的类型描述符识别所有受管字段，包括落在后续卡片上的引用。
 
 x64 普通对象快分配在对象头写入之后、返回 payload 之前，用 arena 相对 header granule
 置 object-start 位；整个序列没有 safepoint。lowering revision 7 失效旧片段，侧元数据位图

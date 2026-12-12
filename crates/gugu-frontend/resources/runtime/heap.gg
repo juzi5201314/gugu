@@ -333,15 +333,15 @@ fn heap_large_record(meta: uint, arena_bytes: uint, block_bytes: uint, slot: uin
     heap_large_table(meta, arena_bytes, block_bytes) + slot * LARGE_MAPPING_RECORD_BYTES
 }
 
-fn heap_large_find_free(meta: uint, arena_bytes: uint, block_bytes: uint) uint {
-    let slot: uint = 0
-    while slot < LARGE_MAPPING_CAPACITY {
-        if heap_word32(heap_large_record(meta, arena_bytes, block_bytes, slot) + 28) == LARGE_MAPPING_STATE_FREE {
-            return slot
-        }
-        slot = slot + 1
+fn heap_large_find_free(arena: uint, arena_bytes: uint, block_bytes: uint) uint {
+    let table = heap_large_table(heap_metadata(arena, arena_bytes), arena_bytes, block_bytes)
+    let index: uint = 0
+    while index < LARGE_MAPPING_CAPACITY {
+        let record = table + index * LARGE_MAPPING_RECORD_BYTES
+        if heap_word32(record + 28) == LARGE_MAPPING_STATE_FREE { return record }
+        index += 1
     }
-    LARGE_MAPPING_CAPACITY
+    0
 }
 
 /// 只允许按 arena 几何反推基址；arena 字节数必须是非零二的幂。
@@ -373,16 +373,54 @@ pub fn heap_large_lookup(arena: uint, address: uint, config: uint) uint {
     0
 }
 
-/// 解析当前 arena 记录的 large mapping；返回 payload 起点，未知地址返回 0。
-pub fn heap_large_resolve(processor: uint, address: uint, arena_bytes: uint) uint {
-    unsafe {
-        if processor == 0 || address == 0 { return 0 }
-        let cursor = heap_word(processor + 3520)
-        if cursor == 0 { return 0 }
-        let config = std.runtime.gc_config()
-        let record = heap_large_lookup(heap_tlab_arena(processor, arena_bytes), address, config)
-        if record == 0 { 0 } else { heap_word(record + 8) }
+/// 查询所有已登记 arena 的独立映射，不能以当前 TLAB 的归属限制查找。
+pub fn heap_large_resolve(processor: uint, address: uint) uint {
+    let record = heap_gc_large_record(heap_gc_coordinator(processor), address)
+    if record == 0 { 0 } else { heap_word(record + 8) }
+}
+
+/// old 块和大对象登记表共用同一目录，扩容后立即纳入查找和收集。
+pub fn heap_grow_old(coordinator: uint, arena_bytes: uint, block_bytes: uint) uint {
+    let arena = heap_arena_create(arena_bytes, arena_bytes / block_bytes * BLOCK_RECORD_BYTES + LARGE_MAPPING_TABLE_BYTES)
+    let node = mapping.allocate(16)
+    heap_store_word(node, arena)
+    heap_store_word(node + 8, heap_word(coordinator + COORDINATOR_OLD_ARENAS_OFFSET))
+    heap_store_word(coordinator + COORDINATOR_OLD_ARENAS_OFFSET, node)
+    arena
+}
+
+fn heap_large_available(processor: uint, arena_bytes: uint, block_bytes: uint) uint {
+    let nursery = heap_tlab_arena(processor, arena_bytes)
+    let free = heap_large_find_free(nursery, arena_bytes, block_bytes)
+    if free != 0 { return free }
+    let coordinator = heap_gc_coordinator(processor)
+    let arena = heap_word(coordinator + COORDINATOR_OLD_OFFSET)
+    let node = heap_word(coordinator + COORDINATOR_OLD_ARENAS_OFFSET)
+    loop {
+        if arena != 0 && arena != nursery {
+            let record = heap_large_find_free(arena, arena_bytes, block_bytes)
+            if record != 0 { return record }
+        }
+        if node == 0 { return 0 }
+        arena = heap_word(node)
+        node = heap_word(node + 8)
     }
+}
+
+fn heap_collect_for_alloc(processor: uint) { unsafe {
+    let request = processor + PROCESSOR_GC_REQUEST_OFFSET
+    heap_store_word32(request, GC_REQUEST_ALLOC)
+    if std.runtime.gc_enter(request) != 0 { heap_fail() }
+} }
+
+fn heap_large_acquire(processor: uint, arena_bytes: uint, block_bytes: uint) uint {
+    let record = heap_large_available(processor, arena_bytes, block_bytes)
+    if record != 0 { return record }
+    heap_collect_for_alloc(processor)
+    record = heap_large_available(processor, arena_bytes, block_bytes)
+    if record != 0 { return record }
+    let arena = heap_grow_old(heap_gc_coordinator(processor), arena_bytes, block_bytes)
+    heap_large_table(heap_metadata(arena, arena_bytes), arena_bytes, block_bytes)
 }
 
 pub fn heap_large_allocate(
@@ -397,10 +435,7 @@ pub fn heap_large_allocate(
     unsafe {
         let config = std.runtime.gc_config()
         let block_bytes = gc_config_block_bytes(config)
-        let arena = heap_tlab_arena(processor, arena_bytes)
-        let meta = heap_metadata(arena, arena_bytes)
-        let slot = heap_large_find_free(meta, arena_bytes, block_bytes)
-        if slot >= LARGE_MAPPING_CAPACITY { heap_fail() }
+        let record = heap_large_acquire(processor, arena_bytes, block_bytes)
         let mapping_align = if align > LARGE_MAPPING_PAGE_BYTES { align } else { LARGE_MAPPING_PAGE_BYTES }
         let requested = header + mapping_align - uint(1) + bytes
         let total = (requested + LARGE_MAPPING_PAGE_BYTES - uint(1)) / LARGE_MAPPING_PAGE_BYTES * LARGE_MAPPING_PAGE_BYTES
@@ -427,7 +462,6 @@ pub fn heap_large_allocate(
             heap_store_byte(payload + words * 8 + tail_index, 0)
             tail_index = tail_index + 1
         }
-        let record = heap_large_record(meta, arena_bytes, block_bytes, slot)
         heap_store_word(record, base)
         heap_store_word(record + 8, payload)
         heap_store_word(record + 16, bytes)
@@ -441,7 +475,6 @@ pub fn heap_large_allocate(
         payload
     }
 }
-
 
 /// 载荷字节数：类型描述符（`TypeRecord`）的首字就是 payload size；描述符缺失时没有载荷。
 #[used]
@@ -1255,9 +1288,7 @@ pub fn gc_alloc_slow(kind: uint, bytes: uint, granular: uint, bits: uint) uint {
         // 推进一个回收周期，返回后 TLAB 已指向重置后的 nursery，重试同一个请求即可。
         let requested = gc_refill_line(kind, bytes, granular, bits)
         let aligned = if requested == 0 {
-            heap_store_word32(processor + PROCESSOR_GC_REQUEST_OFFSET, GC_REQUEST_ALLOC)
-            let status = unsafe { std.runtime.gc_enter(processor + PROCESSOR_GC_REQUEST_OFFSET) }
-            if status != 0 { heap_fail() } else { let _ = 0 }
+            heap_collect_for_alloc(processor)
             gc_refill_line(kind, bytes, granular, bits)
         } else {
             requested

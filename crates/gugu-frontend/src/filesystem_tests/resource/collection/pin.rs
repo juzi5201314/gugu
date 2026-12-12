@@ -127,6 +127,29 @@ pub(super) fn pinned_old_field_survives_minor_after_young_store() {
     assert_eq!(word(&memory, OLD + 16), moved + 32);
     assert_eq!(word(&memory, moved), 73);
     assert_eq!(word(&memory, moved + 32), 74);
+    // 整块复制不经逐字段 Store，仍须让下一轮 minor 找到老对象里的年轻引用。
+    let last = harness.run("heap", "gc_alloc_slow", &[0, 8, 8, 2], &mut memory)[0];
+    put(&mut memory, last, 75);
+    let source = 3072;
+    put(&mut memory, source, 0);
+    put(&mut memory, source + 8, last);
+    let descriptor = TYPE_SECTION + 128 + 80;
+    harness.run(
+        "value",
+        "value_transfer",
+        &[OLD + 16, source, descriptor],
+        &mut memory,
+    );
+    assert_eq!(word(&memory, BARRIER), 1);
+    harness.run(
+        "collect",
+        "gc_collect_minor",
+        &[PROCESSOR, ROOTS, 1],
+        &mut memory,
+    );
+    let newest = word(&memory, OLD + 24);
+    assert!((OLD..OLD + 2097152).contains(&newest));
+    assert_eq!(word(&memory, newest), 75);
 }
 
 fn pin_compilation() -> Compilation {

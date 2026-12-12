@@ -1,5 +1,50 @@
 use super::*;
 
+#[test]
+fn full_large_tables_collect_once_then_reuse_or_grow() {
+    const NURSERY: u64 = 2097152;
+    const GROWN: u64 = 4194304;
+    const TABLE: u64 = NURSERY + 55576 + 64 * 64;
+    const DIRECTORY: u64 = 73728;
+    let mut h = runtime_harness();
+    h.gc_config = CONFIG;
+    h.block_budget = 32768;
+    let (mut memory, _) = graph_memory(&mut h);
+    memory.resize((GROWN + NURSERY + 65536) as usize, 0);
+    put(&mut memory, PROCESSOR + 3520, NURSERY + 16);
+    put(&mut memory, PROCESSOR + 3528, NURSERY + 32768);
+    put(&mut memory, PROCESSOR + 3592, NURSERY);
+    // 只填两张表的状态字，模拟所有登记槽均被占用；不分配 128 个大对象。
+    for arena in [NURSERY, ARENA] {
+        for slot in 0..64 {
+            put(&mut memory, arena + TABLE + slot * 48 + 24, (1 << 32) | 1);
+        }
+    }
+    let allocate = |h: &mut ResourceHarness<'_>, memory: &mut Vec<u8>| {
+        h.run(
+            "heap",
+            "heap_large_allocate",
+            &[PROCESSOR, NURSERY, 16, 16, 8192, 0, 4096],
+            memory,
+        )[0]
+    };
+    h.on_alloc_gc = Some(|_, memory| put(memory, ARENA + TABLE + 24, 1));
+    h.reserve_script
+        .extend([262144, GROWN, DIRECTORY, 294912, 327680]);
+    let first = allocate(&mut h, &mut memory);
+    assert_eq!(word(&memory, ARENA + TABLE + 8), first);
+    assert_eq!(word(&memory, ARENA + TABLE + 24), (1 << 32) | 2);
+    assert_eq!(word(&memory, COORDINATOR + 224), 0);
+    h.on_alloc_gc = Some(|_, _| {});
+    let second = allocate(&mut h, &mut memory);
+    assert!(h.on_alloc_gc.is_none());
+    assert_eq!(word(&memory, DIRECTORY), GROWN);
+    assert_eq!(word(&memory, GROWN + TABLE + 8), second);
+    let third = allocate(&mut h, &mut memory);
+    assert_eq!(word(&memory, GROWN + TABLE + 48 + 8), third);
+    assert!(h.reserve_script.is_empty());
+}
+
 pub(super) fn large_field_barrier_uses_registered_range_without_arena_probe() {
     let mut harness = runtime_harness();
     harness.gc_config = CONFIG;

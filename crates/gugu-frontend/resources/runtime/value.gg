@@ -28,7 +28,9 @@ pub fn value_transfer(destination: *(), source: *(), descriptor: *()) {
     let src = address(source)
     let desc = address(descriptor)
     apply(src, desc, PUBLISH, 0)
-    copy_bytes(address(destination), src, heap_word(desc))
+    let dst = address(destination)
+    copy_bytes(dst, src, heap_word(desc))
+    std.runtime.barrier.remember_transfer(dst)
 }
 #[used]
 pub fn resource_acquire(value: *(), descriptor: *()) { apply(address(value), address(descriptor), ACQUIRE, 0) }

@@ -12,6 +12,7 @@ pub(super) fn put(memory: &mut [u8], at: u64, value: u64) {
 /// 资源协议直接调用的入口；依赖和关闭回调适配器由同一次编译的实际引用闭包补齐。
 pub(super) const RESOURCE_ENTRIES: &[(&str, &str)] = &[
     ("std/runtime/fs_platform.gg", "ensure_pool"),
+    ("std/runtime/value.gg", "value_transfer"),
     ("std/runtime/shared.gg", "shared_new_table"),
     ("std/runtime/shared.gg", "gc_shared_alloc"),
     ("std/runtime/shared.gg", "gc_resolve_shared_handle"),
@@ -344,6 +345,8 @@ impl<'a> Harness<'a> {
                 match target {
                     Boundary::Call(CallTarget::Instance(instance)) => {
                         match self.names.get(instance).copied() {
+                            // 与逐字段 GcWriteBarrier 相同：此处只模拟平坦内存，跨代回写由资源解释器验证。
+                            Some(("std/runtime/barrier.gg", "remember_transfer")) => return vec![],
                             Some(("std/runtime/control.gg", "collect"))
                                 if self.collect_hook.is_some() =>
                             {

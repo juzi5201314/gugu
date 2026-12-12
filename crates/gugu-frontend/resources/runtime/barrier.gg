@@ -208,6 +208,17 @@ fn barrier_arena(processor: uint, coordinator: uint, address: uint, bytes: uint)
     heap_gc_old_arena(coordinator, address)
 }
 
+/// ValueTransfer 的目标是一个对象或其子槽。minor 按覆盖对象扫描，标记首张卡即可。
+pub fn remember_transfer(destination: uint) {
+    let processor = unsafe { heap_word(std.runtime.current_slot() + 16) }
+    let arena = heap_gc_old_arena(heap_gc_coordinator(processor), destination)
+    if arena == 0 { return }
+    let config = unsafe { std.runtime.gc_config() }
+    let card = (destination - arena) / gc_config_card_bytes(config)
+    let generation = heap_word32(heap_metadata(arena, gc_config_arena_bytes(config)) + ARENA_GENERATION_OFFSET)
+    barrier_card_append(processor, arena, generation, card, heap_mark_epoch(processor))
+}
+
 /// 六步 hybrid barrier：read-old（实参）→ shade-old → shade-new → store（配对指令）→ card → edge。
 ///
 /// shade 只在标记期发生，card 只在 old→new 代际写入，edge 只在标记期且跨 block 时记账：

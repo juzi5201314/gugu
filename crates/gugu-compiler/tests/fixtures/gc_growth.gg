@@ -1,0 +1,21 @@
+//! 手工执行的分配压力回归，不进入默认进程内测试。
+use std.io.{println}
+
+fn main() {
+    let text = ""
+    let i = 0
+    while i < 3500 {
+        text = text + "0123456789"
+        i += 1
+    }
+    println(text.len())
+    let buffer = ""
+    for _ in 0..10000 { buffer.push_string("0123456789") }
+    println(buffer.len())
+    let values = Vec::new()
+    for _ in 0..32000 {
+        values.push("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    }
+    println(values.len())
+    println(values[31999].len())
+}
