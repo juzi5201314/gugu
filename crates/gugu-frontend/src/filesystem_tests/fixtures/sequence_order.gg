@@ -1,0 +1,57 @@
+//! 区间和切片的端点与接收者从左到右求值；遍历保持输入切片的身份。
+
+use std.io.{println}
+
+fn end_after_change(start: &int) int {
+    *start = 3
+    4
+}
+
+fn checked_slice(start: int, is_text: bool) int {
+    let edge = start
+    if is_text {
+        let text = "éab"
+        return text[edge..end_after_change(&edge)].len()
+    }
+    let values = [1, 2, 3, 4]
+    values[edge..end_after_change(&edge)].len()
+}
+
+fn main() {
+    let start: int = 1
+    let range = start..end_after_change(&start)
+    println(range.start, ":", range.end, ":", start)
+    start = 1
+    let left = [10, 20, 30, 40]
+    let right = [50, 60, 70, 80]
+    let sub = left[start..end_after_change(&start)]
+    println(sub.len(), ":", sub[0], ":", start)
+    let text = "abcd"
+    start = 1
+    println(text[start..end_after_change(&start)], ":", start)
+    println(text[..{ text = "wxyz"
+        2 }], ":", text)
+    println(text[{ text = "abcd"
+        1 }..3], ":", text)
+    let view = left[..]
+    let sum: int = 0
+    for value in view {
+        sum += value
+        view = right[..]
+        left[1] = 21
+    }
+    println(sum, ":", view[0])
+    view = left[..]
+    let saved = view[..{ view = right[..]
+        2 }]
+    println(saved[0], ":", saved[1], ":", view[0])
+    let array = &left
+    sum = 0
+    for value in array {
+        sum += value
+        array = &right
+        left[2] = 31
+    }
+    println(sum, ":", array[0])
+    println(checked_slice(2, false), ":", checked_slice(2, true))
+}

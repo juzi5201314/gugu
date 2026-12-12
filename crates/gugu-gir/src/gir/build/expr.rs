@@ -528,7 +528,7 @@ impl Builder<'_> {
     }
 
     fn emit_range(&mut self, id: ExprId, start: ExprId, end: ExprId) -> Result<(), Diagnostic> {
-        let Some(start) = self.emit_expr(start)? else {
+        let Some(start) = self.range_start(start)? else {
             return Ok(());
         };
         let Some(end) = self.emit_expr(end)? else {

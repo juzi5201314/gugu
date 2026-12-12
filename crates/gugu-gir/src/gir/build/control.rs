@@ -738,7 +738,8 @@ impl Builder<'_> {
         value: ExprId,
         body: ExprId,
     ) -> Result<Option<LocalId>, Diagnostic> {
-        let place = self.emit_place(value)?;
+        // 长度与每轮元素必须来自同一序列；固定引用，不复制元素或整个数组。
+        let place = self.stable_place(value, true)?;
         let int = self.int_ty();
         let length = self.temp(int);
         self.assign(Place::local(length), Rvalue::Len(place));

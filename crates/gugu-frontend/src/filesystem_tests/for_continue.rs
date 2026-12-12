@@ -84,12 +84,9 @@ fn range_values_preserve_bounds_and_evaluate_once_on_a64() {
     check_range_values(TargetName::Aarch64Macos);
 }
 
-fn check_loop_string_assignments(target: TargetName) {
-    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
-        "main.gg",
-        include_str!("fixtures/loop_string_assignment.gg"),
-        target,
-    ));
+fn check_iteration_output(target: TargetName, source: &str, expected: &[u8]) -> crate::Compilation {
+    let compiled =
+        Compiler::shared().compile_to_lir(CompileRequest::single_file("main.gg", source, target));
     assert!(
         compiled.is_success(),
         "{target}: {:?}",
@@ -102,7 +99,48 @@ fn check_loop_string_assignments(target: TargetName) {
             bytes
         })
         .collect();
-    assert_eq!(actual, b"-a-b\na-b\nx-x\na,b\nab\n", "{target}");
+    assert_eq!(actual, expected, "{target}");
+    compiled
+}
+
+fn check_sequence_order(target: TargetName) {
+    let compiled = check_iteration_output(
+        target,
+        include_str!("fixtures/sequence_order.gg"),
+        b"1:4:3\n3:20:3\nbcd:3\nab:wxyz\nxy:abcd\n101:50\n10:21:50\n102:50\n2:2\n",
+    );
+    // 终点将起点改成合法的 3；检查仍须拒绝原有的越界或 UTF-8 非边界起点。
+    for (start, is_text) in [(5, 0), (1, 1)] {
+        let mut harness = Harness::new(&compiled);
+        let mut memory = vec![0; 65536];
+        let error = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            harness.invoke("main.gg", "checked_slice", &[start, is_text], &mut memory)
+        }))
+        .expect_err("不得用求值终点之后的新值绕过边界检查");
+        let message = error.downcast_ref::<String>().expect("运行时 panic 诊断");
+        assert!(
+            message.contains("Runtime(Panic): runtime check failed"),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn ranges_slices_and_iteration_capture_inputs_on_x64() {
+    check_sequence_order(TargetName::X86_64Linux);
+}
+
+#[test]
+fn ranges_slices_and_iteration_capture_inputs_on_a64() {
+    check_sequence_order(TargetName::Aarch64Macos);
+}
+
+fn check_loop_string_assignments(target: TargetName) {
+    check_iteration_output(
+        target,
+        include_str!("fixtures/loop_string_assignment.gg"),
+        b"-a-b\na-b\nx-x\na,b\nab\n",
+    );
 }
 
 #[test]

@@ -38,7 +38,9 @@ impl Builder<'_> {
         let mut place = self.emit_place(id)?;
         let handle = receiver
             && match self.module.types[self.place_ty(place).index()] {
-                hir::Type::Ref(_) | hir::Type::Ptr(_) | hir::Type::Slice(_) => true,
+                hir::Type::Ref(_) | hir::Type::Ptr(_) | hir::Type::Slice(_) | hir::Type::String => {
+                    true
+                }
                 hir::Type::Named { definition, .. } => {
                     super::super::passing::lang_item(self.module, definition)
                         .is_some_and(|class| class.is_pure_identity())
@@ -135,6 +137,16 @@ impl Builder<'_> {
         Ok(self.stable_place(base, true)?.local)
     }
 
+    /// 终点表达式可能改写起点绑定；边界检查和实际切片共用求值时的起点。
+    pub(super) fn range_start(&mut self, id: ExprId) -> Result<Option<LocalId>, Diagnostic> {
+        let Some(local) = self.emit_expr(id)? else {
+            return Ok(None);
+        };
+        let saved = self.saved_value(Place::local(local));
+        self.set_value(id, saved);
+        Ok(Some(saved))
+    }
+
     pub(super) fn emit_slice(
         &mut self,
         id: ExprId,
@@ -144,6 +156,7 @@ impl Builder<'_> {
     ) -> Result<(), Diagnostic> {
         let place = self.stable_place(base, true)?;
         let start = match start {
+            Some(start) if end.is_some() => self.range_start(start)?,
             Some(start) => self.emit_expr(start)?,
             None => {
                 let local = self.temp(self.int_ty());
