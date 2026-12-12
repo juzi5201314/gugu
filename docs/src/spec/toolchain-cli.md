@@ -172,6 +172,8 @@ runtime 契约签名的记录目录不计入 executable mono/GIR/LIR body 数量
 
 打印依赖树。`--depth <n>` 从根开始按依赖边数限制深度，`0` 只显示根。
 
+同一个包通常只展开一次。设置 `--depth` 后，如果后来从更短的路径遇到它，就会按新路径的剩余层数继续展开。例如 `app` 同时依赖 `a` 和 `shared`，`a` 也依赖 `shared`，而 `shared` 依赖 `tip`。`--depth 2` 会在 `app → a → shared` 处停止，但仍会显示 `app → shared → tip`。第二次出现的 `shared` 在 JSON 中仍标为 `repeated: true`。
+
 `gugu tree --duplicates` 找出锁图中同时存在多个版本的包，按包名、版本和来源分别列为根，并反向显示谁引入了各版本。例如 `left` 依赖 `core@1.1.0`，`right` 依赖 `core@2.0.0`，结果中能分别看到 `core@1.1.0 → left` 和 `core@2.0.0 → right`。只想比较版本时用 `--duplicates --depth 0`。
 
 同一版本被多条路径引用，或同一版本来自不同来源，都不构成多版本。可用 `--duplicates --invert <package>` 只检查一个包名。没有符合条件的包时命令成功，文本不输出内容，JSON 的 `roots` 为空数组。

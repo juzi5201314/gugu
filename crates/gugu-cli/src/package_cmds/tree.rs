@@ -1,5 +1,5 @@
 //! 依赖树是锁图的只读视图；文本与 JSON 按同一方向查询相邻包。
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use gugu_compiler::{LockGraph, PackageId, PackageSource};
 use serde_json::json;
@@ -75,17 +75,45 @@ impl<'a> Tree<'a> {
     }
 }
 
-fn print_tree(
-    tree: &Tree<'_>,
-    id: &PackageId,
+/// 同一个包可能先沿较长路径到达。只在剩余层数更多时再次展开。
+#[derive(Default)]
+struct Visits<'a> {
+    remaining: BTreeMap<&'a PackageId, u32>,
+}
+
+struct Visit {
+    repeated: bool,
+    truncated: bool,
+    expand: bool,
+}
+
+impl<'a> Visits<'a> {
+    fn record(&mut self, id: &'a PackageId, depth: Option<u32>) -> Visit {
+        let remaining = depth.unwrap_or(u32::MAX);
+        let previous = self.remaining.get(id).copied();
+        let extends = previous.is_none_or(|known| remaining > known);
+        if extends {
+            self.remaining.insert(id, remaining);
+        }
+        Visit {
+            repeated: previous.is_some(),
+            truncated: remaining == 0,
+            expand: extends && remaining != 0,
+        }
+    }
+}
+
+fn print_tree<'a>(
+    tree: &Tree<'a>,
+    id: &'a PackageId,
     depth: Option<u32>,
     prefix: &str,
     last: bool,
-    expanded: &mut BTreeSet<String>,
+    visits: &mut Visits<'a>,
 ) {
     let marker = if last { "└── " } else { "├── " };
     println!("{prefix}{marker}{id}");
-    if !expanded.insert(id.to_string()) || depth == Some(0) {
+    if !visits.record(id, depth).expand {
         return;
     }
     let next_depth = depth.map(|d| d.saturating_sub(1));
@@ -99,7 +127,7 @@ fn print_tree(
             next_depth,
             &child_prefix,
             index + 1 == count,
-            expanded,
+            visits,
         );
     }
 }
@@ -120,27 +148,26 @@ fn package_source_json(source: &PackageSource) -> serde_json::Value {
     }
 }
 
-fn tree_json(
-    tree: &Tree<'_>,
-    id: &PackageId,
+fn tree_json<'a>(
+    tree: &Tree<'a>,
+    id: &'a PackageId,
     depth: Option<u32>,
-    expanded: &mut BTreeSet<String>,
+    visits: &mut Visits<'a>,
 ) -> serde_json::Value {
-    let repeated = !expanded.insert(id.to_string());
-    let truncated = matches!(depth, Some(0));
+    let visit = visits.record(id, depth);
     let mut dependencies = Vec::new();
-    if !repeated && !truncated {
+    if visit.expand {
         let next_depth = depth.map(|value| value.saturating_sub(1));
         for child in tree.children(id) {
-            dependencies.push(tree_json(tree, child, next_depth, expanded));
+            dependencies.push(tree_json(tree, child, next_depth, visits));
         }
     }
     json!({
         "name": id.name(),
         "version": id.version().to_string(),
         "source": package_source_json(id.source()),
-        "repeated": repeated,
-        "truncated": truncated,
+        "repeated": visit.repeated,
+        "truncated": visit.truncated,
         "dependencies": dependencies,
     })
 }
@@ -167,8 +194,8 @@ pub(crate) fn run_tree(
     match format {
         OutputFormat::Text => {
             for id in &tree.roots {
-                let mut expanded = BTreeSet::new();
-                print_tree(&tree, id, depth, "", true, &mut expanded);
+                let mut visits = Visits::default();
+                print_tree(&tree, id, depth, "", true, &mut visits);
             }
         }
         OutputFormat::Json => {
@@ -176,8 +203,8 @@ pub(crate) fn run_tree(
                 .roots
                 .iter()
                 .map(|id| {
-                    let mut expanded = BTreeSet::new();
-                    tree_json(&tree, id, depth, &mut expanded)
+                    let mut visits = Visits::default();
+                    tree_json(&tree, id, depth, &mut visits)
                 })
                 .collect::<Vec<_>>();
             emit_event("package-tree", json!({ "roots": roots }));
@@ -243,16 +270,16 @@ mod tests {
                 },
             ],
         };
-        let mut expanded = BTreeSet::new();
+        let mut visits = Visits::default();
         let view = Tree::new(&lock, None, false).unwrap();
-        let tree = tree_json(&view, &root, None, &mut expanded);
+        let tree = tree_json(&view, &root, None, &mut visits);
         assert_eq!(tree["name"], "root");
         assert_eq!(tree["version"], "1.0.0");
         assert_eq!(tree["source"], json!({ "kind": "path", "path": "root" }));
         assert_eq!(tree["dependencies"][0]["name"], "child");
         assert_eq!(tree["dependencies"][1]["repeated"], true);
-        let mut expanded = BTreeSet::new();
-        let truncated = tree_json(&view, &root, Some(0), &mut expanded);
+        let mut visits = Visits::default();
+        let truncated = tree_json(&view, &root, Some(0), &mut visits);
         assert_eq!(truncated["truncated"], true);
         assert_eq!(truncated["dependencies"].as_array().unwrap().len(), 0);
     }
@@ -293,7 +320,7 @@ mod tests {
         assert_eq!(view.children(&left), [&app]);
         assert_eq!(view.children(&right), [&app]);
         assert!(view.children(&app).is_empty());
-        let render = |depth| tree_json(&view, &leaf, depth, &mut BTreeSet::new());
+        let render = |depth| tree_json(&view, &leaf, depth, &mut Visits::default());
         let full = render(None);
         assert_eq!(full["dependencies"][0]["dependencies"][0]["name"], "app");
         assert_eq!(full["dependencies"][1]["dependencies"][0]["repeated"], true);
@@ -369,7 +396,7 @@ mod tests {
         assert_eq!(view.roots, [&v1, &v2]);
         assert_eq!(view.children(&v1), [&left]);
         assert_eq!(view.children(&v2), [&right]);
-        let direct = tree_json(&view, &v2, Some(1), &mut BTreeSet::new());
+        let direct = tree_json(&view, &v2, Some(1), &mut Visits::default());
         assert_eq!(direct["version"], "2.0.0");
         assert_eq!(direct["source"]["kind"], "registry");
         assert_eq!(direct["dependencies"][0]["name"], "right");
@@ -402,5 +429,55 @@ mod tests {
         assert!(Tree::new(&lock, None, true).unwrap().roots.is_empty());
         let ordinary = Tree::new(&lock, Some("core"), false).unwrap();
         assert_eq!(ordinary.roots, [&one, &other]);
+    }
+
+    #[test]
+    fn shorter_paths_restore_levels_hidden_by_an_earlier_depth_limit() {
+        let [app, a, shared, tip, end, parent] =
+            ["app", "a", "shared", "tip", "end", "parent"].map(lock_id);
+        let lock = LockGraph {
+            version: 1,
+            packages: vec![
+                package(&parent, &[("app", &app)]),
+                package(&app, &[("a", &a), ("shared", &shared)]),
+                package(&a, &[("shared", &shared)]),
+                package(&shared, &[("tip", &tip)]),
+                package(&tip, &[("end", &end)]),
+                package(&end, &[]),
+            ],
+        };
+        let forward = Tree::new(&lock, None, false).unwrap();
+        let reverse = Tree::new(&lock, Some("shared"), false).unwrap();
+        for (view, root, child) in [(&forward, &app, "tip"), (&reverse, &shared, "parent")] {
+            let tree = tree_json(view, root, Some(2), &mut Visits::default());
+            let long = &tree["dependencies"][0]["dependencies"][0];
+            let short = &tree["dependencies"][1];
+            assert_eq!(long["name"], short["name"]);
+            assert_eq!(long["truncated"], true);
+            assert_eq!(long["dependencies"], json!([]));
+            assert_eq!(short["repeated"], true);
+            assert_eq!(short["truncated"], false);
+            assert_eq!(short["dependencies"][0]["name"], child);
+            assert_eq!(short["dependencies"][0]["truncated"], true);
+        }
+        let deeper = tree_json(&forward, &app, Some(3), &mut Visits::default());
+        let tip_node = &deeper["dependencies"][1]["dependencies"][0];
+        assert_eq!(tip_node["repeated"], true);
+        assert_eq!(tip_node["dependencies"][0]["name"], "end");
+        let full = tree_json(&forward, &app, None, &mut Visits::default());
+        assert_eq!(full["dependencies"][1]["repeated"], true);
+        assert_eq!(full["dependencies"][1]["dependencies"], json!([]));
+    }
+
+    #[test]
+    fn tree_keeps_the_greatest_depth_already_expanded() {
+        let id = lock_id("shared");
+        let mut visits = Visits::default();
+        assert!(visits.record(&id, Some(2)).expand);
+        assert!(!visits.record(&id, Some(0)).expand);
+        assert!(!visits.record(&id, Some(2)).expand);
+        let extended = visits.record(&id, Some(3));
+        assert!(extended.repeated && extended.expand);
+        assert!(!visits.record(&id, Some(1)).expand);
     }
 }
