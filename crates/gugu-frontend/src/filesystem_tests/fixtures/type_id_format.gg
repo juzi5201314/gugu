@@ -1,0 +1,23 @@
+//! TypeId 的独立、泛型与聚合格式化。
+use std.io.{println}
+
+type Number = int
+struct Point { x: int, y: int }
+
+fn show[T: Print + Debug](value: T) {
+    let out = Formatter::new()
+    value.print(&out)
+    out.write_str(":")
+    value.debug(&out)
+    println(out.finish())
+}
+
+fn main() {
+    let ids = [type_id[Number](), type_id[Point](), type_id[byte]()]
+    println(ids[0], "|", &ids[1], "|", ids[2])
+    show(ids[1])
+    let id = ids[0]
+    let named = ids[1]
+    println(f"{id:*>6}|{named:^7}|{named:?}")
+    println(ids, "|", (id, named), "|", Some(ids[2]))
+}

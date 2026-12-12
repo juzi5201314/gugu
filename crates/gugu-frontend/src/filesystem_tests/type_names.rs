@@ -21,6 +21,35 @@ fn windows_runtime_type_names_resolve_to_the_image_type_section() {
     check_type_names(TargetName::X86_64Windows);
 }
 
+#[test]
+fn type_id_formatting_uses_canonical_names_in_values_and_aggregates() {
+    let compiled = Compiler::shared().compile_full_for_test(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/type_id_format.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    let (mut harness, mut memory) = type_section_harness(&compiled);
+    harness.machine_hook = Some(super::printing::capture);
+    harness.invoke("main.gg", "main", &[], &mut memory);
+    assert_eq!(
+        harness.calls,
+        [
+            "int|Point|byte\n",
+            "Point:Point\n",
+            "***int| Point |Point\n",
+            "[int, Point, byte]|(int, Point)|Some(byte)\n",
+        ]
+        .into_iter()
+        .map(|text| (1, text.bytes().map(u64::from).collect()))
+        .collect::<Vec<_>>()
+    );
+}
+
 fn check_type_names(target: TargetName) {
     let compiled = Compiler::shared().compile_full_for_test(CompileRequest::single_file(
         "main.gg",
@@ -33,7 +62,6 @@ fn check_type_names(target: TargetName) {
         compiled.diagnostics().items()
     );
     let section = compiled.image_plan().unwrap().gc_type_section();
-    let symbols = compiled.x64_world().unwrap().type_symbols(section).unwrap();
     let plan = compiled.image_plan().unwrap();
     let world = compiled.x64_world().unwrap();
     if target == TargetName::X86_64Windows {
@@ -57,17 +85,24 @@ fn check_type_names(target: TargetName) {
             elf_file_offset(image, address)
         });
     }
-    let mut harness = Harness::new(&compiled);
-    let mut memory = vec![0; 262144];
-    let base = 131072;
+    let (mut harness, mut memory) = type_section_harness(&compiled);
+    assert_eq!(harness.invoke("main.gg", "check", &[], &mut memory), [1]);
+    assert!(compiled.x64_world().unwrap().type_symbols(&[]).is_err());
+}
+
+fn type_section_harness(compiled: &super::Compilation) -> (Harness<'_>, Vec<u8>) {
+    let section = compiled.image_plan().unwrap().gc_type_section();
+    let symbols = compiled.x64_world().unwrap().type_symbols(section).unwrap();
+    let mut harness = Harness::new(compiled);
+    let mut memory = vec![0; 262144 + section.len()];
+    let base = harness.allocate(&mut memory, section.len()) as usize;
     memory[base..base + section.len()].copy_from_slice(section);
     for (symbol, offset) in [(Symbol::TypeRecords, 24), (Symbol::TypeNames, 64)] {
         let expected = u64::from_le_bytes(section[offset..offset + 8].try_into().unwrap());
         assert_eq!(symbols[&mangle_symbol(&symbol)], expected);
         harness.type_pools[usize::from(offset == 64)] = base as u64 + expected;
     }
-    assert_eq!(harness.invoke("main.gg", "check", &[], &mut memory), [1]);
-    assert!(compiled.x64_world().unwrap().type_symbols(&[]).is_err());
+    (harness, memory)
 }
 
 fn elf_file_offset(image: &[u8], address: u64) -> usize {

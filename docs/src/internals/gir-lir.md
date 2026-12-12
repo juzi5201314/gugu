@@ -418,7 +418,7 @@ LIR 只允许以下机器值类型：
 - `Mem`，表示 memory SSA token；
 - `Void`，只用于无普通结果的指令声明。
 
-`i128`/`u128` 在进入 LIR 时拆为低、高两个 `I64`；聚合拆为按 ABI 分类的标量 tuple 或放入 stack slot。ZST 不产生普通 value。`Ptr` 的 provenance 固定为 `GcHeap`、`GcInterior`、`Stack`、`Raw`、`Code`、`Metadata` 或 `Foreign`；优化器不得把 `Raw`/整数推断成可追踪 GC 根。`Ptr` 到 `Ptr` 的 `PointerCast` 只能保持原 provenance 或降级为 `Raw`；源码里 `unsafe` 块内的 `(&T)(p)` 使用显式 `RawToReference` 转换，verifier 只接受 `Raw` 来源并保留基址来源。`SymbolAddr` 除实例、global 与类型身份外还解析 type section：`TypeRecords` 给出按稠密 `TypeId` 排列的固定 80 字节记录，`TypeNames` 给出 name pool 基址，供 `TypeId.name()` 在运行期取规范名。`V128` 只由 loop vectorizer在函数内部生成，不得含 `Ptr` lane、进入函数 ABI或跨 `Call`/`ForeignCall` 传参返回；它始终是 non-root，不能用于隐藏 managed pointer。
+`i128`/`u128` 在进入 LIR 时拆为低、高两个 `I64`；聚合拆为按 ABI 分类的标量 tuple 或放入 stack slot。ZST 不产生普通 value。`Ptr` 的 provenance 固定为 `GcHeap`、`GcInterior`、`Stack`、`Raw`、`Code`、`Metadata` 或 `Foreign`；优化器不得把 `Raw`/整数推断成可追踪 GC 根。`Ptr` 到 `Ptr` 的 `PointerCast` 只能保持原 provenance 或降级为 `Raw`；源码里 `unsafe` 块内的 `(&T)(p)` 使用显式 `RawToReference` 转换，verifier 只接受 `Raw` 来源并保留基址来源。`SymbolAddr` 除实例、global 与类型身份外还解析 type section：`TypeRecords` 给出按稠密 `TypeId` 排列的固定 80 字节记录，`TypeNames` 给出 name pool 基址，供 `TypeId.name()` 在运行期取规范名。`std.fmt` 中 `TypeId` 的 `Print` / `Debug` 与普通源码共用这条取名路径，再交给 `Formatter.pad`；不把稠密下标当整数格式化。`V128` 只由 loop vectorizer在函数内部生成，不得含 `Ptr` lane、进入函数 ABI或跨 `Call`/`ForeignCall` 传参返回；它始终是 non-root，不能用于隐藏 managed pointer。
 
 ### memory SSA
 
