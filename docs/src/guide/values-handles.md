@@ -1,52 +1,80 @@
 # 值、句柄与资源
 
-Gugu 区分**值**（按位拷贝的位类型）、**句柄**（GC 管理的对象引用）与**资源**（带终结语义的句柄）。本章教怎么选、怎么传；权威规则在[值、句柄与传递](../spec/passing.md)与[内存与对象模型](../spec/memory.md)。
+调用 `f(x)` 之后，函数里的修改会影响外面的 `x` 吗？先看传的是值还是引用，再看复制的值是否指向同一个对象。完整规则见[值、句柄与传递](../spec/passing.md)与[内存与对象模型](../spec/memory.md)。
 
 ## 位类型与拷贝
 
-`int`、`bool`、数组、不含句柄字段的 struct 是位类型，赋值与传参按位拷贝：
+`int`、`bool` 和只含位类型的数组、结构体按位拷贝。下面的 `move_right` 修改的是参数 `p`，调用者的 `a` 保留原来的坐标：
 
 ```gugu
+//! 比较原坐标和移动后的坐标。
+use std.io
+
 struct Point {
     x: int
     y: int
 }
 
-fn move_it(p: Point) Point {
-    Point { x: p.x + 1, y: p.y }
+fn move_right(p: Point) Point {
+    p.x += 1
+    p
 }
 
 fn main() {
     let a = Point { x: 1, y: 2 }
-    let b = move_it(a)
-    if b.x != 2 { panic("copy") }
+    let b = move_right(a)
+    io.println(a.x, " ", b.x)
 }
+```
+
+<!-- docs-example: output -->
+```text
+1 2
 ```
 
 超过 64 字节的按值位结构体触发 `large_copy` lint（`E0056`，默认 warn）：不是错误，但提示改传 `&T`。
 
 ## 引用 `&T`
 
-`&T` 借用一个值或对象，只读共享。逃逸到堆的 `&T` 由 GC 保活，不需要手动管理：
+要让函数改写调用者的变量，参数写成 `&T`，调用时显式传 `&变量名`。`&T` 既能读也能写，不需要单独的 `&mut T`。例如，把一组数加到已有的总数上：
 
 ```gugu
-fn sum(xs: &[int]) int {
-    let total = 0
+//! 通过引用更新总数。
+use std.io
+
+fn add_all(total: &int, xs: &[int]) {
     for x in xs {
-        total += x
+        *total += x
     }
-    total
 }
 
 fn main() {
+    let total = 10
     let xs = [1, 2, 3]
-    if sum(&xs) != 6 { panic("sum") }
+    add_all(&total, &xs)
+    io.println(total)
 }
 ```
 
+<!-- docs-example: output -->
+```text
+16
+```
+
+`*total` 读写的是 `main` 里的 `total`，所以调用结束后能看到 `10 + 1 + 2 + 3` 的结果。`&xs` 在这里转成切片 `&[int]`，不用复制整个数组。如果引用在函数返回后仍然可用，Gugu 会自动延长它所指向的变量的寿命。
+
 ## 句柄类型
 
-`string`、`Vec[T]`、`chan[T]` 等是句柄：变量里存的是指向 GC 对象的引用，赋值拷贝句柄而非对象。递归类型的字段必须是句柄或 `&T`，不能把无限大的 `Node` 嵌进 `Node`：
+同样写 `let b = a`，修改 `b` 的内容是否会影响 `a`，取决于句柄的种类：
+
+| `a` 的初值 | 复制后执行 | 结果 |
+| --- | --- | --- |
+| 字符串 `"hi"` | `b.push('!')` | `a` 仍是 `"hi"`，`b` 变成 `"hi!"` |
+| 空的 `Vec[int]` | `b.push(7)` | `a.len()` 和 `b.len()` 都是 1，`a[0]` 是 7 |
+
+`string` 采用写时复制（COW），两份值可以独立修改。`Vec[T]` 和 `chan[T]` 是身份句柄，复制后仍指向同一对象。给 `b` 重新赋一个新向量只会改变 `b` 的指向，不会清空 `a`。
+
+递归类型也可以用引用连接节点。下面的 `Cons` 存一个元素和指向余下列表的引用，避免在 `List[T]` 里直接嵌入另一个 `List[T]`：
 
 ```gugu
 enum List[T] {
@@ -84,8 +112,9 @@ fn write_greeting(path: Path) Result[(), Error] {
 
 | 场景 | 写法 |
 | --- | --- |
-| 小位结构体 | 直接按值传 |
-| 大位结构体 | `&T` |
-| 可变集合 | 句柄类型本身，如 `Vec[T]` |
+| 修改副本，保留原坐标 | 按值传 `Point` |
+| 改写调用者的变量 | 参数写 `&T`，调用时传 `&x` |
+| 避免复制大位结构体 | 传 `&T`，注意它不是只读引用 |
+| 共享同一个可变集合 | 按值传 `Vec[T]` |
 | 递归结构 | `&T` 或句柄字段 |
 | 外部代码可见的缓冲 | `std.mem.pin` 或非移动拷贝 |
