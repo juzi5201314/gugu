@@ -4,7 +4,7 @@
 //! 且读取点只限 `Assign` 的右值与 `SwitchInt` 条件；CSE 只在同一 block 内、
 //! 操作数在该 block 内不被重定义时替换，绝不跨越 effect fence。
 use super::super::body::{
-    BlockId, LocalId, LocalKind, Operand, Place, Rvalue, StatementKind, Terminator,
+    BlockId, LocalId, LocalKind, Operand, Place, Projection, Rvalue, StatementKind, Terminator,
 };
 use super::{Editor, LocalSet, Outcome};
 use crate::Diagnostic;
@@ -70,6 +70,13 @@ fn copy_propagate(editor: &mut Editor) -> Result<bool, Diagnostic> {
     let mut first_read = vec![None; local_count];
     let mut defs = vec![0u8; local_count];
     let mut locals = LocalSet::new();
+    // 这些读取点不能由 rewrite_rvalue / rewrite_operand 一并重写，必须保留来源槽。
+    let mut required = LocalSet::new();
+    for projection in &editor.body().projections {
+        if let Projection::Index(index) = projection {
+            required.insert(*index);
+        }
+    }
     let mut has_copy_candidate = false;
     let block_count = editor.body().blocks.len();
     for block_idx in 0..block_count {
@@ -80,6 +87,10 @@ fn copy_propagate(editor: &mut Editor) -> Result<bool, Diagnostic> {
         for &index in &data.statements {
             let statement = editor.statement(index);
             if let StatementKind::Assign(place, rvalue) = &statement.kind {
+                // 投影写入也会读取接收者，不能删除给它提供地址的临时槽。
+                if !place.is_local() {
+                    required.insert(place.local);
+                }
                 if !has_copy_candidate
                     && let Rvalue::Use(Operand::Copy(source)) = rvalue
                     && place.is_local()
@@ -98,6 +109,10 @@ fn copy_propagate(editor: &mut Editor) -> Result<bool, Diagnostic> {
                     }
                     read_count[slot] = read_count[slot].saturating_add(1);
                 }
+            } else if let StatementKind::SetDiscriminant { place, .. } = &statement.kind {
+                required.insert(place.local);
+            } else {
+                super::statement_reads(statement, &mut required);
             }
             if let Some(defined) = super::statement_defined(statement) {
                 let slot = defined.index();
@@ -114,6 +129,12 @@ fn copy_propagate(editor: &mut Editor) -> Result<bool, Diagnostic> {
                 first_read[slot] = Some(ReadSite::Terminator(block));
             }
             read_count[slot] = read_count[slot].saturating_add(1);
+        } else {
+            super::super::liveness::terminator_use_at(
+                editor.body(),
+                &data.terminator,
+                &mut required,
+            );
         }
     }
     if !has_copy_candidate {
@@ -142,7 +163,11 @@ fn copy_propagate(editor: &mut Editor) -> Result<bool, Diagnostic> {
             {
                 continue;
             }
-            if read_count[place.local.index()] != 1 || defs[source.local.index()] > 1 {
+            if required.contains(place.local)
+                || read_count[place.local.index()] != 1
+                || defs[place.local.index()] != 1
+                || defs[source.local.index()] > 1
+            {
                 continue;
             }
             let Some(site) = first_read[place.local.index()] else {
@@ -164,10 +189,14 @@ fn copy_propagate(editor: &mut Editor) -> Result<bool, Diagnostic> {
                 ReadSite::Terminator(target) if target == block => statements.len(),
                 _ => continue,
             };
-            if statements[start + 1..end].iter().any(|&stmt_idx| matches!(
-                editor.statement(stmt_idx).kind,
-                StatementKind::StorageLive(local) | StatementKind::StorageDead(local) if local == source.local
-            )) {
+            if statements[start + 1..end].iter().any(|&stmt_idx| {
+                let stmt = editor.statement(stmt_idx);
+                super::statement_defined(stmt) == Some(source.local)
+                    || matches!(
+                        stmt.kind,
+                        StatementKind::StorageLive(local) | StatementKind::StorageDead(local) if local == source.local
+                    )
+            }) {
                 continue;
             }
             let rewritten = match site {
@@ -241,8 +270,6 @@ fn rewrite_rvalue(rvalue: &mut Rvalue, from: LocalId, to: LocalId) -> bool {
         Rvalue::AllocArray { length, .. } => rewrite_operand(length, from, to),
         Rvalue::Discriminant(place)
         | Rvalue::Len(place)
-        | Rvalue::Ref(place)
-        | Rvalue::RawAddress(place)
         | Rvalue::ValueCopy(place)
         | Rvalue::CowSnapshot(place) => {
             if place.local == from {
@@ -252,7 +279,11 @@ fn rewrite_rvalue(rvalue: &mut Rvalue, from: LocalId, to: LocalId) -> bool {
                 false
             }
         }
-        Rvalue::StackSlotAddress(_) | Rvalue::FunctionValue(_) => false,
+        // 借用的是具体槽而不是当时的值；传播到原槽会让后续重新绑定改变指向。
+        Rvalue::Ref(_)
+        | Rvalue::RawAddress(_)
+        | Rvalue::StackSlotAddress(_)
+        | Rvalue::FunctionValue(_) => false,
     }
 }
 
@@ -513,5 +544,13 @@ mod ownership_tests {
         assert_eq!(borrowed, Operand::Copy(Place::local(original)));
         assert!(!rewrite_operand(&mut consumed, temporary, original));
         assert_eq!(consumed, Operand::MoveInternal(Place::local(temporary)));
+        for mut address in [
+            Rvalue::Ref(Place::local(temporary)),
+            Rvalue::RawAddress(Place::local(temporary)),
+        ] {
+            let before = address.clone();
+            assert!(!rewrite_rvalue(&mut address, temporary, original));
+            assert_eq!(address, before);
+        }
     }
 }

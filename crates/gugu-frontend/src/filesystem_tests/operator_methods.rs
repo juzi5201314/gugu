@@ -1,6 +1,18 @@
 use super::{CompileRequest, Compiler, TargetName, harness::Harness, printing};
 
 #[test]
+fn assignment_preserves_place_and_old_value_across_rhs_mutations() {
+    let output: Vec<_> = printing::output(include_str!("fixtures/assignment_places.gg"), &[])
+        .into_iter()
+        .flat_map(|(_, bytes)| bytes)
+        .collect();
+    assert_eq!(
+        output,
+        b"4\n23:30:1\n3:30:1\n24:15:15\n33:60:60\n19:18:18\n10:8:1\n14:12\n55:12\n12:4\n"
+    );
+}
+
+#[test]
 fn builtin_operator_methods_preserve_places_and_runtime_checks() {
     check_operators(
         include_str!("fixtures/operator_methods.gg"),

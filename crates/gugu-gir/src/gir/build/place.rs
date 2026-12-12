@@ -22,6 +22,51 @@ impl Builder<'_> {
         Ok(Place::local(local))
     }
 
+    /// 后续表达式可能改写用户槽。保存已经求出的值，而不是等到使用时再读取原槽。
+    pub(super) fn saved_value(&mut self, place: Place) -> LocalId {
+        if place.is_local() && self.locals[place.local.index()].kind == LocalKind::Temporary {
+            return place.local;
+        }
+        let ty = self.place_ty(place);
+        let saved = self.temp(ty);
+        self.copy_value(Place::local(saved), place, ty);
+        saved
+    }
+
+    /// 固定写入目标或下标接收者；内联数组和结构体仍必须投影到原槽。
+    pub(super) fn stable_place(&mut self, id: ExprId, receiver: bool) -> Result<Place, Diagnostic> {
+        let mut place = self.emit_place(id)?;
+        let handle = receiver
+            && match self.module.types[self.place_ty(place).index()] {
+                hir::Type::Ref(_) | hir::Type::Ptr(_) | hir::Type::Slice(_) => true,
+                hir::Type::Named { definition, .. } => {
+                    super::super::passing::lang_item(self.module, definition)
+                        .is_some_and(|class| class.is_pure_identity())
+                }
+                _ => false,
+            };
+        if handle {
+            place = Place::local(self.saved_value(place));
+        } else if let Some(at) = place
+            .range()
+            .rev()
+            .find(|&i| matches!(self.projections[i], Projection::Deref))
+        {
+            // 显式 *p 和字段自动解引用都只需保存最后一个指针，复用其后的投影。
+            let pointer = Place {
+                local: place.local,
+                projections: (place.projections.0, at as u32),
+            };
+            place.local = self.saved_value(pointer);
+            place.projections.0 = at as u32;
+        } else {
+            return Ok(place);
+        }
+        // 边界检查与派发实参也必须观察同一个接收者。
+        self.set_place(id, place);
+        Ok(place)
+    }
+
     pub(super) fn emit_field(
         &mut self,
         id: ExprId,
@@ -48,7 +93,7 @@ impl Builder<'_> {
         base: ExprId,
         index: ExprId,
         read: Option<u32>,
-        _write: Option<u32>,
+        as_place: bool,
     ) -> Result<(), Diagnostic> {
         if let Some(dispatch) = read {
             let base_local = self.index_receiver(base)?;
@@ -71,27 +116,23 @@ impl Builder<'_> {
             self.set_value(id, dest);
             return Ok(());
         }
-        let place = self.emit_place(base)?;
+        let place = self.stable_place(base, true)?;
         let Some(index) = self.emit_expr(index)? else {
             return Ok(());
         };
         self.emit_index_checks(id)?;
+        let index = if as_place {
+            self.saved_value(Place::local(index))
+        } else {
+            index
+        };
         let projected = self.project(place, Projection::Index(index));
         self.set_place(id, projected);
         Ok(())
     }
 
     pub(super) fn index_receiver(&mut self, base: ExprId) -> Result<LocalId, Diagnostic> {
-        let place = self.emit_place(base)?;
-        if matches!(
-            self.module.types[self.expr_ty(base).index()],
-            hir::Type::Ref(_)
-        ) {
-            // 引用字段必须读取完整投影；值接收者继续借用原槽，避免额外复制。
-            self.require_value(base)
-        } else {
-            Ok(place.local)
-        }
+        Ok(self.stable_place(base, true)?.local)
     }
 
     pub(super) fn emit_slice(
@@ -101,7 +142,7 @@ impl Builder<'_> {
         start: Option<ExprId>,
         end: Option<ExprId>,
     ) -> Result<(), Diagnostic> {
-        let place = self.emit_place(base)?;
+        let place = self.stable_place(base, true)?;
         let start = match start {
             Some(start) => self.emit_expr(start)?,
             None => {

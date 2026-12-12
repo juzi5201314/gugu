@@ -205,7 +205,7 @@ fn statement_places(kind: &super::body::StatementKind) -> Vec<Place> {
 }
 
 /// terminator 读取的局部。
-fn terminator_use_at(body: &GirBody, terminator: &Terminator, out: &mut LocalSet) {
+pub(super) fn terminator_use_at(body: &GirBody, terminator: &Terminator, out: &mut LocalSet) {
     let operand = |operand: &Operand, out: &mut LocalSet| {
         if let Operand::Copy(place) | Operand::MoveInternal(place) = operand {
             out.insert(place.local);

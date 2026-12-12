@@ -137,11 +137,8 @@ impl Builder<'_> {
             }
             hir::ExprKind::Field { base, index } => self.emit_field(id, base, index)?,
             hir::ExprKind::Index {
-                base,
-                index,
-                read,
-                write,
-            } => self.emit_index(id, base, index, read, write)?,
+                base, index, read, ..
+            } => self.emit_index(id, base, index, read, !materialize)?,
             hir::ExprKind::Slice { base, start, end } => self.emit_slice(id, base, start, end)?,
             hir::ExprKind::Unary { operation, value } => self.emit_unary(id, operation, value)?,
             hir::ExprKind::Binary {

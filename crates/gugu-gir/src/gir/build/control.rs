@@ -120,6 +120,7 @@ impl Builder<'_> {
             let Some(index_local) = self.emit_expr(index)? else {
                 return Ok(());
             };
+            let index_local = self.saved_value(Place::local(index_local));
             if operation != crate::ast::AssignOp::Assign {
                 // 复合赋值：读一次元素、更新、再经 `index_set` 写回。
                 let Some(read) = self.index_read(place) else {
@@ -197,23 +198,21 @@ impl Builder<'_> {
             self.call_dispatch(place, write, args)?;
             return Ok(());
         }
-        let dest = self.emit_place(place)?;
+        let dest = self.stable_place(place, false)?;
+        // 内建复合赋值先读旧值；即使右侧通过别名写回，也不重新读取左值。
+        let current = (operation != crate::ast::AssignOp::Assign
+            && dispatch.is_none_or(|id| self.builtin_binary(id).is_some()))
+        .then(|| self.saved_value(dest));
         let Some(src) = self.emit_expr(value)? else {
             return Ok(());
         };
+        if let Some(current) = current {
+            self.emit_assignment_checks(place, operation)?;
+            let result = compound_assign(operation, copy_of(current), copy_of(src));
+            self.assign(dest, result);
+            return Ok(());
+        }
         if let Some(dispatch) = dispatch {
-            // 内建复合赋值 impl 直接降成读改写。
-            if let Some(op) = self.builtin_binary(dispatch) {
-                self.assign(
-                    dest,
-                    Rvalue::BinaryOp {
-                        op,
-                        left: Operand::Copy(dest),
-                        right: copy_of(src),
-                    },
-                );
-                return Ok(());
-            }
             let parameters = self.dispatch_parameters(dispatch);
             let mut args = Vec::with_capacity(2);
             for (position, (local, expression)) in
@@ -227,18 +226,10 @@ impl Builder<'_> {
             self.call_dispatch(place, dispatch, args)?;
             return Ok(());
         }
-        match operation {
-            crate::ast::AssignOp::Assign if first_write => {
-                self.initialize_value(dest, Place::local(src), self.place_ty(dest));
-            }
-            crate::ast::AssignOp::Assign => {
-                self.copy_value(dest, Place::local(src), self.place_ty(dest));
-            }
-            other => {
-                self.emit_assignment_checks(place, other)?;
-                let rvalue = compound_assign(other, Operand::Copy(dest), copy_of(src));
-                self.assign(dest, rvalue);
-            }
+        if first_write {
+            self.initialize_value(dest, Place::local(src), self.place_ty(dest));
+        } else {
+            self.copy_value(dest, Place::local(src), self.place_ty(dest));
         }
         Ok(())
     }

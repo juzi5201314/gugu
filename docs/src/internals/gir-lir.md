@@ -60,7 +60,7 @@ HIR `Location` 在当前 `SourceMap` 中恢复为保留文件编号、字节范�
 
 成功产物不允许错误类型、未解析定义、未物化的早期 comptime 值或悬空 arena ID。引用、切片和身份句柄的目标类型先登记稠密编号，待外层值布局闭合后再展开，不能通过引用目标反向要求未完成的聚合传递类别。unit 是零字段聚合，可作为 Result 等构造器的零字节载荷。
 
-GIR 复制传播只在同块定义之后、来源寿命未结束的读取点替换；跨块替换必须另有支配证明。LIR 重写器的元数据锚点始终以原始指令位置为基准，插入指令与块合并不得改写该位置表；寿命与根初始化事件通过存活指令的 origin 重定位。
+GIR 复制传播只在同块定义之后、来源未重写且寿命未结束的读取点替换；跨块替换必须另有支配证明。写入投影时其基址与动态下标仍是读取，未能重写的语句和终结符使用也必须保留临时槽。`Ref` / `RawAddress` 观察槽身份，不能把快照的地址改成原绑定的地址。LIR 重写器的元数据锚点始终以原始指令位置为基准，插入指令与块合并不得改写该位置表；寿命与根初始化事件通过存活指令的 origin 重定位。
 
 GIR 可以保存已经验证的 `LateConstRef`，但它必须指向当前闭世界成功的 late 结果表，不表示延迟执行用户代码；进入 LIR 前必须物化为标量常量或明确的类型 metadata relocation。每个改写 pass 必须在调试构建中运行局部 verifier；跨阶段边界必须运行完整 verifier。
 
@@ -123,7 +123,7 @@ GirLocal {
 
 `ConstantIndex { offset, from_end: true }` 的 `offset` 是从尾部起计的 1 基距离：`1` 是最后一个元素、`2` 是倒数第二个元素；`from_end: false` 的 `offset` 仍是从头部起计的 0 基下标。
 
-投影序列存入 body 级连续 pool，`Place` 只保存 base 和 range。一个 place 中所有会执行用户代码或 panic 的下标表达式必须先求值到 local；投影本身不能隐藏调用。方法接收者按派发记录的解引用次数在原槽上追加 `Deref`，引用形参再对这个投影做 `Ref`；不能先复制被引用聚合再借用副本。`std.ptr.addr_of` 的实参是位点：降成 `RawAddress` 时必须保留该位点的投射链，不能像按值实参那样先求值成临时量再取址——那样拿到的是副本的地址，写穿与对象内偏移都不再成立。
+投影序列存入 body 级连续 pool，`Place` 只保存 base 和 range。一个 place 中所有会执行用户代码或 panic 的下标表达式必须先求值到 local；投影本身不能隐藏调用。需要跨越后续求值的动态下标、解引用基址、切片和集合句柄必须保存已求出的值，不能把可改写的用户 local 当成快照。内联结构体和数组仍然就地投影，不因固定目标而复制整个聚合。内建复合赋值在右侧求值前保存左值，右侧返回后再检查、运算并向原位写回。方法接收者按派发记录的解引用次数在原槽上追加 `Deref`，引用形参再对这个投影做 `Ref`；不能先复制被引用聚合再借用副本。`std.ptr.addr_of` 的实参是位点：降成 `RawAddress` 时必须保留该位点的投射链，不能像按值实参那样先求值成临时量再取址——那样拿到的是副本的地址，写穿与对象内偏移都不再成立。
 
 `Operand` 固定为 `Copy(Place)`、`MoveInternal(Place)`、`Constant(ConstId)`、
 `LateConstRef(LateConstKey)` 和 `Function(MonoCandidate)`。`MoveInternal` 只表示编译器已经
@@ -314,7 +314,7 @@ placement schema 2 在分配点之外新增 region 计划：CFG 去掉直接挂�
 
 结构化比较的 equality 路径递归调用标量 `Eq`，不从排序结果为零推导相等。ordering 路径使用 -1 / 0 / 1 / 2 分别表示小于、相等、大于和无序；浮点 NaN 产生无序并沿数组与字段比较传播，不继续比较后续字段。最终直接序谓词在无序时均为 false。字符串与枚举 tag 的排序结果归一为 -1 / 0 / 1，不能与无序码混淆。
 
-具体 GIR 的类型编号只在本体内有效。内联前用稳定类型 key 映射 callee 的局部、常量和动作 descriptor 到 caller 的类型表；缺少所需类型时保留调用，不把局部编号直接复制到另一函数。当前语义 schema 为 38、LowerHir schema 为 22、GIR world schema 为 5、build schema 为 29、pipeline revision 为 7，LIR query/world schema 为 39、body revision 为 35；具体类型 schema 为 9，保留 `transparent` 以区别 Win64 的透明浮点与普通整数聚合，并保留 `packed` 以正确计算 C 聚合的成员自然对齐。`Call.foreign_arguments` 保留原始参数的车道范围、字节大小、对齐与 MEMORY 分类；x64 lowering revision 为 25、allocation revision 为 11、metadata revision 为 4，A64 encoder revision 为 6。调用先保存全部 outgoing 栈参数，再执行寄存器并行拷贝，防止栈参数的源寄存器被较早的参数落位覆盖。C 按值临时副本和隐藏返回区地址保留 `Stack` provenance；verifier 仅在 `by_value` / `sret` 登记位置接受这种内部地址，用户传入的 managed/stack pointer 仍不能直接跨外部边界。两类 bridge 的参数包与 spill 槽都登记精确根，fixup 的 high-relative 深度不登记为根。并行拷贝删除包括栈槽在内的自拷贝；组内存在内存到内存搬运时，环值保存到 frame scratch，不能与中转所用 r11 重叠。
+具体 GIR 的类型编号只在本体内有效。内联前用稳定类型 key 映射 callee 的局部、常量和动作 descriptor 到 caller 的类型表；缺少所需类型时保留调用，不把局部编号直接复制到另一函数。当前语义 schema 为 38、LowerHir schema 为 22、GIR world schema 为 5、build schema 为 33、pipeline revision 为 9，LIR query/world schema 为 39、body revision 为 35；具体类型 schema 为 9，保留 `transparent` 以区别 Win64 的透明浮点与普通整数聚合，并保留 `packed` 以正确计算 C 聚合的成员自然对齐。`Call.foreign_arguments` 保留原始参数的车道范围、字节大小、对齐与 MEMORY 分类；x64 lowering revision 为 25、allocation revision 为 11、metadata revision 为 4，A64 encoder revision 为 6。调用先保存全部 outgoing 栈参数，再执行寄存器并行拷贝，防止栈参数的源寄存器被较早的参数落位覆盖。C 按值临时副本和隐藏返回区地址保留 `Stack` provenance；verifier 仅在 `by_value` / `sret` 登记位置接受这种内部地址，用户传入的 managed/stack pointer 仍不能直接跨外部边界。两类 bridge 的参数包与 spill 槽都登记精确根，fixup 的 high-relative 深度不登记为根。并行拷贝删除包括栈槽在内的自拷贝；组内存在内存到内存搬运时，环值保存到 frame scratch，不能与中转所用 r11 重叠。
 
 `Call.foreign_signature` 在所有目标上保留源 C 参数（含零大小项但不含隐藏 sret/callee 车道）和返回值的大小、对齐、整数符号性、标量/聚合类别，以及 1–4 个同质浮点成员的位宽和字段偏移。嵌套数组/结构递归展开；union 取同一浮点基类型的最大成员，不把重叠字段重复计数；透明包装按唯一非零字段分类。具体 GIR 的 `c_repr` 保留整数 repr 枚举的符号性和 union 身份，不能从已展平车道反推这些属性。该元数据进入正常规范序列化和指纹，不因目标跳过。C 导出也使用同一描述。`variadic` 是可选的原始固定参数个数而非车道编号；前端仍拒绝 C 可变参数。managed/runtime 调用不携带 C 描述；其它外调缺失描述、形状错误或参数组大小/对齐不符由 verifier 拒绝。
 
