@@ -1,0 +1,14 @@
+//! 通过 select 等待未完成的 Join，随后重复读取完成记录。
+use std.io.{println}
+
+fn work() int = 99
+
+fn main() {
+    let j = async { work() }
+    select {
+        let r = j.wait() => {
+            match r { Ok(v) => println(v), Err(_) => panic("等待失败") }
+        }
+    }
+    match j.wait() { Ok(v) => println(v), Err(_) => panic("重复等待失败") }
+}
