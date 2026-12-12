@@ -487,6 +487,8 @@ LinkedList 的节点是具有稳定 GC 身份且不复用代际的对象。`List
 
 删除节点时同时解除该节点对元素的持有；保存 stale cursor 不能继续保活已经删除的元素及其资源租约。删除前创建的快照和 remove 返回的值副本仍按普通值生命周期持有元素。
 
+哈希相同不等于键相等。`HashMap` 和 `SecureHashMap` 对哈希相同的键按 `Eq` 区分；替换或删除一个键不影响其它冲突键，也不改变已经创建的快照。`insert` 和 `remove` 返回操作前的值：若 `V` 自身是 `Option[T]`，已有值 `None` 返回 `Some(None)`，与键不存在时返回的 `None` 不同。
+
 HashMap/HashSet 的表示和内存布局不是稳定 ABI，可以随目标指令集和工具链改变。迭代顺序不保证，也可以在不同进程、不同集合和不同工具链间变化。
 
 默认 HashMap/HashSet 使用 FoldHash-fast，seed 由实现选择，允许在不同进程和工具链间变化。它追求整数和 string 键的吞吐，不承诺抵抗能与进程交互并观察行为的 HashDoS 攻击。SecureHashMap/SecureHashSet 使用由 OS CSPRNG 初始化的 SipHash 1-3，供不可信键使用；每次构造取得独立的 128 位密钥，系统随机源失败时报告 panic，禁止退回固定种子。两者分别提供与 HashMap/HashSet 相同的操作、共享身份和快照迭代语义，使用 HashMapIter/HashSetIter；SecureHashMap 的 entry 返回同一 Entry 类型。不能依赖具体 hash 值或迭代顺序。

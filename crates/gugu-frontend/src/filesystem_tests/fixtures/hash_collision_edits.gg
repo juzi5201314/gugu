@@ -1,0 +1,57 @@
+//! 完全冲突、后续分叉和迭代快照；比较次数只记录访问，不参与键的相等关系。
+
+use std.io.{println}
+
+struct Key { id: int, comparisons: &int }
+
+impl Eq for Key {
+    fn eq(self: &Self, other: &Self) bool {
+        *self.comparisons += 1
+        self.id == other.id
+    }
+}
+
+impl Hash for Key {
+    fn hash(self: &Self, h: &Hasher) {
+        if self.id < 10 { h.write_int(42) }
+        else { h.write_int(self.id) }
+    }
+}
+
+unsafe impl StableHash for Key {}
+
+fn main() {
+    let comparisons: int = 0
+    let a = Key { id: 1, comparisons: &comparisons }
+    let b = Key { id: 2, comparisons: &comparisons }
+    let c = Key { id: 17, comparisons: &comparisons }
+    let map = HashMap[Key, int]::new()
+    _ = map.insert(a, 9)
+    let previous = map.insert(a, 10)
+    println(previous, ":", comparisons)
+    comparisons = 0
+    _ = map.insert(b, 20)
+    println(comparisons)
+    let first = map.iter()
+    _ = map.insert(a, 11)
+    _ = map.insert(c, 30)
+    println(map.len(), ":", map.get(&a), map.get(&b), map.get(&c))
+    let values: [int; 3] = [0; 3]
+    while let Some((key, value)) = first.next() {
+        values[key.id] = value
+    }
+    println(values[1], ":", values[2])
+    println(map.remove(&a))
+    println(map.get(&b), map.remove(&c), map.get(&a))
+    let missing = Key { id: 9, comparisons: &comparisons }
+    println(map.remove(&missing), ":", map.len())
+    comparisons = 0
+    let deleted = map.remove(&b)
+    println(deleted, ":", comparisons, ":", map.len())
+
+    let nullable = HashMap[int, Option[int]]::new()
+    let key = 1
+    println(nullable.insert(key, None), ":", nullable.len())
+    println(nullable.insert(key, Some(3)), ":", nullable.len())
+    println(nullable.remove(&key), ":", nullable.len())
+}

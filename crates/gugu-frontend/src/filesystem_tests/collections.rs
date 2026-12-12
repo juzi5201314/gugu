@@ -348,6 +348,27 @@ fn struct_patterns_with_rest_use_declared_field_positions() {
 }
 
 #[test]
+fn hash_map_edits_compare_each_collision_candidate_once() {
+    let source = include_str!("fixtures/hash_collision_edits.gg");
+    assert_eq!(
+        printed(source),
+        concat!(
+            "Some(9):1\n",
+            "1\n",
+            "3:Some(11)Some(20)Some(30)\n",
+            "10:20\n",
+            "Some(11)\n",
+            "Some(20)Some(30)None\n",
+            "None:1\n",
+            "Some(20):1:0\n",
+            "None:1\n",
+            "Some(None):1\n",
+            "Some(Some(3)):0\n",
+        )
+    );
+}
+
+#[test]
 fn collections_maps_sets_and_scoped_views() {
     let map_operations = r#"
         let missing = 99

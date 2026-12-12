@@ -294,7 +294,7 @@ Deque、BinaryHeap、LinkedList、BitSet、SmallVec 同样登记为共享身份�
 
 LinkedList 的 State 保存双向链端点、长度与 view 计数；Node 保存托管前后指针、owner、代际、alive 与 `Option[&T]` 元素载荷。每个节点使用独立受管载荷，使 for_each_ref 能零复制借用 T；安全模式解构 Option[T] 会复制 T，因此不把元素直接放在可选值内。删除断开链接、置 alive=false 并清空载荷引用，stale cursor 只保留身份，不保留已删除元素。跨 list splice 改 owner 并递增代际，同 list 重排不改代际。cursor 持有 owner、节点与形成时代际，验证同时检查三者；短暂地址比较之间没有 safepoint，地址不作为保存的身份。节点和 owner 始终由普通 GC 引用保持存活。迭代器复制当前节点值，for_each_ref 直接借用并由 view 计数禁止别名写入。
 
-HashMap 使用八路持久 hash trie：共享 State 保存根、长度、view 计数和初始 Hasher；每个键复制初始 Hasher 后经 `key.hash(&h)`、`finish()` 得到 64 位路径，每层消费三位，最多 22 层。固定数组分支和叶中的链式 collision bucket 都是类型化 GC 引用；hash 位耗尽时用 Eq 区分键。写操作只复制路径和被修改 bucket 的前缀，删除会清空无子项的分支。普通 HashMap 的 DEFAULT_SEED 固定为 0，这不是随机化或 HashDoS 防御；安全集合使用独立的系统随机密钥，不能依赖两类集合的具体 hash 值或遍历序。
+HashMap 使用八路持久 hash trie：共享 State 保存根、长度、view 计数和初始 Hasher；每个键复制初始 Hasher 后经 `key.hash(&h)`、`finish()` 得到 64 位路径，每层消费三位，最多 22 层。固定数组分支和叶中的链式 collision bucket 都是类型化 GC 引用。完整 hash 相同的键直接在当前叶中以 Eq 区分，不为冲突键展开剩余路径；不同 hash 首次相遇才分叉，并将原有冲突链整体挂入对应子树。插入和删除沿路径只查找一次，用同一份编辑记录传递键、操作与旧值，完成比较和路径复制后再发布新根并更新长度。写操作只复制路径和被修改 bucket 的前缀，未命中的删除复用原根；删除最后一个子项才清空分支。普通 HashMap 的 DEFAULT_SEED 固定为 0，这不是随机化或 HashDoS 防御；安全集合使用独立的系统随机密钥，不能依赖两类集合的具体 hash 值或遍历序。
 
 BTreeMap 使用持久 AVL 树：节点保存 K/V、左右子树与高度，插入和删除沿路径复制，用单旋转或双旋转维持高度差不超过一；两子树删除用右子树最小键替换。比较只依赖 Ord 的关系运算，不额外要求 Eq。普通查询和修改都是 O(log len) 次比较。两种 Map 的 iter 都 O(1) 捕获当前根，next 使用持久 frame 栈延迟遍历，已有迭代器不读取共享 State 的新根；AVL 遍历及直接 for_each_ref 都是中序升序。HashSet / BTreeSet 以对应 Map[T, ()] 实现，迭代器去掉 unit value。
 
