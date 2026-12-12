@@ -433,11 +433,13 @@ fn commit_case(base: uint, index: uint) byte {
             if completed_with_panic(cold) {
                 // panic 完成：把 Err 判别字与 Panic 句柄写进结果对象，再结清登记。
                 let panic = join_panic(handle)
-                store_word(result, 1)
                 store_word(result + word(at + 48), panic)
+                byte_store(result, 1)
                 return 1
             }
             take_result(handle, result + word(at + 48), word(at + 40))
+            // 结果槽可能来自上一轮 Err 或未初始化的栈帧；不能假定 Ok 判别字已经为零。
+            byte_store(result, 0)
             return 1
         }
         return 0

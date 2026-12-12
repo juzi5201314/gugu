@@ -371,6 +371,39 @@ fn recv_case(memory: &mut [u8], index: u64, channel: u64) -> u64 {
 }
 
 #[test]
+fn select_join_rewrites_the_tag_when_reusing_a_result_slot() {
+    let mut harness = runtime_harness();
+    let mut memory = channel_memory();
+    let child = 5120;
+    let cold = 5376;
+    let result = PAYLOAD + 256;
+    let descriptor = PAYLOAD + 288;
+    for (at, value) in [
+        (child + 48, cold),
+        (CASES, 2),
+        (CASES + 8, child),
+        (CASES + 32, result),
+        (CASES + 40, descriptor),
+        (CASES + 48, 8),
+        (descriptor, 8),
+        (result, u64::MAX),
+    ] {
+        put(&mut memory, at, value);
+    }
+    // 在同一片非零栈槽里交替交付 Panic 句柄与正常值。
+    for (completion, tag, value) in [(3, 1, 7000), (1, 0, 42), (3, 1, 7200), (1, 0, 43)] {
+        put(&mut memory, cold + 368, completion);
+        put(&mut memory, cold + 376, value);
+        assert_eq!(
+            harness.run("channel", "select_commit", &[CASES, 1, 0], &mut memory),
+            [0, 0]
+        );
+        assert_eq!(memory[result as usize], tag);
+        assert_eq!(word(&memory, result + 8), value);
+    }
+}
+
+#[test]
 fn select_random_order_commits_one_ready_case_and_registers_fairly() {
     let output = channel_program(TargetName::X86_64Linux);
     for (s3, winner) in [(4, 0), (3, 2)] {

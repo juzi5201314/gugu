@@ -348,7 +348,7 @@ result写入Release，恢复coroutine以Acquire取得后读取。一个wait gene
 
 镜像内 `channel.select_commit` 在阻塞恢复后、返回胜出编号前逐项撤去当前协程的登记：Join 清除匹配的 `join_waiter`，channel 从相应队列摘除该协程的所有 wait-node，保留其它等待者及其 FIFO 顺序。`timeout` 的 timer 分支胜出后，operation 的迟到完成因此不能把已经结束的主协程重新放进 runnable 队列。
 
-阻塞前将 `wait_word` 置为 case 数量这一越界哨兵。通道交付写回实际 case 编号；Join 完成只唤醒等待者，因此恢复时仍为哨兵就按此次已生成的随机顺序重新提交已完成的 Join，复制完整 Ok 载荷或传播 Panic 句柄及状态。不得把未写入的结果槽当作成功返回，也不得把 Join 唤醒误认为第 0 个 case。
+阻塞前将 `wait_word` 置为 case 数量这一越界哨兵。通道交付写回实际 case 编号；Join 完成只唤醒等待者，因此恢复时仍为哨兵就按此次已生成的随机顺序重新提交已完成的 Join，复制完整 Ok 载荷或传播 Panic 句柄及状态。两条路径都在载荷写完后显式写入本次 Result 的判别字节（Ok 为 0、Err 为 1），不依赖栈槽初值。不得把未写入的结果槽当作成功返回，也不得把 Join 唤醒误认为第 0 个 case。
 
 GIR lowering 为每个当前 `select` 的候选保存其结果 place、模式和分支 body，按排除 default 后的候选序号生成 ready 分派。操作数求值完成后，才把当前候选连续追加到 owner 的 case 池；操作数中嵌套的 `select` 拥有独立范围。不得在整函数的 case 表中用局部 arm 编号查找首个匹配，否则后续和嵌套 `select` 会读到别次操作的结果。
 

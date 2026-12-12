@@ -4,6 +4,10 @@ use std.io.{println}
 fn work() int = 99
 fn twice(x: f32) f32 = x + x
 fn fail_float() f64 { panic("浮点返回异常") }
+fn mixed(n: int) int {
+    if n == 0 { panic("first") }
+    n + 41
+}
 
 fn main() {
     let j = async { work() }
@@ -22,4 +26,12 @@ fn main() {
     match number.wait() { Ok(v) => println(v == 2.25), Err(_) => panic("浮点重复等待失败") }
     let failed = async fail_float()
     match failed.wait() { Err(p) => println(p.message), Ok(_) => panic("异常被当成了浮点值") }
+    for n in 0..3 {
+        let next = async mixed(n)
+        select {
+            let r = next.wait() => {
+                match r { Ok(v) => println(v), Err(_) => println(-1) }
+            }
+        }
+    }
 }
