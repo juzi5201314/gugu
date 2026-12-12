@@ -140,6 +140,8 @@ GirLocal {
 
 整数操作在 GIR 中携带确定的类型与语言溢出语义；浮点操作携带严格 IEEE 模式。`CheckedOp` 仅用于除零、移位输入、下标、容量和内存大小等真实 panic 条件，不重新引入 debug/release 算术差异。
 
+显式内建运算符方法和普通方法共用实参准备路径。先按派发签名完成接收者投影、借用和右操作数求值，再消费调用点的 `CheckedOp`。内建复合赋值方法通过首个引用实参的 `Deref` 投影读改写，调用结果另置为 `()`；不能向返回槽写入数值，也不能借用接收者的副本。
+
 ### statement
 
 每个 `GirBlock` 是按顺序执行的 statement range 加一个 terminator。statement 固定为：

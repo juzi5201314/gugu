@@ -5,6 +5,44 @@ impl Checker<'_, '_> {
     pub(super) fn record_check(&mut self, expression: ExprId, kind: CheckKind) {
         self.runtime_checks.push(RuntimeCheck { expression, kind });
     }
+
+    /// 显式调用内建整数 trait 方法和使用运算符语法必须检查同一份右操作数。
+    pub(super) fn check_integer_method(
+        &mut self,
+        callee: ExprId,
+        target: &Ty,
+        name: &str,
+        args: &[ExprId],
+    ) {
+        let Some(&rhs) = args.last() else { return };
+        if !matches!(target, Ty::Int { .. }) {
+            return;
+        }
+        let op = match name {
+            "div" | "div_assign" => BinOp::Div,
+            "rem" | "rem_assign" => BinOp::Rem,
+            "shl" | "shl_assign" => BinOp::Shl,
+            "shr" | "shr_assign" => BinOp::Shr,
+            _ => return,
+        };
+        self.check_integer_op(callee, op, target, rhs);
+    }
+
+    fn check_integer_op(&mut self, id: ExprId, op: BinOp, ty: &Ty, rhs: ExprId) {
+        let kind = match op {
+            BinOp::Div | BinOp::Rem => CheckKind::IntegerDivision {
+                ty: ty.clone(),
+                divisor: rhs,
+            },
+            BinOp::Shl | BinOp::Shr => CheckKind::Shift {
+                ty: ty.clone(),
+                amount: rhs,
+            },
+            _ => return,
+        };
+        self.record_check(id, kind);
+    }
+
     pub(super) fn binary(
         &mut self,
         id: ExprId,
@@ -88,13 +126,7 @@ impl Checker<'_, '_> {
         }
         if matches!(op, BinOp::Shl | BinOp::Shr) {
             if self.is_integer(left) && self.is_integer(right) {
-                self.record_check(
-                    id,
-                    CheckKind::Shift {
-                        ty: right.clone(),
-                        amount: rhs,
-                    },
-                );
+                self.check_integer_op(id, op, right, rhs);
                 return left.clone();
             }
             self.error(
@@ -106,13 +138,7 @@ impl Checker<'_, '_> {
         } else {
             let ty = self.binary_type(op, left, right, span);
             if matches!(op, BinOp::Div | BinOp::Rem) && self.is_integer(&ty) {
-                self.record_check(
-                    id,
-                    CheckKind::IntegerDivision {
-                        ty: ty.clone(),
-                        divisor: rhs,
-                    },
-                );
+                self.check_integer_op(id, op, &ty, rhs);
             }
             ty
         }

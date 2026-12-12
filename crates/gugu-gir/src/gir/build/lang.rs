@@ -3,81 +3,66 @@ use super::*;
 use crate::semantics::model::RuntimeIntrinsic;
 
 impl Builder<'_> {
-    /// 没有函数定义的内建 trait 成员名；其它情况返回 None。
-    pub(super) fn builtin_member(&self, dispatch: u32) -> Option<String> {
+    /// 内建运算符方法对应的语言运算。
+    pub(super) fn builtin_binary(&self, dispatch: u32) -> Option<BinaryOp> {
+        self.builtin_operator(dispatch).map(|(op, _)| op)
+    }
+
+    fn builtin_operator(&self, dispatch: u32) -> Option<(BinaryOp, bool)> {
         let plan = &self.owner.dispatches[dispatch as usize];
         if plan.dynamic || plan.function.is_some() {
             return None;
         }
-        plan.member_name.clone()
-    }
-
-    /// 内建运算符方法对应的语言运算；接收者与 Rhs 各求值一次。
-    pub(super) fn builtin_binary(&self, dispatch: u32) -> Option<BinaryOp> {
-        Some(match self.builtin_member(dispatch)?.as_str() {
-            "add" | "add_assign" => BinaryOp::Add,
-            "sub" | "sub_assign" => BinaryOp::Sub,
-            "mul" | "mul_assign" => BinaryOp::Mul,
-            "div" | "div_assign" => BinaryOp::Div,
-            "rem" | "rem_assign" => BinaryOp::Rem,
-            "bitand" | "bitand_assign" => BinaryOp::BitAnd,
-            "bitor" | "bitor_assign" => BinaryOp::BitOr,
-            "bitxor" | "bitxor_assign" => BinaryOp::BitXor,
-            "shl" | "shl_assign" => BinaryOp::Shl,
-            "shr" | "shr_assign" => BinaryOp::Shr,
+        let name = plan.member_name.as_deref()?;
+        let assign = name.strip_suffix("_assign");
+        let op = match assign.unwrap_or(name) {
+            "add" => BinaryOp::Add,
+            "sub" => BinaryOp::Sub,
+            "mul" => BinaryOp::Mul,
+            "div" => BinaryOp::Div,
+            "rem" => BinaryOp::Rem,
+            "bitand" => BinaryOp::BitAnd,
+            "bitor" => BinaryOp::BitOr,
+            "bitxor" => BinaryOp::BitXor,
+            "shl" => BinaryOp::Shl,
+            "shr" => BinaryOp::Shr,
             _ => return None,
-        })
+        };
+        Some((op, assign.is_some()))
     }
 
-    /// 内建 trait 方法没有函数定义；在 GIR 中按成员名展开为封闭操作。
+    /// 复用已求值、按签名调整过的实参；赋值方法更新借用的槽，调用本身只返回 ()。
     pub(super) fn emit_builtin_dispatch(
         &mut self,
         id: ExprId,
-        target: &hir::CallTarget,
-        receiver: Option<ExprId>,
-        arguments: &Range<u32>,
-    ) -> Result<Option<LocalId>, Diagnostic> {
-        let hir::CallTarget::Dispatch(dispatch) = target else {
-            return Ok(None);
+        callee: &Callee,
+        args: &[Operand],
+    ) -> Option<LocalId> {
+        let (Callee::Dispatch(dispatch), [left, right]) = (callee, args) else {
+            return None;
         };
-        let dispatch = *dispatch;
-        let plan = &self.owner.dispatches[dispatch as usize];
-        if plan.dynamic || plan.function.is_some() {
-            return Ok(None);
-        }
-        let explicit = expr_range(self.owner, arguments);
-        // 内建运算符 impl 的语义就是对应语言运算。
-        let Some(op) = self.builtin_binary(dispatch) else {
-            return Ok(None);
+        let (op, assign) = self.builtin_operator(*dispatch)?;
+        let result = self.temp(self.expr_ty(id));
+        let (dest, left) = if assign {
+            let receiver = operand_place(self, Some(left));
+            let place = self.project(receiver, Projection::Deref);
+            (place, Operand::Copy(place))
+        } else {
+            (Place::local(result), left.clone())
         };
-        let (left, right) = match receiver {
-            Some(receiver) => match explicit.as_slice() {
-                [right] => (receiver, *right),
-                _ => return Ok(None),
-            },
-            None => match explicit.as_slice() {
-                [left, right] => (*left, *right),
-                _ => return Ok(None),
-            },
-        };
-        let Some(left) = self.emit_expr(left)? else {
-            return Ok(None);
-        };
-        let Some(right) = self.emit_expr(right)? else {
-            return Ok(None);
-        };
-        let ty = self.owner.expression_types[id.index()];
-        let dest = self.temp(ty);
         self.assign(
-            Place::local(dest),
+            dest,
             Rvalue::BinaryOp {
                 op,
-                left: copy_of(left),
-                right: copy_of(right),
+                left,
+                right: right.clone(),
             },
         );
-        self.set_value(id, dest);
-        Ok(Some(dest))
+        if assign {
+            self.assign_unit(result);
+        }
+        self.set_value(id, result);
+        Some(result)
     }
 
     pub(super) fn emit_lang_call(

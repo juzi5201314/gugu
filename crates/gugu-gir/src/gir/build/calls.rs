@@ -17,11 +17,6 @@ impl Builder<'_> {
         if let hir::CallTarget::Constructor { ty, variant } = target {
             return self.emit_constructor(id, ty, variant, arguments);
         }
-        if !spawn
-            && let Some(result) = self.emit_builtin_dispatch(id, &target, receiver, &arguments)?
-        {
-            return Ok(Some(result));
-        }
         let (callee, mut args) = self.prepare_call(id, &target, receiver, arguments)?;
         self.materialize_variadic(id, &target, &mut args)?;
         if self.terminated() {
@@ -53,6 +48,9 @@ impl Builder<'_> {
             return Ok(Some(result));
         }
         self.emit_check_ops(id)?;
+        if let Some(result) = self.emit_builtin_dispatch(id, &callee, &args) {
+            return Ok(Some(result));
+        }
         self.emit_call(id, callee, args)
     }
 
@@ -191,6 +189,11 @@ impl Builder<'_> {
                 .get(offset + index)
                 .copied()
                 .filter(|_| fixed.is_none_or(|fixed| offset + index < fixed));
+            // trait UFCS 的接收者位于显式首参中，仍需按派发记录自动解引用。
+            if receiver.is_none() && index == 0 && dereferences != 0 {
+                args.push(self.receiver_operand(argument, local, dereferences, parameter));
+                continue;
+            }
             args.push(match parameter {
                 Some(parameter) => self.dispatch_argument(parameter, local, Some(argument)),
                 None => self.pass_arg(argument, local),

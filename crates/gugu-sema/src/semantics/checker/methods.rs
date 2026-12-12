@@ -563,6 +563,9 @@ impl Checker<'_, '_> {
             dynamic: method.dynamic,
         });
         let result = self.invoke(callee, callable, args.to_vec(), actual, expected);
+        if method.callable.is_none() && !method.dynamic {
+            self.check_integer_method(callee, target, name, args);
+        }
         self.check_atomic_method(callee, target, name, args);
         result
     }

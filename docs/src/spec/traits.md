@@ -42,6 +42,8 @@ trait Dim {
 
 内置整数、浮点、`string` 的 `==` 与整数/浮点算术由编译器直接降成指令；溢出与 IEEE 规则见 [类型](types.md)。整数提供 `Add`、`Sub`、`Mul`、`Div`、`Rem` 及其复合赋值 trait；浮点只提供 `Add`、`Sub`、`Mul`、`Div` 及其复合赋值 trait。浮点在运行时和 comptime 中均不支持 `%` / `%=`，不满足 `Rem` / `RemAssign`，用户不能为浮点手写肯定实现，blanket impl 也不能赋予浮点这两项能力；用户结构体与枚举仍可实现它们。语言同时提供 `impl Add[string] for string`（`Output = string`）和 `AddAssign`。`Clone` 见 [传递](passing.md)，只表示深拷贝。
 
+显式调用内建运算符方法时，值方法返回对应运算的结果，复合赋值方法（如 `n.add_assign(step)` 或 `AddAssign[int]::add_assign(n, step)`）通过 `&Self` 更新接收者并返回 `()`。接收者和右操作数按调用顺序各求值一次，字段、数组元素和自动解引用后的接收者都保留原槽。整数除法、取余和移位方法与运算符遵守相同的除零、负移位检查；检查失败不写回。
+
 ## 语言认识的 trait
 
 这些在预导入里，编译器按名字挂钩。用户给自己的类型 `impl`，不能重新声明这些 trait。

@@ -1,0 +1,62 @@
+//! 内建运算符方法的接收者、求值顺序与检查。
+
+use std.io.{println}
+
+struct Cell { value: int }
+
+fn index(trace: &int) int {
+    *trace = *trace * 10 + 1
+    1
+}
+
+fn rhs(trace: &int) int {
+    *trace = *trace * 10 + 2
+    3
+}
+
+fn update(value: &int) int {
+    value.mul_assign(3)
+    value.add(1)
+}
+
+fn checked(value: int, rhs: int, kind: int) int {
+    let n = value
+    match kind {
+        0 => n.div_assign(rhs),
+        1 => n.rem_assign(rhs),
+        2 => n.shl_assign(rhs),
+        3 => n.shr_assign(rhs),
+        4 => return n.div(rhs),
+        5 => return n.rem(rhs),
+        6 => return n.shl(rhs),
+        _ => return n.shr(rhs),
+    }
+    n
+}
+
+fn main() {
+    let value: int = 5
+    let result: () = value.add_assign(2)
+    _ = result
+    value.sub_assign(1)
+    println(update(&value), ":", value)
+    let cell = Cell { value: 5 }
+    cell.value.bitand_assign(3)
+    cell.value.bitor_assign(8)
+    cell.value.bitxor_assign(2)
+    println(cell.value)
+    let trace: int = 0
+    let array = [7, 9]
+    array[index(&trace)].div_assign(rhs(&trace))
+    println(array[0], ":", array[1], ":", trace)
+    AddAssign[int]::add_assign(value, 2)
+    println(value, ":", Add[int]::add(&value, 1))
+    let f: f32 = 1.5
+    f.mul_assign(2.0)
+    f.div_assign(4.0)
+    println(f)
+    let s = "gu"
+    s.add_assign("gu")
+    println(s)
+    println(checked(17, 4, 0))
+}

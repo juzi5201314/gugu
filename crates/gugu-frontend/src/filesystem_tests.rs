@@ -36,6 +36,7 @@ mod memory;
 mod network;
 mod normalization;
 mod opaque_returns;
+mod operator_methods;
 mod panic;
 mod path;
 mod platform;
