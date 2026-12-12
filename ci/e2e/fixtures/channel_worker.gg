@@ -1,0 +1,34 @@
+//! 单个 worker 排空已关闭的任务通道，调用方按任务数接收。
+use std.io.{println}
+
+fn main() {
+    let jobs = chan[int](2)
+    let results = chan[int](2)
+    async {
+        let running = 1
+        while running == 1 {
+            match jobs.recv() {
+                Ok(job) => { results.send(job * job) },
+                Err(_) => { running = 0 },
+            }
+        }
+    }
+    let j = 0
+    while j < 3 {
+        jobs.send(j + 1)
+        j = j + 1
+    }
+    jobs.close()
+    let sum = 0
+    let got = 0
+    while got < 3 {
+        match results.recv() {
+            Ok(r) => {
+                sum = sum + r
+                got = got + 1
+            },
+            Err(_) => { got = 999 },
+        }
+    }
+    println(sum)
+}
