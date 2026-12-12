@@ -229,6 +229,30 @@ impl Bytes {
     pub fn to_string_lossy(self: &Self) string = utf8_decode_lossy(*self)
 }
 
+impl Eq for Bytes {
+    fn eq(self: &Self, other: &Self) bool =
+        self.len() == other.len() && self.starts_with(*other)
+}
+
+impl Ord for Bytes {
+    fn cmp(self: &Self, other: &Self) int {
+        let count = if self.len() < other.len() { self.len() } else { other.len() }
+        for index in 0..count {
+            let left = self.data[index]
+            let right = other.data[index]
+            if left < right { return -1 }
+            if left > right { return 1 }
+        }
+        if self.len() < other.len() { return -1 }
+        if self.len() > other.len() { return 1 }
+        0
+    }
+}
+
+// 安全构造只持有不可变区间；thaw 后写入会分离，from_owned 要求交出全部可写别名。
+unsafe impl StableHash for Bytes {}
+unsafe impl StableOrd for Bytes {}
+
 // 保留不可变切片快照，逐个复制 byte，不暴露 backing 的可写别名。
 pub struct BytesIter {
     data: &[byte],

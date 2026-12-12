@@ -1,0 +1,40 @@
+//! 用原始字节而非 backing 地址或 UTF-8 解码结果比较不可变快照。
+
+use std.io.{println}
+use std.text.{Bytes}
+use std.collections.{BTreeMap}
+
+fn main() {
+    let source: [byte; 5] = [7, 0, 255, 65, 8]
+    let raw: [byte; 3] = [0, 255, 65]
+    let small: [byte; 2] = [0, 127]
+    let malformed: [byte; 2] = [0, 254]
+    let key = Bytes::copy_from(&source).slice(1..5).slice(0..3)
+    let same = Bytes::copy_from(&raw)
+    raw[1] = byte(1)
+    let empty = Bytes::new()
+    let low = Bytes::copy_from(&small)
+    let invalid = Bytes::copy_from(&malformed)
+    let prefix = key.slice(0..2)
+    println(key == same, ":", empty == key.slice(2..2), ":", key != low)
+    println(empty < low, ":", low < prefix, ":", prefix < key, ":", key.cmp(&same))
+    println(invalid != prefix, ":", invalid < prefix, ":", prefix > invalid)
+    println("gugu".bytes_view().slice(1..3) == "ug".bytes_view())
+
+    let map = HashMap[Bytes, int]::new()
+    let tree = BTreeMap[Bytes, int]::new()
+    let buffer = key.thaw()
+    let frozen = buffer.freeze()
+    _ = map.insert(frozen, 10)
+    _ = tree.insert(frozen, 4)
+    buffer.set(1, byte(1))
+    let changed = buffer.freeze()
+    println(map.get(&same), tree.get(&same), map.get(&changed), tree.get(&changed))
+    println(map.insert(same, 11), ":", map.len(), ":", map.get(&key))
+    _ = tree.insert(prefix, 3)
+    _ = tree.insert(empty, 1)
+    _ = tree.insert(low, 2)
+    let order: int = 0
+    for (_, value) in tree { order = order * 10 + value }
+    println(order)
+}

@@ -140,6 +140,32 @@ fn bytes_slices_and_iterators_preserve_snapshot_and_bounds_on_a64() {
 }
 
 #[test]
+fn bytes_compare_raw_snapshots_and_work_as_map_keys() {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/bytes_keys.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    assert_eq!(
+        run_case(&compiled, "main"),
+        concat!(
+            "true:true:true\n",
+            "true:true:true:0\n",
+            "true:true:true\n",
+            "true\n",
+            "Some(10)Some(4)NoneNone\n",
+            "Some(10):1:Some(11)\n",
+            "1234\n",
+        )
+    );
+}
+
+#[test]
 fn byte_string_literals_form_byte_arrays() {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",
