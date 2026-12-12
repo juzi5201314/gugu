@@ -90,9 +90,9 @@ fn layout_tokens(tokens: &[Token]) -> impl Iterator<Item = Token> {
 fn render(source: &str, tokens: &[Token], trivia: &[Trivia]) -> String {
     let mut output = String::with_capacity(source.len() + 16);
     let mut indent = 0usize;
+    let mut groups = Vec::new();
     let mut line_start = true;
-    let mut before_previous = None;
-    let mut previous = None;
+    let (mut before_previous, mut previous) = (None, None);
     for token in layout_tokens(tokens) {
         let start = usize::try_from(token.trivia_start).expect("trivia 下标可表示");
         let end = start + usize::try_from(token.trivia_len).expect("trivia 长度可表示");
@@ -103,8 +103,10 @@ fn render(source: &str, tokens: &[Token], trivia: &[Trivia]) -> String {
         if token.kind == TokenKind::RBrace {
             indent = indent.saturating_sub(1);
         }
-        // 分号后的行内注释先贴回本行，下一条语句再换行。
-        if !line_start && (token.kind == TokenKind::RBrace || previous == Some(TokenKind::Semi)) {
+        // 方括号里的分号分隔数组长度，但数组元素的块内仍可包含语句。
+        let after_statement =
+            previous == Some(TokenKind::Semi) && groups.last() != Some(&TokenKind::LBracket);
+        if !line_start && (token.kind == TokenKind::RBrace || after_statement) {
             output.push('\n');
             line_start = true;
         }
@@ -114,13 +116,20 @@ fn render(source: &str, tokens: &[Token], trivia: &[Trivia]) -> String {
         write_indent(&mut output, indent, line_start);
         output.push_str(token.text(source));
         line_start = false;
-        if token.kind == TokenKind::LBrace {
-            indent += 1;
-            output.push('\n');
-            line_start = true;
+        match token.kind {
+            TokenKind::LBracket => groups.push(token.kind),
+            TokenKind::LBrace => {
+                groups.push(token.kind);
+                indent += 1;
+                output.push('\n');
+                line_start = true;
+            }
+            TokenKind::RBracket | TokenKind::RBrace => {
+                groups.pop();
+            }
+            _ => {}
         }
-        before_previous = previous;
-        previous = Some(token.kind);
+        (before_previous, previous) = (previous, Some(token.kind));
     }
     if !output.ends_with('\n') {
         output.push('\n');
@@ -275,9 +284,55 @@ fn permits_adjacent_delimiter(kind: TokenKind) -> bool {
 mod tests {
     use super::*;
 
+    fn assert_formats(cases: &[(&str, &str)]) {
+        for &(source, expected) in cases {
+            let formatted = format_source("main.gg", source).expect("格式化成功");
+            assert_eq!(formatted, expected, "{source:?}");
+            assert_eq!(
+                format_source("main.gg", &formatted).unwrap(),
+                formatted,
+                "{source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn array_semicolons_do_not_end_statements() {
+        assert_formats(&[
+            (
+                "fn main(){let values : [int;3]=[1;3];_=values}",
+                "fn main() {\n    let values: [int; 3] = [1; 3];\n    _ = values\n}\n",
+            ),
+            (
+                "fn main(){let a:[[int;3];2]=[[7;3];2];_=a}",
+                "fn main() {\n    let a: [[int; 3]; 2] = [[7; 3]; 2];\n    _ = a\n}\n",
+            ),
+            (
+                "fn main(){let xs=[{let a=[3;2];a[1]};4];_=xs}",
+                "fn main() {\n    let xs = [{\n        let a = [3; 2];\n        a[1]\n    }; 4];\n    _ = xs\n}\n",
+            ),
+            (
+                "fn main(){let xs=[0;(1+2)];let ys=[xs;2];_=ys}",
+                "fn main() {\n    let xs = [0; (1 + 2)];\n    let ys = [xs; 2];\n    _ = ys\n}\n",
+            ),
+            (
+                "fn main(){let xs=[1;/* size */4];_=xs}",
+                "fn main() {\n    let xs = [1; /* size */ 4];\n    _ = xs\n}\n",
+            ),
+            (
+                "fn main(){let xs=[1; // count\n4];_=xs}",
+                "fn main() {\n    let xs = [1; // count\n    4];\n    _ = xs\n}\n",
+            ),
+            (
+                "fn main(){let a=[f\"{1};\";2];_=a}",
+                "fn main() {\n    let a = [f\"{1};\"; 2];\n    _ = a\n}\n",
+            ),
+        ]);
+    }
+
     #[test]
     fn punctuation_distinguishes_ranges_from_rest_patterns() {
-        for (source, expected) in [
+        assert_formats(&[
             (
                 "fn next(n :int) int{let x :int=n+1\nx}",
                 "fn next(n: int) int {\n    let x: int = n + 1\n    x\n}\n",
@@ -318,16 +373,12 @@ mod tests {
                 "fn main(){let Point{x,..}=p;_=x}",
                 "fn main() {\n    let Point {\n        x, ..\n    } = p;\n    _ = x\n}\n",
             ),
-        ] {
-            let formatted = format_source("main.gg", source).expect("记号间空白可规范化");
-            assert_eq!(formatted, expected, "{source:?}");
-            assert_eq!(format_source("main.gg", &formatted).unwrap(), formatted);
-        }
+        ]);
     }
 
     #[test]
     fn end_of_file_keeps_trailing_and_comment_only_source() {
-        for (source, expected) in [
+        assert_formats(&[
             ("// only", "// only\n"),
             (
                 "fn main(){let n=1; // count\n_=n}",
@@ -351,11 +402,7 @@ mod tests {
             ),
             ("fn main(){}    \n\n", "fn main() {\n}\n"),
             (" \t\n", "\n"),
-        ] {
-            let formatted = format_source("main.gg", source).expect("文件末尾的注释可格式化");
-            assert_eq!(formatted, expected, "{source:?}");
-            assert_eq!(format_source("main.gg", &formatted).unwrap(), formatted);
-        }
+        ]);
     }
 
     #[test]
