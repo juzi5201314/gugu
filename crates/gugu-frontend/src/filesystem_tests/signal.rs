@@ -131,6 +131,9 @@ fn linux_signal_arm_passes_kernel_sigset_size_before_signalfd_flags() {
         assert!(h.script.is_empty());
         if expected == 0 {
             let page = h.invoke(SIGNAL, "control", &[], &mut memory)[0];
+            assert_eq!(h.allocations.len(), 1, "掩码与读取区必须复用控制页");
+            assert_eq!(h.allocations[&page], 4096);
+            assert_eq!(h.calls[0].1[1], page + 48);
             // 调度器 hot 没有协程冷记录；同步掩码不能进入阻塞 bridge 或 park。
             h.current = 128;
             assert_eq!(word(&memory, h.current + 48), 0);
@@ -138,6 +141,7 @@ fn linux_signal_arm_passes_kernel_sigset_size_before_signalfd_flags() {
             h.invoke(SIGNAL, "mask_sync", &[page], &mut memory);
             h.script.push_back((33, 0, 11));
             h.invoke(SIGNAL, "harvest", &[page], &mut memory);
+            assert_eq!(h.calls.last().unwrap().1[1], page + 128);
             assert!(h.script.is_empty());
         }
     }
@@ -155,8 +159,10 @@ fn native(h: &mut Harness<'_>, op: u64, request: u64, memory: &mut Vec<u8>) {
         assert_eq!(args[..3], [0, 0, 0]);
         assert_eq!(args[4], 5);
         assert_eq!((word(memory, args[5]), word(memory, args[5] + 8)), (0, 0));
-        put(memory, args[3], 30);
-        put(memory, args[3] + 16, 3);
+        for index in 0..word(memory, request + 72) {
+            put(memory, args[3] + index * 32, 30);
+            put(memory, args[3] + index * 32 + 16, 3 + index);
+        }
     } else if op == 29 {
         let action = args[1];
         args[6] = word(memory, action);
@@ -177,6 +183,15 @@ fn darwin_signals_arm_deliver_counts_and_restore_disposition() {
         TargetName::X86_64Macos,
     ));
     assert!(output.is_success(), "{:?}", output.diagnostics().items());
+    assert!(
+        output
+            .diagnostics()
+            .items()
+            .iter()
+            .all(|d| d.code() != crate::DiagnosticCode::LargeCopy),
+        "{:?}",
+        output.diagnostics().items()
+    );
     let mut h = Harness::new(&output);
     let mut memory = vec![0; 262144];
     h.native_hook = Some(native);
@@ -193,6 +208,8 @@ fn darwin_signals_arm_deliver_counts_and_restore_disposition() {
     assert_eq!(h.invoke(SIGNAL, "arm", &[USER1], &mut memory), [0]);
 
     let page = h.invoke(SIGNAL, "control", &[], &mut memory)[0];
+    assert_eq!(h.allocations.len(), 1, "Darwin 无需额外分配 Linux 缓冲");
+    assert_eq!(h.allocations[&page], 4096);
     let mut previous = 0;
     put(&mut memory, h.current + 16, 131072);
     let subscriptions = [(256, 768), (384, 896)].map(|(sub, ring)| {
@@ -215,13 +232,23 @@ fn darwin_signals_arm_deliver_counts_and_restore_disposition() {
         (sub, cell, ring)
     });
     put(&mut memory, page, previous);
-    h.script.push_back((9, 1, 0));
-    h.invoke(SIGNAL, "service", &[], &mut memory);
-    for (_, cell, _) in subscriptions {
-        assert_eq!(
-            h.invoke(SIGNAL, "try_recv", &[cell], &mut memory),
-            [30, 3, 0]
-        );
+    // 满批、空批、EINTR 和下一次短批都不能重读槽内旧事件。
+    for (ready, error, expected) in [(1, 0, 3), (5, 0, 25), (0, 0, 0), (0, 4, 0), (1, 0, 3)] {
+        h.script.push_back((9, ready, error));
+        h.invoke(SIGNAL, "service", &[], &mut memory);
+        let events = h.calls.last().unwrap().1[3];
+        assert_eq!(events, page + 128 + 65 * 16);
+        assert!(events + 5 * 32 <= page + 4096);
+        for (sub, cell, _) in subscriptions {
+            if expected == 0 {
+                assert_eq!(word(&memory, sub + 48), 0);
+            } else {
+                assert_eq!(
+                    h.invoke(SIGNAL, "try_recv", &[cell], &mut memory),
+                    [30, expected, 0]
+                );
+            }
+        }
     }
 
     h.script

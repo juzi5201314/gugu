@@ -460,7 +460,7 @@ Linux spawn 以 CLOEXEC 错误管道观察 exec 结果；arm64 使用 clone(SIGC
 
 网络请求维持 x86_64 打包 epoll_event 协议（12 字节，events +0、data +4）；适配器在原生栈上转换为 arm64 的 16 字节布局（data +8），epoll_wait 经 epoll_pwait 且不临时改动信号掩码。每次至多返回 128 个事件（不超过请求 maxevents）；非正 maxevents 返回 EINVAL。超时、EINTR 和其他错误保持现有 Linux 语义。sockaddr、socket flags、选项和 Linux errno 沿用现有协议；所有被读取或写入的非空原生缓冲由调用方保证有效。
 
-内部 aarch64 Linux 信号适配器接收 `NativeRequest*`，支持 x86_64 请求号 13/14/289 的 rt_sigaction/rt_sigprocmask/signalfd4，以及 39/62/186/200/234 的 getpid/kill/gettid/tkill/tgkill。文件 worker 保留这组原始请求协议。当前 signal runtime 的掩码、signalfd 建立与非阻塞读取分别使用同步 `net_call` 操作 31/32/33，使线程掩码在调用调度线程上生效，服务轮询不依赖用户协程或阻塞读线程。signalfd4 参数为 fd、mask、sigsetsize（8）、flags（CLOEXEC | NONBLOCK）；rt_sigaction 的 32 字节 kernel action 为 handler、flags、restorer、mask，arm64 不需要 x86_64 的 SA_RESTORER，适配器清除此输入位并使用 arm64 内核返回路径。新 action 和旧 action 缓冲由调用方保证有效；失败不复制旧 action。信号编号和 signalfd_siginfo 与 Linux runtime 一致；订阅和投递队列仍由 runtime 负责。
+内部 aarch64 Linux 信号适配器接收 `NativeRequest*`，支持 x86_64 请求号 13/14/289 的 rt_sigaction/rt_sigprocmask/signalfd4，以及 39/62/186/200/234 的 getpid/kill/gettid/tkill/tgkill。文件 worker 保留这组原始请求协议。当前 signal runtime 的掩码、signalfd 建立与非阻塞读取分别使用同步 `net_call` 操作 31/32/33，使线程掩码在调用调度线程上生效，服务轮询不依赖用户协程或阻塞读线程。signalfd4 参数为 fd、mask、sigsetsize（8）、flags（CLOEXEC | NONBLOCK）；rt_sigaction 的 32 字节 kernel action 为 handler、flags、restorer、mask，arm64 不需要 x86_64 的 SA_RESTORER，适配器清除此输入位并使用 arm64 内核返回路径。新 action 和旧 action 缓冲由调用方保证有效；失败不复制旧 action。信号编号和 signalfd_siginfo 与 Linux runtime 一致；订阅和投递队列仍由 runtime 负责。同步读取使用与掩码槽互不重叠的 128 字节 `signalfd_siginfo` 缓冲，只在完整读取后投递。
 
 Linux resolver 不是运行时 UDP DNS：它使用 resolver_symbol(0/1) 的 libc getaddrinfo/freeaddrinfo 地址，通过 operation = ~uint(0) 的 foreign worker 调用，保留系统地址顺序和取消后释放迟到结果的契约。内部 aarch64 的 linux_resolver_imports 接收调用方的 libc 库名，linux_resolver_symbol 返回 C ABI 导入桩地址；越界操作陷阱。桩从 loader 填写的 GOT 槽取得函数地址，以 x16 尾调用，不改写参数或 LR。动态 ELF 与 Linux AAPCS64 foreign_native_worker 可组合执行该协议；addrinfo 的 sockaddr/next 位于 +24/+40，状态取返回值低 32 位，errno 从 packet +160 读取。不以自建 DNS 或静默空结果替代 libc。
 
@@ -528,7 +528,7 @@ Darwin datagram 接收使用 `recvmsg` 的返回标志识别 `MSG_TRUNC`，不�
 
 内部 arm64 套接字和 kqueue 适配器在原生栈上通过 libSystem 执行网络请求，使用与 x86_64 Darwin 相同的请求结果和 Darwin errno。网络 `fcntl` 的可变整数实参在栈上传递；`sendto`、`recvfrom` 和 `recvmsg` 的字节计数保留完整的 `ssize_t` 宽度。原生 socket 关闭回调正常返回零，失败返回 Darwin errno。
 
-内部 arm64 信号订阅与 x86_64 Darwin 共用同一运行时协议：用 kqueue 的 `EVFILT_SIGNAL` 收集信号计数，通过 libSystem 的 `sigaction` 安装只返回的原生处理器并保存旧 disposition。最后一个订阅关闭时，运行时同步恢复旧 disposition，不等待调度器下一次轮询。
+内部 arm64 信号订阅与 x86_64 Darwin 共用同一运行时协议：用 kqueue 的 `EVFILT_SIGNAL` 收集信号计数，通过 libSystem 的 `sigaction` 安装只返回的原生处理器并保存旧 disposition。轮询使用与旧 disposition 各槽互不重叠的事件缓冲，只处理本轮 `kevent` 返回的有效记录；空批次或中断不重复投递前一轮的事件。最后一个订阅关闭时，运行时同步恢复旧 disposition，不等待调度器下一次轮询。
 
 内部 arm64 Darwin 的 DNS 符号查询沿用 x86_64 的操作号：0 返回 `getaddrinfo` 的可调用地址，1 返回 `freeaddrinfo` 的可调用地址。查询本身不阻塞；解析由调用方在原生栈上执行，保留 libSystem 的返回状态，结果链必须用配对的 `freeaddrinfo` 释放。
 

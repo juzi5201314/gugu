@@ -13,15 +13,25 @@ const REQUEST_BYTES: uint = 128
 const REQUEST_VALUE: uint = 64
 const REQUEST_ERROR: uint = 72
 const WORKER_STACK_BYTES: uint = 65536
+const CONTROL_BYTES: uint = 4096
+const LINUX_MASK: uint = 48
+const LINUX_SIGINFO: uint = 128
 const SIGINFO_BYTES: uint = 128
+const DARWIN_ACTIONS: uint = 128
+const DARWIN_ACTION_BYTES: uint = 16
+const DARWIN_EVENTS: uint = DARWIN_ACTIONS + 65 * DARWIN_ACTION_BYTES
+const DARWIN_EVENT_BYTES: uint = 32
+const DARWIN_BATCH: uint = 5
 const DEFAULT_CAPACITY: uint = 16
 const RING_ENTRY_BYTES: uint = 16
 const SUB_BYTES: uint = 96
 const NODE_BYTES: uint = 32
 
-/* ctl 页：+0 subs, +8 fd, +16 mask, +24 req, +32 stack, +40 siginfo buf, +48 mask cell, +56 inflight；
+/* ctl 页：+0 subs, +8 fd, +16 mask, +24 req, +32 stack, +56 inflight；
+   Linux +48 是掩码槽，+128 起是 signalfd_siginfo；都内嵌在控制页里。
    Windows 专用 +64 事件句柄（signal_install 片段写入）、+72 signo 掩码位图（handler 片段并入）。
-   Darwin +8 保存 kqueue fd + 1，+128 起保存旧 sigaction（每个 signo 16B）。*/
+   Darwin +8 保存 kqueue fd + 1，+128 起按 signo 1..64 保存旧 sigaction（槽 0 留空）。
+   后接 5 条 kevent，仅同步轮询期间使用；只读取本次 kevent 返回的记录。*/
 static ctl: uint = 0
 /* 订阅：+0 next, +8 mask, +16 pending_mask, +24 ring, +32 capacity, +40 head, +48 count, +56 dropped, +64 closed, +72/+80 waiter 链。*/
 /* 等待节点：+0 next, +8 hot, +16 sub。*/
@@ -51,13 +61,12 @@ fn control() uint {
     std.runtime.network_service.install_signal(service, pending)
     #[cfg(not(os = "windows"))]
     std.runtime.network_service.install_signal_cleanup(shutdown)
-    let page = control_allocate(4096)
+    let page = control_allocate(CONTROL_BYTES)
     let i: uint = 0
-    while i < 4096 { put(page + i, 0)
- i = i + 8 }
-    let mask_cell = control_allocate(8)
-    put(page + 48, mask_cell)
-    put(page + 40, control_allocate(SIGINFO_BYTES))
+    while i < CONTROL_BYTES {
+        put(page + i, 0)
+        i = i + 8
+    }
     ctl = page
     resource.install_signal_cleanup(cleanup)
     page
@@ -70,11 +79,12 @@ fn arm(extra_mask: uint) uint { unsafe {
     let merged = word(page + 16) | extra_mask
     if merged == word(page + 16) { return 0 }
     put(page + 16, merged)
-    put(word(page + 48), merged)
-    let blocked = native.call(31, 0, word(page + 48), 0, 8, 0, 0)
+    let cell = page + LINUX_MASK
+    put(cell, merged)
+    let blocked = native.call(31, 0, cell, 0, 8, 0, 0)
     if blocked.error != 0 { return blocked.error }
     let fd = word(page + 8)
-    let created = native.call(32, if fd == 0 { ~uint(0) } else { fd }, word(page + 48), 8, 526336, 0, 0)
+    let created = native.call(32, if fd == 0 { ~uint(0) } else { fd }, cell, 8, 526336, 0, 0)
     if created.error != 0 { return created.error }
     if fd == 0 { put(page + 8, created.value) }
     0
@@ -122,7 +132,8 @@ fn darwin_change(page: uint, signo: uint, flags: uint) uint { unsafe {
 fn darwin_arm_signal(page: uint, signo: uint, action: uint) uint {
     let added = darwin_change(page, signo, 33)
     if added != 0 { return added }
-    let installed = native.call(29, signo, action, page + 128 + signo * 16, 0, 0, 0)
+    let saved = page + DARWIN_ACTIONS + signo * DARWIN_ACTION_BYTES
+    let installed = native.call(29, signo, action, saved, 0, 0, 0)
     if installed.error != 0 && darwin_change(page, signo, 2) != 0 { fail() }
     installed.error
 }
@@ -134,7 +145,8 @@ fn darwin_disarm(page: uint, keep: uint) {
     let signo: uint = 1
     while bits != 0 {
         if bits & 1 != 0 {
-            let restored = native.call(29, signo, page + 128 + signo * 16, 0, 0, 0, 0)
+            let saved = page + DARWIN_ACTIONS + signo * DARWIN_ACTION_BYTES
+            let restored = native.call(29, signo, saved, 0, 0, 0, 0)
             if restored.error != 0 || darwin_change(page, signo, 2) != 0 { fail() }
         }
         bits = bits >> 1
@@ -167,7 +179,7 @@ fn disarm_closed() {
     }
     let removed = word(ctl + 16) & ~keep
     if removed == 0 { return }
-    let cell = word(ctl + 48)
+    let cell = ctl + LINUX_MASK
     put(cell, removed)
     if native.call(31, 1, cell, 0, 8, 0, 0).error != 0 { fail() }
     put(cell, keep)
@@ -186,16 +198,15 @@ fn pump(page: uint) { _ = page }
 #[cfg(os = "macos")]
 fn harvest(page: uint) { unsafe {
     if word(page + 8) == 0 { return }
-    let events = [uint(0); 20]
+    let event = page + DARWIN_EVENTS
     let timeout = [uint(0); 2]
-    let event = std.mem.transmute[*[uint; 20], uint](std.ptr.addr_of(events))
     let time = std.mem.transmute[*[uint; 2], uint](std.ptr.addr_of(timeout))
-    let ready = native.call(9, word(page + 8) - 1, 0, 0, event, 5, time)
+    let ready = native.call(9, word(page + 8) - 1, 0, 0, event, DARWIN_BATCH, time)
     if ready.error == 4 { return }
-    if ready.error != 0 { fail()
+    if ready.error != 0 || ready.value > DARWIN_BATCH { fail()
         return }
     for i in 0..int(ready.value) {
-        let entry = event + uint(i) * 32
+        let entry = event + uint(i) * DARWIN_EVENT_BYTES
         deliver_count(word(entry), word(entry + 16))
     }
 } }
@@ -235,9 +246,7 @@ fn shutdown() {
         control_free(sub, SUB_BYTES)
         sub = next
     }
-    control_free(word(page + 40), SIGINFO_BYTES)
-    control_free(word(page + 48), 8)
-    control_free(page, 4096)
+    control_free(page, CONTROL_BYTES)
     ctl = 0
 }
 
@@ -290,10 +299,11 @@ fn pump(page: uint) { unsafe {
 #[cfg(os = "linux")]
 fn harvest(page: uint) { unsafe {
     if word(page + 8) == 0 { return }
-    let result = native.call(33, word(page + 8), word(page + 40), SIGINFO_BYTES, 0, 0, 0)
+    let info = page + LINUX_SIGINFO
+    let result = native.call(33, word(page + 8), info, SIGINFO_BYTES, 0, 0, 0)
     if result.error == 11 || result.error == 4 { return }
     if result.error != 0 || result.value != SIGINFO_BYTES { fail() }
-    deliver(word(word(page + 40)) & 4294967295)
+    deliver(word(info) & 4294967295)
 } }
 /* Windows 收获：等待返回后把 ctl+72 掩码各位翻译成 signo 逐位投递（ctrl+1）。*/
 #[cfg(os = "windows")]
@@ -372,7 +382,7 @@ fn wake_waiter(sub: uint) { unsafe {
 #[cfg(os = "linux")]
 fn mask_sync(page: uint) { unsafe {
     if word(page + 16) == 0 { return }
-    let applied = native.call(31, 0, word(page + 48), 0, 8, 0, 0)
+    let applied = native.call(31, 0, page + LINUX_MASK, 0, 8, 0, 0)
     if applied.error != 0 { panic("signal: sigprocmask 失败") }
 } }
 #[cfg(os = "windows")]

@@ -18,6 +18,8 @@ runtime源码需要在锁所有权或 root publication的常数临界区暂缓 s
 
 `resume_with_io` 只有在用户协程存活数为零、所有外部等待源均为空时才返回自然结束；空 runnable 队列不能当作内部错误。尚有存活协程时，每轮服务 I/O、计时器、信号和回调后，通过 `scheduler_idle` 在系统栈上请求 1 ms 的 OS 等待，再重新服务和选取 runnable。Linux 使用原始 `nanosleep` syscall，macOS 使用 libSystem `nanosleep`，Windows 使用 `Sleep`；被信号中断的等待直接回到服务循环。
 
+信号服务的同步轮询复用进程级 4096 字节控制页，不为每次轮询在栈上创建大数组。Linux 的掩码槽位于 +48，128 字节 `signalfd_siginfo` 位于 +128；Darwin 从 +128 按信号编号索引 65 个 16 字节的旧 `sigaction` 槽（0 号留空），随后是 5 个 32 字节的 `kevent` 槽。各平台的暂存区互斥使用，随控制页一起回收。当前单 worker 串行进入信号服务；若改为并发轮询，不能让多个未完成读取共用这份暂存区。
+
 ## 内存返回接缝
 
 stack、control、wait、resource、range 和 Mosaic GC message 的跨 owner 生命周期归还统一遵守[内存所有权与消息通道](memory-messaging.md)。`CoroutineHot`、ready/wake 和 join 的现有布局与线性化语义不改变；raw return 只作用于地址稳定的 slab/span 记录，`MarkTicket`、`EdgeDelta`、`RegionTransfer` 和 `HandleForward` 只作用于 stable managed descriptor/handle。
