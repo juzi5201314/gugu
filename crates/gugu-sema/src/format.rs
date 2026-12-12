@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use super::ast::{AstArena, ExprKind, PatKind, TyKind};
+use super::ast::{AstArena, AstFile, AttrKind, ExprKind, PatKind, TyKind};
 use super::lex;
 use super::parse;
 use super::token::{Token, TokenKind, Trivia, TriviaKind};
@@ -69,11 +69,13 @@ pub fn format_source(path: impl AsRef<Path>, source: &str) -> Result<String, For
         });
     }
     let prefixes = prefix_positions(&parsed.arena);
+    let attr_lines = attribute_lines(&parsed.file, &parsed.arena, &buffer.tokens);
     Ok(render(
         snapshot.content(),
         &buffer.tokens,
         &buffer.trivia,
         &prefixes,
+        &attr_lines,
     ))
 }
 
@@ -115,6 +117,38 @@ fn prefix_positions(arena: &AstArena) -> Vec<u32> {
     }
     positions.sort_unstable();
     positions
+}
+
+// 只切分模块、声明和语句的属性。参数、表达式和导入列表内的属性不提升到外层。
+fn attribute_lines(file: &AstFile, arena: &AstArena, tokens: &[Token]) -> Vec<u32> {
+    let mut starts = Vec::new();
+    if arena.attrs.is_empty() {
+        return starts;
+    }
+    let ranges = std::iter::once(file.inner_attributes)
+        .chain(arena.items.iter().map(|item| item.attributes))
+        .chain(arena.stmts.iter().map(|stmt| stmt.attributes))
+        .chain(
+            arena
+                .fields
+                .iter()
+                .filter(|field| field.name.is_some())
+                .map(|field| field.attributes),
+        )
+        .chain(arena.variants.iter().map(|variant| variant.attributes));
+    for attr in ranges.flat_map(|range| range.as_slice(&arena.attrs)) {
+        let (AttrKind::Outer { token_close, .. } | AttrKind::Inner { token_close, .. }) = attr.kind
+        else {
+            continue;
+        };
+        starts.push(attr.span.start());
+        if let Some(next) = tokens.get(token_close as usize + 1) {
+            starts.push(next.start);
+        }
+    }
+    starts.sort_unstable();
+    starts.dedup();
+    starts
 }
 
 fn is_prefix(token: &Token, positions: &[u32]) -> bool {
@@ -169,7 +203,13 @@ fn inline_import(output: &str, tokens: &[Token], trivia: &[Trivia]) -> bool {
     false
 }
 
-fn render(source: &str, tokens: &[Token], trivia: &[Trivia], prefixes: &[u32]) -> String {
+fn render(
+    source: &str,
+    tokens: &[Token],
+    trivia: &[Trivia],
+    prefixes: &[u32],
+    attr_lines: &[u32],
+) -> String {
     let mut output = String::with_capacity(source.len() + 16);
     let mut indent = 0usize;
     let mut groups = Vec::new();
@@ -197,7 +237,7 @@ fn render(source: &str, tokens: &[Token], trivia: &[Trivia], prefixes: &[u32]) -
         // 方括号里的分号分隔数组长度，但数组元素的块内仍可包含语句。
         let after_statement =
             previous == Some(TokenKind::Semi) && groups.last() != Some(&TokenKind::LBracket);
-        if !line_start && after_statement {
+        if !line_start && (after_statement || attr_lines.binary_search(&token.start).is_ok()) {
             output.push('\n');
             line_start = true;
         }
@@ -345,6 +385,9 @@ fn needs_space(
                 .any(|item| item.kind == TriviaKind::BlockComment);
     }
     match (previous, current) {
+        (Some(TokenKind::Hash), TokenKind::Not) | (Some(TokenKind::Not), TokenKind::LBracket) => {
+            false
+        }
         // 剩余模式中的 `..` 是独立项，保留逗号和 `@` 后的空格。
         (left, TokenKind::DotDot) => matches!(left, Some(TokenKind::Comma | TokenKind::At)),
         (
@@ -417,6 +460,50 @@ mod tests {
                 "{source:?}"
             );
         }
+    }
+
+    #[test]
+    fn module_and_item_attributes_keep_their_markers_and_own_lines() {
+        assert_formats(&[
+            (
+                "//! Demo\n# ! [ allow(unused) ]#[cfg(true)]pub fn demo(){}",
+                "//! Demo\n#![allow(unused)]\n#[cfg(true)]\npub fn demo() {}\n",
+            ),
+            (
+                "/// Demo\n#[test]#[ignore]fn test_me(){}",
+                "/// Demo\n#[test]\n#[ignore]\nfn test_me() {}\n",
+            ),
+            (
+                "fn first(){}#[test] // note\nfn second(){}",
+                "fn first() {}\n#[test] // note\nfn second() {}\n",
+            ),
+            (
+                "struct S {}\nimpl S {#[cfg(true)] fn value()int=1}",
+                "struct S {}\nimpl S {\n    #[cfg(true)]\n    fn value() int = 1\n}\n",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn attribute_breaks_follow_declarations_not_any_closing_bracket() {
+        assert_formats(&[
+            (
+                "struct S {#[cfg(true)] x:int,#[cfg(false)] y:int}",
+                "struct S {\n    #[cfg(true)]\n    x: int,\n    #[cfg(false)]\n    y: int\n}\n",
+            ),
+            (
+                "enum C {Red,#[cfg(true)] Blue}",
+                "enum C {\n    Red,\n    #[cfg(true)]\n    Blue\n}\n",
+            ),
+            (
+                "fn main(){#[cfg(true)] let xs=[1;2];let y=xs[0]+1}",
+                "fn main() {\n    #[cfg(true)]\n    let xs = [1; 2];\n    let y = xs[0] + 1\n}\n",
+            ),
+            (
+                "fn f(#[cfg(true)] x:int)int=#[cfg(true)] x",
+                "fn f(#[cfg(true)] x: int) int = #[cfg(true)] x\n",
+            ),
+        ]);
     }
 
     #[test]
