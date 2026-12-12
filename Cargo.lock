@@ -410,6 +410,7 @@ dependencies = [
  "gugu-runtime-abi",
  "gugu-runtime-builder",
  "gugu-runtime-world",
+ "tempfile",
 ]
 
 [[package]]

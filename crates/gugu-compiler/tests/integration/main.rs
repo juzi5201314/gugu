@@ -4,6 +4,8 @@
 //! `.rodata` 的重复编译与链接开销。`docs_links.rs` 独立保留以供纯文档门禁快速运行。
 
 mod abi_image_consistency;
+#[path = "../../build/artifact.rs"]
+mod artifact;
 mod callback;
 mod channel_resume;
 mod doc;

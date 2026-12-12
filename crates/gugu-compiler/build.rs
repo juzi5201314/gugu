@@ -1,3 +1,6 @@
+#[path = "build/artifact.rs"]
+mod artifact;
+
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -90,13 +93,7 @@ fn materialize_one(
         gugu_compiler_core::TargetName::Aarch64Macos => "runtime-aarch64-macos",
     };
     let name = format!("{name}{flavor}.gbc");
-    let prebuilt_path = prebuilt_dir.join(&name);
-    let out_path = out_dir.join(&name);
-    fs::write(&prebuilt_path, &bytes).expect("write prebuilt runtime artifact");
-    let _ = fs::remove_file(&out_path);
-    if fs::hard_link(&prebuilt_path, &out_path).is_err() {
-        fs::write(&out_path, &bytes).expect("write runtime artifact");
-    }
+    artifact::publish(out_dir, prebuilt_dir, &name, &bytes).expect("发布 runtime artifact");
 }
 
 /// build-time 目标在 frontend 侧的名字。
