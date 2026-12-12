@@ -158,7 +158,7 @@ impl Builder<'_> {
                     let receiver = self.dispatch_receiver(dispatch, current, None);
                     self.call_dispatch(place, dispatch, vec![receiver, copy_of(src)])?;
                 } else {
-                    self.emit_check_ops(place)?;
+                    self.emit_assignment_checks(place, operation)?;
                     let result = compound_assign(operation, copy_of(current), copy_of(src));
                     self.assign(Place::local(current), result);
                 }
@@ -235,6 +235,7 @@ impl Builder<'_> {
                 self.copy_value(dest, Place::local(src), self.place_ty(dest));
             }
             other => {
+                self.emit_assignment_checks(place, other)?;
                 let rvalue = compound_assign(other, Operand::Copy(dest), copy_of(src));
                 self.assign(dest, rvalue);
             }

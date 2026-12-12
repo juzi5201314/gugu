@@ -55,7 +55,7 @@ impl Builder<'_> {
             let Some(index_local) = self.emit_expr(index)? else {
                 return Ok(());
             };
-            self.emit_check_ops(id)?;
+            self.emit_index_checks(id)?;
             let parameters = self.dispatch_parameters(dispatch);
             let mut args = Vec::with_capacity(2);
             for (position, (local, expression)) in [(base_local, base), (index_local, index)]
@@ -75,7 +75,7 @@ impl Builder<'_> {
         let Some(index) = self.emit_expr(index)? else {
             return Ok(());
         };
-        self.emit_check_ops(id)?;
+        self.emit_index_checks(id)?;
         let projected = self.project(place, Projection::Index(index));
         self.set_place(id, projected);
         Ok(())

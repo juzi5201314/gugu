@@ -2,12 +2,40 @@ use super::*;
 
 impl Builder<'_> {
     pub(super) fn emit_check_ops(&mut self, id: ExprId) -> Result<(), Diagnostic> {
+        self.emit_filtered_checks(id, |_| true)
+    }
+
+    /// 下标定位与复合赋值的检查可能共享左侧表达式，但右操作数尚未求值。
+    pub(super) fn emit_index_checks(&mut self, id: ExprId) -> Result<(), Diagnostic> {
+        self.emit_filtered_checks(id, |kind| !assignment_check(kind))
+    }
+
+    pub(super) fn emit_assignment_checks(
+        &mut self,
+        id: ExprId,
+        op: crate::ast::AssignOp,
+    ) -> Result<(), Diagnostic> {
+        use crate::ast::AssignOp;
+        if matches!(
+            op,
+            AssignOp::Div | AssignOp::Rem | AssignOp::Shl | AssignOp::Shr
+        ) {
+            self.emit_filtered_checks(id, assignment_check)?;
+        }
+        Ok(())
+    }
+
+    fn emit_filtered_checks(
+        &mut self,
+        id: ExprId,
+        include: impl Fn(&hir::CheckKind) -> bool,
+    ) -> Result<(), Diagnostic> {
         let checks: Vec<(u32, hir::CheckKind)> = self
             .owner
             .checks
             .iter()
             .enumerate()
-            .filter(|(_, check)| check.expression == id)
+            .filter(|(_, check)| check.expression == id && include(&check.kind))
             .map(|(index, check)| (index as u32, check.kind.clone()))
             .collect();
         for (index, kind) in checks {
@@ -79,6 +107,13 @@ impl Builder<'_> {
         });
         Ok(())
     }
+}
+
+fn assignment_check(kind: &hir::CheckKind) -> bool {
+    matches!(
+        kind,
+        hir::CheckKind::Division { .. } | hir::CheckKind::Shift { .. }
+    )
 }
 
 fn check_operands(

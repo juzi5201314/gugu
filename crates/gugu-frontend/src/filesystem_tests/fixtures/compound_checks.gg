@@ -1,0 +1,57 @@
+//! 复合赋值必须先检查下标，再对已经求值的右操作数检查除零或负移位。
+
+use std.io.{println}
+
+fn index(trace: &int) int {
+    *trace = *trace * 10 + 1
+    1
+}
+
+fn rhs(trace: &int, value: int) int {
+    *trace = *trace * 10 + 2
+    value
+}
+
+fn unreachable_rhs() int = panic("越界时不应求值右操作数")
+
+fn checked(value: int, amount: int, kind: int) int {
+    let n = value
+    let slots = [23, value]
+    let trace: int = 0
+    if kind == 8 {
+        slots[value] /= unreachable_rhs()
+        return slots[0]
+    }
+    if kind == 9 {
+        let values = Vec[int]::new()
+        values.push(23)
+        values.push(value)
+        values[index(&trace)] /= rhs(&trace, amount)
+        if trace != 12 || values[0] != 23 { panic("重载下标求值错误") }
+        return values[1]
+    }
+    match kind {
+        0 => { n /= rhs(&trace, amount) },
+        1 => { n %= rhs(&trace, amount) },
+        2 => { n <<= rhs(&trace, amount) },
+        3 => { n >>= rhs(&trace, amount) },
+        4 => { slots[index(&trace)] /= rhs(&trace, amount) },
+        5 => { slots[index(&trace)] %= rhs(&trace, amount) },
+        6 => { slots[index(&trace)] <<= rhs(&trace, amount) },
+        _ => { slots[index(&trace)] >>= rhs(&trace, amount) },
+    }
+    if kind < 4 {
+        if trace != 2 { panic("重复求值右操作数") }
+        n
+    } else {
+        if trace != 12 || slots[0] != 23 { panic("下标与右操作数求值错误") }
+        slots[1]
+    }
+}
+
+fn main() {
+    for kind in 0..8 {
+        println(checked(17, 4, kind))
+    }
+    println(checked(17, 4, 9))
+}
