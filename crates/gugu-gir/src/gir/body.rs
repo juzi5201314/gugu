@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
 /// GIR schema revision（见 gir-lir.md「共同表示规则」）。
-pub const GIR_REVISION: u32 = 13;
+pub const GIR_REVISION: u32 = 14;
 
 macro_rules! ids {
     ($($name:ident),* $(,)?) => { $(
@@ -466,7 +466,7 @@ pub enum IntrinsicOp {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum SpawnTarget {
     Body(DefId),
-    Callee(Callee),
+    Callee { callee: Callee, site: CallSite },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

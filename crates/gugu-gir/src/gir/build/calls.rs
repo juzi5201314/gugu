@@ -35,7 +35,10 @@ impl Builder<'_> {
             self.assign(
                 Place::local(dest),
                 Rvalue::Intrinsic {
-                    op: IntrinsicOp::Spawn(SpawnTarget::Callee(callee)),
+                    op: IntrinsicOp::Spawn(SpawnTarget::Callee {
+                        callee,
+                        site: crate::mono::instantiate::CallSite::Expression(id.0),
+                    }),
                     operands: args,
                     types: Vec::new(),
                 },

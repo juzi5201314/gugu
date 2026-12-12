@@ -504,7 +504,7 @@ impl Builder<'_> {
         Ok(())
     }
 
-    fn callee(
+    pub(super) fn callee(
         &mut self,
         callee: &g::Callee,
         site: mono::instantiate::CallSite,

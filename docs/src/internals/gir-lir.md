@@ -52,7 +52,7 @@ GIR 和 LIR 分别以一个函数、闭包、初始化器或编译器生成 glue
 - `signature`：规范化参数、返回类型和 effect；
 - `source_scopes`：可恢复到 HIR span 的内联作用域树；
 - `flags`：是否可 panic、可 suspend、可分配、含 unsafe 或属于 runtime glue；
-- `revision`：GIR 的结构版本由 `GIR_REVISION` 固定；当前 LIR 为 38，concrete GIR schema 为 10，LIR build schema 为 42。
+- `revision`：GIR 的结构版本由 `GIR_REVISION` 固定；当前 GIR 为 14，LIR 为 39，concrete GIR schema 为 10，LIR build schema 为 43。
 
 HIR 聚合与具体 GIR 布局按声明顺序保存枚举判别值，稳定类型键包含这张表。语义 GIR 的变体编号仍为稠密下标；LIR 在写入 tag 时映射到 repr 值，读取判别值、比较与根初始化时恢复该编号。128 位 repr 的高字为符号扩展，因为语言判别值必须是 `int`；低 64 位足以唯一辨认变体。
 
@@ -229,7 +229,7 @@ HIR同样提供保持源码臂优先级的 pattern matrix。GIR把它编译成�
 
 ### generic GIR 构造
 
-`BuildGenericGir`（query 11，当前 schema 26，输入域 `gugu-build-generic-gir-v2`）在冻结 HIR 上为每个 owner 构造一份 generic body；键是 owner 的单元依赖指纹——owner 带类型表（表达式类型、局部、模式、分派、调整、检查、可变参数调用、借用约束）按 `hir::Type` 展开的传递闭包，加上闭包内定义的稳定键与签名，不再折叠世界 HIR 指纹，因此改动某个用户模块不会让其它模块的 body 失效，经结构/前驱/`StorageLive`/`StorageDead`/cleanup 序列/cancelled/scoped view/`NoSafepoint` verifier 后写入 `GirWorldV1`。`FrontendOutput`、`BuildIr`、`ImagePlan` 与 `ActionInputs` 消费该 world；`-Zdump-gir` 打印稳定文本 dump（见[工具链 CLI](../spec/toolchain-cli.md#development-interface)）。差异诊断为 `E0055`。
+`BuildGenericGir`（query 11，当前 schema 36，输入域 `gugu-build-generic-gir-v2`）在冻结 HIR 上为每个 owner 构造一份 generic body；键是 owner 的单元依赖指纹——owner 带类型表（表达式类型、局部、模式、分派、调整、检查、可变参数调用、借用约束）按 `hir::Type` 展开的传递闭包，加上闭包内定义的稳定键与签名，不再折叠世界 HIR 指纹，因此改动某个用户模块不会让其它模块的 body 失效，经结构/前驱/`StorageLive`/`StorageDead`/cleanup 序列/cancelled/scoped view/`NoSafepoint` verifier 后写入 `GirWorldV1`。`FrontendOutput`、`BuildIr`、`ImagePlan` 与 `ActionInputs` 消费该 world；`-Zdump-gir` 打印稳定文本 dump（见[工具链 CLI](../spec/toolchain-cli.md#development-interface)）。差异诊断为 `E0055`。
 
 异常出口生成 `StorageDead` 时保存并恢复正常路径的存储状态；初始化守卫构造 unwind 边不能令正常边已有的局部 static 地址槽再次 `StorageLive`。
 
@@ -255,7 +255,9 @@ Range 原生循环按迭代对象的类型识别，不依赖 HIR 是否仍是区
 完成复制后立即结束 RHS 自有临时租约；调用结果只在正常后继记为已写入，不能因未记录而漏释放。
 
 栈根表是 enum 变体的并集，初始全零可追踪不表示以后能无条件追踪标量载荷。
-LIR query/world schema 为 42、body revision 为 38，包含逐根动态字节地址、C 聚合自然对齐、零大小 dyn 载荷分配、scoped callback 的 view 参数车道、函数句柄入口适配及协程 sret 参数包定位，以及按协程定位的 static、切片模式下标、整数 repr 判别值、受管静态槽的根登记调用、通道结果的分支构造及 Panic 记录字段投影、Any 类型查询与恢复的直接降级。
+`SpawnTarget::Callee` 与普通调用一样携带 `CallSite::Expression`。LIR 从本次实例的 `call_targets` 精确绑定子协程入口，复用同步调用的捕获环境参数路径；不允许按方法定义号取第一个实例，也不依赖泛型 trait 声明上的函数编号。
+
+LIR query/world schema 为 43、body revision 为 39，包含逐根动态字节地址、C 聚合自然对齐、零大小 dyn 载荷分配、scoped callback 的 view 参数车道、函数句柄入口适配及协程 sret 参数包定位，以及按协程定位的 static、切片模式下标、整数 repr 判别值、受管静态槽的根登记调用、通道结果的分支构造及 Panic 记录字段投影、Any 类型查询与恢复的直接降级。
 受管 sret 入口参数按内部指针追踪，以覆盖调用方栈槽和协程结果对象；C 回调适配器中的原生参数包仍保持 Foreign 来源，不通过 pointer cast 提升追踪权限。
 
 `try_send` / `try_recv` 的 Result 按 runtime 状态分别构造成功与失败变体。成功时才复制接收载荷，失败时才写错误判别字；不能把两个变体依次写入同一联合载荷槽，也不能在失败时读取尚未交付的接收临时槽。
@@ -316,7 +318,7 @@ placement schema 2 在分配点之外新增 region 计划：CFG 去掉直接挂�
 
 结构化比较的 equality 路径递归调用标量 `Eq`，不从排序结果为零推导相等。ordering 路径使用 -1 / 0 / 1 / 2 分别表示小于、相等、大于和无序；浮点 NaN 产生无序并沿数组与字段比较传播，不继续比较后续字段。最终直接序谓词在无序时均为 false。字符串与枚举 tag 的排序结果归一为 -1 / 0 / 1，不能与无序码混淆。
 
-具体 GIR 的类型编号只在本体内有效。内联前用稳定类型 key 映射 callee 的局部、常量和动作 descriptor 到 caller 的类型表；缺少所需类型时保留调用，不把局部编号直接复制到另一函数。当前语义 schema 为 38、LowerHir schema 为 22、GIR world schema 为 5、build schema 为 35、pipeline revision 为 9，LIR query/world schema 为 39、body revision 为 35；具体类型 schema 为 9，保留 `transparent` 以区别 Win64 的透明浮点与普通整数聚合，并保留 `packed` 以正确计算 C 聚合的成员自然对齐。`Call.foreign_arguments` 保留原始参数的车道范围、字节大小、对齐与 MEMORY 分类；x64 lowering revision 为 25、allocation revision 为 11、metadata revision 为 4，A64 encoder revision 为 6。调用先保存全部 outgoing 栈参数，再执行寄存器并行拷贝，防止栈参数的源寄存器被较早的参数落位覆盖。C 按值临时副本和隐藏返回区地址保留 `Stack` provenance；verifier 仅在 `by_value` / `sret` 登记位置接受这种内部地址，用户传入的 managed/stack pointer 仍不能直接跨外部边界。两类 bridge 的参数包与 spill 槽都登记精确根，fixup 的 high-relative 深度不登记为根。并行拷贝删除包括栈槽在内的自拷贝；组内存在内存到内存搬运时，环值保存到 frame scratch，不能与中转所用 r11 重叠。
+具体 GIR 的类型编号只在本体内有效。内联前用稳定类型 key 映射 callee 的局部、常量和动作 descriptor 到 caller 的类型表；缺少所需类型时保留调用，不把局部编号直接复制到另一函数。各阶段版本以本章的共同表示规则与各阶段定义为准。具体类型描述符保留 `transparent` 以区别 Win64 的透明浮点与普通整数聚合，并保留 `packed` 以正确计算 C 聚合的成员自然对齐。`Call.foreign_arguments` 保留原始参数的车道范围、字节大小、对齐与 MEMORY 分类；x64 lowering revision 为 25、allocation revision 为 11、metadata revision 为 4，A64 encoder revision 为 6。调用先保存全部 outgoing 栈参数，再执行寄存器并行拷贝，防止栈参数的源寄存器被较早的参数落位覆盖。C 按值临时副本和隐藏返回区地址保留 `Stack` provenance；verifier 仅在 `by_value` / `sret` 登记位置接受这种内部地址，用户传入的 managed/stack pointer 仍不能直接跨外部边界。两类 bridge 的参数包与 spill 槽都登记精确根，fixup 的 high-relative 深度不登记为根。并行拷贝删除包括栈槽在内的自拷贝；组内存在内存到内存搬运时，环值保存到 frame scratch，不能与中转所用 r11 重叠。
 
 `Call.foreign_signature` 在所有目标上保留源 C 参数（含零大小项但不含隐藏 sret/callee 车道）和返回值的大小、对齐、整数符号性、标量/聚合类别，以及 1–4 个同质浮点成员的位宽和字段偏移。嵌套数组/结构递归展开；union 取同一浮点基类型的最大成员，不把重叠字段重复计数；透明包装按唯一非零字段分类。具体 GIR 的 `c_repr` 保留整数 repr 枚举的符号性和 union 身份，不能从已展平车道反推这些属性。该元数据进入正常规范序列化和指纹，不因目标跳过。C 导出也使用同一描述。`variadic` 是可选的原始固定参数个数而非车道编号；前端仍拒绝 C 可变参数。managed/runtime 调用不携带 C 描述；其它外调缺失描述、形状错误或参数组大小/对齐不符由 verifier 拒绝。
 

@@ -350,8 +350,8 @@ impl Builder<'_> {
             g::IntrinsicOp::Spawn(g::SpawnTarget::Body(definition)) => {
                 self.closure(*definition, ty, true, None)
             }
-            g::IntrinsicOp::Spawn(g::SpawnTarget::Callee(callee)) => {
-                self.spawn_callee(callee, operands, ty)
+            g::IntrinsicOp::Spawn(g::SpawnTarget::Callee { callee, site }) => {
+                self.spawn_callee(callee, *site, operands, ty)
             }
             g::IntrinsicOp::Asm(index) => self.inline_asm(*index, operands, ty),
             g::IntrinsicOp::DeferChainEmpty => {
@@ -868,31 +868,15 @@ impl Builder<'_> {
     fn spawn_callee(
         &mut self,
         callee: &g::Callee,
+        site: crate::mono::instantiate::CallSite,
         operands: &[g::Operand],
         ty: u32,
     ) -> Result<Computed, Diagnostic> {
-        let instance = match callee {
-            g::Callee::Value(operand) => {
-                let value = self.operand(operand)?;
-                let source = value.ty();
-                let TypeKind::FunctionItem { definition, .. } = self.kind(source) else {
-                    return Err(invalid("spawn 目标必须有明确代码身份"));
-                };
-                self.function_key(*definition, source)?
-            }
-            g::Callee::Dispatch(dispatch) => {
-                let function = self.owner.dispatches
-                    [usize::try_from(*dispatch).expect("dispatch 编号")]
-                .function
-                .ok_or_else(|| invalid("spawn dispatch 缺少函数"))?;
-                self.instance
-                    .functions
-                    .iter()
-                    .find(|callee| callee.definition == function.0)
-                    .ok_or_else(|| invalid("spawn 函数没有闭合实例"))?
-                    .instance
-            }
-            _ => return Err(invalid("spawn 目标必须有明确代码身份")),
+        // 同一定义可同时有多个闭合实例；复用普通调用的位点绑定与隐藏环境参数。
+        let mut lanes = Vec::new();
+        let crate::body::CallTarget::Instance(instance) = self.callee(callee, site, &mut lanes)?
+        else {
+            return Err(invalid("spawn 目标必须有明确代码身份"));
         };
         let code = self.emit_one(
             Op::SymbolAddr(Symbol::Instance(instance)),
@@ -900,7 +884,6 @@ impl Builder<'_> {
             ValueType::pointer(Provenance::Code),
             Origin::Symbol,
         );
-        let mut lanes = Vec::new();
         for operand in operands.iter().skip(1) {
             let value = self.operand(operand)?;
             lanes.extend(self.computed_values(value)?);

@@ -1,0 +1,34 @@
+//! 异步调用要启动当前调用点确定的实例，而不是同一方法的第一个实例。
+use std.test.{assert}
+
+struct Stamp[comptime N: int] { value: int }
+impl[comptime N: int] Stamp[N] {
+    fn get(self: &Self) int = N + self.value
+    fn add(self: &Self, comptime n: int) int = N + self.value + n
+}
+struct Entry { value: int }
+trait Measure { fn read(self) int }
+impl Measure for Entry { fn read(self) int = self.value }
+
+fn measure[T: Measure](value: T) int {
+    let task = async value.read()
+    match task.wait() { Ok(n) => n, Err(_) => -1 }
+}
+
+fn main() {
+    let a = Stamp[20] { value: 1 }
+    let b = Stamp[30] { value: 4 }
+    let x = async a.get()
+    let y = async b.get()
+    let first = match x.wait() { Ok(v) => v, Err(_) => -1 }
+    let second = match y.wait() { Ok(v) => v, Err(_) => -1 }
+    assert(first == 21)
+    assert(second == 34)
+    let u = async a.add(1)
+    let v = async b.add(2)
+    let first_added = match u.wait() { Ok(i) => i, Err(_) => -1 }
+    let second_added = match v.wait() { Ok(i) => i, Err(_) => -1 }
+    assert(first_added == 22)
+    assert(second_added == 36)
+    assert(measure(Entry { value: 37 }) == 37)
+}

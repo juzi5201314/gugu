@@ -1,12 +1,9 @@
 use super::{CompileRequest, Compiler, TargetName, harness::Harness};
 use crate::lir::body::{CallTarget, RuntimeCall};
 
-fn async_results(target: TargetName) {
-    let output = Compiler::shared().compile_to_lir(CompileRequest::single_file(
-        "main.gg",
-        include_str!("fixtures/async_results.gg"),
-        target,
-    ));
+fn run_async(source: &str, target: TargetName) -> Vec<(u64, Vec<u64>)> {
+    let output =
+        Compiler::shared().compile_to_lir(CompileRequest::single_file("main.gg", source, target));
     assert!(output.is_success(), "{:?}", output.diagnostics().items());
     let mut harness = Harness::new(&output);
     harness.call_hook = Some(async_result_calls);
@@ -16,20 +13,25 @@ fn async_results(target: TargetName) {
             .invoke("main.gg", "main", &[], &mut memory)
             .is_empty()
     );
-    assert_eq!(harness.calls.len(), 4);
-    assert_ne!(
-        harness.calls[0].1[0] & crate::runtime::COROUTINE_RESULT_SRET,
-        0
+    harness.calls
+}
+
+fn async_results(target: TargetName) {
+    let calls = run_async(include_str!("fixtures/async_results.gg"), target);
+    assert_eq!(calls.len(), 4);
+    assert_ne!(calls[0].1[0] & crate::runtime::COROUTINE_RESULT_SRET, 0);
+    assert_ne!(calls[1].1[0] & crate::runtime::COROUTINE_RESULT_SRET, 0);
+    assert_eq!(calls[2].1[0], 0);
+    assert_ne!(calls[3].1[0] & crate::runtime::COROUTINE_RESULT_SRET, 0);
+}
+
+#[test]
+fn async_methods_launch_the_selected_generic_and_trait_instances() {
+    let calls = run_async(
+        include_str!("fixtures/async_method_instances.gg"),
+        TargetName::X86_64Linux,
     );
-    assert_ne!(
-        harness.calls[1].1[0] & crate::runtime::COROUTINE_RESULT_SRET,
-        0
-    );
-    assert_eq!(harness.calls[2].1[0], 0);
-    assert_ne!(
-        harness.calls[3].1[0] & crate::runtime::COROUTINE_RESULT_SRET,
-        0
-    );
+    assert_eq!(calls.len(), 5);
 }
 
 #[test]

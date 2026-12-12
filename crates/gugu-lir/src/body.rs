@@ -30,7 +30,7 @@ use std::{num::NonZeroU32, ops::Range};
 /// 36：原子 CAS 按字段布局物化语言元组，保留独立的失败内存序。
 /// 37：Panic 字段先从单字句柄取得自持记录，再按消息与位置布局投影。
 /// 38：Any::type_of 按具体 Self 或擦除容器类型头取编号，不调用空 vtable 槽。
-pub const REVISION: u32 = 38;
+pub const REVISION: u32 = 39;
 
 macro_rules! ids {
     ($($name:ident),* $(,)?) => { $(

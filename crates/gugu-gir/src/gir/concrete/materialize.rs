@@ -175,7 +175,7 @@ fn rvalue_types(
             for operand in operands {
                 operand_type(operand, layouts)?;
             }
-            if let IntrinsicOp::Spawn(SpawnTarget::Callee(callee)) = op {
+            if let IntrinsicOp::Spawn(SpawnTarget::Callee { callee, .. }) = op {
                 callee_type(callee, layouts)?;
             }
         }
