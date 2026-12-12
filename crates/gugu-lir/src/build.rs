@@ -24,7 +24,7 @@ use crate::Diagnostic;
 use crate::late::universe::MetadataShape;
 use crate::{gir, hir, mono};
 use gir::body::{GirBody, SourceInfo};
-use gir::concrete::{ConcreteBody, TypeKind, TypeLayout};
+use gir::concrete::{ConcreteBody, Protocol, TypeKind, TypeLayout};
 use mono::collect::InstanceSummaryV1;
 use std::cell::OnceCell;
 use std::ops::Range;
@@ -952,6 +952,17 @@ impl Builder<'_> {
         block
     }
 
+    /// 直接展开的协议没有调用和 unwind 边，建块与指令选择必须使用同一份判定。
+    fn direct_protocol(&self, site: mono::instantiate::CallSite) -> Option<Protocol> {
+        let calls = &self.concrete.calls;
+        let index = calls.binary_search_by_key(&site, |call| call.site).ok()?;
+        let call = &calls[index];
+        match (call.target, call.protocol) {
+            (None, Some(p @ (Protocol::Eq | Protocol::Cmp | Protocol::TypeOf { .. }))) => Some(p),
+            _ => None,
+        }
+    }
+
     fn prepare_blocks(&mut self) {
         let mut reachable = vec![false; self.gir.blocks.len()];
         let mut work = vec![self.gir.entry];
@@ -961,19 +972,7 @@ impl Builder<'_> {
             }
             let terminator = &self.gir.blocks[block.index()].terminator;
             if let gir::body::Terminator::Call { site, normal, .. } = terminator
-                && self
-                    .concrete
-                    .calls
-                    .binary_search_by_key(site, |call| call.site)
-                    .ok()
-                    .is_some_and(|index| {
-                        let call = &self.concrete.calls[index];
-                        call.target.is_none()
-                            && matches!(
-                                call.protocol,
-                                Some(gir::concrete::Protocol::Eq | gir::concrete::Protocol::Cmp)
-                            )
-                    })
+                && self.direct_protocol(*site).is_some()
             {
                 work.push(*normal);
             } else {

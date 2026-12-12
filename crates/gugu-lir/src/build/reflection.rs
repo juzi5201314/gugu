@@ -1,5 +1,5 @@
 use super::values::Computed;
-use super::{Builder, Diagnostic, TypeKind};
+use super::{Builder, Diagnostic, TypeKind, invalid};
 use crate::body::{Condition, Provenance, RuntimeCall, Type, ValueId, ValueType};
 use crate::gir::body::{IntrinsicOp, Operand};
 
@@ -15,6 +15,38 @@ impl Builder<'_> {
         self.computed_address(value)
     }
 
+    fn dyn_type_id(&mut self, object: ValueId) -> ValueId {
+        let metadata = self.offset(object, 8);
+        let metadata = self.load(metadata, ValueType::pointer(Provenance::Metadata), 8, false);
+        self.load(metadata, ValueType::scalar(Type::I32), 4, false)
+    }
+
+    pub(super) fn type_of_protocol(
+        &mut self,
+        operands: &[Operand],
+        dynamic: bool,
+        ty: u32,
+    ) -> Result<Computed, Diagnostic> {
+        let [receiver] = operands else {
+            return Err(invalid("Any::type_of 必须有一个接收者"));
+        };
+        let value = if dynamic {
+            let object = self.dyn_address(receiver)?;
+            self.dyn_type_id(object)
+        } else {
+            let receiver = self.operand(receiver)?;
+            let TypeKind::Reference(inner) = *self.kind(receiver.ty()) else {
+                return Err(invalid("Any::type_of 接收者必须是引用"));
+            };
+            let key = self.layout(inner).key;
+            self.type_id_value(&key)?
+        };
+        Ok(Computed::Values {
+            ty,
+            values: vec![value],
+        })
+    }
+
     pub(super) fn any_reflection(
         &mut self,
         op: &IntrinsicOp,
@@ -23,9 +55,7 @@ impl Builder<'_> {
         ty: u32,
     ) -> Result<Computed, Diagnostic> {
         let object = self.dyn_address(operand)?;
-        let metadata = self.offset(object, 8);
-        let metadata = self.load(metadata, ValueType::pointer(Provenance::Metadata), 8, false);
-        let actual = self.load(metadata, ValueType::scalar(Type::I32), 4, false);
+        let actual = self.dyn_type_id(object);
         let target_key = self.layout(target).key;
         let expected = self.type_id_value(&target_key)?;
         let equal = self.compare_value(Condition::Eq, false, actual, expected);

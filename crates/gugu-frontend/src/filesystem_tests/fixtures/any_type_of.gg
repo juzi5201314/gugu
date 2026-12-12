@@ -1,0 +1,43 @@
+//! Any 的类型身份与动态擦除边界。
+use std.any.{Any}
+
+struct Point { x: int }
+struct Mark {}
+trait Marker {}
+impl Marker for Point {}
+
+fn identity[T: Any](value: T) TypeId = value.type_of()
+fn create(count: &int) Point {
+    *count = *count + 1
+    Point { x: 4 }
+}
+
+struct Custom { n: int }
+impl Custom { fn type_of(self: &Self) int = self.n }
+
+#[used]
+fn check() bool {
+    let count = 0
+    let direct = create(&count).type_of()
+    let point = Point { x: 3 }
+    let erased: dyn Any = point
+    let copied: dyn Any = erased
+    let marker: dyn Marker = point
+    let nested: dyn Any = marker
+    let empty: dyn Any = Mark {}
+    let number: dyn Any = 7
+    let reference = &point
+    let custom = Custom { n: 7 }
+    count == 1 && direct == type_id[Point]() &&
+        Any::type_of(point) == direct && identity(point) == direct &&
+        erased.type_of() == direct && Any::type_of(copied) == direct &&
+        identity(erased) == direct && identity(number) == type_id[int]() &&
+        reference.type_of() == type_id[&Point]() &&
+        nested.type_of() == type_id[dyn Marker]() &&
+        marker.type_of() == type_id[dyn Marker]() &&
+        empty.type_of() == Mark {}.type_of() && empty.type_of() == type_id[Mark]() &&
+        custom.type_of() == 7 &&
+        Any::type_of(custom) == type_id[Custom]()
+}
+
+fn main() { std.test.assert(check()) }

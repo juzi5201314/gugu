@@ -43,20 +43,36 @@ fn check_error_sources_lowering(target: TargetName) {
 
 #[test]
 fn any_values_and_references_restore_only_the_exact_payload_type() {
-    check_any_values(TargetName::X86_64Linux);
+    check_any_values(TargetName::X86_64Linux, include_str!("fixtures/dyn_any.gg"));
 }
 
 #[test]
 fn windows_any_values_and_references_restore_only_the_exact_payload_type() {
-    check_any_values(TargetName::X86_64Windows);
+    check_any_values(
+        TargetName::X86_64Windows,
+        include_str!("fixtures/dyn_any.gg"),
+    );
 }
 
-fn check_any_values(target: TargetName) {
-    let compiled = Compiler::shared().compile_full_for_test(CompileRequest::single_file(
-        "main.gg",
-        include_str!("fixtures/dyn_any.gg"),
-        target,
-    ));
+#[test]
+fn any_type_of_uses_the_closed_self_or_erased_payload_type() {
+    check_any_values(
+        TargetName::X86_64Linux,
+        include_str!("fixtures/any_type_of.gg"),
+    );
+}
+
+#[test]
+fn windows_any_type_of_uses_the_closed_self_or_erased_payload_type() {
+    check_any_values(
+        TargetName::X86_64Windows,
+        include_str!("fixtures/any_type_of.gg"),
+    );
+}
+
+fn check_any_values(target: TargetName, source: &str) {
+    let compiled = Compiler::shared()
+        .compile_full_for_test(CompileRequest::single_file("main.gg", source, target));
     assert!(
         compiled.is_success(),
         "{:?}",

@@ -52,7 +52,7 @@ GIR 和 LIR 分别以一个函数、闭包、初始化器或编译器生成 glue
 - `signature`：规范化参数、返回类型和 effect；
 - `source_scopes`：可恢复到 HIR span 的内联作用域树；
 - `flags`：是否可 panic、可 suspend、可分配、含 unsafe 或属于 runtime glue；
-- `revision`：GIR 的结构版本由 `GIR_REVISION` 固定；当前 LIR 为 36，concrete GIR schema 为 9，LIR build schema 为 40。
+- `revision`：GIR 的结构版本由 `GIR_REVISION` 固定；当前 LIR 为 38，concrete GIR schema 为 10，LIR build schema 为 42。
 
 HIR 聚合与具体 GIR 布局按声明顺序保存枚举判别值，稳定类型键包含这张表。语义 GIR 的变体编号仍为稠密下标；LIR 在写入 tag 时映射到 repr 值，读取判别值、比较与根初始化时恢复该编号。128 位 repr 的高字为符号扩展，因为语言判别值必须是 `int`；低 64 位足以唯一辨认变体。
 
@@ -255,7 +255,7 @@ Range 原生循环按迭代对象的类型识别，不依赖 HIR 是否仍是区
 完成复制后立即结束 RHS 自有临时租约；调用结果只在正常后继记为已写入，不能因未记录而漏释放。
 
 栈根表是 enum 变体的并集，初始全零可追踪不表示以后能无条件追踪标量载荷。
-LIR query/world schema 为 40、body revision 为 36，包含逐根动态字节地址、C 聚合自然对齐、零大小 dyn 载荷分配、scoped callback 的 view 参数车道、函数句柄入口适配及协程 sret 参数包定位，以及按协程定位的 static、切片模式下标、整数 repr 判别值、受管静态槽的根登记调用、通道结果的分支构造和 Any 恢复的直接降级。
+LIR query/world schema 为 42、body revision 为 38，包含逐根动态字节地址、C 聚合自然对齐、零大小 dyn 载荷分配、scoped callback 的 view 参数车道、函数句柄入口适配及协程 sret 参数包定位，以及按协程定位的 static、切片模式下标、整数 repr 判别值、受管静态槽的根登记调用、通道结果的分支构造及 Panic 记录字段投影、Any 类型查询与恢复的直接降级。
 受管 sret 入口参数按内部指针追踪，以覆盖调用方栈槽和协程结果对象；C 回调适配器中的原生参数包仍保持 Foreign 来源，不通过 pointer cast 提升追踪权限。
 
 `try_send` / `try_recv` 的 Result 按 runtime 状态分别构造成功与失败变体。成功时才复制接收载荷，失败时才写错误判别字；不能把两个变体依次写入同一联合载荷槽，也不能在失败时读取尚未交付的接收临时槽。
@@ -374,7 +374,7 @@ monomorphic GIR 必须按以下顺序处理；pass 可以在没有匹配机会�
 
 ### dyn 擦除与 vtable shim
 
-vtable 的前 8 byte 是类型头：前 4 byte 保存冻结类型表中的具体 `TypeId`，后 4 byte 为零；方法槽从偏移 8 开始。`is`、`downcast`、`downcast_copy` 在 LIR 直接读取类型头并与目标 `TypeId` 比较，引用接收者先解引用至胖对。成功恢复构造 `Some`（变体 0），失败构造 `None`（变体 1），与 `Option` 的规范变体顺序一致；引用恢复用零偏移 `PtrOffset` 从载荷基址派生 interior root，复制恢复先取得资源 lease，再执行既有 COW 封存或位复制。只有成功写入的载荷登记 GC 根。`downcast_copy` 的泛型效果包含写入、COW 封存与可能分配，堆事实必须失效；`is` 与借用恢复不使这些事实失效。单态化需求收集登记复制恢复的 `resource_acquire` 与 `cow_snapshot` 源入口，具体 LIR 根据载荷的 passing 类别消除不需要的动作。该路径没有未实现的 runtime 反射 glue。
+vtable 的前 8 byte 是类型头：前 4 byte 保存冻结类型表中的具体 `TypeId`，后 4 byte 为零；方法槽从偏移 8 开始。`Any::type_of` 不占方法槽：具体 GIR 按闭合的 `Self` 选择 `TypeOf` 协议。含 `Any` 的动态接口读取类型头，其他类型（包括不含 `Any` 的其他接口）按静态类型键取冻结编号。LIR 建块与指令选择共享直接展开协议的判定，既不产生间接调用也不保留虚假的 unwind 边。`is`、`downcast`、`downcast_copy` 在 LIR 直接读取类型头并与目标 `TypeId` 比较，引用接收者先解引用至胖对。成功恢复构造 `Some`（变体 0），失败构造 `None`（变体 1），与 `Option` 的规范变体顺序一致；引用恢复用零偏移 `PtrOffset` 从载荷基址派生 interior root，复制恢复先取得资源 lease，再执行既有 COW 封存或位复制。只有成功写入的载荷登记 GC 根。`downcast_copy` 的泛型效果包含写入、COW 封存与可能分配，堆事实必须失效；`is` 与借用恢复不使这些事实失效。单态化需求收集登记复制恢复的 `resource_acquire` 与 `cow_snapshot` 源入口，具体 LIR 根据载荷的 passing 类别消除不需要的动作。该路径没有未实现的 runtime 反射 glue。
 
 `Rvalue::DynErase` 不调用 runtime 擦除入口。LIR 直接按源类型 descriptor 在 LocalHeap 分配载荷对象，把已经按语言复制语义形成的源值移入该对象，再把数据指针和 `Symbol::Vtable { interface, concrete }` 的 metadata 指针写入 16 byte 胖对；fat pair 仍是 `(0, GcHeap)`、`(8, Metadata)` 两条 ABI lane。mono vtable root 记录接口键、具体类型、`dyn` 类型键以及按 trait 槽顺序解析出的具体方法实例，冻结 `TypeUniverse` 后同一组合必须解析到同一方法表。
 

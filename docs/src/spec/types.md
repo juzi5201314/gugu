@@ -373,11 +373,13 @@ impl !Any for ! {}
 impl !Any for MaybeUninit[T] {}
 ```
 
-其余拥有 `TypeId` 的类型由编译器生成 `impl Any`：`type_of` 就是 `type_id[Self]()`。方法名不能叫 `type_id`，那是关键字。
+其余拥有 `TypeId` 的类型由编译器生成 `impl Any`：`type_of` 就是 `type_id[Self]()`。方法名不能叫 `type_id`，那是关键字。接收者表达式仍按普通调用求值一次，不能因为结果可静态确定就跳过副作用。
 
 `dyn Any` 合法。把 `x: T`（`T: Any`）强制成 `dyn Any` 会建立一个保存 T 语义副本的擦除容器：身份句柄继续共享身份，string/COW 值完成相应封存，资源字段取得由容器持有的 lease。因此 `dyn Print` 再进 `dyn Any` 后，downcast 只能回到 `dyn Print`，不能穿过接口对象猜到原来的 Point。
 
 若 x 已经是 `dyn Any`，强制只复制同一擦除句柄，不再嵌套第二层容器。纯 ZST 同样可以进入 `dyn Any`，但没有可观察 payload 地址或额外身份。
+
+当 `Self` 是 `dyn Any` 时，`type_of()` 返回容器保存的确切类型编号，和 `is[T]()` 的判断一致；经 `T: Any` 的泛型调用或 `Any::type_of` 显式调用时也一样。保存的值若是其他接口对象，结果就是该接口类型的编号，不再向内穿透。
 
 泛型方法不能放进 `Any` trait。语言给类型 `dyn Any` 写固有 impl（不能用户重载）：
 

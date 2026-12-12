@@ -12,7 +12,7 @@ use crate::{Diagnostic, DiagnosticCode};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-pub const SCHEMA: u32 = 9;
+pub const SCHEMA: u32 = 10;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Field {
@@ -89,6 +89,10 @@ pub enum Protocol {
     TryFromError,
     IntoIter,
     IterNext,
+    /// 仅当闭合的 Self 是含 Any 的 dyn 接口时读取擦除容器类型头。
+    TypeOf {
+        dynamic: bool,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

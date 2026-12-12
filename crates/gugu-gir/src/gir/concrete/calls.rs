@@ -2,7 +2,7 @@ use super::{ConcreteCall, Diagnostic, MonoWorldV1, Protocol, id, index, invalid,
 use crate::{
     gir::body::{Callee, GirBody, Terminator},
     hir,
-    mono::instantiate::CallSite,
+    mono::{instantiate::CallSite, keys::MonoContext},
     semantics::Ty,
 };
 
@@ -62,26 +62,13 @@ pub(super) fn bind(
                 .map(|index| &layouts.context.module.owners[index])
                 .ok_or_else(|| invalid("具体调用没有 owner"))?;
             let dispatch = &owner.dispatches[index(*dispatch)];
-            if dispatch.dynamic {
-                continue;
-            }
-            let mut bindings = instance.substitutions.clone();
-            let self_ty = layouts.context.type_at(dispatch.self_ty, &bindings)?;
-            bindings.insert(
-                "Self".to_owned(),
-                crate::mono::universe::concrete(layouts.context, &self_ty)?.into_owned(),
-            );
-            let ty = layouts.context.type_at(dispatch.signature, &bindings)?;
             let location = crate::mono::instantiate::call_location(owner, *site);
-            (
-                ty,
-                protocol(
-                    layouts.context.module,
-                    dispatch,
-                    location,
-                    layouts.context.sources,
-                )?,
-            )
+            let Some((ty, protocol)) =
+                bind_dispatch(layouts.context, instance, dispatch, location)?
+            else {
+                continue;
+            };
+            (ty, Some(protocol))
         } else {
             continue;
         };
@@ -111,12 +98,43 @@ pub(super) fn bind(
     Ok(calls)
 }
 
+fn bind_dispatch(
+    context: &MonoContext<'_>,
+    instance: &super::InstanceSummaryV1,
+    dispatch: &hir::Dispatch,
+    location: &hir::Location,
+) -> Result<Option<(Ty, Protocol)>, Diagnostic> {
+    let type_of = dispatch.interface.as_ref().filter(|interface| {
+        let definition = &context.module.definitions[interface.definition.index()];
+        definition.location.is_none()
+            && definition.name == "Any"
+            && dispatch.member_name.as_deref() == Some("type_of")
+    });
+    if dispatch.dynamic && type_of.is_none() {
+        return Ok(None);
+    }
+    let mut bindings = instance.substitutions.clone();
+    let self_ty = context.type_at(dispatch.self_ty, &bindings)?;
+    let self_ty = crate::mono::universe::concrete(context, &self_ty)?;
+    let protocol = if let Some(interface) = type_of {
+        // 泛型 T: Any 在单态化后也可能是 dyn Any；dyn 其它接口本身仍有静态身份。
+        let any = context.semantic_trait(interface)?;
+        let dynamic = matches!(&*self_ty, Ty::Dyn(bounds) if bounds.contains(&any));
+        Protocol::TypeOf { dynamic }
+    } else {
+        protocol(context.module, dispatch, location, context.sources)?
+    };
+    bindings.insert("Self".to_owned(), self_ty.into_owned());
+    let ty = context.type_at(dispatch.signature, &bindings)?;
+    Ok(Some((ty, protocol)))
+}
+
 fn protocol(
     module: &hir::Module,
     dispatch: &hir::Dispatch,
     location: &hir::Location,
     sources: &crate::SourceMap,
-) -> Result<Option<Protocol>, Diagnostic> {
+) -> Result<Protocol, Diagnostic> {
     let invalid = |message| invalid(message).with_span(location.span(sources));
     if dispatch.function.is_some() {
         return Err(invalid("已选静态方法没有闭合调用目标"));
@@ -137,7 +155,7 @@ fn protocol(
         ("Iter", Some(1)) => Protocol::IterNext,
         _ => return Err(invalid("内建 trait 方法没有登记 lowering")),
     };
-    Ok(Some(protocol))
+    Ok(protocol)
 }
 
 #[cfg(test)]

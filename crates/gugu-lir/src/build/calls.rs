@@ -369,16 +369,12 @@ impl Builder<'_> {
         } else {
             self.address(destination)?.1
         };
-        if let Some(
-            protocol @ (crate::gir::concrete::Protocol::Eq | crate::gir::concrete::Protocol::Cmp),
-        ) = self
-            .concrete
-            .calls
-            .iter()
-            .find(|call| call.site == site && call.target.is_none())
-            .and_then(|call| call.protocol)
-        {
-            let value = self.comparison_protocol(protocol, operands, result_ty)?;
+        if let Some(protocol) = self.direct_protocol(site) {
+            let value = if let super::Protocol::TypeOf { dynamic } = protocol {
+                self.type_of_protocol(operands, dynamic, result_ty)?
+            } else {
+                self.comparison_protocol(protocol, operands, result_ty)?
+            };
             self.write_place(destination, value)?;
             self.jump(self.target(normal));
             return Ok(());
