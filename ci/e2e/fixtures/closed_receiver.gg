@@ -1,0 +1,27 @@
+//! 关闭唤醒不能伪造消息；缓冲值先于永久关闭交付。
+use std.io.{println}
+
+fn main() {
+    let c = chan[int](0)
+    async { c.close() }
+    match c.recv() { Ok(_) => panic("收到不存在的消息"), Err(_) => println("closed") }
+    let queue = chan[int](2)
+    async {
+        queue.send(1)
+        queue.send(2)
+        queue.close()
+    }
+    let count = 0
+    let running = true
+    while running {
+        select {
+            let r = queue.recv() => {
+                match r {
+                    Ok(v) => { println(v); count += 1 },
+                    Err(_) => { running = false },
+                }
+            }
+        }
+    }
+    println(count)
+}

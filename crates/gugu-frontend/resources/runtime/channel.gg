@@ -131,7 +131,9 @@ fn pop_queue(head: uint) uint {
 fn wake_node(node: uint) {
     if node == 0 { return }
     let hot = word(node)
-    store_word(hot + 40, word(node + 24))
+    // 只有无缓冲会合已经完成交付；关闭或缓冲状态改变只通知选择者重新检查。
+    let winner = if word(node + 56) != 0 { word(node + 24) } else { ~uint(0) }
+    store_word(hot + 40, winner)
     wake_waiter(hot)
 }
 
@@ -254,10 +256,6 @@ fn dequeue_value(control: uint, dst: uint) byte {
     store_word(control + 48, word(control + 48) - 1)
     wake_node(pop_queue(control + 56))
     1
-}
-
-fn recv_closed(dst: uint) {
-    if dst != 0 { byte_store(dst, 1) }
 }
 
 #[used]
@@ -459,24 +457,8 @@ fn commit_case(base: uint, index: uint) byte {
     0
 }
 
-#[used]
-pub fn select_commit(records: *(), count: uint, has_default: byte) (uint, uint) {
-    let base = as_uint(records)
-    if count == 0 && has_default == 0 {
-        park_current()
-        return (0, 0)
-    }
-    select_order(base, count)
+fn park_select(base: uint, count: uint) uint {
     let cursor: uint = 0
-    while cursor < count {
-        let index = ordered_case(base, count, cursor)
-        let status = commit_case(base, index)
-        if status == 2 { return (index, 3) }
-        if status == 1 { return (index, 0) }
-        cursor = cursor + 1
-    }
-    if has_default != 0 { return (1000000, 0) }
-    cursor = 0
     let hot = current_hot()
     let cold = word(hot + 48)
     store_word(cold + SELECT_COUNT, count)
@@ -497,18 +479,43 @@ pub fn select_commit(records: *(), count: uint, has_default: byte) (uint, uint) 
         cursor = cursor + 1
     }
     park_current()
-    let hot = current_hot()
-    let winner = word(hot + 40)
-    if winner == count {
+    word(current_hot() + 40)
+}
+
+#[used]
+pub fn select_commit(records: *(), count: uint, has_default: byte) (uint, uint) {
+    let base = as_uint(records)
+    if count == 0 && has_default == 0 {
+        park_current()
+        return (0, 0)
+    }
+    select_order(base, count)
+    loop {
+        let cursor: uint = 0
+        while cursor < count {
+            let index = ordered_case(base, count, cursor)
+            let status = commit_case(base, index)
+            if status == 2 { return (index, 3) }
+            if status == 1 { return (index, 0) }
+            cursor += 1
+        }
+        if has_default != 0 { return (1000000, 0) }
+        let winner = park_select(base, count)
+        if winner == ~uint(0) { continue }
+        if winner < count {
+            let at = record(base, winner)
+            if word(at) == 1 && word(at + 32) != 0 { byte_store(word(at + 32), 0) }
+            return (winner, 0)
+        }
+        // Join 唤醒时只提交完成记录，不再消费其它通道。
         cursor = 0
         while cursor < count {
             let index = ordered_case(base, count, cursor)
             if word(record(base, index)) == 2 && commit_case(base, index) == 1 {
                 return (index, 0)
             }
-            cursor = cursor + 1
+            cursor += 1
         }
         die()
     }
-    (winner, 0)
 }
