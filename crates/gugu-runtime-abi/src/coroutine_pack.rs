@@ -19,6 +19,8 @@ pub const COROUTINE_PACK_ALIGN: usize = 16;
 pub const COROUTINE_RESULT_BYTES: u64 = 16;
 /// spawn 第四参的低三位仍为结果根种类，第四位表示入口使用隐藏 sret 参数。
 pub const COROUTINE_RESULT_SRET: u64 = 1 << 3;
+/// spawn 第四参的位 4：直接返回的标量从浮点寄存器取位，不是 GC 根。
+pub const COROUTINE_RESULT_FLOAT: u64 = 1 << 4;
 
 /// 整数车道在包内的相对偏移。
 pub const fn coroutine_pack_integer_offset(lane: usize) -> usize {

@@ -81,6 +81,9 @@ pub const COROUTINE_COLD_RESULT_KIND_SHIFT: uint = 3
 pub const COROUTINE_COLD_RESULT_KIND_MASK: uint = 7
 /// spawn 第四参的 sret 标志；在 payload_state 中随结果根种类整体左移三位。
 pub const COROUTINE_RESULT_SRET: uint = 8
+/// 直接浮点结果由返回片段保存在邮箱的 required 槽，和栈增长互斥。
+pub const COROUTINE_RESULT_FLOAT: uint = 16
+const COROUTINE_FLOAT_RETURN_OFFSET: uint = 24
 /// 冷记录里结果字槽的偏移；结束写、Join 取，`take_result` 是该字的唯读取入口。
 pub const COROUTINE_COLD_COMPLETION_OFFSET: uint = 368
 // 与 CompletionRecord.status 一致：低两位是结果类别，位 2 单独记录是否已处理。
@@ -680,17 +683,21 @@ pub fn callback_complete(node: uint) { unsafe {
 /// 协程返回：结清自己的动态根登记、发布结果、唤醒 Join，并减少存活数。
 pub fn finish_hot(hot: uint, value: uint, second: uint) {
     let cold = word(hot + 48)
-    release_coroutine_locals(cold)
     let processor = proc_of(hot)
+    let state = word(cold + COROUTINE_COLD_PAYLOAD_STATE_OFFSET)
+    // panic_unwind 已清掉浮点标志，异常分支仍从整数返回槽取得 Panic 句柄。
+    let first = if state & (COROUTINE_RESULT_FLOAT << COROUTINE_COLD_RESULT_KIND_SHIFT) != 0 {
+        word(state_of(processor) + COROUTINE_FLOAT_RETURN_OFFSET)
+    } else { value }
+    release_coroutine_locals(cold)
     // 归属组的 pending 记账只数存活，不管结果成败；panic 记账见 `panic_unwind` 与 `take_result`。
     let group = word(cold + COROUTINE_COLD_SUBTREE_GROUP_OFFSET)
     if group != 0 { store_word(group, word(group) - 1) }
-    let state = word(cold + COROUTINE_COLD_PAYLOAD_STATE_OFFSET)
     let indirect = state & (COROUTINE_RESULT_SRET << COROUTINE_COLD_RESULT_KIND_SHIFT)
     if indirect != 0 {
         store_word(cold + COROUTINE_COLD_RESULT_OFFSET, word(word(cold + COROUTINE_COLD_RESULT_OFFSET)))
     } else {
-        store_word(cold + COROUTINE_COLD_RESULT_OFFSET, value)
+        store_word(cold + COROUTINE_COLD_RESULT_OFFSET, first)
         store_word(cold + COROUTINE_COLD_RESULT_OFFSET + 8, second)
     }
     if state & COROUTINE_COLD_SPAWN_PUBLISHED_BIT != 0 {

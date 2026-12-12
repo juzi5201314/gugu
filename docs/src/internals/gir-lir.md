@@ -52,7 +52,7 @@ GIR 和 LIR 分别以一个函数、闭包、初始化器或编译器生成 glue
 - `signature`：规范化参数、返回类型和 effect；
 - `source_scopes`：可恢复到 HIR span 的内联作用域树；
 - `flags`：是否可 panic、可 suspend、可分配、含 unsafe 或属于 runtime glue；
-- `revision`：GIR 的结构版本由 `GIR_REVISION` 固定；当前 GIR 为 14，LIR 为 39，concrete GIR schema 为 10，LIR build schema 为 43。
+- `revision`：GIR 的结构版本由 `GIR_REVISION` 固定；当前 GIR 为 14，LIR 为 40，concrete GIR schema 为 10，LIR build schema 为 44。
 
 HIR 聚合与具体 GIR 布局按声明顺序保存枚举判别值，稳定类型键包含这张表。语义 GIR 的变体编号仍为稠密下标；LIR 在写入 tag 时映射到 repr 值，读取判别值、比较与根初始化时恢复该编号。128 位 repr 的高字为符号扩展，因为语言判别值必须是 `int`；低 64 位足以唯一辨认变体。
 
@@ -257,7 +257,9 @@ Range 原生循环按迭代对象的类型识别，不依赖 HIR 是否仍是区
 栈根表是 enum 变体的并集，初始全零可追踪不表示以后能无条件追踪标量载荷。
 `SpawnTarget::Callee` 与普通调用一样携带 `CallSite::Expression`。LIR 从本次实例的 `call_targets` 精确绑定子协程入口，复用同步调用的捕获环境参数路径；不允许按方法定义号取第一个实例，也不依赖泛型 trait 声明上的函数编号。
 
-LIR query/world schema 为 43、body revision 为 39，包含逐根动态字节地址、C 聚合自然对齐、零大小 dyn 载荷分配、scoped callback 的 view 参数车道、函数句柄入口适配及协程 sret 参数包定位，以及按协程定位的 static、切片模式下标、整数 repr 判别值、受管静态槽的根登记调用、通道结果的分支构造及 Panic 记录字段投影、Any 类型查询与恢复的直接降级。
+协程参数包按内部 ABI 独立推进整数与浮点车道。浮点值按原类型写入 16 字节槽的低位，槽内剩余字节保持零；禁止把 `f32` 数值升宽为 `f64`。直接返回浮点标量时，`spawn` 的 `result_kind` 携带 `COROUTINE_RESULT_FLOAT`，供调度器读取浮点返回寄存器的原始位。
+
+LIR query/world schema 为 44、body revision 为 40，包含逐根动态字节地址、C 聚合自然对齐、零大小 dyn 载荷分配、scoped callback 的 view 参数车道、函数句柄入口适配及协程 sret 参数包定位，以及按协程定位的 static、切片模式下标、整数 repr 判别值、受管静态槽的根登记调用、通道结果的分支构造及 Panic 记录字段投影、Any 类型查询与恢复的直接降级。
 受管 sret 入口参数按内部指针追踪，以覆盖调用方栈槽和协程结果对象；C 回调适配器中的原生参数包仍保持 Foreign 来源，不通过 pointer cast 提升追踪权限。
 
 `try_send` / `try_recv` 的 Result 按 runtime 状态分别构造成功与失败变体。成功时才复制接收载荷，失败时才写错误判别字；不能把两个变体依次写入同一联合载荷槽，也不能在失败时读取尚未交付的接收临时槽。

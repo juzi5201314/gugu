@@ -140,8 +140,8 @@ pub use compression_schema::{CompressionDemand, CompressionPolicyV1, Compression
 pub use coroutine_pack::{
     COROUTINE_PACK_ALIGN, COROUTINE_PACK_BYTES, COROUTINE_PACK_FLOAT_LANES,
     COROUTINE_PACK_INTEGER_LANES, COROUTINE_PACK_TRACE_NONE, COROUTINE_RESULT_BYTES,
-    COROUTINE_RESULT_SRET, coroutine_pack_float_offset, coroutine_pack_integer_offset,
-    coroutine_pack_trace_code, coroutine_pack_trace_shift,
+    COROUTINE_RESULT_FLOAT, COROUTINE_RESULT_SRET, coroutine_pack_float_offset,
+    coroutine_pack_integer_offset, coroutine_pack_trace_code, coroutine_pack_trace_shift,
 };
 pub use edge_schema::{EdgeDemand, EdgeRuntimeContract};
 pub use foreign_schema::{ForeignDemand, ForeignRuntimeContract};

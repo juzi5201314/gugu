@@ -85,6 +85,7 @@ pub struct A64MorestackMailbox {
     pub hot: u64,
     pub entry_sp: u64,
     pub candidate: u64,
+    /// 栈增长时是所需字节数；协程正常返回时复用为 d0 的原始位。
     pub required: u64,
     pub scratch: u64,
     pub mutator_context: u64,
@@ -517,7 +518,7 @@ pub struct MorestackMailbox {
     pub entry_rsp: u64,
     /// 片段入口候选低水位 `r11`。
     pub candidate: u64,
-    /// `entry_rsp + 8 - candidate`，由片段算出，是栈决策的实参。
+    /// 栈增长时是 `entry_rsp + 8 - candidate`；协程正常返回时复用为 xmm0 的低 64 位。
     pub required: u64,
     /// 当前协程 `CoroutineCold*`；runtime 绑定协程时发布，片段只读。
     pub cold: u64,
@@ -540,6 +541,8 @@ const _: () = {
     assert!(std::mem::offset_of!(CoroutineCold, coroutine_locals) == 400);
     assert!(std::mem::offset_of!(CoroutineCold, payload_state) == 504);
     assert!(size_of::<MorestackMailbox>() == 104 && align_of::<MorestackMailbox>() == 8);
+    assert!(std::mem::offset_of!(MorestackMailbox, required) == 24);
+    assert!(std::mem::offset_of!(A64MorestackMailbox, required) == 24);
     assert!(std::mem::offset_of!(MorestackMailbox, system_context) == 40);
     assert!(std::mem::offset_of!(MorestackMailbox, return_value) == 88);
     assert!(std::mem::offset_of!(MorestackMailbox, processor) == 96);

@@ -7,9 +7,9 @@ use crate::body::{
 use crate::gir::placement::PlacementKind;
 use crate::runtime::{
     COROUTINE_PACK_ALIGN, COROUTINE_PACK_BYTES, COROUTINE_PACK_FLOAT_LANES,
-    COROUTINE_PACK_INTEGER_LANES, COROUTINE_PACK_TRACE_NONE, COROUTINE_RESULT_SRET,
-    coroutine_pack_float_offset, coroutine_pack_integer_offset, coroutine_pack_trace_code,
-    coroutine_pack_trace_shift,
+    COROUTINE_PACK_INTEGER_LANES, COROUTINE_PACK_TRACE_NONE, COROUTINE_RESULT_FLOAT,
+    COROUTINE_RESULT_SRET, coroutine_pack_float_offset, coroutine_pack_integer_offset,
+    coroutine_pack_trace_code, coroutine_pack_trace_shift,
 };
 use crate::{gir::body as g, hir};
 
@@ -908,6 +908,9 @@ impl Builder<'_> {
         if self.indirect_abi(payload) {
             return Ok(COROUTINE_RESULT_SRET | coroutine_pack_trace_code(0));
         }
+        if matches!(self.kind(payload), TypeKind::Float(_)) {
+            return Ok(COROUTINE_RESULT_FLOAT);
+        }
         Ok(self
             .roots(payload)
             .first()
@@ -960,21 +963,12 @@ impl Builder<'_> {
                 if xmm >= COROUTINE_PACK_FLOAT_LANES {
                     return Err(invalid("spawn 浮点参数超过参数包浮点车道数"));
                 }
-                let bits = if kind.ty == Type::F64 {
-                    *lane
-                } else {
-                    self.emit_one(
-                        Op::Convert(Conversion::FloatResize),
-                        &[*lane],
-                        ValueType::scalar(Type::F64),
-                        Origin::None,
-                    )
-                };
                 let slot = self.offset(
                     blob,
                     u64::try_from(coroutine_pack_float_offset(xmm)).expect("车道偏移"),
                 );
-                self.store(slot, bits, 8, false);
+                // 入口原样装入整个向量寄存器；f32 必须保留低 32 位，不能升为 f64。
+                self.store(slot, *lane, 8, false);
                 trace |= self.lane_trace(&kind, COROUTINE_PACK_INTEGER_LANES + xmm);
                 xmm += 1;
             } else {

@@ -1794,6 +1794,19 @@ fn coroutine_enter_fragment() -> FragmentBlob {
         Access::Write,
         vec![mailbox_operand(&mut planned, candidate), reg(gpr(Gpr::Rbx))],
     );
+    // reason=2 与栈增长互斥，required 此时保存浮点返回车道。
+    builder.emit(
+        "movsd",
+        XMMRM_XMM,
+        Access::Write,
+        vec![
+            mailbox_operand(
+                &mut planned,
+                field_offset(offset_of!(MorestackMailbox, required)),
+            ),
+            xmm(crate::x64::abi::INTERNAL_FLOAT[0]),
+        ],
+    );
     builder.emit(
         "mov",
         R32_IMM32,
@@ -2055,6 +2068,23 @@ fn build_registered_fragments(target: TargetName) -> Vec<FragmentBlob> {
 mod tests {
     use super::{current_slot_bytes, registered_fragments};
     use crate::target::TargetName;
+
+    #[test]
+    fn coroutine_enter_saves_xmm0_in_the_return_mailbox() {
+        use super::*;
+        let fragment = coroutine_enter_fragment();
+        let store = fragment
+            .relocations
+            .iter()
+            .find(|relocation| {
+                relocation.target == RelocTarget::Lir(glue_symbol("morestack_mailbox"))
+                    && relocation.addend == offset_of!(MorestackMailbox, required) as i64
+            })
+            .expect("返回前保存浮点寄存器");
+        let at = store.offset as usize;
+        // movsd [rip + disp32], xmm0
+        assert_eq!(&fragment.bytes[at - 4..at], [0xf2, 0x0f, 0x11, 0x05]);
+    }
 
     #[test]
     fn scheduler_returns_load_stable_system_slot() {

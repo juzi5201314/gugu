@@ -2379,6 +2379,22 @@ fn coroutine_pack_layout_matches_the_scheduler_mirror() {
         pack::COROUTINE_RESULT_SRET,
     );
     assert_eq!(
+        source_uint_constant(super::RUNTIME_SCHEDULER_SOURCE, "COROUTINE_RESULT_FLOAT"),
+        pack::COROUTINE_RESULT_FLOAT,
+    );
+    let float_slot = source_uint_constant(
+        super::RUNTIME_SCHEDULER_SOURCE,
+        "COROUTINE_FLOAT_RETURN_OFFSET",
+    );
+    assert_eq!(
+        float_slot as usize,
+        std::mem::offset_of!(super::coroutine::MorestackMailbox, required)
+    );
+    assert_eq!(
+        float_slot as usize,
+        std::mem::offset_of!(super::coroutine::A64MorestackMailbox, required)
+    );
+    assert_eq!(
         source_uint_constant(
             super::RUNTIME_SCHEDULER_SOURCE,
             "COROUTINE_COLD_RESULT_BYTES"

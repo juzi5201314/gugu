@@ -1,5 +1,5 @@
 use super::{CompileRequest, Compiler, TargetName, harness::Harness};
-use crate::lir::body::{CallTarget, RuntimeCall};
+use crate::lir::body::{CallTarget, RuntimeCall, Type};
 
 fn run_async(source: &str, target: TargetName) -> Vec<(u64, Vec<u64>)> {
     let output =
@@ -35,6 +35,17 @@ fn async_methods_launch_the_selected_generic_and_trait_instances() {
 }
 
 #[test]
+fn async_float_lanes_preserve_width_bits_and_independent_bank_order() {
+    let calls = run_async(
+        include_str!("fixtures/async_float_lanes.gg"),
+        TargetName::X86_64Linux,
+    );
+    let float = crate::runtime::COROUTINE_RESULT_FLOAT;
+    let kinds: Vec<_> = calls.iter().map(|(_, args)| args[0]).collect();
+    assert_eq!(kinds, [0, float, float, float, float]);
+}
+
+#[test]
 fn async_results_x64_linux() {
     async_results(TargetName::X86_64Linux);
 }
@@ -59,8 +70,27 @@ fn async_result_calls(
     match target {
         CallTarget::Runtime(RuntimeCall::Spawn) => {
             let body = harness.function_body(args[0]);
-            let parameters: Vec<_> = (0..body.signature.parameters.len())
-                .map(|lane| word(memory, args[1] + lane as u64 * 8))
+            let mut integer = 0;
+            let mut float = 0;
+            let parameters: Vec<_> = body
+                .signature
+                .parameters
+                .iter()
+                .map(|parameter| {
+                    let offset = if matches!(parameter.ty, Type::F32 | Type::F64) {
+                        float += 1;
+                        crate::runtime::coroutine_pack_float_offset(float - 1)
+                    } else {
+                        integer += 1;
+                        crate::runtime::coroutine_pack_integer_offset(integer - 1)
+                    };
+                    let bits = word(memory, args[1] + offset as u64);
+                    if parameter.ty == Type::F32 {
+                        bits & u64::from(u32::MAX)
+                    } else {
+                        bits
+                    }
+                })
                 .collect();
             let indirect = args[3] & crate::runtime::COROUTINE_RESULT_SRET != 0;
             assert_eq!(indirect, body.signature.sret.is_some());

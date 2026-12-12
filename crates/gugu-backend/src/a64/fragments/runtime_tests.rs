@@ -348,7 +348,14 @@ fn coroutine_enter_loads_pack_lanes_calls_code_and_restores() {
         X9,
         offset_of!(MorestackMailbox, candidate)
     ));
-    assert_restore_tail(&code, 25, &fragment, "switch");
+    assert!(memory(
+        &code[25..26],
+        "str.D.Unsigned",
+        Reg::v(0, Width::D),
+        X9,
+        offset_of!(MorestackMailbox, required)
+    ));
+    assert_restore_tail(&code, 26, &fragment, "switch");
 }
 
 #[test]

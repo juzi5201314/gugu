@@ -141,7 +141,7 @@ pub fn main_return(context_switch: &str, restore_offset: u32) -> Fragment {
 }
 
 /// 栈上入参 `[sp] = code, [sp+8] = pack`；pack 九条整数道入 x0-x8，八条浮点道入 v0-v7。
-/// 协程返回后 x0 是完成值，登记邮箱并恢复系统上下文。
+/// 协程返回后登记整数和浮点返回寄存器，再恢复系统上下文。
 pub fn coroutine_enter(context_switch: &str, restore_offset: u32) -> Fragment {
     let mut b = Builder::default();
     let code = Reg::x(9);
@@ -190,6 +190,12 @@ pub fn coroutine_enter(context_switch: &str, restore_offset: u32) -> Fragment {
         Reg::x(10),
         scratch,
         offset_of!(MorestackMailbox, candidate),
+    );
+    b.memory(
+        "str.D.Unsigned",
+        Reg::v(0, Width::D),
+        scratch,
+        offset_of!(MorestackMailbox, required),
     );
     restore_system(&mut b, scratch, context_switch, restore_offset);
     b.finish()

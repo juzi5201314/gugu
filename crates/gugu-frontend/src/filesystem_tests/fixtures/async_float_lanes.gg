@@ -1,0 +1,28 @@
+//! async 的整数和浮点实参独立排布；浮点返回按原位模式交给等待者。
+use std.test.{assert}
+
+fn mixed(x: f32, a: int, y: f64, b: int, z: f32) int {
+    if x == 0.5 && y == 0.75 && z == 1.25 { a + b } else { -1 }
+}
+
+fn half(x: f64) f32 = f32(x / 2.0)
+fn twice(x: f64) f64 = x + x
+fn identity(x: f32) f32 = x
+
+fn main() {
+    let args = async mixed(0.5, 13, 0.75, 29, 1.25)
+    assert(match args.wait() { Ok(x) => x == 42, Err(_) => false })
+    let single = async half(1.25)
+    let double = async twice(0.375)
+    assert(match single.wait() { Ok(x) => x == 0.625, Err(_) => false })
+    assert(match double.wait() { Ok(x) => x == 0.75, Err(_) => false })
+    let payload: u32 = 0x7fc01234
+    let nan = async identity(unsafe { std.mem.transmute[u32, f32](payload) })
+    assert(match nan.wait() {
+        Ok(x) => unsafe { std.mem.transmute[f32, u32](x) } == payload,
+        Err(_) => false,
+    })
+    let seed: f64 = 1.25
+    let block = async { seed + 0.5 }
+    assert(match block.wait() { Ok(x) => x == 1.75, Err(_) => false })
+}

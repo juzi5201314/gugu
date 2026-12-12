@@ -96,6 +96,27 @@ fn coroutine_local_initialization_and_writes_follow_the_current_coroutine() {
 }
 
 #[test]
+fn coroutine_float_result_uses_the_mailbox_bits_without_publishing_a_root() {
+    let (mut harness, mut memory) = setup();
+    let mailbox = 2816;
+    let bits = 0x7ff8_0000_0000_0123;
+    put(&mut memory, PROCESSOR + 4080, mailbox);
+    put(&mut memory, mailbox + 24, bits);
+    put(
+        &mut memory,
+        CHILD_COLD + 504,
+        crate::runtime::COROUTINE_RESULT_FLOAT << 3,
+    );
+    harness.invoke(SCHEDULER, "finish_hot", &[CHILD, 42, 0], &mut memory);
+    assert_eq!(word(&memory, CHILD_COLD + 376), bits);
+    assert_eq!(word(&memory, CHILD_COLD + 504), 0);
+    assert_eq!(word(&memory, ROOTS + 8), 0);
+    put(&mut memory, 3072, 8);
+    harness.invoke(SCHEDULER, "take_result", &[CHILD, 3080, 3072], &mut memory);
+    assert_eq!(word(&memory, 3080), bits);
+}
+
+#[test]
 fn coroutine_local_reference_survives_completion_and_join() {
     let (mut harness, mut memory) = setup();
     harness.current = CHILD;
