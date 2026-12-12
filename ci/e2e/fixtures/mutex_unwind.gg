@@ -1,0 +1,16 @@
+//! 子协程 panic 后，其他协程能再次获得同一把锁。
+use std.io.{println}
+use std.sync.{Mutex}
+
+fn main() {
+    let m = Mutex[int]::new(0)
+    let j = async {
+        m.lock()
+        panic("持锁失败")
+        m.unlock()
+    }
+    match j.wait() { Ok(_) => panic("应当 panic"), Err(_) => println("caught") }
+    m.lock()
+    println("reacquired")
+    m.unlock()
+}

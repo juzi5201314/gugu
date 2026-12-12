@@ -95,6 +95,7 @@ def main():
             ("formatting", 0),
             ("channel_negative_capacity", 1),
             ("channel_double_close", 1),
+            ("mutex_unwind", 0),
             ("select_join", 0),
             ("channel_worker", 0),
             ("channel_fan_in", 0),
