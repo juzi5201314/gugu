@@ -1,54 +1,95 @@
 # 测试
 
-Gugu 的测试与基准在 test/bench 域编译：`#[test]`、`#[bench]` 由工具链收集成确定排序的运行器。权威语义见[测试](../spec/testing.md)。
+本章用一个翻页函数演示如何验证返回值、检查预期的 panic，以及只运行某个测试。完整规则见[测试规范](../spec/testing.md)。
 
 ## 写测试
 
+在包根目录新建 `tests/basic.gg`。这个文件是名为 `basic` 的独立测试目标，工具链会生成测试入口，不用自己写 `main`。如果还没有包，先按[语言入门](getting-started.md)创建一个。
+
 ```gugu-test
-use std.test.{assert, assert_eq}
+//! 页码从 1 开始。
+use std.test
 
-fn inc(i: int) int = i + 1
-
-#[test]
-fn adds() {
-    assert_eq(inc(1), 2)
+fn next_page(page: int) int {
+    if page < 1 {
+        panic("page must be positive")
+    }
+    page + 1
 }
 
+/// 翻一页。
 #[test]
-#[should_panic]
-fn boom() {
-    panic("expected")
+fn advances() {
+    test.assert_eq(next_page(1), 2)
 }
 
+/// 页码 0 无效。
+#[test]
+#[should_panic(eq = "page must be positive")]
+fn rejects_zero() {
+    _ = next_page(0)
+}
+
+/// 只在显式要求时检查连续翻页。
 #[test]
 #[ignore]
-fn slow() { }
+fn advances_twice() {
+    test.assert_eq(next_page(next_page(1)), 3)
+}
 
+/// 测试也可以用 Err 报告失败原因。
 #[test]
-fn fallsible() Result[(), int] {
-    assert(inc(0) == 1)
+fn keeps_order() Result[(), string] {
+    if next_page(5) <= 5 {
+        return Err("page did not advance")
+    }
     Ok(())
 }
 ```
 
-- 测试是无参具名 `fn`，返回 `()` 或 `Result[(), E]`（`E` 实现 `Print` 时按失败记录而不是炸进程）。
-- `#[should_panic]` 要求 panic，可选 `#[should_panic(eq = "...")]` 精确匹配；`#[ignore]` 默认跳过。
-- 每个测试在新的用户协程上并行调度；`async`/`chan` 用法与普通程序相同。
-- `std.test.assert`/`assert_eq`/`assert_ne` 带 `#[track_caller]`，失败消息含源位置。
-
-## 跑测试
+在包根目录执行 `gugu test --test basic`。四个测试里有一个默认跳过，最后一行应为：
 
 ```text
-gugu test                 # 整个 workspace 的 test target
-gugu test --lib           # 只跑 lib 内部用例（编译 test 域的 lib）
-gugu test -p owner/name   # 单包
-gugu bench                # bench 域
+test result: ok. 3 passed; 0 failed; 1 ignored
 ```
 
-`test`/`bench` 只对宿主目标可执行，测试镜像的退出码透传；收集式选择（`--lib`、全 workspace）跳过没有对应 target 的成员。
+- `#[test]` 标记无参数的具名函数，返回 `()` 或 `Result[(), E]`。断言失败会触发 panic。返回 `Err(e)` 也会让测试失败，`E` 需要实现 `Print`。
+- `#[should_panic]` 要求测试触发 panic。加上 `eq` 后，消息也必须完全相同。如果 `next_page(0)` 正常返回，或因别的原因触发了不同的消息，`rejects_zero` 都会失败。
+- `#[ignore]` 默认跳过执行，但仍要能编译。
+- `std.test` 的 `assert`、`assert_eq` 和 `assert_ne` 会报告调用位置。各测试在独立的用户协程上运行，不要依赖执行顺序。
+
+## 选择要运行的测试
+
+`--test basic` 选的是文件对应的测试目标；单独的 `--` 把后面的参数交给测试运行器。
+
+```text
+gugu test --test basic -- --list
+gugu test --test basic -- advances
+gugu test --test basic -- rejects_zero
+gugu test --test basic -- --include-ignored
+```
+
+1. `--list` 只列出测试，包含被忽略的用例。这里能看到 `basic.advances` 和 `basic.advances_twice` 等完整名称。
+2. `advances` 按名称子串筛选，匹配两个测试，其中 `advances_twice` 仍然跳过。
+3. `rejects_zero` 在这个文件中只匹配一个测试，适合单独检查页码 0 的处理。
+4. `--include-ignored` 连同默认忽略的用例一起执行，这次应有 4 个测试通过。
+
+若看到 `0 passed; 0 failed`，先用 `--list` 检查名称。没有匹配项也会成功退出。若列表为空，检查独立测试是否放在 `tests/` 下。库内测试可以写在 `src/lib.gg` 中；默认不收集 `src/main.gg` 里的测试。
+
+## 选择包和目标
+
+```text
+gugu test                 # 按当前目录和工作区默认设置选择包
+gugu test --workspace     # 整个工作区
+gugu test --lib           # 只运行库中的测试
+gugu test -p owner/name   # 指定包
+gugu bench                # 运行基准
+```
+
+`test` 和 `bench` 只能在宿主目标上执行。包与目标的选择规则见[包、依赖与构建模型](../spec/packages-builds.md)。
 
 ## 文档测试
 
-`///` 与 `//!` 里的 ```` ```gugu ```` 围栏块在测试构建中编译为测试并运行；标 ignore 的块不跑。 doctest 的失败锚定回文档块在源文件中的行号。
+`///` 与 `//!` 里的 ```` ```gugu ```` 围栏块在测试构建中编译为测试并运行；标为 `ignore` 的块不跑。文档测试失败时，报告会指向源文件中的文档块。
 
 本仓库自身用 `cargo nextest run --workspace` 跑 Rust 侧回归；bench 均为 `harness = false` 的手工验收，不进默认套件，见[性能与延迟门禁](../internals/performance.md)。
