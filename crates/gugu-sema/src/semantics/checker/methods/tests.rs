@@ -29,6 +29,41 @@ fn check(source: &str) -> Vec<Diagnostic> {
 }
 
 #[test]
+fn associated_type_heads_validate_bounds_and_arguments_once() {
+    for (source, message) in [
+        (
+            "trait Build { fn build() Self }\nfn build[T](_sample: T) T = T::build()",
+            "T 没有适用的方法 `build`",
+        ),
+        (
+            "fn invalid[comptime N: int]() int = N::default()",
+            "comptime 泛型参数不是类型",
+        ),
+        (
+            "fn invalid[T: Default](_sample: T) T = T[int]::default()",
+            "类型参数不能再接收泛型实参",
+        ),
+        (
+            "fn invalid() int = int[bool]::default()",
+            "基础类型不能接收泛型实参",
+        ),
+        (
+            "fn invalid() int = Option[2]::default()",
+            "类型与 comptime 泛型实参种类不符",
+        ),
+        (
+            "type Row[comptime N: int] = [int; N]\nfn invalid() int = Row[bool]::default()",
+            "类型与 comptime 泛型实参种类不符",
+        ),
+    ] {
+        let errors = check(&format!("{source}\nfn main() {{}}"));
+        assert_eq!(errors.len(), 1, "{source}: {errors:?}");
+        assert_eq!(errors[0].code(), DiagnosticCode::InvalidType, "{source}");
+        assert_eq!(errors[0].message(), message, "{source}");
+    }
+}
+
+#[test]
 fn explicit_constructor_rejects_values_for_type_parameters_in_every_variant_shape() {
     for variant in ["Unit", "Tuple(1)", "Rec { value: 1 }"] {
         let errors = check(&format!(

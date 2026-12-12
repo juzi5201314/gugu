@@ -8,6 +8,18 @@ fn aggregate_traits_preserve_element_implementations() {
 }
 
 #[test]
+fn associated_type_heads_resolve_generic_bounds_aliases_and_prelude_types() {
+    let actual = printing::output(include_str!("fixtures/associated_type_heads.gg"), &[]);
+    assert_eq!(
+        actual,
+        ["7|11|0\n", "0|None|None\n", "17|ok\n", "[0, 0]|[0, 0, 0]\n"]
+            .into_iter()
+            .map(|text| (1, text.as_bytes().to_vec()))
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
 fn default_values_call_each_element_and_leave_empty_arrays_untouched() {
     let actual = printing::output(include_str!("fixtures/default_values.gg"), &[]);
     assert_eq!(

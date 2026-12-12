@@ -1,7 +1,30 @@
-use super::{DefRef, Model, Visibility};
+use super::{DefRef, Model, Ty, Visibility};
 use crate::{Diagnostic, DiagnosticCode};
 
 impl Model<'_> {
+    /// 类型标注和关联调用的前缀共享预导入类型的形成规则。
+    pub(in super::super) fn prelude_type(
+        &self,
+        parts: &[&str],
+        args: &[Ty],
+        span: &crate::Span,
+    ) -> Result<Option<Ty>, Diagnostic> {
+        let ty = match (parts, args) {
+            (["Option"], [t]) => Ty::Option(Box::new(t.clone())),
+            (["Result"], [t, e]) => Ty::Result(Box::new(t.clone()), Box::new(e.clone())),
+            (["Join"], [t]) => Ty::Join(Box::new(t.clone())),
+            (["ChanClosed"], []) => Ty::ChanClosed,
+            (["TrySendErr"], []) => Ty::TrySendErr,
+            (["TryRecvErr"], []) => Ty::TryRecvErr,
+            (["Panic"], []) => Ty::Panic,
+            _ => return Ok(None),
+        };
+        if args.iter().any(|ty| matches!(ty, Ty::Const(_))) {
+            return Err(self.error_at(span, "类型与 comptime 泛型实参种类不符"));
+        }
+        Ok(Some(ty))
+    }
+
     pub(in super::super) fn value_path_root(
         &self,
         module: usize,

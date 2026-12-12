@@ -763,14 +763,23 @@ impl<'a> Model<'a> {
             GenericArg::Expr(expr) => &self.modules[module].arena.exprs[expr.0 as usize].span,
         };
         let params = self.parameters_at(module, span);
+        self.form_scoped_argument(module, argument, &params)
+    }
+
+    pub(super) fn form_scoped_argument(
+        &self,
+        module: usize,
+        argument: GenericArg,
+        params: &BTreeMap<String, Ty>,
+    ) -> Result<Ty, Diagnostic> {
         if let GenericArg::Expr(expression) = argument
-            && self.has_const_parameter(module, expression, &params)
+            && self.has_const_parameter(module, expression, params)
         {
             return self
-                .const_arithmetic(module, expression, &params)
+                .const_arithmetic(module, expression, params)
                 .map(Ty::Const);
         }
-        self.form_arg(module, argument, &params, &mut Vec::new())
+        self.form_arg(module, argument, params, &mut Vec::new())
     }
     pub(super) fn form_inner(
         &self,
@@ -875,17 +884,8 @@ impl<'a> Model<'a> {
                     .iter()
                     .map(|arg| self.form_arg(module, *arg, params, stack))
                     .collect::<Result<_, _>>()?;
-                match (parts.as_slice(), args.as_slice()) {
-                    (["Option"], [t]) => return Ok(Ty::Option(Box::new(t.clone()))),
-                    (["Result"], [t, e]) => {
-                        return Ok(Ty::Result(Box::new(t.clone()), Box::new(e.clone())));
-                    }
-                    (["Join"], [t]) => return Ok(Ty::Join(Box::new(t.clone()))),
-                    (["ChanClosed"], []) => return Ok(Ty::ChanClosed),
-                    (["TrySendErr"], []) => return Ok(Ty::TrySendErr),
-                    (["TryRecvErr"], []) => return Ok(Ty::TryRecvErr),
-                    (["Panic"], []) => return Ok(Ty::Panic),
-                    _ => {}
+                if let Some(ty) = self.prelude_type(&parts, &args, span)? {
+                    return Ok(ty);
                 }
                 if self.external_path(module, &parts).as_deref() == Some("std.mem.MaybeUninit") {
                     let [inner] = args.as_slice() else {
@@ -924,9 +924,7 @@ impl<'a> Model<'a> {
                         return Err(self.error_at(span, "别名实参数量不符"));
                     }
                     for (g, t) in gs.iter().zip(args) {
-                        if let GenericParamKind::Type { name, .. } = g.kind {
-                            bound.insert(self.name(def.module, name).to_owned(), t);
-                        }
+                        bound.insert(self.generic_binding(def.module, &g.kind).0, t);
                     }
                     stack.push(def);
                     let ty = self.form_inner(def.module, ty, &bound, stack);

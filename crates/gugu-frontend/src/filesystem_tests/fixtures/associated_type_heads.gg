@@ -1,0 +1,30 @@
+//! 关联调用共享类型位置的别名展开与泛型约束。
+use std.io.{println}
+
+type Number = int
+type Maybe[T] = Option[T]
+type Wrapped[T] = Box[T]
+type Row[comptime N: int] = [int; N]
+
+struct Box[T] { value: T }
+impl[T] Box[T] {
+    fn new(value: T) Self = Self { value }
+}
+
+struct Mark { value: int }
+impl Default for Mark { fn default() Self = Mark { value: 7 } }
+
+trait Build { fn build() Self }
+impl Build for Mark { fn build() Self = Mark { value: 11 } }
+
+fn fresh[T: Default](_sample: T) T = T::default()
+fn build[T: Build](_sample: T) T = T::build()
+fn row[comptime N: int](_input: [int; N]) Row[N] = Row[N]::default()
+
+fn main() {
+    let mark = Mark { value: 2 }
+    println(fresh(mark).value, "|", build(mark).value, "|", fresh(4))
+    println(Number::default(), "|", Option[int]::default(), "|", Maybe[bool]::default())
+    println(Wrapped[int]::new(17).value, "|", Box::new("ok").value)
+    println(row([2, 3]), "|", Row[3]::default())
+}

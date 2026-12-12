@@ -14,6 +14,7 @@ impl Checker<'_, '_> {
         type_args: AstRange<GenericArg>,
         args: &[ExprId],
         expected: Option<&Ty>,
+        explicit: Option<Ty>,
     ) -> Option<Ty> {
         let expression = &self.arena().exprs[callee.0 as usize];
         let (ty, interface, name, receiver) = match expression.kind {
@@ -134,7 +135,8 @@ impl Checker<'_, '_> {
                             expected,
                         ));
                     }
-                    let ty = self.type_head(path, &expression.span)?;
+                    // 构造器候选已经形成过显式前缀，复用其结果，避免重复推断和重复报错。
+                    let ty = explicit.or_else(|| self.type_head(path, &expression.span))?;
                     (ty, None, name, false)
                 }
             }
@@ -282,66 +284,16 @@ impl Checker<'_, '_> {
     }
 
     fn type_head(&mut self, path: PathId, span: &Span) -> Option<Ty> {
-        let parts = self.model.path(self.module, path);
-        let prefix = &parts[..parts.len() - 1];
-        if prefix == ["Self"] {
-            return self
-                .model
-                .parameters_at(self.module, span)
-                .get("Self")
-                .cloned();
-        }
-        if prefix.len() == 1
-            && let Some(ty) = Ty::primitive(prefix[0])
-        {
-            return Some(if ty == Ty::Formatter {
-                self.model.formatter_type()
-            } else {
-                ty
-            });
-        }
-        let def = self.model.resolve(self.module, prefix).ok()?;
-        let id = self
-            .model
-            .nominal
-            .iter()
-            .position(|n| n.definition == def)?;
-        let arena = self.arena();
-        let segments = arena.paths[path.0 as usize]
-            .segments
-            .as_slice(&arena.segments);
-        let arguments = segments[segments.len() - 2]
-            .args
-            .as_slice(&arena.generic_args);
-        let count = self.model.nominal[id].params.len();
-        let mut types = Vec::with_capacity(count);
-        if arguments.is_empty() {
-            for _ in 0..count {
-                types.push(self.fresh());
-            }
-        } else {
-            for argument in arguments {
-                match self.model.form_argument(self.module, *argument) {
-                    Ok(ty) => types.push(ty),
-                    Err(error) => {
-                        self.errors.push(error);
-                        types.push(Ty::Error);
-                    }
-                }
-            }
-            if types.len() != count {
-                self.error(
-                    DiagnosticCode::InvalidType,
-                    "类型实参数量不符",
-                    span.clone(),
-                );
-            } else if !arguments.is_empty()
-                && let Err(error) = self.model.check_generic_kinds(def, &types, span)
-            {
+        let params = self.model.parameters_at(self.module, span);
+        let model = self.model;
+        match model.type_prefix(self.module, path, &params, Some(&mut || self.fresh())) {
+            Ok(Some(Ty::Formatter)) => Some(model.formatter_type()),
+            Ok(ty) => ty,
+            Err(error) => {
                 self.errors.push(error);
+                Some(Ty::Error)
             }
         }
-        Some(Ty::Named(id, types))
     }
 
     pub(super) fn explicit_constructor_type(&mut self, path: PathId, span: &Span) -> Option<Ty> {

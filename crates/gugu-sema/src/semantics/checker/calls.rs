@@ -50,6 +50,7 @@ impl Checker<'_, '_> {
         if let Some(result) = self.conversion(callee, &args) {
             return result;
         }
+        let mut explicit = None;
         if let ExprKind::Path(path) = expr.kind {
             if let Some(result) = self.memory_call(callee, path, type_args, &args, expected) {
                 return result;
@@ -133,7 +134,7 @@ impl Checker<'_, '_> {
                     ),
                 };
             }
-            let explicit = self.explicit_constructor_type(path, &expr.span);
+            explicit = self.explicit_constructor_type(path, &expr.span);
             let constructor_expected = explicit.as_ref().or(expected);
             if let Ok(Some((ty, ctor))) =
                 self.model
@@ -159,7 +160,7 @@ impl Checker<'_, '_> {
                 return ty;
             }
         }
-        if let Some(ret) = self.method_call(callee, type_args, &args, expected) {
+        if let Some(ret) = self.method_call(callee, type_args, &args, expected, explicit) {
             return ret;
         }
         let ty = self.typed_callable(callee, type_args, None);

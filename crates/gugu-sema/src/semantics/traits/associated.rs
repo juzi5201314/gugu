@@ -39,50 +39,64 @@ impl Model<'_> {
         Ok((implementation.definition, value))
     }
 
+    /// 方法调用可以为省略实参的名义类型引入推断变量；类型投影与关联常量仍要求确定的前缀。
     pub(in super::super) fn type_prefix(
         &self,
         module: usize,
         path: PathId,
         params: &BTreeMap<String, Ty>,
+        infer: Option<&mut dyn FnMut() -> Ty>,
     ) -> Result<Option<Ty>, Diagnostic> {
         let parts = self.path(module, path);
         if parts.len() < 2 {
             return Ok(None);
         }
         let prefix = &parts[..parts.len() - 1];
-        if prefix.len() == 1 {
-            if let Some(ty) = params.get(prefix[0]) {
+        let arena = &self.modules[module].arena;
+        let node = &arena.paths[path.0 as usize];
+        let segments = node.segments.as_slice(&arena.segments);
+        let arguments = segments[segments.len() - 2]
+            .args
+            .as_slice(&arena.generic_args);
+        if let [name] = prefix {
+            if let Some(ty) = params.get(*name) {
+                if matches!(ty, Ty::Const(_)) {
+                    return Err(self.error_at(&node.span, "comptime 泛型参数不是类型"));
+                }
+                if !arguments.is_empty() {
+                    return Err(self.error_at(&node.span, "类型参数不能再接收泛型实参"));
+                }
                 return Ok(Some(ty.clone()));
             }
-            if let Some(ty) = Ty::primitive(prefix[0]) {
+            if let Some(ty) = Ty::primitive(name) {
+                if !arguments.is_empty() {
+                    return Err(self.error_at(&node.span, "基础类型不能接收泛型实参"));
+                }
                 return Ok(Some(ty));
             }
+        }
+        let args = arguments
+            .iter()
+            .map(|arg| self.form_scoped_argument(module, *arg, params))
+            .collect::<Result<Vec<_>, _>>()?;
+        if let Some(ty) = self.prelude_type(prefix, &args, &node.span)? {
+            return Ok(Some(ty));
         }
         let Ok(def) = self.resolve(module, prefix) else {
             return Ok(None);
         };
-        let arena = &self.modules[module].arena;
-        let segments = arena.paths[path.0 as usize]
-            .segments
-            .as_slice(&arena.segments);
-        let args = segments[segments.len() - 2]
-            .args
-            .as_slice(&arena.generic_args)
-            .iter()
-            .map(|arg| self.form_arg(module, *arg, params, &mut Vec::new()))
-            .collect::<Result<Vec<_>, _>>()?;
-        if let Some((id, nominal)) = self
-            .nominal
-            .iter()
-            .enumerate()
-            .find(|(_, n)| n.definition == def)
-        {
-            if nominal.params.len() != args.len() {
-                return Err(self.error_at(
-                    &arena.paths[path.0 as usize].span,
-                    "关联路径的类型实参数量不符",
-                ));
+        if let Some(id) = self.nominal_index(def) {
+            let count = self.nominal[id].params.len();
+            if args.is_empty()
+                && let Some(fresh) = infer
+            {
+                let types = std::iter::repeat_with(fresh).take(count).collect();
+                return Ok(Some(Ty::Named(id, types)));
             }
+            if count != args.len() {
+                return Err(self.error_at(&node.span, "关联路径的类型实参数量不符"));
+            }
+            self.check_generic_kinds(def, &args, &node.span)?;
             return Ok(Some(Ty::Named(id, args)));
         }
         if let ItemKind::TypeAlias {
@@ -90,18 +104,16 @@ impl Model<'_> {
             generics,
         } = self.modules[def.module].arena.items[def.item.0 as usize].kind
         {
-            let mut bindings = BTreeMap::new();
             let generics = generics.as_slice(&self.modules[def.module].arena.generic_params);
             if generics.len() != args.len() {
-                return Err(
-                    self.error_at(&arena.paths[path.0 as usize].span, "类型别名实参数量不符")
-                );
+                return Err(self.error_at(&node.span, "类型别名实参数量不符"));
             }
-            for (generic, ty) in generics.iter().zip(args) {
-                if let GenericParamKind::Type { name, .. } = generic.kind {
-                    bindings.insert(self.name(def.module, name).to_owned(), ty);
-                }
-            }
+            self.check_generic_kinds(def, &args, &node.span)?;
+            let bindings = generics
+                .iter()
+                .zip(args)
+                .map(|(generic, ty)| (self.generic_binding(def.module, &generic.kind).0, ty))
+                .collect();
             return self
                 .form_inner(def.module, ty, &bindings, &mut vec![def])
                 .map(Some);
@@ -115,7 +127,7 @@ impl Model<'_> {
         params: &BTreeMap<String, Ty>,
         assumptions: &[Obligation],
     ) -> Result<Option<(Ty, Option<TraitRef>)>, Diagnostic> {
-        if let Some(ty) = self.type_prefix(module, path, params)? {
+        if let Some(ty) = self.type_prefix(module, path, params, None)? {
             return Ok(Some((ty, None)));
         }
         let parts = self.path(module, path);
