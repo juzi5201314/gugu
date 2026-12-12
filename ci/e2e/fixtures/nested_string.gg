@@ -1,0 +1,17 @@
+//! 内层循环写回跨越两层循环的字符串绑定。
+use std.io.{println}
+
+fn main() {
+    let grid = ""
+    let y = 0
+    while y < 3 {
+        let x = 0
+        while x < 3 {
+            grid = grid + "#"
+            x = x + 1
+        }
+        grid = grid + "."
+        y = y + 1
+    }
+    println(grid)
+}

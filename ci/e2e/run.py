@@ -95,6 +95,7 @@ def main():
             ("formatting", 0),
             ("channel_negative_capacity", 1),
             ("channel_double_close", 1),
+            ("nested_string", 0),
         ):
             run_case(gugu, args.target, scratch, name, status)
         # 每个分片单独执行，限制单进程分配量，同时覆盖全部 UAX #15 数据。
