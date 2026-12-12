@@ -56,6 +56,54 @@ fn async_indirect_arguments_have_owned_typed_storage() {
     assert_ne!(calls[2].1[0] & crate::runtime::COROUTINE_RESULT_SRET, 0);
 }
 
+/// 只转移或复制载荷还不够；载荷所引用的槽不得留在已经返回的栈帧。
+#[test]
+fn asynchronous_references_keep_their_source_storage() {
+    use crate::frontend::gir::placement::PlacementKind;
+    use crate::lir::body::Op;
+
+    let compilation = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("../../../../ci/e2e/fixtures/async_references.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compilation.is_success(),
+        "{:?}",
+        compilation.diagnostics().items()
+    );
+    let bodies = compilation.lir.as_ref().unwrap().bodies();
+    for (name, expected) in [
+        ("start_local", 1),
+        ("start_field", 1),
+        ("start_nested", 2),
+        ("start_slice", 1),
+        ("start_array", 1),
+        ("keep_slice", 1),
+        ("queue_local", 1),
+        ("try_local", 1),
+        ("select_local", 1),
+    ] {
+        let slots = bodies
+            .iter()
+            .find(|body| body.name == name)
+            .unwrap()
+            .instructions
+            .iter()
+            .filter(|instruction| {
+                matches!(
+                    instruction.op,
+                    Op::GcAlloc {
+                        placement: PlacementKind::LocalHeap,
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert_eq!(slots, expected, "{name} 应只保活被引用的源槽");
+    }
+}
+
 #[test]
 fn async_results_x64_linux() {
     async_results(TargetName::X86_64Linux);

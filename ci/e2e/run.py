@@ -114,6 +114,7 @@ def main():
             ("select_join", 0),
             ("channel_worker", 0),
             ("channel_fan_in", 0),
+            ("async_references", 0),
             ("wide_arguments", 0),
             ("float_writeback", 0),
             ("primitive_method", 0),

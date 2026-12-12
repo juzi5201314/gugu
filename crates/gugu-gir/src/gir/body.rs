@@ -389,6 +389,30 @@ pub enum Rvalue {
     },
 }
 
+impl Rvalue {
+    /// 结果可能直接引用原槽。逃逸传播和物理存储必须对这些隐式取址达成一致。
+    pub fn borrowed_place(&self) -> Option<Place> {
+        let operand = match self {
+            Self::Ref(place) => return Some(*place),
+            Self::Cast {
+                kind: CastKind::ArrayToSlice,
+                operand,
+                ..
+            } => operand,
+            Self::Intrinsic {
+                op: IntrinsicOp::Subslice { slice: false },
+                operands,
+                ..
+            } => operands.first()?,
+            _ => return None,
+        };
+        match operand {
+            Operand::Copy(place) | Operand::MoveInternal(place) => Some(*place),
+            _ => None,
+        }
+    }
+}
+
 /// compiler 内部 intrinsic 闭集。
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum IntrinsicOp {

@@ -424,7 +424,7 @@ fn commit_case(base: uint, index: uint) byte {
     let handle = word(at + 8)
     if op == 0 {
         if word(handle + 24) != 0 { return 2 }
-        if channel_try_send(handle, as_ptr(word(at + 16)), as_ptr(0)) == 1 { return 1 }
+        if channel_try_send(handle, as_ptr(word(at + 16)), as_ptr(word(at + 24))) == 1 { return 1 }
         return 0
     }
     if op == 2 {

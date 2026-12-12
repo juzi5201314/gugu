@@ -358,6 +358,8 @@ HIR把无 case且无 default的形式标为 `SelectPlan::Never`。scheduler对�
 
 当前镜像以每个协程冷记录的 `select_rng` 保存独立 xoshiro256++ 状态，与 `std.random` 仅共用算法。第一次遇到多候选选择时，以单调时钟和冷记录地址混合、经 SplitMix64 展开；选择过程中不访问阻塞熵源。随机有界采样使用 threshold rejection。单 worker 镜像在 case 记录的最后一字原地生成 Fisher–Yates 排列，按排列提交第一个就绪分支，未就绪时也按该顺序登记；返回的仍是原始分支下标。排列不分配额外内存且不改变源码操作数求值顺序。
 
+发送分支提交时将 case 记录偏移 `+16` 的载荷地址与 `+24` 的受管车道表一并交给 `channel_try_send`。含根元素进入缓冲环时登记该槽的动态根，出队时恰好结清一次；普通发送、尝试发送与选择发送可交替使用同一通道。
+
 取得任何 source锁前，runtime按 `case_count` 准备 readiness scratch：case数不超过8时使用当前 processor 上 `SelectScratchCache` 的内联8个 `u64`；更大时按 size class或临时 extent取得 `ceil(case_count / 64)` 个 word，并把 handle 写入 `SelectTxn`。scratch不保存 managed pointer，cleanup后立即归还或进入不超过 `select_scratch_cache_bytes` 的 processor-local cache。case record还必须预留其临界写可能产生的 barrier entry；若当前 buffer不足，refill在锁外完成。
 
 ### 1–8 case 的展开路径

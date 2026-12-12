@@ -9,10 +9,10 @@ use crate::gir::placement::{ExportFlags, PlacementKind};
 use crate::hir;
 
 impl Builder<'_> {
-    pub(super) fn prepare_storage(&mut self) -> Result<(), Diagnostic> {
-        let shared_captures = self.shared_capture_targets()?;
-        let promotions = self.shared_capture_sources()?;
-        let mut addressed: Vec<_> = self
+    /// 只有地址本身被借用的槽才可能因导出被提升。字段写入也需要地址，
+    /// 但按值传递的聚合只会导出其中的引用，并不导出聚合暂存槽的地址。
+    fn borrowed_locals(&self) -> Vec<bool> {
+        let mut borrowed: Vec<_> = self
             .gir
             .locals
             .iter()
@@ -20,27 +20,42 @@ impl Builder<'_> {
             .collect();
         for statement in &self.gir.statements {
             match &statement.kind {
-                StatementKind::Assign(_, Rvalue::Ref(place) | Rvalue::RawAddress(place)) => {
-                    mark_address(&mut addressed, self.gir.projections_of(*place), *place)
+                StatementKind::Assign(_, Rvalue::RawAddress(place)) => {
+                    mark_address(&mut borrowed, self.gir.projections_of(*place), *place)
                 }
                 StatementKind::Assign(_, Rvalue::StackSlotAddress(local)) => {
-                    addressed[local.index()] = true
+                    borrowed[local.index()] = true
                 }
                 StatementKind::ScopedViewBegin { source, .. } => {
-                    mark_address(&mut addressed, self.gir.projections_of(*source), *source)
+                    mark_address(&mut borrowed, self.gir.projections_of(*source), *source)
                 }
-                StatementKind::Assign(
-                    _,
-                    Rvalue::Cast {
-                        kind: crate::gir::body::CastKind::ArrayToSlice,
-                        operand:
-                            crate::gir::body::Operand::Copy(place)
-                            | crate::gir::body::Operand::MoveInternal(place),
-                        ..
-                    },
-                ) => mark_address(&mut addressed, self.gir.projections_of(*place), *place),
+                StatementKind::Assign(_, rvalue) => {
+                    if let Some(place) = rvalue.borrowed_place() {
+                        // &[T; N] 转 &[T] 复用现有指针，不取指针临时值的地址。
+                        if matches!(rvalue, Rvalue::Cast { .. })
+                            && place.is_local()
+                            && matches!(
+                                self.kind(self.local_ty(place.local)),
+                                TypeKind::Reference(_)
+                            )
+                        {
+                            continue;
+                        }
+                        mark_address(&mut borrowed, self.gir.projections_of(place), place);
+                    }
+                }
                 _ => {}
             }
+        }
+        borrowed
+    }
+
+    pub(super) fn prepare_storage(&mut self) -> Result<(), Diagnostic> {
+        let shared_captures = self.shared_capture_targets()?;
+        let promotions = self.shared_capture_sources()?;
+        let borrowed = self.borrowed_locals();
+        let mut addressed = borrowed.clone();
+        for statement in &self.gir.statements {
             if let StatementKind::Assign(place, _) | StatementKind::SetDiscriminant { place, .. } =
                 &statement.kind
                 && !place.is_local()
@@ -97,12 +112,15 @@ impl Builder<'_> {
                 self.concrete.generic_body,
                 LocalId(id(index)),
             );
+            // 资源聚合的暂存槽还承载已导出的租约；不能改用函数返回时释放的栈槽。
+            let exported_slot =
+                borrowed[index] || (addressed[index] && self.layout(ty).passing.has_resource());
             let escape = local.pinned_storage
                 || placement.is_some_and(|record| {
                     record.export
                         & (ExportFlags::ESCAPE | ExportFlags::PUBLISH | ExportFlags::UNKNOWN)
                         != 0
-                        && addressed[index]
+                        && exported_slot
                 });
             if escape {
                 let placement = if self.layout(ty).passing.has_resource() {

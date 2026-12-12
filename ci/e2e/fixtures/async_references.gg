@@ -1,0 +1,84 @@
+//! 创建者返回后，协程、切片与缓冲通道仍引用原槽。
+use std.io.{println}
+
+struct Point { x: int, y: int }
+struct Holder { one: &int, two: &int }
+
+fn read_number(value: &int) int = *value
+fn add_holder(pair: Holder) int = *pair.one + *pair.two
+fn sum_slice(values: &[int]) int = values[0] + values[1]
+
+fn start_local(n: int) Join[int] {
+    let local = n
+    async read_number(&local)
+}
+
+fn start_field(n: int) Join[int] {
+    let point = Point { x: n, y: n + 1 }
+    async read_number(&point.y)
+}
+
+fn start_nested(n: int) Join[int] {
+    let one = n
+    let two = n + 3
+    async add_holder(Holder { one: &one, two: &two })
+}
+
+fn start_slice(n: int) Join[int] {
+    let values = [n, n + 1, n + 2, n + 3]
+    let tail = values[1..]
+    async sum_slice(tail[1..3])
+}
+
+fn start_array(n: int) Join[int] {
+    let values = [n, n + 2]
+    async sum_slice(&values)
+}
+
+fn keep_slice(n: int) &[int] {
+    let values = [n, n + 1, n + 2]
+    values[1..]
+}
+
+fn queue_local(c: chan[&int], n: int) {
+    let local = n
+    c.send(&local)
+}
+
+fn try_local(c: chan[&int], n: int) {
+    let local = n
+    match c.try_send(&local) { Ok(_) => (), Err(_) => panic("try_send") }
+}
+
+fn select_local(c: chan[&int], n: int) {
+    let local = n
+    select { c.send(&local) => () }
+}
+
+fn result(job: Join[int]) int = match job.wait() { Ok(x) => x, Err(_) => panic("wait") }
+fn take_number(c: chan[&int]) int = match c.recv() { Ok(x) => *x, Err(_) => panic("recv") }
+
+fn main() {
+    let a = start_local(4)
+    let b = start_local(10)
+    let c = start_field(5)
+    let d = start_nested(12)
+    let e = start_slice(4)
+    let f = start_array(17)
+    let saved = keep_slice(30)
+    let more = keep_slice(40)
+    println(result(a), "|", result(b), "|", result(c), "|", result(d))
+    println(result(e), "|", result(f), "|", sum_slice(saved), "|", sum_slice(more))
+
+    let queue = chan[&int](4)
+    queue_local(queue, 4)
+    queue_local(queue, 10)
+    try_local(queue, 13)
+    select_local(queue, 17)
+    println(take_number(queue), "|", take_number(queue), "|", take_number(queue), "|", take_number(queue))
+
+    let shared = 21
+    queue.send(&shared)
+    shared = 34
+    println(take_number(queue))
+}

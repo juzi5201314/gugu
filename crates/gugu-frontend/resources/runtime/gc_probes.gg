@@ -5,7 +5,7 @@ use std.runtime.gc.{gc_config_arena_bytes, gc_config_block_bytes, gc_config_card
 use std.runtime.heap.{gc_alloc_slow, gc_move_one, heap_large_resolve, heap_local_arena, heap_mark_begin, heap_mark_end, heap_mark_test_and_set, heap_metadata, heap_resolve_object, heap_stack_scanned, heap_word, ARENA_CARDS_OFFSET, ARENA_MARK_OFFSET, ARENA_PAGE_COVER_OFFSET, CONTROL_FORWARDED, CONTROL_GENERATION_MASK, CONTROL_GENERATION_SHIFT, CONTROL_LARGE_OBJECT, CONTROL_TYPE_MASK, EDGE_RECORDS_OFFSET, EDGE_RECORD_BYTES, GENERATION_OLD, PROCESSOR_BARRIER_SCRATCH_OFFSET, PROCESSOR_EDGE_SCRATCH_OFFSET}
 use std.runtime.trace.{trace_advance, trace_arena_slots, trace_begin, trace_complete, trace_cursor, trace_grant, trace_last_op, trace_last_word, trace_open, trace_pointers, trace_spent, TRACE_COMPLETE, TRACE_PENDING, TRACE_VISIT}
 use std.runtime.channel.{channel_new, channel_receive, channel_send}
-use std.runtime.roots.{gc_walk_roots, gc_visit_dynamic_roots, gc_roots_section, gc_roots_base, gc_roots_length, gc_root_function as root_function, gc_root_map as root_map, ROOT_KIND_DIRECT, ROOT_NO_ENTRY, ROOT_SCAN_HEADER_BYTES, SAFEPOINT_KIND_CALL_RETURN}
+use std.runtime.roots.{gc_walk_roots, gc_visit_dynamic_roots, gc_roots_section, gc_roots_base, gc_roots_length, gc_root_function as root_function, gc_root_map as root_map, ROOT_KIND_DIRECT, ROOT_KIND_INTERIOR, ROOT_NO_ENTRY, ROOT_SCAN_HEADER_BYTES, SAFEPOINT_KIND_CALL_RETURN}
 use std.runtime.scheduler.{yield_now, dynamic_root_count, dynamic_root_record, COROUTINE_COLD_RESULT_OFFSET, COROUTINE_PACK_LANES, DYNAMIC_ROOT_COUNT_OFFSET, DYNAMIC_ROOT_DESCRIPTOR_OFFSET, DYNAMIC_ROOT_FLAG_INITIALIZED, DYNAMIC_ROOT_FLAGS_OFFSET, DYNAMIC_ROOT_KIND_CHANNEL_SLOT, DYNAMIC_ROOT_KIND_OFFSET, DYNAMIC_ROOT_KIND_SPAWN_PAYLOAD, DYNAMIC_ROOT_SLOT_OFFSET}
 use std.runtime.collect.{gc_collect_major, gc_collect_minor, gc_evacuated_objects, gc_major_cycles, gc_minor_cycles, gc_reclaimed_bytes}
 use std.runtime.region.{region_exports, region_new, region_pin, region_promote, region_reset, region_transfer, region_unpin}
@@ -727,6 +727,26 @@ pub fn root_map_probe() uint {
     0
 }
 
+/// select 发送必须像普通 send 一样登记环槽内的引用；不能只在出队时尝试结清。
+fn select_send_probe(processor: uint, buffer: uint, baseline: uint) uint {
+    let mail = chan[&int](1)
+    let item = 71
+    select { mail.send(&item) => () }
+    if dynamic_root_count(processor) != baseline + 1 { return 115 }
+    probe_store_word(buffer, uint(0))
+    probe_store_word(buffer + 8, uint(0))
+    let visited = gc_visit_dynamic_roots(processor, buffer, uint(4))
+    let head = buffer + ROOT_SCAN_HEADER_BYTES
+    if visited != 1 || probe_word(head + 8) != ROOT_KIND_INTERIOR { return 116 }
+    item = 72
+    match mail.recv() {
+        Ok(value) => { if *value != 72 { return 117 } }
+        Err(_) => { return 118 }
+    }
+    if dynamic_root_count(processor) != baseline { return 119 }
+    0
+}
+
 /// select 获胜项：join 分支的登记/结清时序与载荷整份交付都必须在 select 提交路径上成立。
 ///
 /// 断言：结果发布后 `dynamic_root_count == baseline + 1`；访客按 lane map 读出 `DIRECT` 根、
@@ -788,7 +808,7 @@ pub fn select_probe() uint {
         probe_fail(uint(114), dynamic_root_count(processor), baseline, uint(0))
         return 114
     }
-    0
+    select_send_probe(processor, buffer, baseline)
 }
 
 /// 向探针缓冲区写一个字节，返回下一个下标。

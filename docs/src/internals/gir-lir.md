@@ -52,7 +52,7 @@ GIR 和 LIR 分别以一个函数、闭包、初始化器或编译器生成 glue
 - `signature`：规范化参数、返回类型和 effect；
 - `source_scopes`：可恢复到 HIR span 的内联作用域树；
 - `flags`：是否可 panic、可 suspend、可分配、含 unsafe 或属于 runtime glue；
-- `revision`：GIR 的结构版本由 `GIR_REVISION` 固定；当前 GIR 为 14，LIR 为 41，concrete GIR schema 为 10，LIR build schema 为 45。
+- `revision`：GIR 的结构版本由 `GIR_REVISION` 固定；当前 GIR 为 14，LIR 为 42，concrete GIR schema 为 10，LIR build schema 为 46。
 
 HIR 聚合与具体 GIR 布局按声明顺序保存枚举判别值，稳定类型键包含这张表。语义 GIR 的变体编号仍为稠密下标；LIR 在写入 tag 时映射到 repr 值，读取判别值、比较与根初始化时恢复该编号。128 位 repr 的高字为符号扩展，因为语言判别值必须是 `int`；低 64 位足以唯一辨认变体。
 
@@ -204,7 +204,7 @@ terminator 固定为：
 - `Suspend { reason, resume, cancelled, safepoint }`；
 - `SelectCommit { cases, ready, suspend, safepoint }`。
 
-`Panic.location` 固定为原始 panic 表达式位置，包括编译器生成的检查失败与 channel send 取消；它不从 block source 推断。LIR lowering 使用 `SourceMap` 将该位置转为只读常量路径、1-based 行号和列号，通过 `RuntimeCall::Panic` 的显式 ABI lanes 传入镜像 runtime；常量内不含指针，因此复用普通 `Symbol::Data` relocation。`ResumePanic` 的机器入口取出已展开帧的调用者返回 PC，在 unwind 表中查找该调用点的 landing：外围清理 landing 完成后再次进入 `ResumePanic`，最近的 `std.panic.catch` landing 则以 `PanicTake` 取得消息与原始位置并构造 `Err(Panic)`。传播时以精确返回 PC 查询调用者安全点，接受普通返回与挂起返回类别；函数表中存在调用帧却没有该 PC 的 landing 仍属 fatal。未遇到捕获边界时沿既有协程完成路径交付未处理 panic。`BuildGenericGir` 当前 schema 为 32，包含 defer 的统一调用准备、切片模式长度检查、Range 值端点快照、PanicTake 捕获边及异常出口的独立存储状态；LIR build schema 为 41，包含协程局部槽定位、动态切片下标、显式枚举判别值、受管静态槽根登记、通道结果分支构造及 PanicTake runtime 调用。
+`Panic.location` 固定为原始 panic 表达式位置，包括编译器生成的检查失败与 channel send 取消；它不从 block source 推断。LIR lowering 使用 `SourceMap` 将该位置转为只读常量路径、1-based 行号和列号，通过 `RuntimeCall::Panic` 的显式 ABI lanes 传入镜像 runtime；常量内不含指针，因此复用普通 `Symbol::Data` relocation。`ResumePanic` 的机器入口取出已展开帧的调用者返回 PC，在 unwind 表中查找该调用点的 landing：外围清理 landing 完成后再次进入 `ResumePanic`，最近的 `std.panic.catch` landing 则以 `PanicTake` 取得消息与原始位置并构造 `Err(Panic)`。传播时以精确返回 PC 查询调用者安全点，接受普通返回与挂起返回类别；函数表中存在调用帧却没有该 PC 的 landing 仍属 fatal。未遇到捕获边界时沿既有协程完成路径交付未处理 panic。`BuildGenericGir` 当前 schema 为 36，包含 defer 的统一调用准备、切片模式长度检查、Range 值端点快照、PanicTake 捕获边及异常出口的独立存储状态；LIR build schema 为 46，包含协程局部槽定位、动态切片下标、显式枚举判别值、受管静态槽根登记、通道结果分支构造及 PanicTake runtime 调用。
 
 `Panic` 保留单字句柄 ABI。字段投影先读句柄，再从自持记录的偏移 0 和 16 取得 `string` 消息和 `std.src.Location`；位置内部继续按普通字段投影。`OnceLock` 与 `timeout` 共用 `panic_rethrow`，在恢复六字记录后走 `ResumePanic`，不把重新传播点当成原始调用点。
 返回 `!` 的普通调用保留原有 unwind 边并以 `Unreachable` 终止 normal 块，不将不存在的返回值复制到分支合流槽。
@@ -261,7 +261,7 @@ Range 原生循环按迭代对象的类型识别，不依赖 HIR 是否仍是区
 
 `spawn_argument` 从已准备的实参副本交接。间接 ABI 的按值参数用与 sret 相同的 `spawn_payload` 路径按实际类型分配，由参数包直接根保活，不能把调用方临时地址交给异步入口。包含资源的载荷使用 `Resource` placement；`ValueTransfer` 发布并搬运资源，`ValueForget` 清空已移交的源槽。入口复制到参数槽后同样清空中转载荷的资源字段，不重复取得或释放租约。
 
-LIR query/world schema 为 45、body revision 为 41，包含逐根动态字节地址、C 聚合自然对齐、零大小 dyn 载荷分配、scoped callback 的 view 参数车道、函数句柄入口适配及协程 sret 参数包定位，以及按协程定位的 static、切片模式下标、整数 repr 判别值、受管静态槽的根登记调用、通道结果的分支构造及 Panic 记录字段投影、Any 类型查询与恢复的直接降级。
+LIR query/world schema 为 46、body revision 为 42，包含逐根动态字节地址、C 聚合自然对齐、零大小 dyn 载荷分配、scoped callback 的 view 参数车道、函数句柄入口适配及协程 sret 参数包定位，以及按协程定位的 static、切片模式下标、整数 repr 判别值、受管静态槽的根登记调用、通道结果的分支构造及 Panic 记录字段投影、Any 类型查询与恢复的直接降级。
 受管 sret 和间接按值入口参数均按内部指针追踪，以覆盖调用方栈槽和可移动的协程载荷对象；C 回调适配器中的原生参数包仍保持 Foreign 来源，不通过 pointer cast 提升追踪权限。
 
 `try_send` / `try_recv` 的 Result 按 runtime 状态分别构造成功与失败变体。成功时才复制接收载荷，失败时才写错误判别字；不能把两个变体依次写入同一联合载荷槽，也不能在失败时读取尚未交付的接收临时槽。
@@ -314,7 +314,9 @@ BTreeMap 使用持久 AVL 树：节点保存 K/V、左右子树与高度，插�
 
 Map 的 with_ref / for_each_ref 在共享 State 增加 view 计数并用 defer 在退出时减少；insert / remove / update 和 Entry 操作先检查该计数，所以别名写入和无效果的写调用也会 panic。Entry 只保存共享 Map 句柄和键，每次访问重新查询当前根，不保存易失效的节点地址。执行测试使用生产 LIR 的进程内解释器，view 标记由生产 verifier 检查，解释器在 Runtime(Panic) 边界报告 payload；该测试钩子不模拟完整 panic 展开。
 
-管线为 `BuildGenericGir` → `mono` → `late` → `attach_fragments` → `WholeProgramAnalysis`（schema 7，`analysis_semantics_revision = 9`）→ `EscapeAndPlacement`（query **29**，schema 4，域 `gugu-escape-placement-v1`）→ `PublicFunctionSummary`。placement 只记录、不改写 CFG。分析使用放置前的 GIR 指纹，避免循环。`GirWorldV1` schema **4** 携带 `PlacementWorldV1`；world 指纹域为 `gugu-gir-world-v3`。分析预算耗尽按 body 判定：只有至少一个实例的自身 SCC 或可达 callee SCC 耗尽预算的 owner（`AnalysisWorldV1.exhausted_owners`）整体按 unknown 放置，与耗尽分量没有调用关系的 body 不受影响，因此用户程序的分析负担不会改变不调用用户代码的内建 body 的 placement。未逃逸槽为 Stack；`address_taken` 且引用导出时按 publish / foreign / 其它分别选 SharedHeap / Pinned / LocalHeap。含 resource passing 的分配保持 Resource placement，不进入 TurnRegion。OS 句柄与租约计数保存在独立、稳定的控制页；语言值载体可以由 GC 分配和搬迁，并以 `CONTROL_HAS_RESOURCE_INSTANCE` 标记。搬迁仅转移标记，不增减租约；未搬迁的 nursery 死对象及 major 死对象回收前执行 descriptor 驱动的资源释放。聚合字段中的引用参加逃逸传播，避免返回的链节点仍落在栈上；unknown / alias / foreign / escape / publish 按相应 managed 规则选择。分配点无私有证明不得选 `TurnRegion`；`TurnRegion` 要求 `Proved` 且无 UNKNOWN|PUBLISH|FOREIGN|RESOURCE|ALIAS。纯位 `ValueAction` 不进入分析 heap/alias，以免破坏范围证明。
+管线为 `BuildGenericGir` → `mono` → `late` → `attach_fragments` → `WholeProgramAnalysis`（schema 7，`analysis_semantics_revision = 9`）→ `EscapeAndPlacement`（query **29**，schema 5，域 `gugu-escape-placement-v1`）→ `PublicFunctionSummary`。placement 只记录、不改写 CFG。分析使用放置前的 GIR 指纹，避免循环。`GirWorldV1` schema **6** 携带 `PlacementWorldV1`；world 指纹域为 `gugu-gir-world-v3`。分析预算耗尽按 body 判定：只有至少一个实例的自身 SCC 或可达 callee SCC 耗尽预算的 owner（`AnalysisWorldV1.exhausted_owners`）整体按 unknown 放置，与耗尽分量没有调用关系的 body 不受影响，因此用户程序的分析负担不会改变不调用用户代码的内建 body 的 placement。未逃逸槽为 Stack；`address_taken` 且引用导出时按 publish / foreign / 其它分别选 SharedHeap / Pinned / LocalHeap。含 resource passing 的分配保持 Resource placement，不进入 TurnRegion。OS 句柄与租约计数保存在独立、稳定的控制页；语言值载体可以由 GC 分配和搬迁，并以 `CONTROL_HAS_RESOURCE_INSTANCE` 标记。搬迁仅转移标记，不增减租约；未搬迁的 nursery 死对象及 major 死对象回收前执行 descriptor 驱动的资源释放。聚合字段中的引用参加逃逸传播，避免返回的链节点仍落在栈上；unknown / alias / foreign / escape / publish 按相应 managed 规则选择。分配点无私有证明不得选 `TurnRegion`；`TurnRegion` 要求 `Proved` 且无 UNKNOWN|PUBLISH|FOREIGN|RESOURCE|ALIAS。纯位 `ValueAction` 不进入分析 heap/alias，以免破坏范围证明。
+
+`Spawn` 的实参与可调用值按逃逸处理。`Ref`、数组转切片及直接数组切片共用 `borrowed_place` 判定，既为逃逸分析提供反向引用边，也在 LIR 存储准备时保留实际取址的槽。再次切片和 `&[T; N]` 到 `&[T]` 的转换只转发 backing 的引用，不保活临时切片头或指针。普通聚合的字段写入需要可寻址的暂存槽，但不会使暂存槽本身逃逸；即使按值聚合中的引用被导出，也只为被借用的源槽延长寿命。承载已导出租约的资源聚合仍须保留 Resource placement，不能在函数退出时按栈资源释放。`CHANNEL_SEND` 在跨引用边时使原槽逃逸，不妨碍按值闭包的 region 移交；`try_send` 没有挂起出口供移交，按载荷可被队列保留处理。
 
 placement schema 2 在分配点之外新增 region 计划：CFG 去掉直接挂起（`Suspend`、`SelectCommit { suspend }`）与出口（`Panic`/`Return`/`ResumePanic`/`Abort`/`Unreachable`）后按连通段分段，每段至多一个 region 计划，记录该段的分配点、声明 export summary、出口列表与哪些出口整体移交所有权（`RegionExit.transfer`）。可调用边界不是 region 出口：调用的 callee 只在调用者下一次直接挂起或出口前返回，期间调用者不会 reset。分配点必须支配段的每个出口；出口处终结符读取的、能追溯到分配点的局部必须全部是 send 值，且任何可达局部都不得在出口之后仍 live，否则该段不得选 `TurnRegion`。被 channel send 读取的值带 `CHANNEL_SEND` 位而不是 `PUBLISH|ESCAPE`：只有「sender 之后不再使用」才留下 region 并标记移交，否则退回 `SharedHeap`。带环境的闭包才产生环境分配点；无捕获的函数项引用不分配。`ImagePlan` 增加 `placement-count`、`turn-region-count`、`local-heap-count`、`shared-heap-count`、`placement-fingerprint`，以及 TurnRegion 契约的 `turn-region-sites`、`turn-region-publish-sites`、`turn-region-reset-sites`、`turn-region-promote-sites`、`turn-region-transfer-sites`、`turn-region-capacity-class-count`、`turn-region-object-limit`、`turn-region-max-bytes`、`turn-region-total-bytes`、`turn-region-contract-fingerprint`、`turn-region-demand`。`-Zdump-gir` 打印 ValueAction / ResourceAction / CowSnapshot 与 placement 表。堆装箱改写与 monomorphic GIR 替换尚未物化。
 

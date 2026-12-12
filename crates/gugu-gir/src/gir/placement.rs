@@ -93,7 +93,7 @@ fn finalize_world_and_payload(
     (world, payload)
 }
 
-pub const PLACEMENT_SCHEMA: u32 = 4;
+pub const PLACEMENT_SCHEMA: u32 = 5;
 
 /// export summary 位：逃逸、别名、资源、FFI、发布、未知、可转移与被 send 读取。上界 8 位。
 pub struct ExportFlags;
@@ -725,6 +725,10 @@ fn seed_assign(
     flags: &mut [u8],
     edges: &mut Vec<(u32, u32, bool)>,
 ) {
+    if let Some(src) = rvalue.borrowed_place() {
+        connect_places(body, table, dest, &src, true, edges);
+        return;
+    }
     match rvalue {
         Rvalue::Use(operand) | Rvalue::Cast { operand, .. } | Rvalue::DynErase { operand, .. } => {
             connect(body, table, dest, operand, false, edges);
@@ -732,20 +736,17 @@ fn seed_assign(
         Rvalue::ValueCopy(src) | Rvalue::CowSnapshot(src) => {
             connect_places(body, table, dest, src, false, edges);
         }
-        Rvalue::Ref(src) => {
-            connect_places(body, table, dest, src, true, edges);
-            if body.locals[src.local.index()].address_taken {
-                mark_place(flags, *src, 0);
+        // 已有切片再切片转发 backing 的引用，不取切片头本身的地址。
+        Rvalue::Intrinsic {
+            op: IntrinsicOp::Subslice { slice: true },
+            operands,
+            ..
+        } => {
+            // 起点与终点是普通整数，不属于被转发的值。
+            if let Some(base) = operands.first() {
+                connect(body, table, dest, base, false, edges);
             }
         }
-        Rvalue::AllocObject { .. } | Rvalue::AllocArray { .. } => {
-            mark_place(flags, *dest, 0);
-        }
-        // 通道与协程创建是跨 owner 共享对象：本身永不进入 TurnRegion，也使宿主值成为发布值。
-        Rvalue::Intrinsic {
-            op: IntrinsicOp::ChanNew | IntrinsicOp::Spawn(_),
-            ..
-        } => mark_place(flags, *dest, ExportFlags::PUBLISH | ExportFlags::ESCAPE),
         // 闭包值的环境持有被捕获槽的地址：捕获源槽因此按逃逸处理，不能选 TurnRegion。
         Rvalue::FunctionValue(candidate) => {
             mark_captures(module, body, owner_by_def, candidate.definition, flags);
@@ -754,9 +755,36 @@ fn seed_assign(
             kind: AggregateKind::Closure(definition) | AggregateKind::Coroutine(definition),
             ..
         } => mark_captures(module, body, owner_by_def, *definition, flags),
-        Rvalue::Aggregate { operands, .. } => {
+        Rvalue::Aggregate { operands, .. }
+        | Rvalue::Intrinsic {
+            op: IntrinsicOp::PackSlice,
+            operands,
+            ..
+        } => {
             for operand in operands {
                 connect(body, table, dest, operand, false, edges);
+            }
+        }
+        Rvalue::Intrinsic { op, operands, .. } => seed_retained(op, operands, *dest, flags),
+        _ => {}
+    }
+}
+
+fn seed_retained(op: &IntrinsicOp, operands: &[Operand], dest: Place, flags: &mut [u8]) {
+    match op {
+        IntrinsicOp::ChanNew | IntrinsicOp::Spawn(_) => {
+            mark_place(flags, dest, ExportFlags::PUBLISH | ExportFlags::ESCAPE);
+            // 任务可以晚于启动方返回；实参中的引用保留原槽，而非发布槽的副本。
+            if matches!(op, IntrinsicOp::Spawn(_)) {
+                for operand in operands {
+                    mark_operand(flags, operand, ExportFlags::ESCAPE);
+                }
+            }
+        }
+        IntrinsicOp::ChanTrySend => {
+            // 尝试发送没有可供 region 移交的挂起边，成功时载荷仍可由队列保留。
+            if let Some(value) = operands.get(1) {
+                mark_operand(flags, value, ExportFlags::ESCAPE);
             }
         }
         _ => {}
@@ -913,8 +941,13 @@ fn propagate(flags: &mut [u8], edges: &[(u32, u32, bool)]) {
 
 fn ref_export(dest: u8) -> u8 {
     let mut out = 0;
+    // send 可整体移交私有 region，但不能移交发送者自己的栈槽。
     if dest
-        & (ExportFlags::ESCAPE | ExportFlags::PUBLISH | ExportFlags::FOREIGN | ExportFlags::UNKNOWN)
+        & (ExportFlags::ESCAPE
+            | ExportFlags::PUBLISH
+            | ExportFlags::FOREIGN
+            | ExportFlags::UNKNOWN
+            | ExportFlags::CHANNEL_SEND)
         != 0
     {
         out |= ExportFlags::ESCAPE;
