@@ -42,4 +42,9 @@ gugu build -A                                # 放行全部（慎用）
 
 ## 缓存
 
-全局 action cache 在 `--cache-dir`（默认用户缓存目录）下内容寻址；`gugu cache dir|clean|gc|verify` 管理，`gugu clean` 只删 `target/`、不动全局缓存，`gugu clean --all` 全清。产物物化布局见[工具链与命令行](../spec/toolchain-cli.md)。
+编译缓存按内容寻址。用 `gugu cache dir` 查看位置，`gugu cache verify` 校验缓存，`gugu cache gc` 回收旧条目。
+
+- 只想重新生成项目产物：`gugu clean` 删除构建目录，保留缓存。默认目录是工作区的 `target/`；如果改过 `--target-dir` 或 `GUGU_TARGET_DIR`，先确认实际目录可以整个删除。
+- 只想清理缓存：`gugu clean --cache`（也可用 `gugu cache clean`）清理编译缓存，`gugu clean --registry` 清理 registry 下载的依赖。两种选项可以一起使用，此时保留构建目录。
+
+`gugu clean --all` 还会删除构建目录。清理范围和路径设置见[工具链与命令行](../spec/toolchain-cli.md)。

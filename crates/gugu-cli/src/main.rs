@@ -257,12 +257,15 @@ pub(crate) enum Command {
         #[arg(long)]
         no_deps: bool,
     },
-    /// 删除 workspace 或编译缓存。
+    /// 默认删除构建目录（通常是工作区的 target/，可由 --target-dir 覆盖）。
     Clean {
+        /// 清理编译缓存。可与 --registry 合用，保留构建目录。
         #[arg(long)]
         cache: bool,
+        /// 清理 registry 依赖缓存，保留 path 和 Git 来源的依赖条目。
         #[arg(long)]
         registry: bool,
+        /// 删除构建目录，同时清理编译缓存和 registry 依赖缓存。
         #[arg(long)]
         all: bool,
     },

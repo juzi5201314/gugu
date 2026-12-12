@@ -13,7 +13,7 @@
 | `gugu test` / `gugu bench` | test/bench 域（宿主目标） |
 | `gugu fmt [--check] [--all]` | 默认写回当前包；`--check` 只检查，`--all` 选择整个工作区 |
 | `gugu doc [--open] [--no-deps]` | 生成 HTML API 文档到 `target/doc/` |
-| `gugu clean` | 默认只删除 `target/`；其他选项有 `--cache`、`--registry`、`--all` |
+| `gugu clean` | 默认删除构建目录；`--cache` 清理编译缓存，`--registry` 清理 registry 依赖缓存，`--all` 同时处理三者 |
 | `gugu add` / `remove` / `update` / `tree` / `vendor` | 依赖管理 |
 | `gugu package` / `publish` / `yank` / `login` | 发布流 |
 | `gugu cache <子命令>` | 管理编译缓存：`dir`、`clean`、`gc`、`verify` |

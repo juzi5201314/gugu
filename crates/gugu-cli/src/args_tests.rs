@@ -34,6 +34,41 @@ fn fmt_help_explains_read_only_check_and_workspace_selection() {
 }
 
 #[test]
+fn clean_help_distinguishes_build_outputs_from_both_caches() {
+    let mut root = super::help_tree();
+    let clean = root.find_subcommand_mut("clean").unwrap();
+    let about = clean.get_about().unwrap().to_string();
+    assert!(
+        about.contains("构建目录") && about.contains("target/"),
+        "{about}"
+    );
+    let option = |name: &str| {
+        clean
+            .get_arguments()
+            .find(|arg| arg.get_long() == Some(name))
+            .and_then(|arg| arg.get_help())
+            .expect("清理选项需要说明作用范围")
+            .to_string()
+    };
+    assert!(option("cache").contains("编译缓存"));
+    assert!(option("registry").contains("registry 依赖缓存"));
+    let all = option("all");
+    for scope in ["构建目录", "编译缓存", "registry 依赖缓存"] {
+        assert!(all.contains(scope), "缺少 {scope}：{all}");
+    }
+
+    let cli = Cli::try_parse_from(["gugu", "clean", "--cache", "--registry"]).unwrap();
+    assert!(matches!(
+        cli.command,
+        Some(Command::Clean {
+            cache: true,
+            registry: true,
+            all: false
+        })
+    ));
+}
+
+#[test]
 fn optimization_aliases_and_conflicts() {
     use super::{OptimizationGoal, parse_arguments};
     let parse = |args: &[&str]| parse_arguments(args.iter().map(std::ffi::OsString::from));

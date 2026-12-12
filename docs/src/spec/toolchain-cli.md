@@ -140,7 +140,17 @@ runtime 契约签名的记录目录不计入 executable mono/GIR/LIR body 数量
 
 ### `gugu clean`
 
-删除 workspace `target/`。`--cache` 删除全局编译缓存；`--registry` 删除 registry 缓存；`--all` 删除全部缓存。
+默认删除工作区的构建目录，通常是 `target/`。若通过 `--target-dir`、`GUGU_TARGET_DIR` 或配置指定了其他目录，删除的是实际选中的整个目录。使用自定义路径时，应先确认其中只有可重新生成的产物。
+
+| 选项 | 构建目录 | 编译缓存 | registry 依赖缓存 |
+| --- | --- | --- | --- |
+| 不带清理选项 | 删除 | 保留 | 保留 |
+| `--cache` | 保留 | 清理 | 保留 |
+| `--registry` | 保留 | 保留 | 清理 |
+| `--cache --registry` | 保留 | 清理 | 清理 |
+| `--all` | 删除 | 清理 | 清理 |
+
+缓存选项作用于当前配置的缓存根目录，可由 `--cache-dir` 覆盖。清理 registry 来源的依赖缓存不会清理 path 或 Git 来源的依赖条目。
 
 ### `gugu add <package>`
 
