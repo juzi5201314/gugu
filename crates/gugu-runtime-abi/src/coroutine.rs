@@ -84,6 +84,7 @@ pub struct A64Context {
 pub struct A64MorestackMailbox {
     pub hot: u64,
     pub entry_sp: u64,
+    /// 栈增长时是候选低水位；协程正常返回时保存第二个整数返回字 x1。
     pub candidate: u64,
     /// 栈增长时是所需字节数；协程正常返回时复用为 d0 的原始位。
     pub required: u64,
@@ -516,7 +517,7 @@ pub struct MorestackMailbox {
     pub hot: u64,
     /// 片段入口 `rsp`。
     pub entry_rsp: u64,
-    /// 片段入口候选低水位 `r11`。
+    /// 栈增长时是候选低水位 `r11`；协程正常返回时保存第二个整数返回字 rbx。
     pub candidate: u64,
     /// 栈增长时是 `entry_rsp + 8 - candidate`；协程正常返回时复用为 xmm0 的低 64 位。
     pub required: u64,
@@ -541,6 +542,8 @@ const _: () = {
     assert!(std::mem::offset_of!(CoroutineCold, coroutine_locals) == 400);
     assert!(std::mem::offset_of!(CoroutineCold, payload_state) == 504);
     assert!(size_of::<MorestackMailbox>() == 104 && align_of::<MorestackMailbox>() == 8);
+    assert!(std::mem::offset_of!(MorestackMailbox, candidate) == 16);
+    assert!(std::mem::offset_of!(A64MorestackMailbox, candidate) == 16);
     assert!(std::mem::offset_of!(MorestackMailbox, required) == 24);
     assert!(std::mem::offset_of!(A64MorestackMailbox, required) == 24);
     assert!(std::mem::offset_of!(MorestackMailbox, system_context) == 40);

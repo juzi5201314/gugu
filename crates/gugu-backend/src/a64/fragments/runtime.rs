@@ -140,7 +140,7 @@ pub fn main_return(context_switch: &str, restore_offset: u32) -> Fragment {
     b.finish()
 }
 
-/// 栈上入参 `[sp] = code, [sp+8] = pack`；pack 九条整数道入 x0-x8，八条浮点道入 v0-v7。
+/// 栈上入参 `[sp] = code, [sp+8] = pack`；前八条整数道入 x0-x7，八条浮点道入 v0-v7。
 /// 协程返回后登记整数和浮点返回寄存器，再恢复系统上下文。
 pub fn coroutine_enter(context_switch: &str, restore_offset: u32) -> Fragment {
     let mut b = Builder::default();
@@ -169,6 +169,8 @@ pub fn coroutine_enter(context_switch: &str, restore_offset: u32) -> Fragment {
             coroutine_pack_integer_offset(lane),
         );
     }
+    // A64 内部 ABI 的第九个整数参数在调用方 [sp]；入口地址已在 x9，可复用原槽。
+    b.memory("str.X.Unsigned", Reg::x(8), SP, 0);
     b.emit("blr", [reg(code)]);
     let scratch = Reg::x(9);
     mailbox(&mut b, scratch);
@@ -184,10 +186,9 @@ pub fn coroutine_enter(context_switch: &str, restore_offset: u32) -> Fragment {
         scratch,
         offset_of!(MorestackMailbox, processor),
     );
-    b.add(Reg::x(10), SP, 0);
     b.memory(
         "str.X.Unsigned",
-        Reg::x(10),
+        Reg::x(1),
         scratch,
         offset_of!(MorestackMailbox, candidate),
     );

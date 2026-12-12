@@ -319,32 +319,33 @@ fn coroutine_enter_loads_pack_lanes_calls_code_and_restores() {
             coroutine_pack_integer_offset(lane as usize)
         ));
     }
-    assert_eq!(form(&code[19]), "blr");
+    assert!(memory(&code[19..20], "str.X.Unsigned", Reg::x(8), SP, 0));
+    assert_eq!(form(&code[20]), "blr");
     assert!(memory(
-        &code[20..21],
+        &code[21..22],
         "ldr.X.Unsigned",
         X9,
         PROCESSOR,
         PROCESSOR_STATE_OFFSET
     ));
     assert!(memory(
-        &code[21..23],
+        &code[22..24],
         "str.X.Unsigned",
         Reg::x(0),
         X9,
         offset_of!(MorestackMailbox, return_value)
     ));
     assert!(memory(
-        &code[21..23],
+        &code[22..24],
         "str.X.Unsigned",
         PROCESSOR,
         X9,
         offset_of!(MorestackMailbox, processor)
     ));
     assert!(memory(
-        &code[23..25],
+        &code[24..25],
         "str.X.Unsigned",
-        X10,
+        Reg::x(1),
         X9,
         offset_of!(MorestackMailbox, candidate)
     ));

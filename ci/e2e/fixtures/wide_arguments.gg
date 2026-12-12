@@ -4,6 +4,13 @@ use std.io.{println}
 fn wide(p0: int, _p1: int, _p2: int, _p3: int, _p4: int, _p5: int,
         _p6: int, _p7: int, _p8: int, _p9: int, _p10: int, p11: int) int = p0 + p11
 
+fn ninth(first: int, _a: int, _b: int, _c: int, _d: int, _e: int, _f: int, _g: int, last: int) int = first + last
+fn two_words(x: u128) u128 = (x << 70) + 15
+
 fn main() {
     println(wide(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11))
+    let integer = async ninth(1, 2, 3, 4, 5, 6, 7, 8, 9)
+    let pair = async two_words(3)
+    match integer.wait() { Ok(value) => println(value), Err(_) => panic("第九个整数参数调用失败") }
+    match pair.wait() { Ok(value) => println(value == two_words(3)), Err(_) => panic("双字返回失败") }
 }

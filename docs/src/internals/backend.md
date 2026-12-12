@@ -853,7 +853,7 @@ TLS 与普通 global 同形落 `__bss` 零初始化块（mangle 不消费 thread
 `context_switch + restore_offset`）、`current_slot`（x27 → x0）、`process_exit` 与
 `report_write`（Linux `exit_group`/`write` syscall，Darwin 尾调 libSystem `exit`/`write`）、
 `main_return` 与 `coroutine_enter`（mailbox 写 reason=2、return_value、processor、
-candidate 后按 restore ABI 恢复系统上下文；`coroutine_enter` 另在 required 槽保存 d0 的低 64 位）、`gc_enter`（HOT/SP 切到 coordinator
+candidate 后按 restore ABI 恢复系统上下文；`coroutine_enter` 在调用前将第九整数车道写到 `[sp]`，返回时在 candidate 槽保存 x1、在 required 槽保存 d0 的低 64 位）、`gc_enter`（HOT/SP 切到 coordinator
 系统栈，`gc_dispatch(request, entry_rsp)`，返回前恢复）、`gc_config`（adrp+add 返回
 `gc_config_record` 数据地址）、`runtime_poll_defer`（裸 `ret`）与 `thread_id`
 （Linux `gettid`，Darwin `pthread_threadid_np`）。`runtime_definitions` 统一生成这批
