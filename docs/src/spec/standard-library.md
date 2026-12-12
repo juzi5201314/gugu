@@ -301,6 +301,7 @@ fn string.lines(self: &Self) impl IntoIter
 严格 decode 在第一个非法序列处返回包含 byte/code-unit offset 的 EncodingError；lossy decode 以 U+FFFD 替换每个 maximal invalid subsequence。大小写转换采用 Unicode 17.0.0 的完整、与 locale 无关的映射，允许一个 scalar 映射为多个 scalar；小写转换包含 Final_Sigma 上下文规则，case_fold 采用默认完整折叠，不启用 Turkic 特例。三者返回新值，不修改接收者。
 
 UTF-16 编解码不附加或删除 BOM，也不把 U+0000 当作终止符；非 BMP scalar 编码为高、低代理各一个 code unit。严格解码报告首个未配对 surrogate 的 code-unit offset；宽松解码每个未配对 surrogate 替换一个 U+FFFD，保留其后的合法代理对。空输入解码为空 string，空 string 编码为空 Vec。
+即使 `0xFEFF` 是切片的第一个码元，也解码为 U+FEFF；解码范围和错误偏移都只相对于传入的切片。
 
 graphemes 按 UAX #29 返回 extended grapheme cluster，words 按同版本的默认 word boundary 返回全部分段（包括空白和标点），均返回 COW string 快照。lines 按 Unicode 强制换行边界切分，保留终止符，CR LF 作为一个终止符；LF、CR、VT、FF、NEL、LS、PS 均结束当前行，不在末尾终止符后额外产生空行。空 string 的 graphemes/words 为空迭代器，lines 产生一个空行。三种迭代器都固定创建时的文本快照，后续修改原 string 不改变结果。
 

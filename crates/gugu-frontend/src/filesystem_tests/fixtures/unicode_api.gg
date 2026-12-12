@@ -24,6 +24,12 @@ fn main() {
     assert(lines.next() == Some("a\r\n"))
     assert(lines.next() == Some("b\u{2028}"))
     assert(lines.next() == None)
+    let marked = [u16(0xFEFF), u16(104), u16(105)]
+    assert(utf16_decode_lossy(marked[..]) == "\u{feff}hi")
+    match utf16_decode(marked[1..]) {
+        Ok(value) => assert(value == "hi"),
+        Err(_) => panic("切片的起点不是编码错误"),
+    }
     let units: [u16; 13] = [0, 65, 233, 0xD83D, 0xDE00, 0xD800, 0xDC00, 0xFEFF, 0xD7FF, 0xE000, 0xFFFF, 0xDBFF, 0xDFFF]
     let decoded = "\0Aé😀𐀀\u{feff}\u{d7ff}\u{e000}\u{ffff}\u{10ffff}"
     match utf16_decode(units[..]) {
