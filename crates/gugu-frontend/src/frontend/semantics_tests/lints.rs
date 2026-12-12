@@ -92,6 +92,29 @@ fn naming_and_dead_code_lints_are_emitted() {
 }
 
 #[test]
+fn explicit_calls_count_callees_and_type_arguments_but_not_cfg_removed_calls() {
+    let active = diagnostics(include_str!(
+        "../../filesystem_tests/fixtures/explicit_calls.gg"
+    ));
+    assert!(active.is_empty(), "{active:?}");
+    let inactive = diagnostics(
+        "//! 模块文档\nuse std.io.{Error}\nfn hidden[T]() {}\nfn main() { #[cfg(false)] hidden::[Error]() }",
+    );
+    assert_eq!(inactive.len(), 2, "{inactive:?}");
+    for (code, name) in [
+        (crate::DiagnosticCode::DeadCode, "hidden"),
+        (crate::DiagnosticCode::Unused, "Error"),
+    ] {
+        assert!(
+            inactive
+                .iter()
+                .any(|d| d.code() == code && d.message().contains(name)),
+            "{inactive:?}"
+        );
+    }
+}
+
+#[test]
 fn unused_counts_types_and_ignores_inactive_references() {
     let found = diagnostics(
         "use std.io.{Error, print}\nfn consume(_value: Option[Error]) {}\n\

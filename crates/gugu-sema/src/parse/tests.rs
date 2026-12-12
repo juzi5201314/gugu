@@ -45,6 +45,25 @@ fn function_block(
 }
 
 #[test]
+fn explicit_calls_leave_type_app_only_for_standalone_values() {
+    let source = "fn main() { let f = id::[int]\n id::[int](1)\n async job::[int](2) }";
+    let (parsed, _) = parse_source(source);
+    let mut applications = Vec::new();
+    let mut calls = Vec::new();
+    for expression in &parsed.arena.exprs {
+        let span = &expression.span;
+        let text = &source[span.start() as usize..span.end() as usize];
+        match expression.kind {
+            ExprKind::TypeApp { .. } => applications.push(text),
+            ExprKind::Call { type_args, .. } if type_args.len == 1 => calls.push(text),
+            _ => {}
+        }
+    }
+    assert_eq!(applications, ["id::[int]"]);
+    assert_eq!(calls, ["id::[int](1)", "job::[int](2)"]);
+}
+
+#[test]
 fn semicolons_terminate_let_and_calls_on_separate_or_shared_lines() {
     let (parsed, buffer) = parse_source(SEMICOLONS);
     for name in ["main", "same_line"] {

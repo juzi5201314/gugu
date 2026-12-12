@@ -12,7 +12,7 @@ use crate::{Diagnostic, ParsedModule, canonical};
 use std::sync::OnceLock;
 
 /// 展开后解析表的持久编码与安装规则版本。
-pub const SCHEMA: u32 = 1;
+pub const SCHEMA: u32 = 2;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct BuiltinModule {

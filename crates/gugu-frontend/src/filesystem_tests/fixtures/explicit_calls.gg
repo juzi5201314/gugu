@@ -1,0 +1,12 @@
+//! 显式类型和 comptime 实参与普通调用使用同一条引用路径。
+#![deny(dead_code, unused)]
+use std.io.{Error, println}
+
+fn count[comptime N: int]() int = N
+fn touch[T]() int = 2
+fn worker[T](_value: T) {}
+fn main() {
+    let job = async worker::[int](1)
+    _ = job.wait()
+    println(count::[7](), "|", touch::[Error]())
+}

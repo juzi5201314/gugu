@@ -65,6 +65,8 @@ query 依赖，不靠可变的全局 phase 回跳：
 
 函数项实例化从声明的原始签名代入捕获参数与显式实参一次。方法选择已替换的调用点签名只用于恢复绑定，不能再次对它应用 impl 的同名参数绑定；否则 `T = Option[T]` 会错误展开成 `Option[Option[T]]`。
 
+紧接实参列表的 `::[...]` 直接归属 `Call.type_args`，普通调用与 `async` 调用共用这一路径。不能留下脱离语法树的中间 `TypeApp`：它的未激活范围会遮住仍然有效的被调函数和类型引用。`source.parsed` schema 2 与 `TypeCheck` schema 41 使旧的 AST、表达式编号和引用事实失效。
+
 `TypeCheck` schema 35 在局部槽来源旁保留等长的读取位表，并记录解析到局部槽的源码位置，供 `unused` 区分遮蔽、读取和纯写入；内建物化语义表使用相同版本。局部槽、局部使用与 must-use 位置复用完整 `Location`，包含源文件、展开身份及字节范围；verifier 对照各自源码快照检查范围，HIR 绑定合并也使用完整位置，`LowerHir` schema 21 使旧局部来源结果失效。诊断在类型检查完成后按现行词法级别生成，不把旧级别的诊断冻结进语义缓存。生成代码沿展开调用链继承 lint 级别，各层仅收集同文件、同展开的属性范围。
 
 `abstract_analysis` 在 `LowerHir` 冻结之后消费 generic GIR body。当前管线为
@@ -205,7 +207,7 @@ AstFile {
 
 - 路径、字面量、括号、元组、数组、重复数组、结构体/枚举构造和块；
 - `if`/let 链、`match`、`loop`、`while`、`for`、`try` 和 `select`；
-- 闭包、`async` 块或调用、`TypeApp`、带 `type_args` 的普通调用、方法调用、字段、元组字段和下标；
+- 闭包、`async` 块或调用、独立的 `TypeApp` 函数值、带 `type_args` 的普通调用、方法调用、字段、元组字段和下标；
 - 一元、二元、比较、逻辑短路、赋值、复合赋值和半开区间；
 - `unsafe` 块、`comptime`、`SourceMacro`、`intrinsic` 和 `asm`；
 - `return`、`break`、`continue`、后缀 `?` 和字符串插值；

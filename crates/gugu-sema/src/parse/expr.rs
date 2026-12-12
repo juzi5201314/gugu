@@ -478,16 +478,18 @@ impl Parser<'_> {
             }
             match self.kind() {
                 TokenKind::LParen => {
-                    self.bump();
-                    let args =
-                        self.with_struct(true, |parser| parser.parse_expr_list(TokenKind::RParen));
-                    self.expect(TokenKind::RParen, "调用需要 `)`");
-                    expr = self.make_call(expr, args);
+                    expr =
+                        self.with_struct(true, |parser| parser.parse_call(expr, AstRange::empty()));
                 }
                 TokenKind::PathSep if self.nth(1) == TokenKind::LBracket => {
                     self.bump();
                     let args = self.with_struct(true, Self::parse_generic_args_required);
-                    expr = self.wrap_turbofish(expr, args);
+                    // 紧跟调用时直接把实参交给 Call，不在 arena 里留下被 cfg 当作失活区间的孤立 TypeApp。
+                    expr = if self.at(TokenKind::LParen) && !self.at_line_end() {
+                        self.with_struct(true, |parser| parser.parse_call(expr, args))
+                    } else {
+                        self.wrap(expr, ExprKind::TypeApp { base: expr, args })
+                    };
                 }
                 TokenKind::LBracket => {
                     expr = self.with_struct(true, |parser| parser.parse_index(expr))
@@ -503,8 +505,10 @@ impl Parser<'_> {
         expr
     }
 
-    fn make_call(&mut self, callee: ExprId, args: AstRange<ExprId>) -> ExprId {
-        let (callee, type_args) = self.split_type_args(callee);
+    fn parse_call(&mut self, callee: ExprId, type_args: AstRange<GenericArg>) -> ExprId {
+        self.bump();
+        let args = self.parse_expr_list(TokenKind::RParen);
+        self.expect(TokenKind::RParen, "调用需要 `)`");
         self.wrap(
             callee,
             ExprKind::Call {
@@ -513,17 +517,6 @@ impl Parser<'_> {
                 args,
             },
         )
-    }
-
-    fn split_type_args(&mut self, expr: ExprId) -> (ExprId, AstRange<GenericArg>) {
-        match self.arena.exprs[expr.0 as usize].kind {
-            ExprKind::TypeApp { base, args } => (base, args),
-            _ => (expr, AstRange::empty()),
-        }
-    }
-
-    fn wrap_turbofish(&mut self, base: ExprId, args: AstRange<GenericArg>) -> ExprId {
-        self.wrap(base, ExprKind::TypeApp { base, args })
     }
 
     fn parse_index(&mut self, base: ExprId) -> ExprId {
@@ -1352,14 +1345,12 @@ impl Parser<'_> {
                 TokenKind::PathSep if self.nth(1) == TokenKind::LBracket => {
                     self.bump();
                     let args = self.parse_generic_args_required();
-                    expr = self.wrap_turbofish(expr, args);
+                    if self.at(TokenKind::LParen) {
+                        return self.parse_call(expr, args);
+                    }
+                    expr = self.wrap(expr, ExprKind::TypeApp { base: expr, args });
                 }
-                TokenKind::LParen => {
-                    self.bump();
-                    let args = self.parse_expr_list(TokenKind::RParen);
-                    self.expect(TokenKind::RParen, "调用需要 `)`");
-                    return self.make_call(expr, args);
-                }
+                TokenKind::LParen => return self.parse_call(expr, AstRange::empty()),
                 _ => {
                     self.error_here(DiagnosticCode::ParseExpected, "async 操作数必须是一次调用");
                     return expr;
