@@ -15,28 +15,63 @@
 
 ## trait
 
+`trait Show` 规定实现者要提供 `show` 方法。`impl Show for Label` 为 `Label` 实现这个接口；直接写 `impl Label` 则定义类型自己的方法。
+
 ```gugu
+//! 通过同一个接口创建和显示标签。
+use std.io
+
 trait Show {
     fn show(self: &Self) string
 }
 
-struct Small { v: int }
-
-impl Show for Small {
-    fn show(self: &Self) string = "small"
+struct Label {
+    text: string
 }
 
-fn main() { _ = Small { v: 1 }.show() }
+impl Show for Label {
+    fn show(self: &Self) string = self.text
+}
+
+fn render(item: impl Show) string = item.show()
+
+fn make_label(text: string) impl Show = Label { text: text }
+
+fn main() {
+    io.println(render(make_label("ready")))
+    let item = Label { text: "done" }
+    io.println(item.show())
+}
 ```
 
-- `impl Trait for Type` 为类型实现接口；`impl Type` 写固有方法。
-- 内建 trait：`Eq`、`Ord`、`Hash`、`Print`、`Try`（`?` 的入口）、`Iterator`、运算 trait。
-- `impl Trait` 在参数或返回位置表示接口对象/不透明返回；`type Foo = impl Trait` 是不透明别名。
-- 特化与单态化规则见[接口、实现与特化](../spec/traits.md)。
+<!-- docs-example: output -->
+```text
+ready
+done
+```
 
-## `?` 与 Result
+| 写法 | 谁决定具体类型 | 适用场景 |
+| --- | --- | --- |
+| 参数 `item: impl Show` | 调用者传入满足约束的类型，等价于 `fn render[T: Show](item: T) string` 的参数 | 同一个函数可接受多种实现 |
+| 返回 `impl Show` | 函数实现者选定一个具体类型，所有正常返回路径必须一致 | 隐藏返回值的具体类型，只公开接口 |
+| 变量 `item: dyn Show` | 赋值时把具体值转成接口对象，调用时动态选择实现 | 需要用同一种类型保存不同实现的值 |
 
-`?` 要求操作数实现 `Try`；标准库 `Result`/`Option` 已实现。没有错误类型隐式转换：出口的 `Try::Error` 必须与操作数相同。
+上例中的 `impl Show` 不会自动创建接口对象。把第二个标签的声明改成 `let item: dyn Show = Label { text: "done" }`，输出仍然是 `done`，这次 `item.show()` 通过接口对象调用。
+
+两个参数分别写 `impl Show` 时，类型不必相同；要强制相同，可以写 `fn pair[T: Show](a: T, b: T)`。要给隐藏类型起名可用不透明别名 `type Name = impl Show`。哪些接口可以写成 `dyn`，见[类型系统](../spec/types.md)。
+
+常见接口有 `Eq`、`Ord`、`Hash`、`Print`。循环 `for x in xs` 通过 `IntoIter` 取得迭代器，再通过 `Iter` 的 `next()` 逐项取值。详见[接口、实现与特化](../spec/traits.md)。
+
+## `?` 与 `Result`、`Option`
+
+`?` 要求操作数实现 [`Try`](../spec/traits.md#try)。假设 `let x = value?` 不在 `try` 块内：
+
+| `value` 的类型 | 函数返回类型 | 成功时 | 失败时 |
+| --- | --- | --- | --- |
+| `Result[T, E]` | `Result[U, E]` | `Ok(v)` 解出 `x = v` | 提前返回 `Err(e)` |
+| `Option[T]` | `Option[U]` | `Some(v)` 解出 `x = v` | 提前返回 `None` |
+
+`T` 和 `U` 可以不同，但 `Try::Error` 必须一致，错误类型不会隐式转换。如果包在 `try` 块里，`?` 失败时只退出最内层的 `try` 块；没有 `try` 块才会从当前函数或闭包返回。
 
 ## 布局属性
 
