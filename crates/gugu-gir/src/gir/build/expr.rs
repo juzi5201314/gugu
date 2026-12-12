@@ -462,15 +462,33 @@ impl Builder<'_> {
         let Some(left_local) = self.emit_expr(left)? else {
             return Ok(None);
         };
+        let builtin = dispatch.and_then(|d| self.builtin_binary(d));
+        let call = dispatch.filter(|_| builtin.is_none());
+        let parameters = call.map(|d| self.dispatch_parameters(d));
+        let left = if let Some(parameters) = &parameters {
+            self.prepared_argument(left, left_local, parameters.first().copied())
+        } else if matches!(
+            self.owner.expressions[right.index()].kind,
+            hir::ExprKind::Literal(_)
+        ) {
+            copy_of(left_local)
+        } else {
+            copy_of(self.saved_value(Place::local(left_local)))
+        };
         let Some(right_local) = self.emit_expr(right)? else {
             return Ok(None);
         };
         self.emit_check_ops(id)?;
-        if let Some(dispatch) = dispatch {
-            return self.emit_dispatch_op(id, operation, dispatch, left_local, right_local);
+        if let (Some(dispatch), Some(parameters)) = (call, parameters) {
+            let right = self.prepared_argument(right, right_local, parameters.get(1).copied());
+            return self.emit_dispatch_op(id, operation, dispatch, vec![left, right]);
         }
         let dest = self.temp(self.expr_ty(id));
-        let rvalue = binary_rvalue(operation, copy_of(left_local), copy_of(right_local));
+        let right = copy_of(right_local);
+        let rvalue = match builtin {
+            Some(op) => Rvalue::BinaryOp { op, left, right },
+            None => binary_rvalue(operation, left, right),
+        };
         self.assign(Place::local(dest), rvalue);
         self.set_value(id, dest);
         self.value_of(id)
@@ -481,32 +499,8 @@ impl Builder<'_> {
         id: ExprId,
         operation: BinOp,
         dispatch: u32,
-        left: LocalId,
-        right: LocalId,
+        args: Vec<Operand>,
     ) -> Result<Option<LocalId>, Diagnostic> {
-        // 内建运算符 impl 没有函数定义，直接降成对应语言运算。
-        if let Some(op) = self.builtin_binary(dispatch) {
-            let ty = self.expr_ty(id);
-            let dest = self.temp(ty);
-            self.assign(
-                Place::local(dest),
-                Rvalue::BinaryOp {
-                    op,
-                    left: copy_of(left),
-                    right: copy_of(right),
-                },
-            );
-            self.set_value(id, dest);
-            return Ok(Some(dest));
-        }
-        let parameters = self.dispatch_parameters(dispatch);
-        let mut args = Vec::with_capacity(2);
-        for (index, local) in [left, right].into_iter().enumerate() {
-            args.push(match parameters.get(index).copied() {
-                Some(parameter) => self.dispatch_argument(parameter, local, None),
-                None => copy_of(local),
-            });
-        }
         let dest = self.call_dispatch(id, dispatch, args)?;
         let member = self.owner.dispatches[dispatch as usize]
             .member_name

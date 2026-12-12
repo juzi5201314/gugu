@@ -1,0 +1,77 @@
+//! 后续求值可以改写同一绑定；按值操作数必须保留已经求出的值。
+
+use std.io.{println}
+
+struct Counter { value: int }
+
+impl Counter {
+    fn plus(self, amount: int) int = self.value + amount
+    fn pair(self: &Self, first: int, second: int) int = self.value + first * 10 + second
+    fn peek(self: &Self, amount: int) int = self.value + amount
+    fn read(self: &Self, value: &int, rhs: int) int = self.value + *value + rhs
+    fn first(self: &Self, values: &[int], rhs: int) int = self.value + values[0] + rhs
+}
+
+impl Add[int] for Counter {
+    type Output = int
+    fn add(self, rhs: int) int = self.value + rhs
+}
+
+fn update(value: &int) int {
+    *value = 99
+    2
+}
+
+fn pair(a: int, b: int) int = a * 10 + b
+fn inc(n: int) int = n + 1
+fn ten(n: int) int = n * 10
+fn keep(out: &int, n: int) { *out = n }
+fn twice(out: &int, n: int) { *out = 2 * n }
+
+fn delayed(out: &int) {
+    let write: fn(&int, int) = keep
+    let n: int = 7
+    defer write(out, n)
+    write = twice
+    n = 9
+}
+
+fn main() {
+    let n: int = 8
+    println(n / update(&n), ":", n)
+    n = 8
+    println(n == update(&n) + 97, ":", n)
+    n = 8
+    println(n.add(update(&n)), ":", n)
+    n = 8
+    println(Add[int]::add(n, update(&n)), ":", n)
+    n = 8
+    println(pair(n, update(&n)), ":", n)
+    let count = Counter { value: 8 }
+    println(count.plus(update(&count.value)), ":", count.value)
+    count.value = 8
+    println(count + update(&count.value), ":", count.value)
+    n = 8
+    println(count.pair(n, update(&n)), ":", n)
+    count.value = 8
+    println(count.peek(update(&count.value)), ":", count.value)
+    count.value = 1
+    let x: int = 12
+    let y: int = 90
+    let p = &x
+    println(count.read(p, { p = &y
+        2 }), ":", *p)
+    let values = [8]
+    println(count.first(&values, update(&values[0])), ":", values[0])
+    let choose: fn(int) int = inc
+    println(choose({ choose = ten
+        3 }), ":", choose(3))
+    let left = "old"
+    println(left + { left = "new"
+        "!" }, ":", left)
+    n = 8
+    let short = false && update(&n) == 2
+    println(short, ":", n)
+    delayed(&n)
+    println(n)
+}

@@ -137,7 +137,8 @@ impl Builder<'_> {
                         Vec::new(),
                     ));
                 };
-                Callee::Value(copy_of(local))
+                // 实参或稍后执行的 defer 可能重新绑定函数变量。
+                Callee::Value(copy_of(self.saved_value(Place::local(local))))
             }
             hir::CallTarget::Dispatch(dispatch) => {
                 if self.owner.dispatches[*dispatch as usize].dynamic {
@@ -194,10 +195,7 @@ impl Builder<'_> {
                 args.push(self.receiver_operand(argument, local, dereferences, parameter));
                 continue;
             }
-            args.push(match parameter {
-                Some(parameter) => self.dispatch_argument(parameter, local, Some(argument)),
-                None => self.pass_arg(argument, local),
-            });
+            args.push(self.prepared_argument(argument, local, parameter));
         }
         Ok((callee, args))
     }
@@ -324,10 +322,11 @@ impl Builder<'_> {
         parameter: Option<TypeId>,
     ) -> Operand {
         if !parameter.is_some_and(|ty| self.ref_type(ty)) {
-            let local = self.dereference(local, dereferences);
-            return match parameter {
-                Some(parameter) => self.dispatch_argument(parameter, local, Some(expression)),
-                None => self.pass_arg(expression, local),
+            return if dereferences == 0 {
+                self.pass_arg(expression, local)
+            } else {
+                // dereference 已按实际目标类型复制到独立临时槽。
+                Operand::MoveInternal(Place::local(self.dereference(local, dereferences)))
             };
         }
         let mut place = self.expression_places[expression.index()].unwrap_or(Place::local(local));
@@ -349,28 +348,47 @@ impl Builder<'_> {
         matches!(self.module.types.get(ty.index()), Some(hir::Type::Ref(_)))
     }
 
-    /// 派发实参：引用形参与实参类型不同时自动借用，保留 `&T` 到 `&&T` 的层级。
+    /// 在后续实参求值前保存语义副本；自动借用只保存原槽的地址。
+    pub(super) fn prepared_argument(
+        &mut self,
+        expression: ExprId,
+        local: LocalId,
+        parameter: Option<TypeId>,
+    ) -> Operand {
+        parameter
+            .and_then(|ty| self.borrow_argument(ty, local, Some(expression)))
+            .unwrap_or_else(|| self.pass_arg(expression, local))
+    }
+
     pub(super) fn dispatch_argument(
         &mut self,
         parameter: TypeId,
         local: LocalId,
         expression: Option<ExprId>,
     ) -> Operand {
-        let reference = matches!(
-            self.module.types.get(parameter.index()),
-            Some(hir::Type::Ref(_))
-        );
+        self.borrow_argument(parameter, local, expression)
+            .unwrap_or_else(|| copy_of(local))
+    }
+
+    /// 引用形参与实参类型不同时自动借用，保留 `&T` 到 `&&T` 的层级。
+    fn borrow_argument(
+        &mut self,
+        parameter: TypeId,
+        local: LocalId,
+        expression: Option<ExprId>,
+    ) -> Option<Operand> {
+        // 数组引用到切片等调整已经完成，不能按调整前的输入类型再借用一次。
         let already =
             expression.is_some_and(|id| self.owner.expression_types[id.index()] == parameter);
-        if !reference || already {
-            return copy_of(local);
+        if !self.ref_type(parameter) || already {
+            return None;
         }
         let place = expression
             .and_then(|id| self.expression_places[id.index()])
             .unwrap_or(Place::local(local));
         let dest = self.temp(parameter);
         self.assign(Place::local(dest), Rvalue::Ref(place));
-        Operand::MoveInternal(Place::local(dest))
+        Some(Operand::MoveInternal(Place::local(dest)))
     }
 
     /// 派发接收者：按签名首参自动借用。

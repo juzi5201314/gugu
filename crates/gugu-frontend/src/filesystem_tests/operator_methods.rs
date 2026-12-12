@@ -1,14 +1,26 @@
 use super::{CompileRequest, Compiler, TargetName, harness::Harness, printing};
 
-#[test]
-fn assignment_preserves_place_and_old_value_across_rhs_mutations() {
-    let output: Vec<_> = printing::output(include_str!("fixtures/assignment_places.gg"), &[])
+fn check_order(source: &str, expected: &[u8]) {
+    let output: Vec<_> = printing::output(source, &[])
         .into_iter()
         .flat_map(|(_, bytes)| bytes)
         .collect();
-    assert_eq!(
-        output,
-        b"4\n23:30:1\n3:30:1\n24:15:15\n33:60:60\n19:18:18\n10:8:1\n14:12\n55:12\n12:4\n"
+    assert_eq!(output, expected);
+}
+
+#[test]
+fn operands_and_call_targets_capture_values_before_later_arguments() {
+    check_order(
+        include_str!("fixtures/operand_order.gg"),
+        b"4:99\nfalse:99\n10:99\n10:99\n82:99\n10:99\n10:99\n181:99\n101:99\n15:90\n102:99\n4:30\nold!:new\nfalse:8\n7\n",
+    );
+}
+
+#[test]
+fn assignment_preserves_place_and_old_value_across_rhs_mutations() {
+    check_order(
+        include_str!("fixtures/assignment_places.gg"),
+        b"4\n23:30:1\n3:30:1\n24:15:15\n33:60:60\n19:18:18\n10:8:1\n14:12\n55:12\n12:4\n",
     );
 }
 
