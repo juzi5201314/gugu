@@ -16,7 +16,8 @@ use std::fmt;
 /// revision 2：`Span` 的表身份移出规范编码，物化表与 query 缓存都能被另一会话逐字节重建。
 /// revision 8：异步调用与普通调用一样保存单态化调用点。
 /// revision 9：HIR 变参记录保留实际存储类型，GIR 不再编码独立的变参切片指令。
-pub const REVISION: u32 = 9;
+/// revision 10：冻结类型的直接指针区间保留首字下标。
+pub const REVISION: u32 = 10;
 
 /// 编解码错误。
 #[derive(Clone, Debug, Eq, PartialEq)]

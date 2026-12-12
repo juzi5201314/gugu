@@ -104,7 +104,7 @@ fn demo(path: string) Result[(), IoError] {
 具体类型按字段组合下列可观察规则：
 
 - **位值。** 标量、只含位的结构体、元组、数组、枚举；复制后两份值独立。
-- **身份句柄。** `Vec`、channel、Join、函数值、dyn Trait 与受管/arena 引用；复制后共享同一身份状态。
+- **身份句柄。** `Vec`、channel、Join、函数值、dyn Trait 与受管/arena 引用；复制后共享同一身份状态。存入受管对象或静态变量的函数值仍保活原闭包环境，`dyn` 仍保活原对象；调用入口和方法表本身不是受管载荷。
 - **COW 值句柄。** string、ByteBuffer 与 Bytes；复制后保持独立值语义，后续写入不能改变另一份值。
 - **资源句柄。** 包含 ResourceCell 租约的类型；复制、覆盖、退出和共享必须保持一次性 release 语义。
 

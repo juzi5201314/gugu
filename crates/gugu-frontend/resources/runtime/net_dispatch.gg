@@ -1,29 +1,34 @@
+use std.runtime.network_service as services
+
 // listener 与 transport 共享 poller；这些可选回调只在网络请求可达时进入镜像。
 struct Transport {
-    service: fn(),
-    pending: fn() bool,
-    ready: fn(uint),
-    complete: fn(uint, uint, uint),
+    service: services.ServiceFn[fn()],
+    pending: services.ServiceFn[fn() bool],
+    ready: services.ServiceFn[fn(uint)],
+    complete: services.ServiceFn[fn(uint, uint, uint)],
 }
-struct Timer { service: fn(), pending: fn() bool }
+struct Timer { service: services.ServiceFn[fn()], pending: services.ServiceFn[fn() bool] }
 static transport: Option[Transport] = None
 static timer: Option[Timer] = None
 pub fn install_transport(service: fn(), pending: fn() bool, ready: fn(uint), complete: fn(uint, uint, uint)) {
-    transport = Some(Transport { service, pending, ready, complete })
+    transport = Some(Transport {
+        service: services.service_fn(service), pending: services.service_fn(pending),
+        ready: services.service_fn(ready), complete: services.service_fn(complete),
+    })
 }
 pub fn install_timer(service: fn(), pending: fn() bool) {
-    timer = Some(Timer { service, pending })
+    timer = Some(Timer { service: services.service_fn(service), pending: services.service_fn(pending) })
 }
 pub fn poll() {
-    if let Some(value) = timer { (value.service)() }
-    if let Some(value) = transport { (value.service)() };
+    if let Some(value) = timer { value.service.load()() }
+    if let Some(value) = transport { value.service.load()() };
 }
 pub fn pending() bool {
-    if let Some(value) = timer { if (value.pending)() { return true }; }
-    if let Some(value) = transport { return (value.pending)() }
+    if let Some(value) = timer { if value.pending.load()() { return true }; }
+    if let Some(value) = transport { return value.pending.load()() }
     false
 }
-pub fn ready(control: uint) { if let Some(value) = transport { (value.ready)(control) }; }
-pub fn complete(node: uint, bytes: uint, status: uint) { if let Some(value) = transport { (value.complete)(node, bytes, status) }; }
+pub fn ready(control: uint) { if let Some(value) = transport { value.ready.load()(control) }; }
+pub fn complete(node: uint, bytes: uint, status: uint) { if let Some(value) = transport { value.complete.load()(node, bytes, status) }; }
 pub fn shutdown() { transport = None
     timer = None }

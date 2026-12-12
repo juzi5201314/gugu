@@ -204,6 +204,12 @@ pub fn record(
             .map(|position| concrete[position].1)?;
         (module.owners[owner].definition.index() < builtin
             && !world.owner_exhausted(index)
+            // 受管静态初始化器发布时，LIR 还会隐式写入当前世界的 TypeId 和静态槽总数。
+            // 不能把录制程序的稠密编号或配额带进用户程序。
+            && !(body.body.kind == crate::gir::body::BodyKind::StaticInit
+                && mono.universe.has_managed_fields(
+                    &body.types[body.body.signature.result.0 as usize].key,
+                ))
             && !reads_type_numbering(body, &late))
         .then_some(index)
     })?;

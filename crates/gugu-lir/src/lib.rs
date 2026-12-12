@@ -32,7 +32,7 @@ use gugu_base::{
     source::{SourceFileId, SourceMap},
     target::{BackendCostProfile, TargetName},
 };
-use gugu_gir::{gir, hir, late, mono, semantics};
+use gugu_gir::{gir, hir, mono, semantics};
 use gugu_runtime_abi as runtime;
 use query::{QueryEngine, QueryKey, QueryKind};
 use serde::{Deserialize, Serialize};

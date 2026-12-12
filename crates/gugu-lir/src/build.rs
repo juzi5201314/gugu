@@ -21,7 +21,6 @@ use super::body::{
 };
 use super::invalid;
 use crate::Diagnostic;
-use crate::late::universe::MetadataShape;
 use crate::{gir, hir, mono};
 use gir::body::{GirBody, SourceInfo};
 use gir::concrete::{ConcreteBody, Protocol, TypeKind, TypeLayout};
@@ -670,36 +669,8 @@ impl Builder<'_> {
         &self.concrete.types[usize::try_from(ty).expect("类型编号适配宿主")]
     }
 
-    /// 类型是否有 GC 可见字段：只有完全没有受管指针的值才允许按字节写进静态槽。
-    ///
-    /// 递归下钻 metadata 的子类型，函数指针/raw 指针这类没有受管字段的类型不算受管；
-    /// 深度超限或键不在冻结表时保守按受管处理。
     pub(super) fn has_managed_fields(&self, ty: u32) -> bool {
-        let key = self.layout(ty).key;
-        self.metadata_is_managed(&key, 0)
-    }
-
-    fn metadata_is_managed(&self, key: &[u8; 32], depth: usize) -> bool {
-        if depth > 16 {
-            return true;
-        }
-        // 冻结表是 GC 元数据的唯一来源：表里没有记录的类型没有被追踪的指针，按位复制即
-        // 完整语义（函数指针、raw 指针都属此类）。
-        let Ok(record) = self.mono.universe.record(key) else {
-            return false;
-        };
-        match &record.metadata {
-            MetadataShape::None => false,
-            // 引用/切片视图本身就是 GC 可见指针，与 pointee 有无字段无关。
-            MetadataShape::String | MetadataShape::Direct(_) | MetadataShape::Interior(_) => true,
-            // 每个槽都是一个 managed 直接指针字。
-            MetadataShape::Pointers { count } => *count > 0,
-            MetadataShape::Array { element, .. } => self.metadata_is_managed(element, depth + 1),
-            MetadataShape::Aggregate { variants, .. } => variants
-                .iter()
-                .flatten()
-                .any(|(child, _)| self.metadata_is_managed(child, depth + 1)),
-        }
+        self.mono.universe.has_managed_fields(&self.layout(ty).key)
     }
 
     /// 判断一个 local 的 storage 是否是 SharedHeap stable handle。

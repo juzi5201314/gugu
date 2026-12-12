@@ -163,7 +163,7 @@ pub fn record_of(shape: &StorageShape) -> TypeRecord {
         MetadataShape::None
     } else {
         // 槽宽恒为 8 字节且从字 0 起连续：`environment_shape` 按捕获下标排布，
-        // 因此一段 `Pointers { count }` 就精确等于全部槽。
+        // 因此一段 `Pointers { first: 0, count }` 就精确等于全部槽。
         for (index, (offset, _)) in shape.fields.iter().enumerate() {
             debug_assert_eq!(
                 *offset,
@@ -172,6 +172,7 @@ pub fn record_of(shape: &StorageShape) -> TypeRecord {
             );
         }
         MetadataShape::Pointers {
+            first: 0,
             count: u64::try_from(shape.fields.len()).expect("捕获数量适配 u64"),
         }
     };

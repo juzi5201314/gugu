@@ -87,7 +87,7 @@ impl Builder<'_> {
                 .binary_search_by_key(&signature.0, |(id, _)| *id)
                 .map(|index| instance.type_bindings[index].1)
                 .map_err(|_| invalid("静态初始化器缺少冻结类型键"))?;
-            count += u64::from(self.metadata_is_managed(&key, 0));
+            count += u64::from(self.mono.universe.has_managed_fields(&key));
         }
         debug_assert!(count > 0, "正在发布的受管静态必须包含在闭世界计数中");
         Ok(count)

@@ -278,12 +278,11 @@ fn collect_flat_words(
             words.push(base / 8, false)?;
             Ok(true)
         }
-        // 闭包环境与 spawn 参数包的槽逐个都是 managed 直接指针字：按字登记，
-        // 绝不展开被捕获类型的布局。
-        MetadataShape::Pointers { count } => {
+        // 只登记受管区间。环境槽不展开被捕获类型，函数和 dyn 句柄跳过非根字。
+        MetadataShape::Pointers { first, count } => {
             let mut index = 0;
             while index < *count {
-                words.push(base / 8 + index, false)?;
+                words.push(base / 8 + first + index, false)?;
                 index += 1;
             }
             Ok(true)
@@ -366,7 +365,7 @@ fn trace_flags(shape: &MetadataShape, universe: &TypeUniverse) -> Result<(bool, 
         MetadataShape::None => (false, false),
         MetadataShape::Direct(_) => (true, false),
         MetadataShape::Interior(_) | MetadataShape::String => (false, true),
-        MetadataShape::Pointers { count } => (*count > 0, false),
+        MetadataShape::Pointers { count, .. } => (*count > 0, false),
         MetadataShape::Array { element, .. } => {
             trace_flags(&universe.record(element)?.metadata, universe)?
         }
@@ -430,12 +429,11 @@ fn emit_trace(
                 out.extend_from_slice(&body);
             }
         }
-        // 闭包环境的槽是一段连续的直接指针字：一条 `Direct` 就精确覆盖，
-        // 不需要逐槽发指令，也不需要进入被捕获类型的布局。
-        MetadataShape::Pointers { count } => {
+        // 使用相对当前聚合基址的起始字，和 bitmap 分支选择相同的根。
+        MetadataShape::Pointers { first, count } => {
             if *count > 0 {
                 out.push(TraceOp::Direct as u8);
-                encode_uleb(out, base / 8);
+                encode_uleb(out, base / 8 + first);
                 encode_uleb(out, *count);
             }
         }

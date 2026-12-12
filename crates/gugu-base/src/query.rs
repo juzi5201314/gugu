@@ -88,7 +88,8 @@ pub enum QueryKind {
 /// revision 4：`Span` 的规范编码去掉会话局部表身份，旧 payload 不再可复用。
 /// revision 9：GIR 异步调用包含实例选择所需的调用点。
 /// revision 10：变参尾部有独立的数组或元组存储类型。
-pub const QUERY_REGISTRY_REVISION: u32 = 10;
+/// revision 11：受管函数句柄和 dyn 的扫描区间包含起始字下标。
+pub const QUERY_REGISTRY_REVISION: u32 = 11;
 
 impl QueryKind {
     /// 返回 kind 的稳定 ASCII 名。

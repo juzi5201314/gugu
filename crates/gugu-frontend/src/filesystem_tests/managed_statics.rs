@@ -1,6 +1,6 @@
 use super::harness::{Harness, put, word};
 use super::{CompileRequest, Compiler, TargetName};
-use crate::lir::body::{CallTarget, RuntimeCall};
+use crate::lir::body::{CallTarget, Op, RuntimeCall};
 
 const PROCESSOR: u64 = 4096;
 const ROOTS: u64 = 8192;
@@ -158,7 +158,19 @@ fn managed_static_roots_follow_initialization_mutation_and_enum_tags() {
     );
     let table = word(&memory, PROCESSOR + 4064);
     assert_eq!(word(&memory, table + 8), 4, "空变体保留静态槽登记");
-    assert_eq!(word(&memory, table), 261, "五个静态声明不挤占256个动态根槽");
+    // 私有服务只保存无环境的入口；不允许在轮询或关闭时登记多余静态根。
+    let declarations = lir
+        .bodies()
+        .iter()
+        .filter(|body| {
+            body.instructions.iter().any(|inst| {
+                matches!(&inst.op, Op::Call(call)
+            if call.target == CallTarget::Runtime(RuntimeCall::StaticRootRegister))
+            })
+        })
+        .count() as u64;
+    assert_eq!(declarations, 5);
+    assert_eq!(word(&memory, table), 256 + declarations);
     assert_eq!(
         harness.invoke("main.gg", "captured_static", &[], &mut memory),
         [11],
@@ -166,6 +178,66 @@ fn managed_static_roots_follow_initialization_mutation_and_enum_tags() {
     );
     assert_eq!(roots(&mut harness, &mut memory).len(), 4);
     assert_eq!(word(&memory, table + 8), 5, "闭包创建不能重复登记静态槽");
+}
+
+#[test]
+fn erased_handle_descriptors_trace_environment_and_data_but_not_code_or_tables() {
+    fn record(
+        harness: &mut Harness<'_>,
+        target: &CallTarget,
+        args: &[u64],
+        memory: &mut Vec<u8>,
+    ) -> Option<Vec<u64>> {
+        let result = calls(harness, target, args, memory)?;
+        harness.calls.push((args[0], args.to_vec()));
+        Some(result)
+    }
+
+    let output = Compiler::shared()
+        .for_interpreter(&[
+            ("std/runtime/roots.gg", "gc_visit_dynamic_roots"),
+            ("std/runtime/scheduler.gg", "static_root_register"),
+        ])
+        .compile_full_for_test(CompileRequest::single_file(
+            "main.gg",
+            include_str!("fixtures/managed_handles.gg"),
+            TargetName::X86_64Linux,
+        ));
+    assert!(output.is_success(), "{:?}", output.diagnostics().items());
+    let mut harness = Harness::new(&output);
+    harness.metadata = output.interpreter_metadata.clone();
+    harness.call_hook = Some(record);
+    harness.heap = 131072;
+    let mut memory = vec![0; 1048576];
+    put(&mut memory, harness.current + 16, PROCESSOR);
+    put(&mut memory, PROCESSOR + 4064, ROOTS);
+    put(&mut memory, PROCESSOR + 3608, 32768);
+    put(&mut memory, PROCESSOR + 4048, 65536);
+    put(&mut memory, PROCESSOR + 4056, 131072);
+    put(&mut memory, PROCESSOR + 3840, 131072);
+    put(&mut memory, ROOTS, 16);
+
+    let mut expected = Vec::new();
+    for (function, answer, offset) in [("invoke", 42, 16), ("inspect", 19, 8), ("nested", 21, 24)] {
+        assert_eq!(
+            harness.invoke("main.gg", function, &[], &mut memory),
+            [answer]
+        );
+        assert_eq!(
+            harness.calls.len(),
+            expected.len() + 1,
+            "每个静态值只登记一次"
+        );
+        // initialized 占首字；Option 的判别值使闭包环境再向后移一字。
+        let address = harness.calls.last().unwrap().0 + offset;
+        let pointer = word(&memory, address);
+        assert_ne!(pointer, 0);
+        expected.push((address, pointer));
+        assert_eq!(roots(&mut harness, &mut memory), expected);
+    }
+    harness.invoke("main.gg", "clear", &[], &mut memory);
+    assert_eq!(harness.invoke("main.gg", "nested", &[], &mut memory), [0]);
+    assert_eq!(roots(&mut harness, &mut memory), &expected[..2]);
 }
 
 fn compile_for(target: TargetName) {

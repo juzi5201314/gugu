@@ -382,6 +382,10 @@ impl Collector<'_, '_> {
             }
             Ty::Slice(inner) => MetadataShape::Interior(self.child_key(inner)?),
             Ty::String => MetadataShape::String,
+            // 擦除函数是 (code, env)，dyn 是 (data, vtable)。堆对象和静态槽必须
+            // 与 ABI 的根车道一致，不能扫描只读代码地址或类型元数据。
+            Ty::Function(..) => MetadataShape::Pointers { first: 1, count: 1 },
+            Ty::Dyn(_) => MetadataShape::Pointers { first: 0, count: 1 },
             Ty::Array(inner, count) => match self.visit(inner)? {
                 Some(element) => MetadataShape::Array {
                     element,
@@ -431,9 +435,7 @@ impl Collector<'_, '_> {
             }
             Ty::MaybeUninit(_)
             | Ty::Ptr(_)
-            | Ty::Function(..)
             | Ty::Callable(..)
-            | Ty::Dyn(_)
             | Ty::Panic
             | Ty::TypeId
             | Ty::Formatter

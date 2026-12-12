@@ -19,13 +19,15 @@ pub enum MetadataShape {
         discriminants: Vec<u64>,
         variants: Vec<Vec<(StableTypeKey, u64)>>,
     },
-    /// payload 从字 0 起连续 `count` 个 managed 直接指针字。
+    /// payload 从字 `first` 起连续 `count` 个 managed 直接指针字。
+    /// 擦除函数只有次字是环境指针，dyn 只有首字是数据指针。
     ///
     /// 闭包环境与 spawn 参数包的槽保存的是 cell 地址（或 stable handle），**不是**内联的
     /// 被捕获类型。因此它们不能声明成 `Aggregate`：那会把「指向 cell 的指针字」当成
     /// 「内联的 `T`」，从而递归展开 `T` 的布局——捕获 `[int; 512]` 时展开出 512 个标量、
     /// 一个指针字都不登记，捕获的受管对象会在 nursery 重置后丢失。
     Pointers {
+        first: u64,
         count: u64,
     },
 }
@@ -78,6 +80,31 @@ pub struct VtableReference {
 }
 
 impl TypeUniverse {
+    /// 静态根发布、闭世界槽位计数、内建函数录制共用同一个受管字段判定。
+    pub fn has_managed_fields(&self, key: &StableTypeKey) -> bool {
+        self.metadata_is_managed(key, 0)
+    }
+
+    fn metadata_is_managed(&self, key: &StableTypeKey, depth: usize) -> bool {
+        if depth > 16 {
+            return true;
+        }
+        // 无冻结记录的类型不参与扫描。引用和切片视图本身是根，与 pointee 有无字段无关。
+        let Ok(record) = self.record(key) else {
+            return false;
+        };
+        match &record.metadata {
+            MetadataShape::None => false,
+            MetadataShape::String | MetadataShape::Direct(_) | MetadataShape::Interior(_) => true,
+            MetadataShape::Pointers { count, .. } => *count > 0,
+            MetadataShape::Array { element, .. } => self.metadata_is_managed(element, depth + 1),
+            MetadataShape::Aggregate { variants, .. } => variants
+                .iter()
+                .flatten()
+                .any(|(child, _)| self.metadata_is_managed(child, depth + 1)),
+        }
+    }
+
     pub fn type_id(&self, key: &StableTypeKey) -> Option<u32> {
         self.records
             .binary_search_by_key(key, |record| record.key)
@@ -115,6 +142,13 @@ impl TypeUniverse {
                     .layout
                     .is_some_and(|(size, align)| !align.is_power_of_two() || size % align != 0)
                 || !record.children.windows(2).all(|pair| pair[0] < pair[1])
+                || matches!(
+                    &record.metadata,
+                    MetadataShape::Pointers { first, count }
+                        if first.checked_add(*count).is_none_or(|end| {
+                            record.layout.is_none_or(|(bytes, _)| end > bytes / 8)
+                        })
+                )
                 || record.children.iter().any(|key| {
                     records
                         .binary_search_by_key(key, |entry| entry.key)

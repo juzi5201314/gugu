@@ -503,6 +503,18 @@ fn memory(harness: &mut ResourceHarness<'_>) -> Vec<u8> {
 }
 
 #[test]
+fn service_slots_reject_a_captured_environment_before_storing_the_entry() {
+    let mut harness = runtime_harness();
+    let mut memory = request_memory();
+    harness.install_file_cleanup(&mut memory);
+    let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        harness.run("resource", "install_file_cleanup", &[1, CELL], &mut memory)
+    }))
+    .expect_err("无协程环境也能执行的服务槽不得丢弃捕获环境");
+    assert_eq!(failure.downcast_ref::<RuntimeExit>().unwrap().0, 2);
+}
+
+#[test]
 fn resource_lifecycle_admission_and_directory_contracts() {
     let output = compile_fs_api();
     last_lease_waits_for_operation_then_closes_and_reclaims_once(&output);

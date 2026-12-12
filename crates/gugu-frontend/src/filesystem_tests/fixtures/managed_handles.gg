@@ -1,0 +1,29 @@
+//! 静态闭包与擦除对象的环境和载荷必须由正确的机器字保活。
+use std.io.{println}
+use std.runtime as rt
+
+fn saved(n: int) fn(int) int = fn(x: int) int = n + x
+trait Score { fn score(self: &Self) int }
+struct Item { n: int }
+impl Score for Item { fn score(self: &Self) int = self.n }
+
+static CALLBACK: fn(int) int = saved(40)
+static CHOSEN: Option[fn(int) int] = Some(saved(17))
+static RECORD: dyn Score = Item { n: 19 }
+
+#[used]
+fn invoke() int = CALLBACK(2)
+#[used]
+fn inspect() int = RECORD.score()
+#[used]
+fn nested() int = match CHOSEN { Some(f) => f(4), None => 0 }
+#[used]
+fn clear() { CHOSEN = None }
+
+fn main() {
+    println(invoke(), "|", inspect(), "|", nested())
+    rt.collect()
+    println(invoke(), "|", inspect(), "|", nested())
+    clear()
+    println(nested())
+}

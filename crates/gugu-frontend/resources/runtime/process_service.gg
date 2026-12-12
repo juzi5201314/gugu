@@ -3,29 +3,32 @@ use std.runtime.heap.{heap_word, heap_word32, heap_store_word, heap_fail}
 use std.runtime.scheduler.{ready_hot}
 use std.runtime.resource_state as states
 
-struct Service { poll: fn(uint), pending: fn(uint) bool, shutdown: fn(uint) }
+struct Service { poll: services.ServiceFn[fn(uint)], pending: services.ServiceFn[fn(uint) bool], shutdown: services.ServiceFn[fn(uint)] }
+fn callbacks(poll: fn(uint), pending: fn(uint) bool, shutdown: fn(uint)) Service = Service {
+    poll: services.service_fn(poll), pending: services.service_fn(pending), shutdown: services.service_fn(shutdown),
+}
 static children: Option[Service] = None
 static pipes: Option[Service] = None
 pub fn install_child(poll: fn(uint), pending: fn(uint) bool, shutdown: fn(uint)) {
-    children = Some(Service { poll, pending, shutdown })
+    children = Some(callbacks(poll, pending, shutdown))
     services.install_process(service, pending_work, stop)
 }
 pub fn install_pipe(poll: fn(uint), pending: fn(uint) bool, shutdown: fn(uint)) {
-    pipes = Some(Service { poll, pending, shutdown })
+    pipes = Some(callbacks(poll, pending, shutdown))
     services.install_process(service, pending_work, stop)
 }
 fn service(processor: uint) {
-    if let Some(value) = pipes { (value.poll)(processor) };
-    if let Some(value) = children { (value.poll)(processor) };
+    if let Some(value) = pipes { value.poll.load()(processor) };
+    if let Some(value) = children { value.poll.load()(processor) };
 }
 fn pending_work(processor: uint) bool {
-    if let Some(value) = pipes { if (value.pending)(processor) { return true }; }
-    if let Some(value) = children { return (value.pending)(processor) }
+    if let Some(value) = pipes { if value.pending.load()(processor) { return true }; }
+    if let Some(value) = children { return value.pending.load()(processor) }
     false
 }
 fn stop(processor: uint) {
-    if let Some(value) = pipes { (value.shutdown)(processor) };
-    if let Some(value) = children { (value.shutdown)(processor) };
+    if let Some(value) = pipes { value.shutdown.load()(processor) };
+    if let Some(value) = children { value.shutdown.load()(processor) };
     pipes = None
     children = None
 }

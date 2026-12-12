@@ -406,10 +406,14 @@ u64 field_count
 [u64 offset, u8[32] key] * field_count   按 offset 升序
 ```
 
+`Pointers { first, count }` 以机器字为单位描述直接根的连续区间。`fn` 的 `(code, env)` 只追踪字 1，`dyn` 的 `(data, vtable)` 只追踪字 0。bitmap 和 trace program 都从聚合内的字段基址加上 `first` 开始，位置不能因嵌套、数组重复或枚举分支改变；区间末端不得越过当前类型的布局。
+
+调度器内部的网络、定时器、进程和资源清理服务可以在没有当前用户协程时执行。它们只安装无捕获的函数入口：`ServiceFn[F]` 在登记时核对空环境，保留静态签名和代码地址，调用时补回空环境。这样服务表不引入虚假的静态根，也不需要从轮询或终止路径重新进入调度器。用户的 `fn` 和 `Option[fn]` 不使用这个内部表示。
+
 闭包环境的槽宽恒为 8 byte：direct 保存 capture cell 地址、compressed 保存 cage 压缩字、
 shared-handle 保存 stable handle。direct 与 compressed 两种表示的每个槽都是一个 managed
 **直接指针字**，因此它们的 trace metadata 是「从字 0 起连续 `field_count` 个受管直接指针」
-（`Pointers { count }`，发出一条覆盖全部槽的 `Direct`），**不得**声明成内联的被捕获类型：
+（`Pointers { first: 0, count }`，发出一条覆盖全部槽的 `Direct`），**不得**声明成内联的被捕获类型：
 那会让 trace 递归展开该类型的布局，捕获 `[int; 512]` 时展开出 512 个标量、一个受管字都不
 登记，descriptor 退化成 `TraceKind::None`，收集器扫不到捕获对象，nursery 重置后它就是复用
 内存。shared-handle 表示的槽是身份而不是地址，按「无 direct managed pointer」登记，扫描由
