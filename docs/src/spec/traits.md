@@ -269,7 +269,7 @@ impl Bar for Foo[string] { ... }
 
 具体规则：
 
-1. 闭世界：编译器看见全部 impl。不需要 Rust 孤儿规则来保证连贯性；用户可以给 `int` 实现自己的 trait，也可以给自己的类型实现 `std` 的 trait。
+1. 闭世界：编译器看见全部 impl。不需要 Rust 孤儿规则来保证连贯性；用户可以给 `int` 实现自己的 trait，也可以给自己的类型实现 `std` 的 trait。以整数字面量初始化且没有其它类型约束的绑定按 `int` 查找方法，和显式标注 `int` 的绑定一样可以直接调用可见的用户 trait 方法。
 2. 两个 impl 都能匹配时，必须能比较具体性。impl B 比 impl A 更具体，当且仅当：把 A 的类型参数换成某些类型之后，A 的 Self 与 trait 实参能与 B 重合，而反过来（把 B 的参数代入 A）做不到。因此被泛型参数占据的位置更少、出现更多具体类型构造器的更具体。例：`impl Bar for Foo[T]` 经 `T = string` 得到 `impl Bar for Foo[string]`，反过来不行，故后者更具体。
 3. 无法比较则**编译错误**，不能靠声明顺序。典型是交叉重叠：`impl Trait for Foo[T: A]` 与 `impl Trait for Foo[T: B]`，而某类型同时是 A 和 B。没有单独的 `where` 子句；约束写在 `[T: Bound]` 里。
 4. 特化可以改方法体，不能改方法签名、关联类型与关联常量（不一致是错误）。

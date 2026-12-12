@@ -95,6 +95,7 @@ def main():
             ("formatting", 0),
             ("channel_negative_capacity", 1),
             ("channel_double_close", 1),
+            ("primitive_method", 0),
             ("nested_string", 0),
         ):
             run_case(gugu, args.target, scratch, name, status)

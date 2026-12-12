@@ -1,0 +1,14 @@
+//! 用户 trait 在字面量默认类型和显式内置类型上都能直接派发。
+use std.io.{println}
+
+trait Doubled { fn doubled(self: &Self) int }
+impl Doubled for int {
+    fn doubled(self: &Self) int = *self * 2
+}
+
+fn main() {
+    let x = 21
+    let y: int = 23
+    println(x.doubled())
+    println(y.doubled())
+}
