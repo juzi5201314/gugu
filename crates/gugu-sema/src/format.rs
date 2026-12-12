@@ -70,13 +70,30 @@ pub fn format_source(path: impl AsRef<Path>, source: &str) -> Result<String, For
     Ok(render(snapshot.content(), &buffer.tokens, &buffer.trivia))
 }
 
+// 插值不可嵌套，词法、语法检查成功后，第一个 FStringEnd 就是该字面量的结束。
+// 保留首记号的前导 trivia，整段源码只排版一次，内部的空白、注释和格式说明不拆开。
+fn layout_tokens(tokens: &[Token]) -> impl Iterator<Item = Token> {
+    let mut tokens = tokens.iter();
+    std::iter::from_fn(move || {
+        let mut token = *tokens.next()?;
+        if token.kind == TokenKind::FStringStart {
+            let end = tokens
+                .find(|part| part.kind == TokenKind::FStringEnd)
+                .expect("已解析的插值字符串必须闭合");
+            token.kind = TokenKind::String;
+            token.end = end.end;
+        }
+        Some(token)
+    })
+}
+
 fn render(source: &str, tokens: &[Token], trivia: &[Trivia]) -> String {
     let mut output = String::with_capacity(source.len() + 16);
     let mut indent = 0usize;
     let mut line_start = true;
     let mut before_previous = None;
     let mut previous = None;
-    for token in tokens.iter().filter(|token| token.kind != TokenKind::Eof) {
+    for token in layout_tokens(tokens).filter(|token| token.kind != TokenKind::Eof) {
         let start = usize::try_from(token.trivia_start).expect("trivia 下标可表示");
         let end = start + usize::try_from(token.trivia_len).expect("trivia 长度可表示");
         for item in &trivia[start..end] {
@@ -202,8 +219,6 @@ fn ends_expression(kind: TokenKind) -> bool {
             | TokenKind::ByteString
             | TokenKind::CString
             | TokenKind::RawString
-            | TokenKind::FStringEnd
-            | TokenKind::FStringInterpClose
             | TokenKind::KwFalse
             | TokenKind::KwTrue
             | TokenKind::RParen
@@ -225,7 +240,6 @@ fn permits_adjacent_delimiter(kind: TokenKind) -> bool {
             | TokenKind::ByteString
             | TokenKind::CString
             | TokenKind::RawString
-            | TokenKind::FStringEnd
             | TokenKind::Hash
             | TokenKind::KwAsm
             | TokenKind::KwGlobalAsm
@@ -243,6 +257,32 @@ fn permits_adjacent_delimiter(kind: TokenKind) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fstrings_preserve_literal_bytes_and_interpolation_trivia() {
+        for literal in [
+            r#"f"""#,
+            r#"f"  中文 {{raw}} \n \"quoted\"  ""#,
+            r#"f"left={a}{b:08x} {{ok}}""#,
+            r#"f"{echo("}")} {if ready { 1 } else { 2 }}""#,
+            r#"f"{n /* note */ +  1:04}""#,
+            "f\"{n + // keep\n    1}\"",
+        ] {
+            let source = format!("fn main(){{let s={literal};show(s)}}");
+            let expected = format!("fn main() {{\n    let s = {literal};\n    show(s)\n}}\n");
+            let formatted = format_source("main.gg", &source).expect("插值字符串可格式化");
+            assert_eq!(formatted, expected, "{literal}");
+            assert_eq!(format_source("main.gg", &formatted).unwrap(), formatted);
+        }
+    }
+
+    #[test]
+    fn fstrings_do_not_absorb_adjacent_tokens_or_other_literals() {
+        let source = r#"fn main(){show(f"{x}",f"y={y}".len(),f"!"+"?")}"#;
+        let expected = "fn main() {\n    show(f\"{x}\", f\"y={y}\".len(), f\"!\" + \"?\")\n}\n";
+        assert_eq!(format_source("main.gg", source).unwrap(), expected);
+        assert_eq!(format_source("main.gg", expected).unwrap(), expected);
+    }
 
     #[test]
     fn comma_and_assignment_spacing_follow_style_contract() {
