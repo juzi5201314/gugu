@@ -1,0 +1,6 @@
+//! 展开中的 defer 再次 panic 必须进入专属 fatal 路径。
+fn cleanup() { panic("defer-panic") }
+fn main() {
+    defer cleanup()
+    panic("main-panic")
+}

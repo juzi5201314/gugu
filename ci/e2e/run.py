@@ -95,6 +95,7 @@ def main():
             ("formatting", 0),
             ("channel_negative_capacity", 1),
             ("channel_double_close", 1),
+            ("double_panic", 2),
             ("closed_receiver", 0),
             ("waiting_receiver", 0),
             ("select_events", 0),

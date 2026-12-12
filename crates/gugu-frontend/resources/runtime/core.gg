@@ -718,7 +718,7 @@ pub fn panic_take() uint { unsafe {
 #[used]
 pub fn panic_dispatch(message: *byte, len: uint, path: *byte, path_len: uint, line: uint, column: uint, pc: uint, state: uint) uint {
     unsafe {
-        if word(state + 104) != 0 { fatal_runtime() }
+        if word(state + 104) != 0 { std.runtime.report.panic_during_unwind() }
         let payload = word(state + 112)
         let bias = word(state + 120)
         let section = word(payload + 48) + bias

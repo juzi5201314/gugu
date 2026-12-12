@@ -236,7 +236,16 @@ fn panic_during_active_unwind_remains_fatal() {
         2
     );
     assert_eq!(word(&memory, STATE + 104), 1);
-    assert!(!h.calls.is_empty(), "fatal 必须输出报告");
+    let report: Vec<_> = h
+        .calls
+        .iter()
+        .flat_map(|(event, args)| {
+            assert_eq!(*event, 1);
+            &memory[args[1] as usize..(args[1] + args[2]) as usize]
+        })
+        .copied()
+        .collect();
+    assert!(report.starts_with(b"termination[panic-during-unwind]"));
 }
 
 #[test]

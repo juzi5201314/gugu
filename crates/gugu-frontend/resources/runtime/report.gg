@@ -30,6 +30,16 @@ pub fn invalid_configuration() {
     unsafe { std.runtime.process_exit(2) }
 }
 
+pub fn panic_during_unwind() {
+    if mode != 1 {
+        write_literal(c"termination[panic-during-unwind]: PanicDuringUnwind\n  = exit: runtime-failure (2)\n")
+    }
+    if mode != 0 {
+        write_literal(c"{\"schema\":\"gugu-runtime-report-v1\",\"event\":\"termination\",\"class\":\"runtime-failure\",\"reason\":\"panic-during-unwind\",\"message\":\"PanicDuringUnwind\",\"location\":null,\"backtrace\":[],\"exit_code\":2}\n")
+    }
+    unsafe { std.runtime.process_exit(2) }
+}
+
 pub fn allocation_failure() {
     unsafe {
         if mode != 1 {
