@@ -175,13 +175,12 @@ impl Request {
             }
             visit(SiteKind::Normal, &block.terminator)?;
         }
-        let stack_arguments = stack_arguments(body, selected);
-        let (moves, materializations) = prologue_moves(body, selected, values)?;
+        let (moves, stack_arguments) = prologue_moves(body, selected, values)?;
         groups.push(PendingGroup {
             site: prologue_site.unwrap_or(PREPEND_SITE),
             point: PROLOGUE_POINT,
             moves,
-            materializations,
+            materializations: Vec::new(),
         });
         Ok(Self {
             groups,
@@ -275,7 +274,7 @@ pub const fn loc_of(location: Location) -> Loc {
 ///
 /// 入口 block 的参数 0 是每个 block 都有的 Mem 伪参数（`source` 为 `None`），ABI 参数
 /// 从位置 1 起、与 `AbiLayout::arguments` 按序对应。
-type PrologueEntry = (Vec<Move>, Vec<(u32, Loc)>);
+type PrologueEntry = (Vec<Move>, Vec<(u32, u32, Type)>);
 
 fn prologue_moves(
     body: &Body,
@@ -283,6 +282,7 @@ fn prologue_moves(
     values: &[ValueAllocation],
 ) -> Result<PrologueEntry, AllocError> {
     let mut moves = Vec::new();
+    let mut stack = Vec::new();
     for (position, parameter) in body.params(body.entry).iter().enumerate() {
         let Some(index) = position.checked_sub(1) else {
             continue;
@@ -312,7 +312,10 @@ fn prologue_moves(
         let src = match slot {
             super::super::abi::AbiSlot::Integer(gpr) => Loc::Gpr(gpr),
             super::super::abi::AbiSlot::Float(xmm) => Loc::Xmm(xmm),
-            super::super::abi::AbiSlot::Stack { .. } => continue,
+            super::super::abi::AbiSlot::Stack { offset } => {
+                stack.push((offset, parameter.value.0, argument.ty.ty));
+                continue;
+            }
         };
         moves.push(Move {
             src,
@@ -320,24 +323,7 @@ fn prologue_moves(
             ty: argument.ty.ty,
         });
     }
-    Ok((moves, Vec::new()))
-}
-
-/// 落在 outgoing 栈上的入口参数：`(outgoing 偏移, 值, 类型)`。
-fn stack_arguments(body: &Body, selected: &SelectedFunction) -> Vec<(u32, u32, Type)> {
-    let mut stack = Vec::new();
-    for (position, parameter) in body.params(body.entry).iter().enumerate() {
-        let Some(index) = position.checked_sub(1) else {
-            continue;
-        };
-        let Some(argument) = selected.abi.arguments.get(index) else {
-            continue;
-        };
-        if let Some(super::super::abi::AbiSlot::Stack { offset }) = argument.slot {
-            stack.push((offset, parameter.value.0, argument.ty.ty));
-        }
-    }
-    stack
+    Ok((moves, stack))
 }
 
 /// 一个组的解析：调度在共享核心，x64 只决定 scratch 保存序列。
