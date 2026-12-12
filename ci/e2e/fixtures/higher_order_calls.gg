@@ -1,0 +1,28 @@
+//! 间接调用中，作为实参传递的函数值也含有代码地址。
+use std.io.{println}
+
+struct Triple { x: int, y: int, z: int }
+
+fn inc(n: int) int = n + 1
+fn eval(f: fn(int) int, n: int) int = f(n) + 10
+fn invoke(f: fn(fn(int) int, int) int, g: fn(int) int, n: int) int = f(g, n)
+
+fn pack(f: fn(int) int, g: fn(int) int, a: int, b: int, c: int, d: int) Triple {
+    Triple { x: f(a), y: g(b), z: f(c) + g(d) }
+}
+
+fn wide(
+    call: fn(fn(int) int, fn(int) int, int, int, int, int) Triple,
+    a: fn(int) int,
+    b: fn(int) int,
+) Triple = call(a, b, 1, 2, 3, 4)
+
+fn main() {
+    let delta = 30
+    let add = fn(n: int) int = n + delta
+    println(invoke(eval, inc, 3), "|", invoke(eval, add, 2))
+    let first = wide(pack, inc, add)
+    let second = wide(pack, add, inc)
+    println(first.x, "|", first.y, "|", first.z)
+    println(second.x, "|", second.y, "|", second.z)
+}

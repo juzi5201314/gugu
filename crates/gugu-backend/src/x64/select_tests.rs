@@ -288,6 +288,25 @@ fn indirect_callee_is_excluded_from_argument_slots() {
 }
 
 #[test]
+fn indirect_sret_excludes_only_the_target_code_lane() {
+    let code = ValueType::pointer(Provenance::Code);
+    let env = ValueType::pointer(Provenance::GcHeap);
+    let mut site = call(
+        CallTarget::Indirect,
+        vec![ValueType::pointer(Provenance::Stack), code, env, code, env],
+        Vec::new(),
+    );
+    site.sret = Some((0, 24, [0; 32]));
+    let layout = abi::classify_call(&site, TargetName::X86_64Linux).expect("间接调用分类");
+    assert_eq!(layout.callee, Some(1));
+    assert_eq!(layout.arguments[1].slot, None);
+    assert_eq!(layout.arguments[3].slot, Some(AbiSlot::Integer(Gpr::Rcx)));
+    assert_eq!(layout.arguments[4].slot, Some(AbiSlot::Integer(Gpr::Rdx)));
+    site.parameters[1] = env;
+    assert!(abi::classify_call(&site, TargetName::X86_64Linux).is_err());
+}
+
+#[test]
 fn vtable_lane_is_reported_and_kept_as_argument() {
     // 胖指针直接作为参数：vtable 就是 Metadata lane，且该 lane 仍作为实参传递。
     let dispatch = call(

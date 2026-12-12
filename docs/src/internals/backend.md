@@ -119,7 +119,7 @@ rax, rbx, rcx, rdx, rdi, rsi, r8, r9, r10
 - ZST 不占寄存器或 stack slot；
 - 返回需要超过两个 piece 时，caller 把隐藏 return pointer 放在第一个整数参数槽，显式整数参数整体后移；该指针就是 `signature.sret` 对应的第一个 entry 参数本身，不额外追加隐藏参数，callee 侧 `results` 同时为空。
 
-分类阶段显式定位三类特殊参数。隐藏 sret 指针占参数 0，间接调用的目标（`Provenance::Code` 参数）只用作 `call`/`jmp` 的操作数。动态派发的接收者照常占参数槽：跳过可选的首槽 sret 后，按值接收者取紧邻数据的第二条 `Metadata` lane；引用接收者的 vtable 在其指针的 `+8`（`dyn` 值布局 `data@0`、`vtable@8`），此时借用 `r11` 读取并登记 clobber。并行搬运完成后须直接使用接收者已落位的 ABI 寄存器，不能从原虚拟寄存器重载，避免覆盖 `rax` 中的 sret 指针或其它实参。
+分类阶段显式定位三类特殊参数。隐藏 sret 指针占参数 0，间接调用只把紧跟可选 sret 的 `Provenance::Code` 车道用作 `call`/`jmp` 操作数。其余函数值的代码车道仍与各自的环境一起占用实参位置。动态派发的接收者照常占参数槽：跳过可选的首槽 sret 后，按值接收者取紧邻数据的第二条 `Metadata` lane；引用接收者的 vtable 在其指针的 `+8`（`dyn` 值布局 `data@0`、`vtable@8`），此时借用 `r11` 读取并登记 clobber。并行搬运完成后须直接使用接收者已落位的 ABI 寄存器，不能从原虚拟寄存器重载，避免覆盖 `rax` 中的 sret 指针或其它实参。
 
 整数和浮点 bank 分别前进；某一 aggregate 的任意 piece 无法放入对应寄存器时，该 aggregate 的所有 piece 都放到 stack，避免半寄存器半内存。stack 参数按参数顺序放入 8 字节 slot（`V128` 占 16 字节），并满足自身更高对齐；caller 固定 outgoing 区承载。C ABI 侧 Linux 仍按 SysV 的独立 bank 前进，Windows 的 Microsoft x64 则让整数与浮点**按参数位置共用**同一组槽：位置 0..3 对应 `rcx/rdx/r8/r9` 与 `xmm0..xmm3`，例如 `(i64, f64)` 是 `rcx` + `xmm1`；位置越界的参数从 32 字节 shadow space 之后开始。
 
@@ -540,7 +540,7 @@ lowering 的指令形式索引只包含固定 `FORMS`，查询键由编译器内
 foldhash 固定种子状态，避免每次 emit 使用 SipHash。索引保留表中首个匹配 FormId，
 不遍历哈希表生成代码；规范表序、指令字节、契约指纹和用户 asm 的验证规则保持不变。
 
-编码契约（`ENCODER_SCHEMA = 2`、`ENCODER_REVISION = 4`、`LOWERING_REVISION = 26`、`ALLOCATION_REVISION = 11`、`METADATA_REVISION = 4`）把表、形状不变量与 lowering/分配规则版本一起冻结：`EncoderContract::verify` 校验每个 form 的形状、助记符、特性名与 baseline 归属，`fingerprint` 取域 `gugu-x64-encoder-v1` 下对规范化字节的哈希（域 `gugu-x64-encoder-catalog-v1` 单独标记目录），任何表改动都会改变指纹并进入 action key，分配规则 revision 与 lowering revision 一并进入 fragment key。`Rel8` 是独立操作数种类，覆盖 `jmp`/`jcc` 的 17 个短跳 form；`assemble` 按 form 声明的字段宽度（1 或 4 字节）回填局部标签，超出 rel8 的距离是编码错误。`SelectInstructions` 对封闭 LIR opcode 穷尽 lowering：函数级序列先按 rel32 编码，再按 code offset 只许长变短地收缩为 rel8；外部符号、冷边与 `call` 保持 rel32 reloc。内部符号文本为 `__gugu_<kind>_<64 lowercase hex>`（kind 为 `fn`、`static`、`vtable`、`glue`、`runtime`、`const` 或 `veneer`），C import/export 不加该前缀；符号 key 与 mangled 文本同源，不把已 mangled 的字符串再哈希一次。`LegalizeX86_64` 与函数级选指产出的序列连同约束、clobber、冷边、mangled 符号、**重定位引用的符号名集合**、热/冷块计数、encoded bytes 与[分配产物](#allocation-artifacts)组成 codegen fragment（`CODEGEN_SCHEMA = 5`，键域 `gugu-x64-fragment-key-v1`，世界指纹域 `gugu-x64-fragments-v1`，元数据指纹域 `gugu-x64-metadata-v1`）；fragment 校验会重算该集合，并对带 `__gugu_` 前缀的符号强制上述形状，供镜像规划做内部符号冲突检查。query key 还并入 scheduler/coroutine 契约指纹、`TypeUniverse` 指纹、`LOWERING_REVISION`、`ALLOCATION_REVISION` 与 `METADATA_REVISION`；逐站点记录指令、字节区间、重定位、约束、clobber 与点位范围，并在验证时重算站点序、字节区间、重定位范围、frame 一致性（`stats.frame_size_max == frame.frame_size`、点位段数与站点一致）与片段指纹。镜像计划与 CLI JSON 暴露 `x64-rel8-count`、`x64-hot-block-count`、`x64-cold-block-count`、`x64-entry-symbol`、`x64-frame-size-max`、`x64-spill-slot-count`、`x64-spill-bytes`、`x64-saved-gpr-count`、`x64-reload-count`、`x64-spill-store-count`、`x64-copy-move-count`、`x64-copy-cycle-count`、`x64-peak-live-gpr`、`x64-peak-live-xmm`、`x64-allocated-values`、`coroutine-stack-check-offset` 与 `scheduler-poll-flags-offset`；`x64-entry-symbol` 是 `MonoRoots` 里 `RootCategoryV1::Entry` 实例的那个片段，不能按片段顺序推断（片段按实例键升序，runtime helper 会排在入口前面）。
+编码契约（`ENCODER_SCHEMA = 2`、`ENCODER_REVISION = 4`、`LOWERING_REVISION = 27`、`ALLOCATION_REVISION = 11`、`METADATA_REVISION = 4`）把表、形状不变量与 lowering/分配规则版本一起冻结：`EncoderContract::verify` 校验每个 form 的形状、助记符、特性名与 baseline 归属，`fingerprint` 取域 `gugu-x64-encoder-v1` 下对规范化字节的哈希（域 `gugu-x64-encoder-catalog-v1` 单独标记目录），任何表改动都会改变指纹并进入 action key，分配规则 revision 与 lowering revision 一并进入 fragment key。`Rel8` 是独立操作数种类，覆盖 `jmp`/`jcc` 的 17 个短跳 form；`assemble` 按 form 声明的字段宽度（1 或 4 字节）回填局部标签，超出 rel8 的距离是编码错误。`SelectInstructions` 对封闭 LIR opcode 穷尽 lowering：函数级序列先按 rel32 编码，再按 code offset 只许长变短地收缩为 rel8；外部符号、冷边与 `call` 保持 rel32 reloc。内部符号文本为 `__gugu_<kind>_<64 lowercase hex>`（kind 为 `fn`、`static`、`vtable`、`glue`、`runtime`、`const` 或 `veneer`），C import/export 不加该前缀；符号 key 与 mangled 文本同源，不把已 mangled 的字符串再哈希一次。`LegalizeX86_64` 与函数级选指产出的序列连同约束、clobber、冷边、mangled 符号、**重定位引用的符号名集合**、热/冷块计数、encoded bytes 与[分配产物](#allocation-artifacts)组成 codegen fragment（`CODEGEN_SCHEMA = 5`，键域 `gugu-x64-fragment-key-v1`，世界指纹域 `gugu-x64-fragments-v1`，元数据指纹域 `gugu-x64-metadata-v1`）；fragment 校验会重算该集合，并对带 `__gugu_` 前缀的符号强制上述形状，供镜像规划做内部符号冲突检查。query key 还并入 scheduler/coroutine 契约指纹、`TypeUniverse` 指纹、`LOWERING_REVISION`、`ALLOCATION_REVISION` 与 `METADATA_REVISION`；逐站点记录指令、字节区间、重定位、约束、clobber 与点位范围，并在验证时重算站点序、字节区间、重定位范围、frame 一致性（`stats.frame_size_max == frame.frame_size`、点位段数与站点一致）与片段指纹。镜像计划与 CLI JSON 暴露 `x64-rel8-count`、`x64-hot-block-count`、`x64-cold-block-count`、`x64-entry-symbol`、`x64-frame-size-max`、`x64-spill-slot-count`、`x64-spill-bytes`、`x64-saved-gpr-count`、`x64-reload-count`、`x64-spill-store-count`、`x64-copy-move-count`、`x64-copy-cycle-count`、`x64-peak-live-gpr`、`x64-peak-live-xmm`、`x64-allocated-values`、`coroutine-stack-check-offset` 与 `scheduler-poll-flags-offset`；`x64-entry-symbol` 是 `MonoRoots` 里 `RootCategoryV1::Entry` 实例的那个片段，不能按片段顺序推断（片段按实例键升序，runtime helper 会排在入口前面）。
 
 
 ### A64 独立编码库
@@ -957,8 +957,9 @@ function assembler 同时保留 ADRP/ADD 地址重定位与 call 重定位；无
 - `Invoke`/`ResumePanic` 已接入：invoke 发射调用、landing 记录进入 unwind 表，
   `ResumePanic` 走 panic glue；结构化跳转、条件跳转、switch、return、tail
   managed call、trap 和 unreachable 均已支持。
-- 普通 managed 调用支持直接实例、绑定 runtime 目标、恰一个 Code-provenance
-  参数的间接调用，与 `Vtable` 动态派发；aggregate/sret 按 caller 临时副本/结果
+- 普通 managed 调用支持直接实例、绑定 runtime 目标、函数句柄的间接调用
+  与 `Vtable` 动态派发。间接调用与 x64 共用 `Call::indirect_callee`，实参中额外的
+  `Code` 车道不是入口，不能剔除或拒绝。aggregate/sret 按 caller 临时副本/结果
   缓冲地址处理。间接 callee 不占 ABI 槽，vtable 接收者照常作为实参传递；派发
   源与 x64 共用 `Call::vtable_source`，只匹配接收者前缀，绝不搜索其余实参。按值
   接收者的第二条车道直接是 vtable（偏移 0）；引用接收者指向胖对，vtable 在其 `+8`（`dyn` 布局 `data@0`、

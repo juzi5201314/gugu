@@ -145,10 +145,10 @@ pub fn classify_call(call: &Call, target: TargetName) -> Result<AbiLayout, Lower
         },
     };
     let callee = match call.target {
-        CallTarget::Indirect => Some(parameter_with_provenance(
-            &call.parameters,
-            Provenance::Code,
-        )?),
+        CallTarget::Indirect => Some(
+            call.indirect_callee()
+                .ok_or(LoweringError::InvalidOperands)?,
+        ),
         _ => None,
     };
     let dispatch = match call.target {
@@ -167,18 +167,6 @@ pub fn classify_call(call: &Call, target: TargetName) -> Result<AbiLayout, Lower
         callee,
         dispatch,
     )
-}
-
-/// 找到携带指定 provenance 的参数下标；间接调用必须能唯一定位目标。
-fn parameter_with_provenance(
-    parameters: &[ValueType],
-    provenance: Provenance,
-) -> Result<u32, LoweringError> {
-    parameters
-        .iter()
-        .position(|parameter| parameter.provenance == Some(provenance))
-        .and_then(|index| u32::try_from(index).ok())
-        .ok_or(LoweringError::InvalidOperands)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -3,7 +3,7 @@ use super::Builder;
 use crate::{
     a64::{Error, abi, machine::Item, machine::VtableDispatch},
     gir::body::CallKind,
-    lir::body::{Body, Call, CallTarget, Provenance, Type, ValueId, VtableSource},
+    lir::body::{Body, Call, CallTarget, Type, ValueId, VtableSource},
 };
 
 pub fn requires_maps(call: &Call) -> bool {
@@ -187,20 +187,14 @@ pub(crate) fn lower_mode(
             None,
         ),
         CallTarget::Indirect => {
-            // Code-provenance 参数是 callee：不占 ABI 槽，发射时物化到 x8 后 `blr`（x16/x17 是并行拷贝组的破环/槽间暂存）。
-            let codes = call
-                .parameters
-                .iter()
-                .enumerate()
-                .filter(|(_, p)| p.provenance == Some(Provenance::Code))
-                .map(|(index, _)| index)
-                .collect::<Vec<_>>();
-            let &[position] = codes.as_slice() else {
-                return Err(crate::a64::error(
-                    "A64 indirect call requires exactly one Code callee",
-                ));
-            };
-            (String::new(), Some((args[position].0, position)), None)
+            // 只有入口物化到 x8 后 blr；实参中其它函数值的代码与环境仍需正常落位。
+            let position = call.indirect_callee().ok_or_else(|| {
+                crate::a64::error("A64 indirect call requires a Code callee after optional sret")
+            })? as usize;
+            let callee = args
+                .get(position)
+                .ok_or_else(|| crate::a64::error("A64 indirect call missing callee operand"))?;
+            (String::new(), Some((callee.0, position)), None)
         }
         CallTarget::Vtable { slot } => (
             String::new(),

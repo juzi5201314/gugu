@@ -515,6 +515,32 @@ fn large_frames_materialize_sp_and_preserve_stack_values_across_calls() {
 }
 
 #[test]
+fn indirect_call_preserves_code_pointer_arguments() {
+    let code = ValueType::pointer(Provenance::Code);
+    let mut callee = Fixture::new(&[Type::Ptr, Type::I64], &[Type::I64]);
+    let callback = callee.param(0, 0);
+    callee.body.signature.parameters[0] = code;
+    callee.body.values[callback.index()].kind = code;
+    callee.ret(&[callee.param(0, 1)]);
+    let target = callee.compile();
+
+    let mut f = caller(&[Type::Ptr, Type::Ptr, Type::I64], &[Type::I64]);
+    let inputs = [f.param(0, 0), f.param(0, 1), f.param(0, 2)];
+    for (index, id) in inputs[..2].iter().enumerate() {
+        f.body.signature.parameters[index] = code;
+        f.body.values[id.index()].kind = code;
+    }
+    let mut call = direct(&callee);
+    call.target = CallTarget::Indirect;
+    call.parameters.insert(0, code);
+    let result = f.op(Op::Call(call), &inputs, &[Type::I64])[0];
+    f.ret(&[result]);
+    let fragment = compile(&f);
+    let (results, _) = vm::execute(&fragment, &[&target], &[fragment.bytes.len() as u64, 0, 71]);
+    assert_eq!(results[0], 71);
+}
+
+#[test]
 fn vtable_dispatch_loads_entry_from_slot() {
     use std::collections::BTreeMap;
     const PAIR: u64 = 1 << 41;

@@ -467,15 +467,27 @@ pub enum VtableSource {
 }
 
 impl Call {
+    fn first_input(&self) -> Option<u32> {
+        match self.sret {
+            None => Some(0),
+            Some((0, ..)) => Some(1),
+            Some(_) => None,
+        }
+    }
+
+    /// 目标代码紧跟可选 sret。后续函数实参自己的代码指针照常占参数槽。
+    pub fn indirect_callee(&self) -> Option<u32> {
+        let index = self.first_input()?;
+        (matches!(self.target, CallTarget::Indirect)
+            && self.parameters.get(index as usize) == Some(&ValueType::pointer(Provenance::Code)))
+        .then_some(index)
+    }
+
     pub fn vtable_source(&self) -> Option<VtableSource> {
         if !matches!(self.target, CallTarget::Vtable { .. }) {
             return None;
         }
-        let receiver = match self.sret {
-            None => 0,
-            Some((0, ..)) => 1,
-            Some(_) => return None,
-        };
+        let receiver = self.first_input()?;
         let first = self.parameters.get(receiver as usize)?;
         if first.ty != Type::Ptr
             || matches!(

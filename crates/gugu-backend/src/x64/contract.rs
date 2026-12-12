@@ -32,7 +32,8 @@ pub const ENCODER_REVISION: u32 = 4;
 /// vtable 方法槽越过保存具体 TypeId 的八字节类型头。
 /// Linux 对齐预约只裁剪非空前缀。
 /// 动态派发只从接收者车道取表，不能借用其它 dyn 参数的表。
-pub const LOWERING_REVISION: u32 = 26;
+/// 间接调用的代码入口固定在可选 sret 后，函数实参中的代码照常传递。
+pub const LOWERING_REVISION: u32 = 27;
 /// 寄存器分配与 frame 规则 revision：候选过滤、spill 权重、frame 布局顺序与 prologue 形状。
 pub const ALLOCATION_REVISION: u32 = 11;
 /// 栈图、unwind 与 source record 的生成规则 revision。
