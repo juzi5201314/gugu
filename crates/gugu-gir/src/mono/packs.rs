@@ -447,7 +447,7 @@ impl Expander<'_, '_> {
         }
         for call in &mut copy.variadic_calls {
             map.expr(&mut call.expression);
-            self.rebind(&mut call.element, &hidden)?
+            self.rebind(&mut call.storage, &hidden)?
         }
         for call in &mut copy.foreign_calls {
             map.expr(&mut call.expression)

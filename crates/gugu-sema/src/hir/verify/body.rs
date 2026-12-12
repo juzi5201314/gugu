@@ -532,8 +532,37 @@ impl Module {
             }
         }
         for call in &owner.variadic_calls {
-            if !expr(call.expression) || !self.ty(call.element) {
-                return Err(invalid("参数包计划引用未知调用或元素类型"));
+            let Some(
+                ExprKind::Call {
+                    receiver,
+                    arguments,
+                    ..
+                }
+                | ExprKind::SpawnCall {
+                    receiver,
+                    arguments,
+                    ..
+                },
+            ) = owner
+                .expressions
+                .get(call.expression.index())
+                .map(|expr| &expr.kind)
+            else {
+                return Err(invalid("参数包计划没有实际调用节点"));
+            };
+            let count = match self.types.get(call.storage.index()) {
+                Some(Type::Array(_, ArrayLength::Known(n))) => *n,
+                Some(Type::Tuple(fields)) => fields.len() as u64,
+                _ => return Err(invalid("参数包计划缺少定长存储类型")),
+            };
+            let implicit = u32::from(receiver.is_some());
+            let supplied = u64::from(implicit) + arguments.len() as u64;
+            if call.fixed_count < implicit
+                || u64::from(call.fixed_count)
+                    .checked_add(count)
+                    .is_none_or(|end| end > supplied)
+            {
+                return Err(invalid("参数包越过调用实参范围"));
             }
         }
         for call in &owner.foreign_calls {

@@ -379,7 +379,8 @@ impl BodyBuilder<'_, '_, '_, '_> {
         {
             self.caller_arguments(&mut values, callee)?;
         }
-        let effects = self.call_plans(source, callee, id)?;
+        let supplied = arguments.len() + usize::from(receiver.is_some());
+        let effects = self.call_plans(source, callee, id, supplied)?;
         let arguments = self.expression_list(values)?;
         Ok((
             if spawn {

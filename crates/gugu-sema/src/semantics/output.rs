@@ -8,7 +8,7 @@ use super::{
 use crate::{Diagnostic, DiagnosticCode};
 use gugu_base::SharedTable;
 
-pub const SCHEMA_VERSION: u32 = 41;
+pub const SCHEMA_VERSION: u32 = 42;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CheckedSemantics {
@@ -223,6 +223,7 @@ pub struct CapturedSlot {
 pub struct VariadicCall {
     pub callee: ExprId,
     pub arguments: Vec<ExprId>,
+    /// arguments 中的固定前缀，不含单独检查的接收者与隐藏位置参数。
     pub fixed_count: usize,
     pub element: Ty,
     pub heterogeneous: bool,

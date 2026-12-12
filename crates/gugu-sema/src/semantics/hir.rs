@@ -451,7 +451,7 @@ pub fn owner_dependency_fingerprint(module: &hir::Module, owner: &hir::Owner) ->
             _ => None,
         });
     }
-    types.extend(owner.variadic_calls.iter().map(|call| call.element));
+    types.extend(owner.variadic_calls.iter().map(|call| call.storage));
     for constraint in &owner.borrow_constraints {
         types.insert(constraint.base);
         types.insert(constraint.target);

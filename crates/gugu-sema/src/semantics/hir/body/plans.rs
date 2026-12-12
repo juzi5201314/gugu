@@ -225,16 +225,32 @@ impl BodyBuilder<'_, '_, '_, '_> {
         source: ast::ExprId,
         callee: ast::ExprId,
         call: hir::ExprId,
+        supplied: usize,
     ) -> Result<u32, Diagnostic> {
         for plan in &self.facts.body.variadic_calls {
             if plan.callee != callee {
                 continue;
             }
+            // checker 将点调用与 trait UFCS 的接收者都单独检查；HIR 中后者是显式首参。
+            let count = plan
+                .arguments
+                .len()
+                .checked_sub(plan.fixed_count)
+                .ok_or_else(|| self.error("变参计划的固定前缀超过实参数量"))?;
+            let fixed = supplied
+                .checked_sub(count)
+                .ok_or_else(|| self.error("变参尾部超过调用实参数量"))?;
+            let storage = if plan.heterogeneous {
+                self.type_id(&plan.element)?
+            } else {
+                let length =
+                    crate::semantics::model::ArrayLength::Known(u64::from(checked_id(count)?));
+                self.type_id(&Ty::Array(Box::new(plan.element.clone()), length))?
+            };
             let variadic = hir::VariadicCall {
                 expression: call,
-                fixed_count: checked_id(plan.fixed_count)?,
-                element: self.type_id(&plan.element)?,
-                heterogeneous: plan.heterogeneous,
+                fixed_count: checked_id(fixed)?,
+                storage,
             };
             if !self.output.variadic_calls.contains(&variadic) {
                 self.output.variadic_calls.push(variadic);

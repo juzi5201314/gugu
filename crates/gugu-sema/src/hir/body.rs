@@ -696,9 +696,10 @@ pub enum CheckKind {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct VariadicCall {
     pub expression: ExprId,
+    /// GIR 实参中的固定前缀，包含隐式接收者。
     pub fixed_count: u32,
-    pub element: TypeId,
-    pub heterogeneous: bool,
+    /// 齐次尾为 [T; N]，异构尾为元组。长度只计算用户提供的尾部实参。
+    pub storage: TypeId,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

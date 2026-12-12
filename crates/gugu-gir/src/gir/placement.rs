@@ -755,12 +755,7 @@ fn seed_assign(
             kind: AggregateKind::Closure(definition) | AggregateKind::Coroutine(definition),
             ..
         } => mark_captures(module, body, owner_by_def, *definition, flags),
-        Rvalue::Aggregate { operands, .. }
-        | Rvalue::Intrinsic {
-            op: IntrinsicOp::PackSlice,
-            operands,
-            ..
-        } => {
+        Rvalue::Aggregate { operands, .. } => {
             for operand in operands {
                 connect(body, table, dest, operand, false, edges);
             }

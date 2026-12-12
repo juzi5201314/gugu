@@ -331,13 +331,6 @@ impl Builder<'_> {
                 })
             }
             g::IntrinsicOp::Subslice { .. } => self.subslice(operands, ty),
-            g::IntrinsicOp::PackSlice => {
-                let element = types
-                    .first()
-                    .ok_or_else(|| invalid("变参尾缺少元素类型"))?
-                    .0;
-                self.pack_slice(element, operands, ty)
-            }
             g::IntrinsicOp::Is | g::IntrinsicOp::Downcast | g::IntrinsicOp::DowncastCopy => {
                 self.any_reflection(op, &operands[0], types[0].0, ty)
             }
@@ -519,44 +512,6 @@ impl Builder<'_> {
             }
             _ => Err(invalid("len 输入没有固定长度或 fat pointer")),
         }
-    }
-
-    /// 齐次变参尾：把 operands 顺序写入栈槽，返回 `&[T]` 胖指针。
-    fn pack_slice(
-        &mut self,
-        element: u32,
-        operands: &[g::Operand],
-        ty: u32,
-    ) -> Result<Computed, Diagnostic> {
-        let layout = self
-            .layout(element)
-            .layout
-            .ok_or_else(|| invalid("变参尾元素缺少布局"))?;
-        let count = u64::try_from(operands.len()).expect("实参数量适配 u64");
-        let bytes = layout
-            .size
-            .checked_mul(count)
-            .ok_or_else(|| invalid("变参尾字节数溢出"))?;
-        let mut roots = Vec::new();
-        for (offset, provenance) in self.roots(element) {
-            for index in 0..count {
-                roots.push((index * layout.size + offset, provenance));
-            }
-        }
-        let address = self.temporary_bytes(bytes, layout.align, self.layout(element).key, roots)?;
-        for (index, operand) in operands.iter().enumerate() {
-            let value = self.operand(operand)?;
-            let pointer = self.offset(
-                address,
-                u64::try_from(index).expect("实参编号") * layout.size,
-            );
-            self.store_computed(pointer, element, value)?;
-        }
-        let length = self.constant(count, Type::I64);
-        Ok(Computed::Values {
-            ty,
-            values: vec![address, length],
-        })
     }
 
     fn subslice(&mut self, operands: &[g::Operand], ty: u32) -> Result<Computed, Diagnostic> {

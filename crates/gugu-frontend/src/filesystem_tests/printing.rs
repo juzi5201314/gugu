@@ -97,6 +97,53 @@ fn hello_fixture_uses_standard_output_on_linux_and_windows() {
 }
 
 #[test]
+fn variadic_storage_preserves_escaping_slices_and_hidden_arguments() {
+    use crate::frontend::gir::placement::PlacementKind;
+    use crate::lir::body::Op;
+
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("../../../../ci/e2e/fixtures/variadic_storage.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    let bodies = compiled.lir.as_ref().unwrap().bodies();
+    for (name, expected) in [("collect", 1), ("collect_refs", 3), ("launch", 1)] {
+        let allocations = bodies
+            .iter()
+            .find(|body| body.name == name)
+            .unwrap()
+            .instructions
+            .iter()
+            .filter(|instruction| {
+                matches!(
+                    instruction.op,
+                    Op::GcAlloc {
+                        placement: PlacementKind::LocalHeap,
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert_eq!(allocations, expected, "{name}: 只保活尾部数组和引用源槽");
+    }
+    assert_eq!(
+        invoke_compiled(&compiled, "retained_arguments", &[], 262144),
+        vec![
+            (1, b"4|12|21|30\n".to_vec()),
+            (1, b"before|later|after\n".to_vec()),
+            (1, b"7|10|0|9\n".to_vec()),
+            (1, b"10|13\n".to_vec()),
+            (1, b"7|16\n".to_vec()),
+        ]
+    );
+}
+
+#[test]
 fn deferred_variadic_calls_save_arguments_and_keep_output_abi() {
     for target in [TargetName::X86_64Linux, TargetName::X86_64Windows] {
         let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(

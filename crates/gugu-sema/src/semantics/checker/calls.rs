@@ -285,7 +285,7 @@ impl Checker<'_, '_> {
                     .push(super::super::output::VariadicCall {
                         callee,
                         arguments: args,
-                        fixed_count: fixed,
+                        fixed_count: fixed.saturating_sub(offset),
                         element: Ty::Tuple(pack_types),
                         heterogeneous: true,
                     });
@@ -294,7 +294,7 @@ impl Checker<'_, '_> {
                     .push(super::super::output::VariadicCall {
                         callee,
                         arguments: args,
-                        fixed_count: fixed,
+                        fixed_count: fixed.saturating_sub(offset),
                         element: element.clone(),
                         heterogeneous: false,
                     });

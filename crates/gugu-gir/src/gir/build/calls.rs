@@ -73,55 +73,69 @@ impl Builder<'_> {
         else {
             return Ok(());
         };
+        if self.terminated() {
+            return Ok(());
+        }
         let fixed = usize::try_from(plan.fixed_count).expect("实参数量适配宿主");
-        if fixed > args.len() {
-            return Ok(());
-        }
-        let tail = args.split_off(fixed);
-        let parameters = self.call_parameters(target);
-        let Some(tail_ty) = parameters.last().copied() else {
-            return Ok(());
+        let invalid = || self.error("变参存储与调用签名不匹配", &self.source_of(id).location);
+        let (count, kind) = match &self.module.types[plan.storage.index()] {
+            hir::Type::Tuple(fields) => (fields.len(), AggregateKind::Tuple),
+            hir::Type::Array(_, hir::ArrayLength::Known(count)) => (
+                usize::try_from(*count).map_err(|_| invalid())?,
+                AggregateKind::Array(plan.storage),
+            ),
+            _ => return Err(invalid()),
         };
-        let local = self.temp(tail_ty);
-        if plan.heterogeneous {
+        let end = fixed
+            .checked_add(count)
+            .filter(|&end| end <= args.len())
+            .ok_or_else(&invalid)?;
+        // 只打包源码尾部；#[track_caller] 的隐藏位置实参保留在包之后。
+        let operands = args.drain(fixed..end).collect();
+        let is_array = matches!(kind, AggregateKind::Array(_));
+        let parameter = self
+            .call_parameters(target)
+            .get(fixed)
+            .copied()
+            .ok_or_else(invalid)?;
+        let packed = self.temp(if is_array { plan.storage } else { parameter });
+        self.assign(Place::local(packed), Rvalue::Aggregate { kind, operands });
+        let value = if is_array {
+            // 复用普通数组取片的逃逸、逐根追踪及租约规则。
+            let slice = self.temp(parameter);
             self.assign(
-                Place::local(local),
-                Rvalue::Aggregate {
-                    kind: AggregateKind::Tuple,
-                    operands: tail,
+                Place::local(slice),
+                Rvalue::Cast {
+                    kind: CastKind::ArrayToSlice,
+                    operand: copy_of(packed),
+                    ty: parameter,
                 },
             );
+            slice
         } else {
-            self.assign(
-                Place::local(local),
-                Rvalue::Intrinsic {
-                    op: IntrinsicOp::PackSlice,
-                    operands: tail,
-                    types: vec![plan.element],
-                },
-            );
-        }
-        args.push(Operand::MoveInternal(Place::local(local)));
+            packed
+        };
+        args.insert(fixed, Operand::MoveInternal(Place::local(value)));
         Ok(())
     }
 
     /// 被调者签名参数表：函数项取表达式类型，方法取派发签名。
-    fn call_parameters(&self, target: &hir::CallTarget) -> Vec<TypeId> {
+    fn call_parameters(&self, target: &hir::CallTarget) -> &[TypeId] {
         let ty = match target {
             hir::CallTarget::Value(expression) => self.owner.expression_types[expression.index()],
             hir::CallTarget::Dispatch(dispatch) => {
                 self.owner.dispatches[*dispatch as usize].signature
             }
-            _ => return Vec::new(),
+            _ => return &[],
         };
         let signature = match self.module.types.get(ty.index()) {
             Some(hir::Type::Function { .. }) => ty,
             Some(hir::Type::Callable { signature, .. }) => *signature,
-            _ => return Vec::new(),
+            _ => return &[],
         };
         match self.module.types.get(signature.index()) {
-            Some(hir::Type::Function { parameters, .. }) => parameters.clone(),
-            _ => Vec::new(),
+            Some(hir::Type::Function { parameters, .. }) => parameters,
+            _ => &[],
         }
     }
 

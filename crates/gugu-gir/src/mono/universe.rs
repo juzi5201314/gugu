@@ -35,6 +35,8 @@ pub fn collect(context: &MonoContext<'_>, entry: &WalkEntry) -> Result<Collected
         ids.extend(owner.expression_types.iter().copied());
         ids.extend(owner.expression_inputs.iter().copied());
         ids.extend(owner.locals.iter().map(|local| local.ty));
+        // 变参尾的数组由 GIR 物化，没有独立的 HIR 表达式或局部槽；其堆描述符也必须先冻结。
+        ids.extend(owner.variadic_calls.iter().map(|call| call.storage));
         // 静态访问及其捕获在 GIR 物化时把别名槽改写为 `&T`，冻结前登记同一引用类型。
         let static_slot = |id: hir::TypeId, collector: &mut Collector<'_, '_>| {
             let ty = context.type_at(id, &entry.bindings)?;

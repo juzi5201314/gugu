@@ -1,0 +1,75 @@
+//! 齐次变参尾可返回、重切片或交给在调用方返回后才运行的任务。
+use std.io.{println}
+use std.src as src
+
+fn keep[T](...values: &[T]) &[T] = values
+fn collect(n: int) &[int] = keep(n, n + 1, n + 2)
+fn collect_refs(n: int) &[&int] {
+    let one = n
+    let two = n + 1
+    keep(&one, &two)
+}
+
+fn total(...values: &[int]) int {
+    let sum = 0
+    for value in values { sum += value }
+    sum
+}
+
+fn launch(n: int) Join[int] = async total(n, n + 1, n + 2)
+fn finish(job: Join[int]) int = match job.wait() { Ok(x) => x, Err(_) => panic("wait") }
+
+struct Counter { base: int }
+impl Counter {
+    fn count[Ts: Print...](self: &Self, n: int, ...values: Ts) int {
+        let sum = self.base + n
+        for v in values {
+            _ = v
+            sum += 1
+        }
+        sum
+    }
+}
+
+trait Adder {
+    fn add(self: &Self, ...values: &[int]) int
+}
+
+impl Adder for Counter {
+    fn add(self: &Self, ...values: &[int]) int {
+        let sum = self.base
+        for value in values { sum += value }
+        sum
+    }
+}
+
+#[track_caller]
+fn tracked(base: int, ...values: &[int]) int {
+    if src.caller().line <= 0 { panic("缺少调用位置") }
+    base + values[0] + values[1]
+}
+
+fn retained_arguments() {
+    let a = collect(4)
+    let b = collect(10)
+    let r = collect_refs(20)
+    let s = collect_refs(30)
+    println(a[0], "|", b[2], "|", *r[1], "|", *s[0])
+
+    let original = "before"
+    let strings = keep(original, "later")
+    original = "after"
+    println(strings[0], "|", strings[1], "|", original)
+
+    let c = Counter { base: 7 }
+    println(c.add(), "|", c.add(1, 2), "|", total(), "|", tracked(2, 3, 4))
+    println(c.count(3), "|", c.count(3, 42, "x", true))
+    println(Adder::add(&c), "|", Adder::add(&c, 4, 5))
+}
+
+fn main() {
+    retained_arguments()
+    let first = launch(4)
+    let second = launch(10)
+    println(finish(first), "|", finish(second))
+}
