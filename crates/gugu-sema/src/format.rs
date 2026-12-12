@@ -198,13 +198,7 @@ fn write_leading(
     if after_open {
         output.push('\n');
     }
-    let line_start = write_trivia(
-        output,
-        source,
-        leading,
-        indent,
-        previous.is_none() || after_open,
-    );
+    let line_start = write_trivia(output, source, leading, indent, previous, current);
     if current == TokenKind::RBrace && !line_start {
         output.push('\n');
         true
@@ -218,39 +212,68 @@ fn write_trivia(
     source: &str,
     leading: &[Trivia],
     indent: usize,
-    mut line_start: bool,
+    previous: Option<TokenKind>,
+    current: TokenKind,
 ) -> bool {
+    let mut line_start = previous.is_none() || previous == Some(TokenKind::LBrace);
+    let mut can_separate =
+        !line_start && !matches!(previous, Some(TokenKind::LParen | TokenKind::LBracket));
+    let mut newlines = 0usize;
     for item in leading {
-        let text = &source[usize::try_from(item.start).expect("偏移可表示")
-            ..usize::try_from(item.end).expect("偏移可表示")];
         match item.kind {
-            TriviaKind::LineComment | TriviaKind::DocComment | TriviaKind::InnerDocComment => {
-                if !line_start {
-                    output.push(' ');
-                }
-                write_indent(output, indent, line_start);
-                output.push_str(text);
-                output.push('\n');
-                line_start = true;
-            }
-            TriviaKind::BlockComment => {
-                if !line_start {
-                    output.push(' ');
-                }
-                write_indent(output, indent, line_start);
-                output.push_str(text);
-                line_start = false;
-            }
+            TriviaKind::Whitespace => continue,
             TriviaKind::Newline => {
+                newlines += 1;
                 if !line_start {
                     output.push('\n');
                     line_start = true;
                 }
+                continue;
             }
-            TriviaKind::Whitespace => {}
+            TriviaKind::LineComment
+            | TriviaKind::DocComment
+            | TriviaKind::InnerDocComment
+            | TriviaKind::BlockComment => {}
         }
+        // 等到下一个注释或记号再保留间隔，文件尾和括号边界不补空行。
+        if can_separate && newlines >= 2 {
+            output.push('\n');
+        }
+        can_separate = true;
+        newlines = 0;
+        line_start = write_comment(output, source, item, indent, line_start);
+    }
+    if can_separate
+        && newlines >= 2
+        && !matches!(
+            current,
+            TokenKind::Eof | TokenKind::RBrace | TokenKind::RBracket | TokenKind::RParen
+        )
+    {
+        output.push('\n');
     }
     line_start
+}
+
+fn write_comment(
+    output: &mut String,
+    source: &str,
+    item: &Trivia,
+    indent: usize,
+    line_start: bool,
+) -> bool {
+    if !line_start {
+        output.push(' ');
+    }
+    write_indent(output, indent, line_start);
+    let text = &source[usize::try_from(item.start).expect("偏移可表示")
+        ..usize::try_from(item.end).expect("偏移可表示")];
+    output.push_str(text);
+    let ends_line = item.kind != TriviaKind::BlockComment;
+    if ends_line {
+        output.push('\n');
+    }
+    ends_line
 }
 
 fn write_indent(output: &mut String, indent: usize, line_start: bool) {
@@ -424,6 +447,50 @@ mod tests {
                 "fn main(){let Point{x,..}=p;_=x}",
                 "fn main() {\n    let Point {\n        x, ..\n    } = p;\n    _ = x\n}\n",
             ),
+        ]);
+    }
+
+    #[test]
+    fn interior_blank_lines_preserve_groups_and_not_padding() {
+        assert_formats(&[
+            (
+                "use std.io\n\nfn main() {}\n",
+                "use std.io\n\nfn main() {}\n",
+            ),
+            (
+                "\n\nfn first(){}\n \t\n\n\nfn second(){}\n\n\n",
+                "fn first() {}\n\nfn second() {}\n",
+            ),
+            (
+                "//! 模块说明\r\n\r\nuse std.io\r\n\r\nfn main(){}\r\n",
+                "//! 模块说明\n\nuse std.io\n\nfn main() {}\n",
+            ),
+            (
+                "fn main(){\n\nlet n=1\n\n_=n\n\n}",
+                "fn main() {\n    let n = 1\n\n    _ = n\n}\n",
+            ),
+            (
+                "fn main(){let x=1; // one\n\n// two\n_=x}",
+                "fn main() {\n    let x = 1; // one\n\n    // two\n    _ = x\n}\n",
+            ),
+            ("// first\n\n\n// last\n\n", "// first\n\n// last\n"),
+            (
+                "fn main(){}\n\n/* tail */\n\n",
+                "fn main() {}\n\n/* tail */\n",
+            ),
+            (
+                "/* a\n\n\nb */\n\nfn main(){}",
+                "/* a\n\n\nb */\n\nfn main() {}\n",
+            ),
+            (
+                "fn main(){\n\n// only\n\n}",
+                "fn main() {\n    // only\n}\n",
+            ),
+            (
+                "use std.io\n\nuse app.lib\n\nfn main(){}",
+                "use std.io\n\nuse app.lib\n\nfn main() {}\n",
+            ),
+            ("fn x(){}\nfn y(){}", "fn x() {}\nfn y() {}\n"),
         ]);
     }
 
