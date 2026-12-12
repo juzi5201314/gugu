@@ -44,14 +44,13 @@ pub mod rt0_params {
 
 /// 初始协程槽保留字节数；两个 writer 共用同一份预约。
 pub const INITIAL_SLOT_BYTES: u64 = 128;
-/// 状态区为邮箱、冷记录、panic/调度记录、外部回调控制区及回溯缓冲区保留空间。
-pub const RUNTIME_STATE_BYTES: u64 = state::PANIC_TRACE + state::PANIC_TRACE_BYTES;
+/// 状态区末尾为未处理的分离 panic 单独保留一个计数字。
+pub const RUNTIME_STATE_BYTES: u64 = state::DETACHED_PANICS + 8;
 
 /// runtime 状态区各槽偏移；rt0、调度器、片段、镜像 runtime 与 collector 共用这一份契约。
 ///
-/// 首部是 `MorestackMailbox`（0..104），随后是 payload/加载偏移/主协程冷记录，尾部两槽
-/// 分别是调度返回原因与 GC coordinator 指针。所有偏移都写进 `const` 断言，镜像侧的同名常量
-/// 由 `roots_tests`/`heap_tests` 的源文本断言钉住。
+/// 首部是 `MorestackMailbox`（0..104），随后是 payload/加载偏移/主协程冷记录。
+/// 调度、回调、回溯与分离 panic 记账各自独占存储。
 pub mod state {
     use super::RUNTIME_STATE_BYTES;
 
@@ -77,6 +76,8 @@ pub mod state {
     pub const PANIC_TRACE_CAPACITY: u64 = 32;
     pub const PANIC_TRACE_FRAME_BYTES: u64 = 24;
     pub const PANIC_TRACE_BYTES: u64 = 8 + PANIC_TRACE_CAPACITY * PANIC_TRACE_FRAME_BYTES;
+    /// 该计数持续到进程退出，不能复用临时展开槽或回调队列锁。
+    pub const DETACHED_PANICS: u64 = PANIC_TRACE + PANIC_TRACE_BYTES;
     /// 状态区字节数。
     pub const BYTES: u64 = RUNTIME_STATE_BYTES;
 }
@@ -97,7 +98,8 @@ const _: () = {
     assert!(state::REASON + 8 == state::COORDINATOR);
     assert!(state::COORDINATOR + 8 == state::CALLBACK);
     assert!(state::CALLBACK + super::callback::CONTROL_BYTES as u64 == state::PANIC_TRACE);
-    assert!(state::PANIC_TRACE + state::PANIC_TRACE_BYTES == state::BYTES);
+    assert!(state::PANIC_TRACE + state::PANIC_TRACE_BYTES == state::DETACHED_PANICS);
+    assert!(state::DETACHED_PANICS + 8 == state::BYTES);
 };
 
 /// rt0 交给镜像 runtime 的启动载荷；rt0 在其中写回加载偏移，其余字段由 writer 预置为链接期值。

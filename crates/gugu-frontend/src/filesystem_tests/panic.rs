@@ -198,7 +198,13 @@ fn completed_panics_release_dispatch_state_for_later_coroutines() {
         records.push(word(&memory, STATE + 88));
     }
     assert_eq!(word(&memory, GROUP + 8), 1);
-    assert_eq!(word(&memory, STATE + 768), 1);
+    let state = crate::runtime::entry::state::DETACHED_PANICS;
+    assert_eq!(word(&memory, STATE + state), 1);
+    assert_eq!(
+        word(&memory, STATE + crate::runtime::entry::state::CALLBACK),
+        0,
+        "分离 panic 不能占用回调队列锁"
+    );
     assert_eq!(h.calls.iter().filter(|(kind, _)| *kind == 0).count(), 4);
     memory[MESSAGE as usize..MESSAGE as usize + 4].fill(0);
     memory[PATH as usize..PATH as usize + 7].fill(0);

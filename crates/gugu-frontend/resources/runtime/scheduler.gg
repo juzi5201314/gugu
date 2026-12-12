@@ -89,11 +89,13 @@ pub const COROUTINE_COLD_JOIN_WAITER_OFFSET: uint = 512
 pub const COROUTINE_COLD_SUBTREE_GROUP_OFFSET: uint = 536
 /// 完成结果为未交付 panic 时置位，取值记录「未处理」计数的归属：
 /// `COROUTINE_COLD_PANIC_WAITED` 已登记等待者（不计数）、`COROUTINE_COLD_PANIC_GROUPED`
-/// 计入子树组、`COROUTINE_COLD_PANIC_DETACHED` 计入 state+768。取走时清零并按归属减回。
+/// 计入子树组、`COROUTINE_COLD_PANIC_DETACHED` 计入进程独立计数。取走时按归属减回。
 pub const COROUTINE_COLD_PANIC_RESULT_OFFSET: uint = 544
 pub const COROUTINE_COLD_PANIC_WAITED: uint = 1
 pub const COROUTINE_COLD_PANIC_GROUPED: uint = 2
 pub const COROUTINE_COLD_PANIC_DETACHED: uint = 3
+/// 与 entry::state::DETACHED_PANICS 一致，位于回溯记录之后。
+pub const DETACHED_PANICS_OFFSET: uint = 1624
 pub const COROUTINE_COLD_BYTES: uint = 576
 /// 协程本地槽表地址；与 `CoroutineCold.coroutine_locals` 的偏移一致。
 pub const COROUTINE_COLD_LOCALS_OFFSET: uint = 400
@@ -735,7 +737,8 @@ pub fn take_result(hot: uint, dst: uint, descriptor: uint) {
         }
         if panic_kind == COROUTINE_COLD_PANIC_DETACHED {
             let runtime_state = word(proc_of(hot) + 4080)
-            store_word(runtime_state + 768, word(runtime_state + 768) - 1)
+            let counter = runtime_state + DETACHED_PANICS_OFFSET
+            store_word(counter, word(counter) - 1)
         }
         return
     }

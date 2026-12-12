@@ -1,0 +1,13 @@
+//! 主协程返回后，分离协程的 panic 必须结束等待并以程序失败退出。
+use std.io.{println}
+use std.time.{sleep, Duration}
+
+fn boom() {
+    sleep(Duration::from_millis(1))
+    panic("detached died")
+}
+
+fn main() {
+    async { boom() }
+    println("main end")
+}

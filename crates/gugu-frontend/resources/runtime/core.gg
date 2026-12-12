@@ -1,4 +1,5 @@
 use std.runtime.scheduler.{boot, finish_hot, heap_alloc, live_count, resume_ready, system_context_area, callback_gate, callback_service, callback_pending, COROUTINE_COLD_PAYLOAD_STATE_OFFSET, COROUTINE_COLD_SPAWN_PUBLISHED_BIT, COROUTINE_COLD_SUBTREE_GROUP_OFFSET, COROUTINE_COLD_PANIC_RESULT_OFFSET, COROUTINE_COLD_PANIC_WAITED, COROUTINE_COLD_PANIC_GROUPED, COROUTINE_COLD_PANIC_DETACHED, COROUTINE_COLD_JOIN_WAITER_OFFSET}
+use std.runtime.scheduler.{DETACHED_PANICS_OFFSET}
 use std.runtime.heap.{copy_bytes}
 #[cfg(all(os = "linux", arch = "aarch64"))]
 use std.runtime.heap as heap_mapping
@@ -430,7 +431,7 @@ pub fn rt0_start(params: *Rt0Params, bias: uint) uint {
         process_context.shutdown()
         mapping.verify_drained(processor_addr)
         // 自然退出类别：main 返回 Err 或仍有未处理的分离 panic 时失败；已被 wait 取走的 panic 不计。
-        std.runtime.report.exit_code(word(state + 768))
+        std.runtime.report.exit_code(word(state + DETACHED_PANICS_OFFSET))
     }
 }
 fn resume_with_io(state: uint, processor: uint) uint {
@@ -743,7 +744,7 @@ pub fn panic_dispatch(message: *byte, len: uint, path: *byte, path_len: uint, li
 /// Panic 对象是调度堆上的 48 字节记录 `{消息 ptr,len, 位置 ptr,len, line, column}`，
 /// 取走方（`join_wait`/`select` 的 panic 分支、`std.test`）按同一布局还原；分配在调度
 /// bump 堆上，不进 GC 根发布。没有被等待者且无子树组归属时按「未处理分离 panic」记账
-/// （state+768）并立即打印报告；归属组的交给测试 runner 判定，不重复打印。
+/// 并立即打印报告；归属组的交给测试 runner 判定，不重复打印。
 #[used]
 pub fn panic_unwind(message: *byte, len: uint, path: *byte, path_len: uint, line: uint, column: uint, state: uint) uint {
     unsafe {
@@ -769,7 +770,8 @@ pub fn panic_unwind(message: *byte, len: uint, path: *byte, path_len: uint, line
                 store_word(cold + COROUTINE_COLD_PANIC_RESULT_OFFSET, COROUTINE_COLD_PANIC_GROUPED)
             } else {
                 std.runtime.report.unhandled_panic(message, len, path, path_len, line, column, state + PANIC_TRACE_OFFSET)
-                store_word(state + 768, word(state + 768) + 1)
+                let counter = state + DETACHED_PANICS_OFFSET
+                store_word(counter, word(counter) + 1)
                 store_word(cold + COROUTINE_COLD_PANIC_RESULT_OFFSET, COROUTINE_COLD_PANIC_DETACHED)
             }
         }
