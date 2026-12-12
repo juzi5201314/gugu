@@ -24,6 +24,26 @@
 
 `Option`、`Result`、`Vec`、`HashMap`、`HashSet` 等在 Prelude 中免导入；其它标准库项必须显式 `use`。Prelude 是封闭兼容面，新增公开类型不会自动进入。
 
+## 字符串：字节、字符与切片
+
+`string` 用 UTF-8 存储文本，不能用 `s[i]` 取单个字符。以 `let s = "A茶🍵"` 为例，`A` 占 1 个字节，`茶` 占 3 个，`🍵` 占 4 个。下标从 0 开始：
+
+| 操作 | 写法 | 结果 |
+| --- | --- | --- |
+| 取字节数 | `s.len()` | `8` |
+| 读第一个字节 | `s.byte_at(0)` | `Some(65)` |
+| 读第二个 Unicode 标量 | `s.char_at(1)` | `Some('茶')` |
+| 读第三个 Unicode 标量 | `s.char_at(2)` | `Some('🍵')` |
+| 读不存在的第四个标量 | `s.char_at(3)` | `None` |
+| 按字节范围取中间的字 | `s[1..4]` | `"茶"` |
+| 从字节偏移 4 取到末尾 | `s[4..]` | `"🍵"` |
+
+`byte_at` 和 `char_at` 对非负越界下标返回 `None`，负下标会触发 panic。切片的起止位置都是**字节偏移**，不包含终点，且必须落在 UTF-8 字符边界上。`s[1..2]` 会截断 `茶`，因此会触发 panic。
+
+逐个处理 Unicode 标量用 `s.chars()`；按用户看到的字符分组用 `s.graphemes()`。例如，`let accent = "e\u{301}"` 由字母 `e` 和组合重音符组成，占 3 个字节。`accent.chars()` 迭代两次，`accent.graphemes()` 只迭代一次。
+
+字符串按 UTF-8 字节比较，所以 `accent == "é"` 为 `false`。要比较规范等价的文本，先用 `use std.text.{NormalizationForm}` 导入规范化形式，再把两边统一成同一种形式。这里 `accent.normalize(NormalizationForm::NFC) == "é"` 为 `true`。详见[字符串规范](../spec/standard-library.md#mutable-cow-string)。
+
 ## 常用条目
 
 ```text
