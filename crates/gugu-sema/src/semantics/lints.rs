@@ -193,13 +193,19 @@ fn is_dead(
         return false;
     }
     if let crate::ast::ItemKind::Function(function) = item.kind
-        && entry
-            == Some(CallableId {
-                module: module_id,
-                function: function.0,
-            })
+        && let Some(entry) = entry
+        && entry.module == module_id
     {
-        return false;
+        // 入口适配器来自独立的非宏源码，使用用户标识符不允许的内部前缀。
+        let adapter = span.file() != module.file.source
+            && span.expansion() == crate::ExpansionId::ROOT
+            && definition
+                .name
+                .as_deref()
+                .is_some_and(|name| name.starts_with('$'));
+        if entry.function == function.0 || adapter {
+            return false;
+        }
     }
     !["test", "bench", "used", "export_name", "lang"]
         .iter()

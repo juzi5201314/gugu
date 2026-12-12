@@ -92,6 +92,56 @@ fn naming_and_dead_code_lints_are_emitted() {
 }
 
 #[test]
+fn dead_code_skips_entry_adapters_for_returning_main_and_harnesses() {
+    let target = TargetName::X86_64Linux;
+    for request in [
+        CompileRequest::single_file(
+            "main.gg",
+            "//! 程序\n#![deny(dead_code)]\nfn main() Result[(), string] { Ok(()) }",
+            target,
+        ),
+        CompileRequest::single_file_test("test.gg", "//! 测试\n#[test]\nfn smoke() {}", target),
+        CompileRequest::single_file_bench(
+            "bench.gg",
+            "//! 基准\n#[bench]\nfn measure(b: &std.test.Bencher) { b.iter(fn() {}) }",
+            target,
+        ),
+    ] {
+        let output = Compiler::shared().compile_sema_for_test(request);
+        let found = output.diagnostics().items();
+        assert!(output.is_success(), "{found:?}");
+        assert!(
+            !found
+                .iter()
+                .any(|d| d.code() == crate::DiagnosticCode::DeadCode),
+            "{found:?}"
+        );
+    }
+}
+
+#[test]
+fn dead_code_still_checks_user_and_macro_helpers_in_the_entry_module() {
+    let found = diagnostics(
+        "//! 程序\n#![deny(dead_code)]\nfn __gugu_entry() {}\n\
+         comptime source { std.syntax.parse_items(\"fn generated() {}\") }\n\
+         fn main() Result[(), string] { Ok(()) }",
+    );
+    let dead = found
+        .iter()
+        .filter(|d| d.code() == crate::DiagnosticCode::DeadCode)
+        .collect::<Vec<_>>();
+    assert_eq!(dead.len(), 2, "{found:?}");
+    for name in ["__gugu_entry", "generated"] {
+        assert!(
+            dead.iter().any(|d| {
+                d.severity() == Severity::Error && d.message().contains(&format!("`{name}`"))
+            }),
+            "{found:?}"
+        );
+    }
+}
+
+#[test]
 fn explicit_calls_count_callees_and_type_arguments_but_not_cfg_removed_calls() {
     let active = diagnostics(include_str!(
         "../../filesystem_tests/fixtures/explicit_calls.gg"
