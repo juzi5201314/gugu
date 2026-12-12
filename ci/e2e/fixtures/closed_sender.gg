@@ -1,0 +1,15 @@
+//! 发送在无缓冲通道等待，关闭后不能伪装成功。
+use std.io.{println}
+
+fn main() {
+    let c = chan[int](0)
+    let started = chan[int](0)
+    let sender = async {
+        started.send(1)
+        c.send(7)
+        println("delivered")
+    }
+    _ = started.recv()
+    c.close()
+    match sender.wait() { Ok(_) => panic("发送应失败"), Err(_) => println("closed") }
+}
