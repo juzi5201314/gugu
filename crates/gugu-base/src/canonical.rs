@@ -18,7 +18,8 @@ use std::fmt;
 /// revision 9：HIR 变参记录保留实际存储类型，GIR 不再编码独立的变参切片指令。
 /// revision 10：冻结类型的直接指针区间保留首字下标。
 /// revision 11：异步函数目标只保存在可重写的操作数列表中。
-pub const REVISION: u32 = 11;
+/// revision 12：引用统一为内部根，原始调度句柄不参与扫描，直接根只用区间表示。
+pub const REVISION: u32 = 12;
 
 /// 编解码错误。
 #[derive(Clone, Debug, Eq, PartialEq)]

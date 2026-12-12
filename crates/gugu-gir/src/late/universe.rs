@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum MetadataShape {
     None,
-    Direct(StableTypeKey),
     Interior(StableTypeKey),
     String,
     Array {
@@ -95,7 +94,7 @@ impl TypeUniverse {
         };
         match &record.metadata {
             MetadataShape::None => false,
-            MetadataShape::String | MetadataShape::Direct(_) | MetadataShape::Interior(_) => true,
+            MetadataShape::String | MetadataShape::Interior(_) => true,
             MetadataShape::Pointers { count, .. } => *count > 0,
             MetadataShape::Array { element, .. } => self.metadata_is_managed(element, depth + 1),
             MetadataShape::Aggregate { variants, .. } => variants

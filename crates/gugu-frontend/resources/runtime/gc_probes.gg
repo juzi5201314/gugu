@@ -760,6 +760,29 @@ fn result_pair_probe(processor: uint, buffer: uint, baseline: uint) uint {
     0
 }
 
+/// 513 个连续引用：末根位于 +4096。截短输出也必须继续枚举，needed 仍为 513。
+fn wide_ring_probe(processor: uint, buffer: uint, baseline: uint) uint {
+    let mail = chan[[&int; 513]](1)
+    let n = 17
+    _ = mail.send([&n; 513])
+    if dynamic_root_count(processor) != baseline + 1 { return 126 }
+    probe_store_word(buffer, uint(0))
+    probe_store_word(buffer + 8, uint(0))
+    let visited = gc_visit_dynamic_roots(processor, buffer, uint(4))
+    if visited != 513 || probe_word(buffer + 8) != 4 { return 127 }
+    let first = buffer + ROOT_SCAN_HEADER_BYTES
+    let last = first + 3 * ROOT_RECORD_BYTES
+    if probe_word(first + 8) != ROOT_KIND_INTERIOR || probe_word(last) != probe_word(first) + 24
+        || probe_word(last + 16) != probe_word(first + 16) { return 128 }
+    n = 25
+    match mail.recv() {
+        Ok(values) => { if *values[0] != 25 || *values[512] != 25 { return 129 } }
+        Err(_) => { return 130 }
+    }
+    if dynamic_root_count(processor) != baseline { return 131 }
+    0
+}
+
 /// select 发送必须像普通 send 一样登记环槽内的引用；不能只在出队时尝试结清。
 fn select_send_probe(processor: uint, buffer: uint, baseline: uint) uint {
     let mail = chan[&int](1)
@@ -843,6 +866,8 @@ pub fn select_probe() uint {
     }
     let failure = result_pair_probe(processor, buffer, baseline)
     if failure != 0 { return failure }
+    let wide_failure = wide_ring_probe(processor, buffer, baseline)
+    if wide_failure != 0 { return wide_failure }
     select_send_probe(processor, buffer, baseline)
 }
 

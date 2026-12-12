@@ -441,7 +441,7 @@ active TurnRegion、消息、pin 记录）不能靠扫描 scheduler 的整片 ra
 （`PROCESSOR_DYNAMIC_ROOTS_OFFSET`）。一条记录是 `identity / slot / descriptor / count /
 kind / flags` 六个字：`identity` 是发布者的稳定身份（热记录地址，raw 控制地址本身不是根），
 `slot` 是发布者自持、不可移动的真实载荷槽，`descriptor` 是**按类别解释**的载荷描述，`count`
-是载荷内的车道/元素数，`flags` 位 0 表示载荷已完整初始化。
+是载荷内的车道/元素数（channel 环槽按字节计），`flags` 位 0 表示载荷已完整初始化。
 
 spawn 参数包的描述就是 **lane map**：每个车道 3 位，`0` 表示不是根，`n + 1` 表示栈图根种类
 判别值 `n`（0=Direct、1=Interior、2=Handle、3=Compressed、4=StackInterior），车道顺序为整数
@@ -475,8 +475,8 @@ size 只有在直接返回时才受 16 字节上界约束；sret 从对象复制
 （参数包死于结束、结果生于结束），因此可以复用同一个身份：`finish_hot` 先结清参数包、再发布
 结果，`take_result` 结清结果，顺序由载荷状态字保证。
 
-第一版只接线 spawn 参数包（`DYNAMIC_ROOT_KIND_SPAWN_PAYLOAD`）与结果字（`DYNAMIC_ROOT_KIND_RESULT`）；
-其余类别（channel 已占用槽/等待载荷、select 获胜项、active TurnRegion、消息、pin 记录）的判别值
+channel 环槽（`DYNAMIC_ROOT_KIND_CHANNEL_SLOT`）以环槽地址为身份，`count` 保存元素字节数，`descriptor` 指向冻结 `TypeRecord`。校验表内下标、记录对齐和元素尺寸后，访客和静态根共享同一 bitmap/trace 游标，只遍历当前活动变体；输出写满后仍统计全部 `needed`，出队后结清。引用与切片按 Interior 处理，通道与 Join 的原始调度句柄本身不是受管根。
+其余类别（channel 等待载荷、select 获胜项、active TurnRegion、消息、pin 记录）的判别值
 在该类别的生产者落地时按同一枚举追加，届时各自定义自己的描述形态，并在访客里给出对应解释。
 表布局与 `.gg` 侧常量由 `runtime/tests.rs` 的镜像断言钉死，记录布局由 `dynamic_roots_schema.rs`
 的 const 断言钉死。

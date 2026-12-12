@@ -1,0 +1,41 @@
+//! 同一环槽字在不同枚举变体中分别是整数、函数环境或字段引用。
+use std.io.{println}
+use std.runtime.{collect}
+
+#[repr(u16)]
+enum RingMessage { Numbers(int, int) = 9, Call(fn() int) = 2, Field(&int) = 5 }
+
+fn send_numbers(mail: chan[RingMessage]) {
+    _ = mail.send(RingMessage::Numbers(19, 1))
+}
+
+fn send_fn(mail: chan[RingMessage], n: &int) {
+    _ = mail.try_send(RingMessage::Call(fn() int = *n))
+}
+
+fn take(mail: chan[RingMessage]) int {
+    let message = match mail.recv() {
+        Ok(value) => value,
+        Err(_) => panic("closed"),
+    }
+    match message {
+        RingMessage::Numbers(a, b) => a + b,
+        RingMessage::Call(call) => call(),
+        RingMessage::Field(value) => *value,
+    }
+}
+
+fn main() {
+    let mail = chan[RingMessage](3)
+    let n = 7
+    let pair = (10, 11)
+    send_numbers(mail)
+    send_fn(mail, &n)
+    _ = mail.send(RingMessage::Field(&pair.1))
+    collect()
+    n = 42
+    pair.1 = 23
+    println(take(mail))
+    println(take(mail))
+    println(take(mail))
+}

@@ -120,7 +120,8 @@ pub const ROOT_PAYLOAD_GC_META_LEN_OFFSET: uint = 112
 /// 与 a64 镜像写入端唯一持有，这里只按同一份契约读取。
 pub const ROOT_PAYLOAD_UNWIND_OFFSET: uint = 72
 pub const ROOT_PAYLOAD_UNWIND_LEN_OFFSET: uint = 80
-/// 类型 section 头内字段偏移：记录表偏移、trace program 偏移与长度。
+/// 类型 section 头内字段偏移：记录数、记录表偏移、trace program 偏移与长度。
+pub const ROOT_TYPES_COUNT_FIELD: uint = 12
 pub const ROOT_TYPES_RECORDS_OFFSET_FIELD: uint = 24
 pub const ROOT_TYPES_TRACE_OFFSET_FIELD: uint = 32
 pub const ROOT_TYPES_TRACE_LEN_FIELD: uint = 40
@@ -635,9 +636,8 @@ fn roots_pack_lane_offset(lane: uint) uint {
 
 /// 遍历处理器的 typed 动态根登记表，把每条载荷的受管车道写进 `out`。
 ///
-/// 载荷描述按类别解释，都是 lane map 语义（每个车道 3 位，0 = 非根，n+1 = 栈图根种类判别值 n）：
-/// spawn 参数包的车道按包内固定布局排布，直接结果载荷按两个结果字的物理位置排布，channel 环槽的
-/// 描述是元素类型的受管车道表（表首字为条数，其后每条是 `(偏移, 编码)`）。因此这里按车道精确
+/// spawn 参数包与直接结果按物理位置的 lane map 取根（每个车道 3 位，0 = 非根，
+/// n + 1 = 根种类判别值 n）。channel 环槽与静态槽按完整类型的 trace 描述符精确
 /// 取根，不做任何保守扫描；未知类别、未初始化载荷、越过车道数的 `count`、结果载荷里越界的
 /// 车道号都是 RuntimeInvariant fatal，绝不跳过。返回需要的根数（写满时只截断记录、不丢 `needed`）。
 pub fn gc_visit_dynamic_roots(processor: uint, out: uint, capacity: uint) uint {
@@ -664,9 +664,12 @@ pub fn gc_visit_dynamic_roots(processor: uint, out: uint, capacity: uint) uint {
         if flags & DYNAMIC_ROOT_FLAG_INITIALIZED == 0 { roots_fail(uint(11), index, flags, slot, 0, 0) }
         let map = roots_word(record + DYNAMIC_ROOT_DESCRIPTOR_OFFSET)
         if kind == DYNAMIC_ROOT_KIND_CHANNEL_SLOT {
-            roots_visit_table(out, capacity, slot, map)
+            let bytes = roots_word(record + DYNAMIC_ROOT_COUNT_OFFSET)
+            roots_visit_ring(processor, out, capacity, slot, map, bytes)
         } else if kind == DYNAMIC_ROOT_KIND_STATIC_SLOT {
-            roots_visit_static(processor, out, capacity, slot, map)
+            if roots_word(slot) != 0 {
+                roots_visit_payload(processor, out, capacity, slot + 8, gc_types_section(), map)
+            }
         } else {
             let lanes = roots_word(record + DYNAMIC_ROOT_COUNT_OFFSET)
             if lanes > COROUTINE_PACK_LANES { roots_fail(uint(12), lanes, COROUTINE_PACK_LANES, slot, 0, 0) }
@@ -693,10 +696,24 @@ pub fn gc_visit_dynamic_roots(processor: uint, out: uint, capacity: uint) uint {
     roots_word(out)
 }
 
-/// 静态槽在初始化发布后使用同一个 trace 内核，按当前枚举判别值选择受管字段。
-fn roots_visit_static(processor: uint, out: uint, capacity: uint, block: uint, kind: uint) {
-    if roots_word(block) == 0 { return }
+/// 验证元素描述符确实落在本镜像的类型记录表内，且完整载荷位于本环槽中。
+fn roots_visit_ring(processor: uint, out: uint, capacity: uint, slot: uint, record: uint, bytes: uint) {
     let section = gc_types_section()
+    let first = gc_type_record(section, 0)
+    if record < first { roots_fail(uint(14), slot, record, first, 0, 0) }
+    let offset = record - first
+    let kind = offset / ROOT_TYPE_RECORD_BYTES
+    if offset % ROOT_TYPE_RECORD_BYTES != 0 || kind >= roots_word32(section + ROOT_TYPES_COUNT_FIELD) {
+        roots_fail(uint(15), kind, slot, record, offset, 0)
+    }
+    if bytes != roots_word(record + ROOT_TYPE_SIZE_OFFSET) {
+        roots_fail(uint(16), kind, bytes, record, slot, 0)
+    }
+    roots_visit_payload(processor, out, capacity, slot, section, kind)
+}
+
+/// 对静态值和环槽使用同一解释器；按当前判别值访问活动变体，截短输出仍继续统计 needed。
+fn roots_visit_payload(processor: uint, out: uint, capacity: uint, payload: uint, section: uint, kind: uint) {
     let bytes = roots_word(gc_type_record(section, kind) + ROOT_TYPE_SIZE_OFFSET)
     let descriptor = gc_type_trace(section, kind)
     let length = gc_type_trace_length(section, kind)
@@ -705,9 +722,9 @@ fn roots_visit_static(processor: uint, out: uint, capacity: uint, block: uint, k
     if trace_open(cursor, descriptor, length) != 0 { return }
     let complete = false
     while !complete {
-        let status = trace_advance(cursor, descriptor, length, block + 8, bytes)
+        let status = trace_advance(cursor, descriptor, length, payload, bytes)
         if status == TRACE_VISIT {
-            let address = block + 8 + trace_last_word(cursor) * 8
+            let address = payload + trace_last_word(cursor) * 8
             let root_kind = if trace_last_op(cursor) == TRACE_OP_INTERIOR { ROOT_KIND_INTERIOR } else { ROOT_KIND_DIRECT }
             roots_emit(out, capacity, address, root_kind, roots_word(address))
         } else if status == TRACE_PENDING {
@@ -715,34 +732,6 @@ fn roots_visit_static(processor: uint, out: uint, capacity: uint, block: uint, k
         } else if status == TRACE_COMPLETE {
             complete = true
         }
-    }
-}
-
-/// 按元素类型的受管车道表枚举一条内联载荷：表首字是条数，其后每条是 `(偏移, 编码)`。
-///
-/// 表只保证字节对齐（静态数据），读取一律走非对齐访问；游标每次只前进一条，避免在循环里
-/// 用「基址 + 下标 × 步长」的复合地址算术。
-fn roots_visit_table(out: uint, capacity: uint, slot: uint, table: uint) {
-    if table == 0 {
-        roots_fail(uint(14), slot, table, 0, 0, 0)
-    }
-    let count = roots_word(table)
-    // 内联载荷的根车道数有硬上界（一个类型的受管字段不可能超过 8 个）：越界说明描述符不是表。
-    if count == 0 || count > uint(8) {
-        roots_fail(uint(15), count, slot, table, 0, 0)
-    }
-    let cursor = table + 8
-    let index: uint = 0
-    while index < count {
-        let offset = roots_word(cursor)
-        let code = roots_word(cursor + 8)
-        if code == 0 || code > uint(5) || offset >= uint(4096) {
-            roots_fail(uint(16), index, code, offset, table, 0)
-        }
-        let address = slot + offset
-        roots_emit(out, capacity, address, code - 1, roots_word(address))
-        cursor = cursor + 16
-        index = index + 1
     }
 }
 

@@ -377,10 +377,10 @@ impl Collector<'_, '_> {
 
     fn metadata(&mut self, ty: &Ty) -> Result<MetadataShape, Diagnostic> {
         Ok(match ty {
-            Ty::Ref(inner) | Ty::Chan(inner) | Ty::Join(inner) => {
-                MetadataShape::Direct(self.child_key(inner)?)
-            }
-            Ty::Slice(inner) => MetadataShape::Interior(self.child_key(inner)?),
+            // 引用可以指向字段或数组元素，与 SSA 及参数包中的 GcInterior 一致。
+            Ty::Ref(inner) | Ty::Slice(inner) => MetadataShape::Interior(self.child_key(inner)?),
+            // 控制块和 Join 句柄由调度器管理，只追踪各自显式登记的载荷。
+            Ty::Chan(_) | Ty::Join(_) => MetadataShape::None,
             Ty::String => MetadataShape::String,
             // 擦除函数是 (code, env)，dyn 是 (data, vtable)。堆对象和静态槽必须
             // 与 ABI 的根车道一致，不能扫描只读代码地址或类型元数据。

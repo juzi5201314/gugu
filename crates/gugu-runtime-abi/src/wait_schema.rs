@@ -31,7 +31,7 @@ pub struct ChannelControl {
     pub ring_generation: u64,
     /// 创建该通道的处理器：环载荷作为动态根登记在该处理器的表里。
     pub owner_processor: u64,
-    /// 元素类型的受管车道表地址；0 表示元素不含根。
+    /// 元素的冻结类型记录地址；0 表示元素不含根。
     pub element_roots: u64,
     pub padding: [u8; 16],
 }

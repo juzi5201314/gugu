@@ -733,8 +733,7 @@ impl Builder<'_> {
             let ty = value.ty();
             let address = self.computed_address(value)?;
             let pointer = self.raw_pointer(address);
-            // 发送描述符是载荷类型的受管车道表：环槽登记与固定访客都按它取根。
-            let desc = self.payload_root_table(ty);
+            let desc = self.payload_root_descriptor(ty);
             (pointer, desc)
         } else if let Some(out) = out {
             let pointer = self.raw_pointer(out);
@@ -1051,8 +1050,7 @@ impl Builder<'_> {
             let address = self.computed_address(value)?;
             let address_bits = self.pointer_bits(address);
             self.store_record_word(base, origin + 16, address_bits);
-            // 发送载荷的描述符是受管车道表：select 提交路径按它登记环槽。
-            let desc = self.payload_root_table(ty);
+            let desc = self.payload_root_descriptor(ty);
             let desc_bits = self.pointer_bits(desc);
             self.store_record_word(base, origin + 24, desc_bits);
         } else {

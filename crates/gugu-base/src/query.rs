@@ -90,7 +90,8 @@ pub enum QueryKind {
 /// revision 10：变参尾部有独立的数组或元组存储类型。
 /// revision 11：受管函数句柄和 dyn 的扫描区间包含起始字下标。
 /// revision 12：GIR 区分异步函数值与方法派发，不重复保存函数操作数。
-pub const QUERY_REGISTRY_REVISION: u32 = 12;
+/// revision 13：冻结类型区分内部引用与原始调度句柄，删除冗余单直接根形态。
+pub const QUERY_REGISTRY_REVISION: u32 = 13;
 
 impl QueryKind {
     /// 返回 kind 的稳定 ASCII 名。

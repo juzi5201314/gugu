@@ -24,6 +24,91 @@ fn channel_memory() -> Vec<u8> {
 }
 
 #[test]
+fn ring_gc_visits_only_the_active_variant_with_its_exact_root_kind() {
+    let output = Compiler::shared()
+        .for_interpreter(RUNTIME_ENTRIES)
+        .compile_to_lir(CompileRequest::single_file(
+            "main.gg",
+            include_str!("../../../../../ci/e2e/fixtures/channel_variants.gg"),
+            TargetName::X86_64Linux,
+        ));
+    assert!(output.is_success(), "{:?}", output.diagnostics().items());
+    let mut harness = ResourceHarness::new(&output);
+    harness.block_budget = 4096;
+    let metadata = harness.metadata.unwrap();
+    let index = metadata
+        .world
+        .types
+        .iter()
+        .position(|entry| entry.name.ends_with("RingMessage"))
+        .unwrap();
+    assert_eq!(metadata.world.types[index].layout, Some((24, 8)));
+    let mut memory = vec![0; 32768];
+    let base = memory.len() as u64;
+    memory.extend_from_slice(&metadata.type_section);
+    harness.registration_types = Some((base, metadata));
+    let desc = base + crate::runtime::gc_metadata_section::descriptor_offset(index as u32);
+    let roots = 8192;
+    let scan = 10000;
+    let ring = 12288;
+    for (address, value) in [
+        (PROCESSOR + 4064, roots),
+        (PROCESSOR + 3608, 16384),
+        (roots, 4),
+        (CHANNEL + 72, 24),
+        (CHANNEL + 96, PROCESSOR),
+    ] {
+        put(&mut memory, address, value);
+    }
+    // Numbers(19, 1)、Call(code, env) 和 Field(&pair.1) 的活动字段互不相同。
+    for (index, tag) in [9, 2, 5].into_iter().enumerate() {
+        let slot = ring + index as u64 * 24;
+        put(&mut memory, slot, tag);
+        put(&mut memory, slot + 8, 19 + index as u64);
+        put(&mut memory, slot + 16, 1 + index as u64);
+        harness.run(
+            "channel",
+            "register_ring_slot",
+            &[CHANNEL, slot, desc],
+            &mut memory,
+        );
+    }
+    assert_eq!(word(&memory, roots + 8), 3);
+    for capacity in [1, 2] {
+        put(&mut memory, scan, 0);
+        put(&mut memory, scan + 8, 0);
+        assert_eq!(
+            harness.run(
+                "roots",
+                "gc_visit_dynamic_roots",
+                &[PROCESSOR, scan, capacity],
+                &mut memory
+            ),
+            [2]
+        );
+        assert_eq!(word(&memory, scan + 8), capacity);
+        let record = scan + 96 + (capacity - 1) * 32;
+        let (address, kind, value) = if capacity == 1 {
+            (ring + 40, 0, 2)
+        } else {
+            (ring + 56, 1, 21)
+        };
+        assert_eq!(word(&memory, record), address);
+        assert_eq!(word(&memory, record + 8), kind);
+        assert_eq!(word(&memory, record + 16), value);
+    }
+    for i in 0..3 {
+        harness.run(
+            "channel",
+            "retire_ring_slot",
+            &[CHANNEL, ring + 24 * i],
+            &mut memory,
+        );
+    }
+    assert_eq!(word(&memory, roots + 8), 0);
+}
+
+#[test]
 fn buffered_channel_full_send_and_empty_receive_resume_after_peer_progress() {
     let output = channel_program(TargetName::X86_64Linux);
     let mut harness = ResourceHarness::new(&output);

@@ -58,7 +58,7 @@ pub const DYNAMIC_ROOT_TABLE_COUNT_OFFSET: uint = 8
 pub const DYNAMIC_ROOT_FLAG_INITIALIZED: uint = 1
 pub const DYNAMIC_ROOT_KIND_SPAWN_PAYLOAD: uint = 0
 pub const DYNAMIC_ROOT_KIND_RESULT: uint = 1
-/// channel 环槽：载荷槽是环内那条槽本身，描述是元素类型的受管车道表地址。
+/// channel 环槽：载荷槽是环内那条槽本身，描述是元素的冻结类型记录地址。
 pub const DYNAMIC_ROOT_KIND_CHANNEL_SLOT: uint = 2
 /// 静态值槽：描述是 TypeId，slot 指向 initialized 位字。
 pub const DYNAMIC_ROOT_KIND_STATIC_SLOT: uint = 3

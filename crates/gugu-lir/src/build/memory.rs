@@ -577,25 +577,16 @@ impl Builder<'_> {
         )
     }
 
-    /// 内联载荷类型的受管车道表：`[条数][(偏移, lane map 编码) × 条数]`，无根时返回 0。
-    ///
-    /// 通道环里存的是任意类型的内联字节，车道偏移由类型决定，因此发送侧把这张表交给运行期：
-    /// 环槽登记用它作为描述，固定访客按它逐条取根。表只保证字节对齐，读取方一律非对齐访问。
-    pub(super) fn payload_root_table(&mut self, ty: u32) -> ValueId {
-        let roots = self.roots(ty);
-        if roots.is_empty() {
+    /// 环槽用冻结类型的 trace 程序。不能把所有枚举变体的根位置取并集：
+    /// 同一字节偏移在其他变体里可能只是整数。
+    pub(super) fn payload_root_descriptor(&mut self, ty: u32) -> ValueId {
+        if self.has_managed_fields(ty) {
+            let descriptor = self.descriptor(ty);
+            self.raw_pointer(descriptor)
+        } else {
             let zero = self.constant(0, Type::I64);
-            return self.int_to_raw(zero);
+            self.int_to_raw(zero)
         }
-        let mut bytes = Vec::with_capacity((roots.len() + 1) * 16);
-        bytes.extend_from_slice(&u64::try_from(roots.len()).expect("车道数").to_le_bytes());
-        for (offset, provenance) in &roots {
-            bytes.extend_from_slice(&offset.to_le_bytes());
-            let kind = provenance.root_kind().expect("根车道必有判别值");
-            bytes.extend_from_slice(&crate::runtime::coroutine_pack_trace_code(kind).to_le_bytes());
-        }
-        let table = self.data(bytes, Provenance::Metadata);
-        self.raw_pointer(table)
     }
 
     pub(super) fn copy_memory(

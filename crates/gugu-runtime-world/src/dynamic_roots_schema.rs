@@ -7,7 +7,7 @@
 //!
 //! 记录里的 `descriptor` 是**按类别解释的载荷描述**：声明了 trace descriptor 的类别写描述符
 //! 地址；spawn 参数包写 lane map（每个车道 3 位，`0` = 非根，`n + 1` = 根种类判别值 `n`，
-//! 车道顺序为整数车道 0..8 再接浮点车道）。`count` 是载荷内的车道/元素数。`flags` 位 0 表示
+//! 车道顺序为整数车道 0..8 再接浮点车道）。`count` 是载荷内的车道/元素数（channel 环槽按字节计）。`flags` 位 0 表示
 //! 记录已发布；STATIC_SLOT 另受槽首 initialized 位字门控，其他类别的载荷已完整初始化。
 
 use std::mem::{align_of, offset_of, size_of};
@@ -42,8 +42,7 @@ pub const DYNAMIC_ROOT_FLAG_INITIALIZED: u64 = 1;
 pub const DYNAMIC_ROOT_KIND_SPAWN_PAYLOAD: u64 = 0;
 /// 已结束协程的结果字：载荷槽是冷记录里的结果槽，`count` 为 1 或 2，描述为 lane map。
 pub const DYNAMIC_ROOT_KIND_RESULT: u64 = 1;
-/// channel 环槽：载荷槽是环内的那条槽，描述是**元素类型的受管车道表地址**（表首字为条数，
-/// 其后每条是 `(偏移, lane map 编码)`），因为环里存的是任意类型的内联字节，车道偏移不固定。
+/// channel 环槽：描述是元素冻结类型记录的地址，count 为环槽字节数。访客只追踪活动变体。
 pub const DYNAMIC_ROOT_KIND_CHANNEL_SLOT: u64 = 2;
 /// 静态值槽：descriptor 是冻结 TypeId，slot 指向 initialized 位字，值从 slot + 8 开始。
 /// 登记先于值发布；只有位字为 1 时才按完整类型描述符追踪当前载荷。
@@ -59,7 +58,7 @@ pub struct DynamicRootRecordV1 {
     pub slot: u64,
     /// 按类别解释的载荷描述：trace descriptor 地址、静态 TypeId，或参数包的 lane map。
     pub descriptor: u64,
-    /// 载荷内元素/车道数，至少 1。
+    /// 载荷内元素/车道数，至少 1；channel 环槽按字节计。
     pub count: u64,
     /// 记录种类判别值。
     pub kind: u64,

@@ -274,10 +274,6 @@ fn collect_flat_words(
 ) -> Result<bool, Diagnostic> {
     match shape {
         MetadataShape::None => Ok(true),
-        MetadataShape::Direct(_) => {
-            words.push(base / 8, false)?;
-            Ok(true)
-        }
         // 只登记受管区间。环境槽不展开被捕获类型，函数和 dyn 句柄跳过非根字。
         MetadataShape::Pointers { first, count } => {
             let mut index = 0;
@@ -363,7 +359,6 @@ fn encode_trace_program(program: &[u8]) -> Vec<u8> {
 fn trace_flags(shape: &MetadataShape, universe: &TypeUniverse) -> Result<(bool, bool), Diagnostic> {
     Ok(match shape {
         MetadataShape::None => (false, false),
-        MetadataShape::Direct(_) => (true, false),
         MetadataShape::Interior(_) | MetadataShape::String => (false, true),
         MetadataShape::Pointers { count, .. } => (*count > 0, false),
         MetadataShape::Array { element, .. } => {
@@ -403,11 +398,6 @@ fn emit_trace(
 ) -> Result<(), Diagnostic> {
     match shape {
         MetadataShape::None => {}
-        MetadataShape::Direct(_) => {
-            out.push(TraceOp::Direct as u8);
-            encode_uleb(out, base / 8);
-            encode_uleb(out, 1);
-        }
         MetadataShape::Interior(_) | MetadataShape::String => {
             out.push(TraceOp::Interior as u8);
             encode_uleb(out, base / 8);
@@ -557,7 +547,6 @@ impl<'a> ValueEncoder<'a> {
         match shape {
             // 指针与句柄类型自身的类别动作由引用它的字段指令表达，这里没有结构动作。
             MetadataShape::None
-            | MetadataShape::Direct(_)
             | MetadataShape::Interior(_)
             | MetadataShape::String
             // 槽自身的类别动作由引用它的字段指令表达，这里没有结构动作。

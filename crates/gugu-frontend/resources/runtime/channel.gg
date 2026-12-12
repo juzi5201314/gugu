@@ -49,7 +49,7 @@ pub struct ChannelControl {
     pub ring_generation: uint,
     /// 创建该通道的处理器：环载荷作为动态根登记在该处理器的表里。
     pub owner_processor: uint,
-    /// 元素类型的受管车道表地址；0 表示元素不含根。
+    /// 元素的冻结类型记录地址；0 表示元素不含根。
     pub element_roots: uint,
     pub padding: [byte; 16],
 }
@@ -181,16 +181,15 @@ fn try_rendezvous_send(control: uint, payload: uint) byte {
     1
 }
 
-/// 环载荷登记：把元素类型的受管车道表记进控制块并登记这条环槽。
+/// 环载荷登记：把冻结类型记录记进控制块并登记这条环槽。
 ///
-/// 元素类型不含根时表为 0，不做任何登记；表只能有一个来源，后续 send 给出不同表即契约不一致。
+/// 无根类型不登记；不同发送点必须引用同一条元素类型记录。
 fn register_ring_slot(control: uint, slot: uint, desc: uint) {
     if desc == 0 { return }
     let known = word(control + 104)
     if known != 0 && known != desc { die() }
     store_word(control + 104, desc)
-    let count = unsafe { std.ptr.read_unaligned[uint](std.mem.transmute[uint, *uint](desc)) }
-    dynamic_root_publish(word(control + 96), slot, slot, desc, count, DYNAMIC_ROOT_KIND_CHANNEL_SLOT)
+    dynamic_root_publish(word(control + 96), slot, slot, desc, word(control + 72), DYNAMIC_ROOT_KIND_CHANNEL_SLOT)
 }
 
 /// 环槽出队：载荷已经复制走或即将复制走，登记必须同步结清。
