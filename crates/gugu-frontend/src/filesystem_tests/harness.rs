@@ -312,6 +312,48 @@ impl<'a> Harness<'a> {
     pub(super) fn function_body(&self, address: u64) -> &'a Body {
         self.bodies[&self.functions[usize::try_from(address).unwrap() - 1]]
     }
+    /// 与入口片段同样独立推进两组寄存器，检查跨创建者栈帧的间接按值实参。
+    pub(super) fn spawn_arguments(&self, body: &Body, args: &[u64], memory: &[u8]) -> Vec<u64> {
+        use crate::lir::body::{Provenance, Type};
+        use crate::runtime::coroutine_pack as pack;
+        let mut integer = 0;
+        let mut float = 0;
+        let mut parameters = Vec::with_capacity(body.signature.parameters.len());
+        for (index, parameter) in body.signature.parameters.iter().enumerate() {
+            if matches!(parameter.ty, Type::F32 | Type::F64) {
+                let offset = pack::coroutine_pack_float_offset(float);
+                float += 1;
+                let bits = word(memory, args[1] + offset as u64);
+                parameters.push(if parameter.ty == Type::F32 {
+                    bits & u64::from(u32::MAX)
+                } else {
+                    bits
+                });
+                continue;
+            }
+            let offset = pack::coroutine_pack_integer_offset(integer);
+            let bits = word(memory, args[1] + offset as u64);
+            if let Some((_, descriptor, bytes)) = body
+                .signature
+                .by_value
+                .iter()
+                .find(|(position, _, _)| *position as usize == index)
+            {
+                assert_eq!(
+                    (args[2] >> pack::coroutine_pack_trace_shift(integer)) & 7,
+                    1
+                );
+                assert_eq!(parameter.provenance, Some(Provenance::GcInterior));
+                if self.root_frames.is_some() {
+                    assert_eq!(self.gc_descriptors.get(&bits), Some(descriptor));
+                    assert_eq!(self.gc_objects[&bits], *bytes as usize);
+                }
+            }
+            integer += 1;
+            parameters.push(bits);
+        }
+        parameters
+    }
     pub(super) fn run_scheduled(&mut self, index: usize, memory: &mut Vec<u8>) {
         let (key, args) = self.scheduled[index].take().expect("任务只执行一次");
         assert!(
@@ -489,10 +531,7 @@ impl<'a> Harness<'a> {
                         let key = self.functions[usize::try_from(args[0] - 1).unwrap()];
                         let body = self.bodies[&key];
                         assert!(body.signature.sret.is_none());
-                        let count = body.params(body.entry).len() - 1;
-                        let lanes = (0..count)
-                            .map(|index| word(memory, args[1] + u64::try_from(index).unwrap() * 8))
-                            .collect();
+                        let lanes = self.spawn_arguments(body, args, memory);
                         self.scheduled.push(Some((key, lanes)));
                         vec![u64::try_from(self.scheduled.len()).unwrap()]
                     }

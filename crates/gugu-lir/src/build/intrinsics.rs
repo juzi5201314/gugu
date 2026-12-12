@@ -885,12 +885,55 @@ impl Builder<'_> {
             Origin::Symbol,
         );
         for operand in operands.iter().skip(1) {
-            let value = self.operand(operand)?;
+            let value = self.spawn_argument(operand)?;
             lanes.extend(self.computed_values(value)?);
         }
         // 根种类与 sret 标志随入口 ABI 一同交给调度器。
         let result_kind = self.spawn_result_kind(ty)?;
         self.spawn_call(code, &lanes, ty, result_kind)
+    }
+
+    /// 间接参数和 sret 都可能跨过创建者的栈帧，必须由包持有带类型描述符的对象。
+    fn spawn_payload(&mut self, ty: u32) -> Result<ValueId, Diagnostic> {
+        let bytes = self.layout(ty).layout.expect("协程载荷布局").size;
+        let placement = if self.layout(ty).passing.has_resource() {
+            PlacementKind::Resource
+        } else {
+            PlacementKind::LocalHeap
+        };
+        self.allocate(ty, bytes, placement, None)
+    }
+
+    fn spawn_argument(&mut self, operand: &g::Operand) -> Result<Computed, Diagnostic> {
+        // GIR 已按实参求值顺序取得独立副本。直接从这个槽交接，不经普通调用的栈临时。
+        let value = match operand {
+            g::Operand::MoveInternal(place) => self.read_place(*place)?,
+            _ => self.operand(operand)?,
+        };
+        let ty = value.ty();
+        if !self.indirect_abi(ty) {
+            return Ok(value);
+        }
+        let address = self.spawn_payload(ty)?;
+        if self.layout(ty).passing.has_resource() {
+            let source = self.computed_address(value)?;
+            let descriptor = self.descriptor(ty);
+            let moved = matches!(operand, g::Operand::MoveInternal(_));
+            if !moved {
+                self.runtime(RuntimeCall::ResourceAcquire, &[source, descriptor], &[])?;
+            }
+            self.runtime(
+                RuntimeCall::ValueTransfer,
+                &[address, source, descriptor],
+                &[],
+            )?;
+            if moved {
+                self.runtime(RuntimeCall::ValueForget, &[source, descriptor], &[])?;
+            }
+        } else {
+            self.store_computed(address, ty, value)?;
+        }
+        Ok(Computed::Address { ty, address })
     }
 
     fn spawn_result_type(&self, ty: u32) -> Result<Option<u32>, Diagnostic> {
@@ -945,13 +988,7 @@ impl Builder<'_> {
         let mut trace = COROUTINE_PACK_TRACE_NONE;
         if indirect {
             let payload = self.spawn_result_type(ty)?.expect("sret 必有结果类型");
-            let bytes = self.layout(payload).layout.expect("结果布局").size;
-            let placement = if self.layout(payload).passing.has_resource() {
-                PlacementKind::Resource
-            } else {
-                PlacementKind::LocalHeap
-            };
-            let result = self.allocate(payload, bytes, placement, None)?;
+            let result = self.spawn_payload(payload)?;
             self.store(blob, result, 8, false);
             trace = self.lane_trace(&self.machine_type(result), 0);
         }

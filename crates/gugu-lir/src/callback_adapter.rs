@@ -46,17 +46,15 @@ pub(crate) fn build(target: &Body, export: &Export, lanes: &[Lane]) -> Result<Bo
         by_value: Vec::new(),
     };
     let mut memory = body.instructions[0].memory.as_ref().unwrap().output;
-    if target.signature.sret.is_some() {
-        // C 回调的返回槽属于等待线程的原生包，适配器保留 Foreign 来源。
-        let kind = ValueType::pointer(Provenance::Foreign);
-        body.values[old_parameters[0].index()].kind = kind;
-        if let Terminator::Invoke { call, .. } = &mut body.blocks[0].terminator {
-            call.parameters[0] = kind;
-        }
-    }
-    for (&parameter, lane) in old_parameters.iter().zip(lanes) {
+    for (index, (&parameter, lane)) in old_parameters.iter().zip(lanes).enumerate() {
         let address = address(&mut body, &mut memory, packet, lane.offset);
         let op = if lane.indirect {
+            // C 回调的 sret 和间接按值实参都在等待线程的原生包内，不能提升为受管根。
+            let kind = ValueType::pointer(Provenance::Foreign);
+            body.values[parameter.index()].kind = kind;
+            if let Terminator::Invoke { call, .. } = &mut body.blocks[0].terminator {
+                call.parameters[index] = kind;
+            }
             Op::Convert(Conversion::PointerCast)
         } else {
             Op::Load(access())

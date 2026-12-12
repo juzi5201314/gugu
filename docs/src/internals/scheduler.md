@@ -103,6 +103,8 @@ CoroutineCold {
 
 spawn 第四参低三位保持结果根种类编码，位 3 表示入口使用隐藏 sret。此时 LIR 按完整结果类型分配受管载荷对象，在参数包首个整数车道写入该对象指针并登记精确根，其余环境和实参车道按内部 ABI 后移；sret 入口参数作为内部指针参与 safepoint 更新。`prepare_child` 复制包后在 cold+376 保存包地址，`finish_hot` 从包首车道取回可能已被 GC 更新的结果指针，将参数包根替换为结果根，不用无结果意义的返回寄存器覆盖它。Join/select 经 `take_result` 按描述符复制完整载荷并将资源租约移交到接收槽，结果不受 16 字节直接返回槽限制。此 ABI 变化推进 LIR world/query schema，使旧参数包不能命中缓存。
 
+间接按值参数也在入队前写入独立的带类型载荷，由参数包中的指针逐个保活。就算创建者已返回，子协程仍能取得完整值。参数副本已在启动方求值时建立，入包和入口交接不改变 COW 或身份语义。资源载荷在移交后清空源租约，避免回收参数包时发生第二次释放。
+
 benchmark 包装器返回 `&BenchSample`，生成入口使用 `Join[&BenchSample]`。完整六字段样本通过既有引用逃逸分析进入托管对象；协程只返回单个 Direct 指针，完成到 Join 交付之间复用结果动态根，交付后由运行器栈根保活。benchmark 函数只返回 unit，失败来自 `Join.wait()` 的 panic 或子树未处理 panic，不再额外包装恒为 Ok 的大聚合 Result。
 
 a64 沿用同一 cold 表与状态区偏移，但三处约定不同：A64Context 为 152 B 不能内联进 cold+8 的 48 B `context` 字段，a64 的 cold+8 改为保存指向该协程 `A64ControlBlock` context 区（block+0）的指针，`switch_out`/`resume` 经指针取 context 区。状态区 +0 的 `A64MorestackMailbox`（72 B）中，scratch@+32、mutator_context@+40、system_context@+48 均为指针，另有 return_value@+56、processor@+64。main 协程的控制块与 worker 系统 context 由 rt0 放进独立保留页（context@+0、scratch@+160、内嵌 mailbox@+384、系统 context@+512），内嵌 mailbox 按 `a64_bind_control` 契约绑定。新协程（含 main）不用 x64 的栈顶 `main_return` 哨兵：`ret` 读 LR 不弹栈，rt0 把 context.pc 设为参数块 `COROUTINE_ENTER`（word 13）的运行时地址、栈顶放 `[code, pack]`，经 `coroutine_enter` 片段 `blr` 进入。a64 内部调用只用 x0–x7 传前八个整数车道；第九个车道经 x8 暂存，入口地址读入 x9 后复用 `[sp]` 为第一个栈参数槽，不移动 sp，也不覆盖 `[sp+8]` 的包地址。

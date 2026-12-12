@@ -194,7 +194,9 @@ impl Builder<'_> {
                     self.layout(ty).key,
                     self.layout(ty).layout.expect("参数布局").size,
                 ));
-                vec![self.entry_parameter(ValueType::pointer(Provenance::Foreign), (id(index), 0))]
+                // 同步传参指向调用方临时，异步传参指向可能移动的受管载荷。
+                let pointer = ValueType::pointer(Provenance::GcInterior);
+                vec![self.entry_parameter(pointer, (id(index), 0))]
             } else {
                 self.abi_lanes(ty)
                     .into_iter()
@@ -330,6 +332,15 @@ impl Builder<'_> {
             let destination = self.address(Place::local(local))?.0;
             if self.indirect_abi(ty) {
                 self.copy_memory(destination, arguments[0], ty)?;
+                if self.layout(ty).passing.has_resource() {
+                    // 已准备好的按值副本只带一个租约；交给参数槽后，原载荷不能再终结它。
+                    let descriptor = self.descriptor(ty);
+                    self.runtime(
+                        crate::body::RuntimeCall::ValueForget,
+                        &[arguments[0], descriptor],
+                        &[],
+                    )?;
+                }
             } else {
                 self.store_abi(destination, ty, &arguments)?;
             }

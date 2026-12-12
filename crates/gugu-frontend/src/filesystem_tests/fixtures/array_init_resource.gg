@@ -34,3 +34,15 @@ pub fn repeated_local_panic() {
         for i in 0..2 { a[i] = make(round * 2 + i, round == 1) }
     }
 }
+
+fn consume(cells: [ResourceCell; 3]) {
+    if cells[2].control != 1536 { panic("资源实参丢失") }
+}
+
+pub fn async_initialized() {
+    let cells: [ResourceCell; 3]
+    for i in 0..3 { cells[i] = make(i, false) }
+    let task = async consume(cells)
+    match task.wait() { Ok(_) => (), Err(_) => panic("异步传递失败") }
+    if cells[0].control != 1024 { panic("调用方的资源发生变化") }
+}

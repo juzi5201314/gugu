@@ -7,10 +7,18 @@ fn wide(p0: int, _p1: int, _p2: int, _p3: int, _p4: int, _p5: int,
 fn ninth(first: int, _a: int, _b: int, _c: int, _d: int, _e: int, _f: int, _g: int, last: int) int = first + last
 fn two_words(x: u128) u128 = (x << 70) + 15
 
+struct Triple { a: int, b: int, c: int }
+fn sum(item: Triple) int = item.a + item.b + item.c
+fn delayed(n: int) Join[int] = async sum(Triple { a: n, b: n + 1, c: n + 2 })
+
 fn main() {
     println(wide(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11))
     let integer = async ninth(1, 2, 3, 4, 5, 6, 7, 8, 9)
     let pair = async two_words(3)
     match integer.wait() { Ok(value) => println(value), Err(_) => panic("第九个整数参数调用失败") }
     match pair.wait() { Ok(value) => println(value == two_words(3)), Err(_) => panic("双字返回失败") }
+    let first = delayed(4)
+    let second = delayed(10)
+    match first.wait() { Ok(value) => println(value), Err(_) => panic("第一次聚合传参失败") }
+    match second.wait() { Ok(value) => println(value), Err(_) => panic("第二次聚合传参失败") }
 }

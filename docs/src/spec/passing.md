@@ -7,6 +7,8 @@
 3. **身份句柄复制后共享状态。** `Vec`、channel、Join、普通 GC 句柄的副本仍指向同一对象。
 4. **COW 与资源是编译器管理的句柄。** string、ByteBuffer 副本共享密封 backing 但保持独立值语义；Bytes 只读共享；资源副本共享 ResourceCell，并由 Adaptive Resource Leasing 管理最后 release（语义见[内存 · Adaptive Resource Leasing](memory.md#adaptive-resource-leasing)，标准库封装见[标准库](standard-library.md#adaptive-resource-leasing)）。
 
+`async f(x)` 在启动方求值并按相同规则准备参数。创建者返回、复用局部槽或修改自己的 COW 值，不影响子协程以后读取的按值副本；引用和身份句柄仍指向原槽或原对象。资源参数跨协程发布同一资源的租约，交接本身不额外延长最后租约的寿命。
+
 要两份互不影响的普通对象图时写 `clone`。string 与 ByteBuffer 已有 COW 值语义，不需要为了防止后续修改互相影响而 clone；资源通常不实现 Clone，复制资源值只增加同一底层资源的租约。
 
 逃逸分析、拷贝消除、COW 封存与资源租约动作的机器级融合是 [GIR/LIR](../internals/gir-lir.md) 和 [GC 元数据](../internals/gc-metadata.md)的内部实现；这些只许改变机器码，不许变成用户可见的所有权门槛。

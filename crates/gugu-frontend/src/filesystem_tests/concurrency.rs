@@ -1,11 +1,12 @@
 use super::{CompileRequest, Compiler, TargetName, harness::Harness};
-use crate::lir::body::{CallTarget, RuntimeCall, Type};
+use crate::lir::body::{CallTarget, RuntimeCall};
 
 fn run_async(source: &str, target: TargetName) -> Vec<(u64, Vec<u64>)> {
     let output =
         Compiler::shared().compile_to_lir(CompileRequest::single_file("main.gg", source, target));
     assert!(output.is_success(), "{:?}", output.diagnostics().items());
     let mut harness = Harness::new(&output);
+    harness.root_frames = Some(Default::default());
     harness.call_hook = Some(async_result_calls);
     let mut memory = vec![0; 262144];
     assert!(
@@ -46,6 +47,16 @@ fn async_float_lanes_preserve_width_bits_and_independent_bank_order() {
 }
 
 #[test]
+fn async_indirect_arguments_have_owned_typed_storage() {
+    let calls = run_async(
+        include_str!("fixtures/async_indirect_args.gg"),
+        TargetName::X86_64Linux,
+    );
+    assert_eq!(calls.len(), 4);
+    assert_ne!(calls[2].1[0] & crate::runtime::COROUTINE_RESULT_SRET, 0);
+}
+
+#[test]
 fn async_results_x64_linux() {
     async_results(TargetName::X86_64Linux);
 }
@@ -66,32 +77,11 @@ fn async_result_calls(
     args: &[u64],
     memory: &mut Vec<u8>,
 ) -> Option<Vec<u64>> {
-    use super::harness::{put, word};
+    use super::harness::put;
     match target {
         CallTarget::Runtime(RuntimeCall::Spawn) => {
             let body = harness.function_body(args[0]);
-            let mut integer = 0;
-            let mut float = 0;
-            let parameters: Vec<_> = body
-                .signature
-                .parameters
-                .iter()
-                .map(|parameter| {
-                    let offset = if matches!(parameter.ty, Type::F32 | Type::F64) {
-                        float += 1;
-                        crate::runtime::coroutine_pack_float_offset(float - 1)
-                    } else {
-                        integer += 1;
-                        crate::runtime::coroutine_pack_integer_offset(integer - 1)
-                    };
-                    let bits = word(memory, args[1] + offset as u64);
-                    if parameter.ty == Type::F32 {
-                        bits & u64::from(u32::MAX)
-                    } else {
-                        bits
-                    }
-                })
-                .collect();
+            let parameters = harness.spawn_arguments(body, args, memory);
             let indirect = args[3] & crate::runtime::COROUTINE_RESULT_SRET != 0;
             assert_eq!(indirect, body.signature.sret.is_some());
             let output = if indirect {

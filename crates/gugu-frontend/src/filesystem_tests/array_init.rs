@@ -451,7 +451,7 @@ fn resource_artifact() -> &'static crate::runtime::RuntimeArtifactV1 {
                 })
                 .collect();
             let probe_source = format!(
-                "{}\nfn main() {{\n    overwrite()\n    partial()\n    empty()\n    repeated_local()\n    repeated_local_panic()\n}}\n",
+                "{}\nfn main() {{\n    overwrite()\n    partial()\n    empty()\n    repeated_local()\n    repeated_local_panic()\n    async_initialized()\n}}\n",
                 include_str!("fixtures/array_init_resource.gg")
             );
             sources.push(gugu_compiler_core::RuntimeSourceInput {
@@ -460,7 +460,7 @@ fn resource_artifact() -> &'static crate::runtime::RuntimeArtifactV1 {
                 role: gugu_compiler_core::RuntimeSourceRole::StandardLibrary,
             });
             // 作为 `std/runtime/fixtures/` 探针追加到原物化前缀之后，直接复用既有 prebuilt 表，
-            // 避免为了 36 行探针源码从头重编全部标准库。
+            // 避免为了探针源码从头重编全部标准库。
             let mut artifact = gugu_compiler_core::RuntimeArtifactBuilder::build(
                 gugu_compiler_core::TargetName::X86_64Linux,
                 &sources,
@@ -519,5 +519,18 @@ fn array_init_resource_lease_contracts() {
         ("repeated_local_panic", true, [1, 1, 2, 2]),
     ] {
         check_leases_with(&mut harness, &mut memory, function, panic, &expected);
+    }
+    check_leases_with(
+        &mut harness,
+        &mut memory,
+        "async_initialized",
+        false,
+        &[1, 1, 1, 2],
+    );
+    harness.collect_unreachable_resources(&mut memory);
+    for i in 0..3 {
+        let control = 1024 + i * 256;
+        assert_eq!(word(&memory, control), 1, "回收中转对象不能重复释放租约");
+        assert_eq!(word(&memory, control + 8) & 1, 1, "跨协程必须发布资源");
     }
 }

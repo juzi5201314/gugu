@@ -1,0 +1,24 @@
+//! 间接传参的值必须在创建者返回之后仍有独立的载荷。
+use std.test.{assert}
+struct Triple { a: int, b: int, c: int }
+struct Message { key: int, text: string }
+
+fn sum(item: Triple) int = item.a + item.b + item.c
+fn start(n: int) Join[int] = async sum(Triple { a: n, b: n + 1, c: n + 2 })
+fn echo(item: Message) Message = item
+fn delayed(text: string) Join[Message] = async echo(Message { key: 42, text })
+fn count(text: string) int = text.len()
+
+fn main() {
+    let first = start(4)
+    let second = start(10)
+    assert(match first.wait() { Ok(x) => x == 15, Err(_) => false })
+    assert(match second.wait() { Ok(x) => x == 33, Err(_) => false })
+    let text = "gugu"
+    let message = delayed(text)
+    let size = async count(text)
+    text.push('!')
+    assert(match message.wait() { Ok(m) => m.key == 42 && m.text == "gugu", Err(_) => false })
+    assert(match size.wait() { Ok(n) => n == 4, Err(_) => false })
+    assert(text == "gugu!")
+}
