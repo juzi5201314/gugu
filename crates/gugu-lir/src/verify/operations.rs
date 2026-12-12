@@ -902,8 +902,11 @@ fn call_valid(call: &Call, args: &[ValueType], results: &[ValueType]) -> bool {
     }) {
         return false;
     }
-    !matches!(call.target, CallTarget::Indirect)
-        || args
+    match call.target {
+        CallTarget::Vtable { .. } => call.vtable_source().is_some(),
+        CallTarget::Indirect => args
             .iter()
-            .any(|kind| kind.provenance == Some(Provenance::Code))
+            .any(|kind| kind.provenance == Some(Provenance::Code)),
+        _ => true,
+    }
 }

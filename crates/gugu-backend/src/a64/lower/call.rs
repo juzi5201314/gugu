@@ -3,7 +3,7 @@ use super::Builder;
 use crate::{
     a64::{Error, abi, machine::Item, machine::VtableDispatch},
     gir::body::CallKind,
-    lir::body::{Body, Call, CallTarget, Provenance, Type, ValueId},
+    lir::body::{Body, Call, CallTarget, Provenance, Type, ValueId, VtableSource},
 };
 
 pub fn requires_maps(call: &Call) -> bool {
@@ -312,40 +312,22 @@ pub(crate) fn lower_mode(
     Ok(())
 }
 
-/// `dyn` 值布局是「`data@0`、`vtable@8`」：参数带 `Metadata` provenance 时该 lane 本身就是
-/// vtable（`vtable_offset = 0`）；接收者是指向胖对的指针时 vtable 在 `+8`。两者都只依赖
-/// LIR 可见事实，与 x64 `dispatch_source` 同层语义。
+/// 与 x64 共用 LIR 的接收者判定；按值直接取表，引用从胖对 +8 取表。
 fn vtable_dispatch(call: &Call, args: &[ValueId], slot: u32) -> Result<VtableDispatch, Error> {
     let slot_offset = slot
         .checked_mul(8)
         .and_then(|offset| offset.checked_add(8))
         .filter(|offset| *offset <= 32_760)
         .ok_or_else(|| crate::a64::error("A64 vtable slot out of immediate range"))?;
-    let sret = call.sret.map(|(index, ..)| index);
-    if let Some(index) = call
-        .parameters
-        .iter()
-        .position(|p| p.provenance == Some(Provenance::Metadata))
-    {
-        return args
-            .get(index)
-            .map(|id| VtableDispatch {
-                receiver: id.0,
-                vtable_offset: 0,
-                slot_offset,
-            })
-            .ok_or_else(|| crate::a64::error("A64 vtable dispatch lane missing"));
-    }
-    call.parameters
-        .iter()
-        .enumerate()
-        .find(|(index, p)| {
-            Some(u32::try_from(*index).unwrap_or(u32::MAX)) != sret && p.ty == Type::Ptr
-        })
-        .and_then(|(index, _)| args.get(index))
+    let (index, vtable_offset) = match call.vtable_source() {
+        Some(VtableSource::Lane(index)) => (index, 0),
+        Some(VtableSource::Pairs(index)) => (index, 8),
+        None => return Err(crate::a64::error("A64 vtable dispatch receiver missing")),
+    };
+    args.get(index as usize)
         .map(|id| VtableDispatch {
             receiver: id.0,
-            vtable_offset: 8,
+            vtable_offset,
             slot_offset,
         })
         .ok_or_else(|| crate::a64::error("A64 vtable dispatch receiver missing"))

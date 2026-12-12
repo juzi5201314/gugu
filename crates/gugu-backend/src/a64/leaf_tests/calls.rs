@@ -520,25 +520,32 @@ fn vtable_dispatch_loads_entry_from_slot() {
     const PAIR: u64 = 1 << 41;
     const VTABLE: u64 = PAIR + 0x1000;
     // 槽内容是被链接镜像内的字节偏移：caller 片段在前，callee 紧随其后。
-    for (pairs, receiver) in [(true, PAIR), (false, VTABLE)] {
-        let mut callee = Fixture::new(&[Type::Ptr], &[Type::I64]);
+    for (args, tables) in [
+        (vec![PAIR], vec![]),
+        (vec![PAIR, VTABLE], vec![1]),
+        // 后续 dyn 的表没有映射；误把它当作接收者表必然失败。
+        (vec![PAIR, PAIR, VTABLE + 0x1000], vec![2]),
+        (vec![PAIR, VTABLE, PAIR, VTABLE + 0x1000], vec![1, 3]),
+    ] {
+        let params = vec![Type::Ptr; args.len()];
+        let mut callee = Fixture::new(&params, &[Type::I64]);
+        let mut f = caller(&params, &[Type::I64]);
+        for index in tables {
+            for fixture in [&mut f, &mut callee] {
+                let lane = ValueType::pointer(Provenance::Metadata);
+                let id = fixture.param(0, index);
+                fixture.body.signature.parameters[index] = lane;
+                fixture.body.values[id.index()].kind = lane;
+            }
+        }
         let value = callee.constant(Type::I64, 48);
         callee.ret(&[value]);
         let target = callee.compile();
 
-        let mut f = caller(&[Type::Ptr], &[Type::I64]);
-        let receiver_arg = f.param(0, 0);
+        let inputs: Vec<_> = (0..args.len()).map(|i| f.param(0, i)).collect();
         let mut call = direct(&callee);
         call.target = CallTarget::Vtable { slot: 0 };
-        call.parameters = if pairs {
-            vec![value_type(Type::Ptr)]
-        } else {
-            let lane = ValueType::pointer(Provenance::Metadata);
-            f.body.signature.parameters[0] = lane;
-            f.body.values[receiver_arg.index()].kind = lane;
-            vec![lane]
-        };
-        let result = f.op(Op::Call(call), &[receiver_arg], &[Type::I64])[0];
+        let result = f.op(Op::Call(call), &inputs, &[Type::I64])[0];
         f.ret(&[result]);
         let fragment = compile(&f);
         let mut memory = BTreeMap::new();
@@ -549,7 +556,7 @@ fn vtable_dispatch_loads_entry_from_slot() {
                 ((fragment.bytes.len() as u64) >> (byte * 8)) as u8,
             );
         }
-        let (results, ..) = vm::execute_seeded(&fragment, &[&target], &[receiver], memory);
-        assert_eq!(results[0], 48, "pairs={pairs}");
+        let (results, ..) = vm::execute_seeded(&fragment, &[&target], &args, memory);
+        assert_eq!(results[0], 48, "args={args:?}");
     }
 }

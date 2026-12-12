@@ -91,6 +91,81 @@ fn metadata_blob_symbol_relocations_are_filled_at_link_time() {
 }
 
 #[test]
+fn absolute_blob_slots_follow_bias_without_relocating_type_headers_or_rvas() {
+    use crate::runtime::entry::rt0_params;
+    const BIAS: u64 = 0x400000;
+    let word = |bytes: &[u8], at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+    for dynamic in [false, true] {
+        let mut prepared = request("main", vec![symbol("main", vec![0xc3], Vec::new())]);
+        if dynamic {
+            prepared
+                .imports
+                .push(crate::NativeImport::function("libc.so.6", "write"));
+            prepared.interpreter = Some("/lib64/ld-linux-x86-64.so.2".into());
+        }
+        // 将逻辑只读节交错放入请求，避免依赖 blob 已按最终段排序。
+        let mut table = b"GGVTTEST".to_vec();
+        table.resize(24, 0);
+        prepared.readonly.insert(
+            0,
+            Blob {
+                name: "methods".into(),
+                bytes: table,
+            },
+        );
+        prepared.readonly.push(Blob {
+            name: "rvas".into(),
+            bytes: [b"GGRTTEST".as_slice(), &[0; 8]].concat(),
+        });
+        for (name, offset, kind) in [
+            ("methods", 8, BlobRelocationKind::Absolute),
+            ("rvas", 8, BlobRelocationKind::Rva),
+            ("methods", 16, BlobRelocationKind::Rva),
+        ] {
+            prepared.blob_relocations.push(BlobRelocation {
+                blob: name.into(),
+                offset,
+                symbol: "_start".into(),
+                kind,
+            });
+        }
+        let mut image = link(&prepared).expect("PIE 方法表");
+        let find = |tag: &[u8]| {
+            image
+                .bytes
+                .windows(8)
+                .position(|window| window == tag)
+                .unwrap()
+        };
+        let table = find(b"GGVTTEST");
+        let meta = find(b"GGRTTEST");
+        let params = (image.entry + super::elf::rt0_len()) as usize;
+        let param = |index| word(&image.bytes, params + index * 8) as usize;
+        let start = param(rt0_params::PROTECT_VA);
+        let end = start + param(rt0_params::PROTECT_LEN);
+        assert!(meta + 16 <= start);
+        assert!(start + 128 + prepared.imports.len() * 8 <= table);
+        assert!(table + 24 <= image.reloc_vaddr as usize);
+        assert_eq!(
+            end,
+            image.reloc_vaddr as usize + image.reloc_count as usize * 16
+        );
+        assert!(end.next_multiple_of(4096) <= param(rt0_params::INITIAL_SLOT));
+        assert_eq!(word(&image.bytes, table + 8), image.entry);
+        apply_relative(&mut image.bytes, image.reloc_vaddr, image.reloc_count, BIAS).unwrap();
+        assert_eq!(&image.bytes[table..table + 8], b"GGVTTEST");
+        assert_eq!(word(&image.bytes, table + 8), image.entry + BIAS);
+        assert_eq!(word(&image.bytes, table + 16), image.entry);
+        assert_eq!(word(&image.bytes, meta + 8), image.entry);
+
+        let mut duplicate = prepared.blob_relocations[0].clone();
+        duplicate.kind = BlobRelocationKind::Rva;
+        prepared.blob_relocations.push(duplicate);
+        assert!(link(&prepared).unwrap_err().contains("重复"));
+    }
+}
+
+#[test]
 fn static_pie_has_no_interpreter_and_keeps_metadata() {
     let image = link(&request(
         "main",

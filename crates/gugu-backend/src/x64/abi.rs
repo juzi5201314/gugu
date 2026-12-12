@@ -5,12 +5,11 @@
 //! Microsoft x64，不加 `__gugu_` 前缀；C 侧的完整互换由 C bridge thunk 负责，本模块只
 //! 提供直接调用所需的槽位分类。
 //!
-//! 三处特殊参数位置由分类器显式处理，不占普通参数槽：
+//! 三处特殊参数位置由分类器显式处理：
 //!
 //! - 隐藏 sret 指针（`sret`）复用该参数的位置，占第一个整数槽；
 //! - 间接调用目标（`callee`，`Provenance::Code` 参数）不占槽，只作为 `call` 的操作数；
-//! - 动态派发指针（`dispatch`，`Provenance::Metadata` 参数）既作为参数传递，也是 vtable
-//!   槽的读取来源。
+//! - 动态派发接收者（`dispatch`）既作为参数传递，也是 vtable 槽的读取来源。
 //!
 //! LIR 只把不超过 16 字节的聚合拆成标量 lane，`by_value` 只登记“由 caller 传地址”的参数，
 //! 因此每个 `by_value` 项都恰好占一个整数槽。C 侧超过 8 字节的聚合返回值需要 thunk 的隐藏
@@ -91,14 +90,7 @@ pub struct AbiValue {
     pub indirect: bool,
 }
 
-/// 动态派发的 vtable 来源。
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Dispatch {
-    /// vtable 指针本身就是这个参数（`dyn` 胖指针的第二 lane，`Provenance::Metadata`）。
-    Lane(u32),
-    /// 参数是指向胖对的指针：胖对按 `dyn` 值布局存放，vtable 在 `+8`。
-    Pairs(u32),
-}
+pub use crate::lir::body::VtableSource as Dispatch;
 
 /// 一次调用或函数入口的 ABI 布局。
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -160,10 +152,9 @@ pub fn classify_call(call: &Call, target: TargetName) -> Result<AbiLayout, Lower
         _ => None,
     };
     let dispatch = match call.target {
-        CallTarget::Vtable { .. } => Some(dispatch_source(
-            &call.parameters,
-            call.sret.map(|(index, _, _)| index),
-        )?),
+        CallTarget::Vtable { .. } => {
+            Some(call.vtable_source().ok_or(LoweringError::InvalidOperands)?)
+        }
         _ => None,
     };
     classify(
@@ -188,31 +179,6 @@ fn parameter_with_provenance(
         .position(|parameter| parameter.provenance == Some(provenance))
         .and_then(|index| u32::try_from(index).ok())
         .ok_or(LoweringError::InvalidOperands)
-}
-
-/// 动态派发的 vtable 来源。
-///
-/// `dyn` 值布局是「data 在 +0、vtable 在 +8」：胖指针直接作为参数时（`Metadata` lane）vtable
-/// 就在那个寄存器里；接收者是指向胖对的指针时（GIR 为 `&dyn` 物化出的 `(data, vtable)` 对）
-/// vtable 在该指针的 `+8`。两者都由 LIR 可见事实判定，不依赖接收者的具体类型。
-fn dispatch_source(parameters: &[ValueType], sret: Option<u32>) -> Result<Dispatch, LoweringError> {
-    if let Some(index) = parameters
-        .iter()
-        .position(|parameter| parameter.provenance == Some(Provenance::Metadata))
-    {
-        return u32::try_from(index)
-            .map(Dispatch::Lane)
-            .map_err(|_| LoweringError::InvalidOperands);
-    }
-    let receiver = parameters
-        .iter()
-        .enumerate()
-        .find(|(index, parameter)| {
-            Some(u32::try_from(*index).unwrap_or(u32::MAX)) != sret && parameter.ty == Type::Ptr
-        })
-        .and_then(|(index, _)| u32::try_from(index).ok())
-        .ok_or(LoweringError::InvalidOperands)?;
-    Ok(Dispatch::Pairs(receiver))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

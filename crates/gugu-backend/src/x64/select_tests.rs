@@ -323,6 +323,32 @@ fn vtable_pairs_pointer_is_reported_when_no_metadata_lane() {
 }
 
 #[test]
+fn vtable_uses_only_the_receiver_after_optional_sret() {
+    let data = ValueType::pointer(Provenance::GcHeap);
+    let table = ValueType::pointer(Provenance::Metadata);
+    let reference = ValueType::pointer(Provenance::GcInterior);
+    for sret in [false, true] {
+        let receiver = u32::from(sret);
+        for (prefix, source) in [
+            (vec![reference], abi::Dispatch::Pairs(receiver)),
+            (vec![data, table], abi::Dispatch::Lane(receiver + 1)),
+        ] {
+            let mut parameters = Vec::new();
+            if sret {
+                parameters.push(ValueType::pointer(Provenance::Stack));
+            }
+            parameters.extend(prefix);
+            parameters.extend([data, table]);
+            let mut site = call(CallTarget::Vtable { slot: 1 }, parameters, Vec::new());
+            site.sret = sret.then_some((0, 24, [0; 32]));
+            let layout = abi::classify_call(&site, TargetName::X86_64Linux).expect("动态派发分类");
+            assert_eq!(layout.dispatch, Some(source));
+            assert!(layout.arguments.iter().all(|arg| arg.slot.is_some()));
+        }
+    }
+}
+
+#[test]
 fn missing_dispatch_or_callee_lane_is_rejected() {
     let no_receiver = call(
         CallTarget::Vtable { slot: 0 },
@@ -330,6 +356,16 @@ fn missing_dispatch_or_callee_lane_is_rejected() {
         Vec::new(),
     );
     assert!(abi::classify_call(&no_receiver, TargetName::X86_64Linux).is_err());
+    let later_dyn = call(
+        CallTarget::Vtable { slot: 0 },
+        vec![
+            ValueType::scalar(Type::I64),
+            ValueType::pointer(Provenance::GcHeap),
+            ValueType::pointer(Provenance::Metadata),
+        ],
+        Vec::new(),
+    );
+    assert!(abi::classify_call(&later_dyn, TargetName::X86_64Linux).is_err());
     let no_code = call(
         CallTarget::Indirect,
         vec![ValueType::scalar(Type::I64)],
@@ -841,6 +877,64 @@ fn copies_break_cycles_without_losing_sources() {
 }
 
 #[test]
+fn vtable_sret_uses_abi_slots_after_argument_shuffle() {
+    let data = ValueType::pointer(Provenance::GcHeap);
+    let table = ValueType::pointer(Provenance::Metadata);
+    for borrowed in [false, true] {
+        let mut params = vec![ValueType::pointer(Provenance::Stack)];
+        if borrowed {
+            params.push(ValueType::pointer(Provenance::GcInterior));
+        } else {
+            params.extend([data, table]);
+        }
+        params.extend([data, table]);
+        let operands: Vec<_> = params
+            .iter()
+            .enumerate()
+            .map(|(i, &ty)| SiteValue {
+                ty,
+                reg: Reg::Virtual(i as u32),
+            })
+            .collect();
+        let mut site = call(CallTarget::Vtable { slot: 1 }, params, vec![]);
+        site.sret = Some((0, 24, [0; 32]));
+        let lowered = lower::lower_with(
+            &Op::Call(site),
+            &operands,
+            &[],
+            &lower::probe_source(),
+            LowerCtx {
+                target: TargetName::X86_64Linux,
+                body: None,
+                universe: None,
+                raw: None,
+                site: 0,
+            },
+        )
+        .expect("带 sret 的派发可 lower");
+        let mut tail = lowered.sequence.instructions.iter().rev();
+        let invoke = tail.next().expect("派发调用");
+        assert_eq!(table::form(invoke.form).mnemonic, "call");
+        let [Operand::Mem(slot)] = invoke.operands.as_slice() else {
+            panic!("派发入口不是表槽")
+        };
+        assert_eq!(slot.disp, 16);
+        if borrowed {
+            assert_eq!(slot.base, Some(Reg::Gpr(Gpr::R11)));
+            let load = tail.next().expect("从接收者取表");
+            let [Operand::Mem(source), Operand::Reg(Reg::Gpr(Gpr::R11))] = load.operands.as_slice()
+            else {
+                panic!("未从胖对加载方法表")
+            };
+            assert_eq!(source.base, Some(Reg::Gpr(Gpr::Rbx)));
+            assert_eq!(source.disp, 8);
+        } else {
+            assert_eq!(slot.base, Some(Reg::Gpr(Gpr::Rcx)));
+        }
+    }
+}
+
+#[test]
 fn vtable_dispatch_loads_vtable_from_fat_pair() {
     // 胖对指针形态：先取 `[receiver+8]` 的 vtable，越过类型头后进入方法槽。
     const VTABLE_PAIR_OFFSET: i32 = 8;
@@ -877,7 +971,7 @@ fn vtable_dispatch_loads_vtable_from_fat_pair() {
             // 该表用首操作数的 `Access` 区分 mov 方向：内存在前 + Read 即加载。
             [Operand::Mem(source), Operand::Reg(Reg::Gpr(Gpr::R11))] if mnemonic == "mov" => {
                 loaded_vtable =
-                    source.base == Some(Reg::Virtual(0)) && source.disp == VTABLE_PAIR_OFFSET;
+                    source.base == Some(Reg::Gpr(Gpr::Rax)) && source.disp == VTABLE_PAIR_OFFSET;
             }
             [Operand::Mem(slot)] if mnemonic == "call" => {
                 called_slot = slot.base == Some(Reg::Gpr(Gpr::R11)) && slot.disp == 24;

@@ -1,0 +1,47 @@
+//! 派发只读接收者，不能误用后续实参的动态类型。
+use std.io.{println}
+
+struct Triple { first: int, second: int, third: int }
+
+trait Score {
+    fn read(self: &Self, other: dyn Score) int
+    fn take(self, other: dyn Score) int
+    fn split(self: &Self, other: dyn Score) Triple
+    fn value(self: &Self) int
+}
+
+struct A { n: int }
+struct B { n: int }
+
+impl Score for A {
+    fn read(self: &Self, other: dyn Score) int = self.n + other.value()
+    fn take(self, other: dyn Score) int = self.n * 10 + other.value()
+    fn split(self: &Self, other: dyn Score) Triple = Triple {
+        first: 1, second: self.n, third: other.value(),
+    }
+    fn value(self: &Self) int = self.n
+}
+
+impl Score for B {
+    fn read(self: &Self, other: dyn Score) int = 1000 + self.n + other.value()
+    fn take(self, other: dyn Score) int = 1000 + self.n * 10 + other.value()
+    fn split(self: &Self, other: dyn Score) Triple = Triple {
+        first: 2, second: self.n, third: other.value(),
+    }
+    fn value(self: &Self) int = self.n + 100
+}
+
+fn read(a: dyn Score, b: dyn Score) int = a.read(b)
+fn take(a: dyn Score, b: dyn Score) int = a.take(b)
+fn split(a: dyn Score, b: dyn Score) Triple = a.split(b)
+
+fn main() {
+    let a: dyn Score = A { n: 1 }
+    let b: dyn Score = B { n: 7 }
+    println(read(a, b), "|", read(b, a))
+    println(take(a, b), "|", take(b, a))
+    let x = split(a, b)
+    let y = split(b, a)
+    println(x.first, "|", x.second, "|", x.third)
+    println(y.first, "|", y.second, "|", y.third)
+}

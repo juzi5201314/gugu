@@ -16,6 +16,8 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem::offset_of;
 
+#[path = "elf_blobs.rs"]
+mod blobs;
 #[path = "elf_codec.rs"]
 mod codec;
 #[path = "elf_dynamic.rs"]
@@ -322,32 +324,35 @@ pub fn link_world(
     cursor = fragment_base + rva_cursor;
 
     let ro_va = align_up(cursor, PAGE)?;
-    let mut ro_cursor = ro_va;
-    let mut ro_vas = Vec::with_capacity(readonly.len());
+    let layout = blobs::layout(
+        ro_va,
+        readonly
+            .iter()
+            .map(|(name, bytes)| (name.as_ref(), bytes.len())),
+        imports.len(),
+        &world.blob_relocations,
+        world
+            .fragment_abs64_relocs
+            .checked_add(PAYLOAD_RELOCS as u64 + 2)
+            .ok_or("重定位条数溢出")?,
+    )?;
+    let ro_end = layout.ro_end;
+    let ro_vas = &layout.addresses;
     let const_ro_end = const_ro_start + world.constants.len();
-    for (idx, (name, bytes)) in readonly.iter().enumerate() {
-        ro_cursor = align_up(ro_cursor, 16)?;
+    for (idx, (name, _)) in readonly.iter().enumerate() {
         if !(const_ro_start..const_ro_end).contains(&idx) {
-            defined.insert(Cow::Borrowed(name.as_ref()), ro_cursor);
+            defined.insert(Cow::Borrowed(name.as_ref()), ro_vas[idx]);
         }
-        ro_vas.push(ro_cursor);
-        ro_cursor = ro_cursor.saturating_add(bytes.len() as u64);
     }
-    let ro_end = ro_cursor;
     let const_vas = &ro_vas[const_ro_start..const_ro_end];
-
-    let rw_va = align_up(ro_cursor, PAGE)?;
+    let rw_va = layout.rw_va;
     defined.insert(Cow::Borrowed("__gugu_stack_limit"), rw_va);
     for (index, import) in imports.iter().enumerate() {
         let got = rw_va + 128 + u64::try_from(index).map_err(|_| "GOT 下标溢出")? * 8;
         defined.insert(Cow::Owned(format!("__gugu_got_{}", import.name)), got);
     }
-    let reloc_va = align_up(rw_va + 128 + imports.len() as u64 * 8, 16)?;
-    let expected_reloc_count = world
-        .fragment_abs64_relocs
-        .checked_add(PAYLOAD_RELOCS as u64 + 2)
-        .ok_or_else(|| "重定位条数溢出".to_owned())?;
-    let mut reserved = align_up(reloc_va + expected_reloc_count * 16, PAGE)?;
+    let reloc_va = layout.reloc_va;
+    let mut reserved = align_up(layout.relro_end, PAGE)?;
     let initial_slot_va = reserved;
     defined.insert(Cow::Borrowed("__gugu_initial_slot"), initial_slot_va);
     reserved = align_up(reserved + SLOT_BYTES, 64)?;
@@ -395,7 +400,7 @@ pub fn link_world(
         .ok_or_else(|| format!("入口符号 {} 不存在", world.entry_symbol))?;
     let start = defined["_start"];
     let rw_end = align_up(rw_end, PAGE)?;
-    let relro_end = reloc_va + expected_reloc_count * 16;
+    let relro_end = layout.relro_end;
     let _ = text_off;
 
     // 顺序单写构建 ELF 镜像：先按严格单调 VA 写出代码段与只读段（仅对对齐间隙清零），
@@ -486,7 +491,7 @@ pub fn link_world(
     } else {
         None
     };
-    let mut relocs = Vec::with_capacity(expected_reloc_count as usize);
+    let mut relocs = Vec::with_capacity(layout.reloc_count as usize);
     let mut scratch = String::with_capacity(96);
 
     let ctx = WorldResolveCtx {
@@ -611,29 +616,22 @@ pub fn link_world(
         rt0_payload_va + u64::try_from(offset_of!(entry::Rt0Payload, gc_meta)).expect("字段偏移"),
         meta_va,
     ));
-    relocs.sort_by_key(|item| item.0);
-    if relocs.len() as u64 != expected_reloc_count {
-        return Err("相对重定位计数与布局预估不一致".to_owned());
-    }
-
-    // 顺序追加只读段，随后一次补齐 RW/BSS 尾段零字节。
-    for ((_, bytes), &va) in readonly.iter().zip(&ro_vas) {
-        file.resize(va as usize, 0);
-        file.extend_from_slice(bytes);
+    // 只读常量仍按序追加；挪进 RELRO 的 blob 单独回填，避免 resize 截断镜像。
+    let mut deferred = Vec::new();
+    for ((_, bytes), &va) in readonly.iter().zip(ro_vas) {
+        if va >= rw_va {
+            deferred.push((va, bytes));
+        } else {
+            file.resize(va as usize, 0);
+            file.extend_from_slice(bytes);
+        }
     }
     file.resize(rw_end as usize, 0);
+    for (va, bytes) in deferred {
+        put_bytes(&mut file, va, bytes)?;
+    }
 
-    apply_world_blob_relocations(
-        &mut file,
-        world,
-        &readonly,
-        &ro_vas,
-        const_ro_start,
-        &defined,
-        &defined_instances,
-        const_vas,
-        &global_vas,
-    )?;
+    apply_world_blob_relocations(&mut file, &ctx, &readonly, &layout, &mut relocs)?;
     if has_dynamic {
         let export_refs: Vec<&str> = export_sym_names.iter().map(String::as_str).collect();
         dynamic::patch_from(&mut file, &defined, imports, &export_refs)?;
@@ -984,88 +982,55 @@ fn patch_world_code_in_place(
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "精简符号表下的 blob 重定位回填需结合常量、实例与静态块直查表"
-)]
 fn apply_world_blob_relocations(
     file: &mut [u8],
-    world: &X64World,
+    ctx: &WorldResolveCtx<'_>,
     readonly: &[(Cow<'_, str>, Cow<'_, [u8]>)],
-    ro_vas: &[u64],
-    const_ro_start: usize,
-    defined: &SymbolMap<'_>,
-    defined_instances: &HashMap32<u64>,
-    const_vas: &[u64],
-    global_vas: &[u64],
+    layout: &blobs::Layout,
+    relocs: &mut Vec<(u64, u64)>,
 ) -> Result<(), String> {
-    if world.blob_relocations.is_empty() {
-        return Ok(());
-    }
-    let mut last_blob: Option<(&str, usize, u64)> = None;
-    for relocation in &world.blob_relocations {
-        if !relocation.offset.is_multiple_of(8) {
-            return Err("blob 重定位偏移未对齐到 8 字节".to_owned());
-        }
-        let (blob_len, blob_va) = match last_blob {
-            Some((name, len, va)) if name == relocation.blob => (len, va),
-            _ => {
-                let found = if let Ok(pos) = world
-                    .constants
-                    .binary_search_by(|(n, _)| n.as_str().cmp(relocation.blob.as_str()))
-                {
-                    let ro_idx = const_ro_start + pos;
-                    Some((
-                        readonly[ro_idx].0.as_ref(),
-                        world.constants[pos].1.len(),
-                        const_vas[pos],
-                    ))
-                } else {
-                    readonly
-                        .iter()
-                        .zip(ro_vas)
-                        .find(|((name, _), _)| name.as_ref() == relocation.blob)
-                        .map(|((name, bytes), &va)| (name.as_ref(), bytes.len(), va))
-                };
-                let (name, len, va) =
-                    found.ok_or_else(|| format!("blob 重定位缺少 {} 段", relocation.blob))?;
-                last_blob = Some((name, len, va));
-                (len, va)
+    let world = ctx.world;
+    layout.apply(
+        file,
+        &world.blob_relocations,
+        relocs,
+        |name| {
+            if let Ok(pos) = world
+                .constants
+                .binary_search_by(|(n, _)| n.as_str().cmp(name))
+            {
+                Some((world.constants[pos].1.len(), ctx.const_vas[pos]))
+            } else {
+                readonly
+                    .iter()
+                    .zip(&layout.addresses)
+                    .find(|((n, _), _)| n.as_ref() == name)
+                    .map(|((_, bytes), &va)| (bytes.len(), va))
             }
-        };
-        let at = usize::try_from(relocation.offset).map_err(|_| "blob 偏移超出宿主")?;
-        if at.checked_add(8).is_none_or(|end| end > blob_len) {
-            return Err("blob 重定位偏移越过 blob".to_owned());
-        }
-        let sym = relocation.symbol.as_str();
-        let address = defined
-            .get(sym)
-            .copied()
-            .or_else(|| {
-                sym.strip_prefix("__gugu_fn_")
-                    .and_then(mangle::decode_hex_32)
-                    .and_then(|key| defined_instances.get(&key).copied())
-            })
-            .or_else(|| {
-                sym.strip_prefix("__gugu_static_")
-                    .and_then(mangle::decode_hex_32)
-                    .and_then(|key| world.global_index(&key).map(|pos| global_vas[pos]))
-            })
-            .or_else(|| {
-                world
-                    .constants
-                    .binary_search_by(|(n, _)| n.as_str().cmp(sym))
-                    .ok()
-                    .map(|pos| const_vas[pos])
-            })
-            .ok_or_else(|| format!("blob 重定位符号 {sym} 没有地址"))?;
-        let image_at = usize::try_from(blob_va)
-            .ok()
-            .and_then(|base| base.checked_add(at))
-            .ok_or_else(|| "blob 偏移超出宿主".to_owned())?;
-        put_u64(file, image_at, address)?;
-    }
-    Ok(())
+        },
+        |sym| {
+            ctx.defined
+                .get(sym)
+                .copied()
+                .or_else(|| {
+                    sym.strip_prefix("__gugu_fn_")
+                        .and_then(mangle::decode_hex_32)
+                        .and_then(|key| ctx.defined_instances.get(&key).copied())
+                })
+                .or_else(|| {
+                    sym.strip_prefix("__gugu_static_")
+                        .and_then(mangle::decode_hex_32)
+                        .and_then(|key| world.global_index(&key).map(|pos| ctx.global_vas[pos]))
+                })
+                .or_else(|| {
+                    world
+                        .constants
+                        .binary_search_by(|(n, _)| n.as_str().cmp(sym))
+                        .ok()
+                        .map(|pos| ctx.const_vas[pos])
+                })
+        },
+    )
 }
 
 fn write_plt_from(
@@ -1301,51 +1266,6 @@ fn link_owned(mut request: LinkRequest) -> Result<LinuxImage, String> {
     }
 }
 
-/// 把元数据 blob 内的符号引用直接回填到已拷贝进镜像的只读段中，零额外拷贝且不修改 `request`。
-fn apply_blob_relocations_into_image(
-    file: &mut [u8],
-    request: &LinkRequest,
-    defined: &SymbolMap<'_>,
-) -> Result<(), String> {
-    if request.blob_relocations.is_empty() {
-        return Ok(());
-    }
-    let mut last_blob: Option<(&str, usize, u64)> = None;
-    for relocation in &request.blob_relocations {
-        if !relocation.offset.is_multiple_of(8) {
-            return Err("blob 重定位偏移未对齐到 8 字节".to_owned());
-        }
-        let (blob_len, blob_va) = match last_blob {
-            Some((name, len, va)) if name == relocation.blob => (len, va),
-            _ => {
-                let blob = request
-                    .readonly
-                    .iter()
-                    .find(|blob| blob.name == relocation.blob)
-                    .ok_or_else(|| format!("blob 重定位缺少 {} 段", relocation.blob))?;
-                let va = *defined
-                    .get(blob.name.as_str())
-                    .ok_or_else(|| format!("blob 重定位缺少 {} 段", relocation.blob))?;
-                last_blob = Some((blob.name.as_str(), blob.bytes.len(), va));
-                (blob.bytes.len(), va)
-            }
-        };
-        let at = usize::try_from(relocation.offset).map_err(|_| "blob 偏移超出宿主")?;
-        if at.checked_add(8).is_none_or(|end| end > blob_len) {
-            return Err("blob 重定位偏移越过 blob".to_owned());
-        }
-        let address = *defined
-            .get(relocation.symbol.as_str())
-            .ok_or_else(|| format!("blob 重定位符号 {} 没有地址", relocation.symbol))?;
-        let image_at = usize::try_from(blob_va)
-            .ok()
-            .and_then(|base| base.checked_add(at))
-            .ok_or_else(|| "blob 偏移超出宿主".to_owned())?;
-        put_u64(file, image_at, address)?;
-    }
-    Ok(())
-}
-
 fn link_static(request: &mut LinkRequest) -> Result<LinuxImage, String> {
     if request
         .symbols
@@ -1380,18 +1300,15 @@ fn finish(
         + u16::from(interpreter.is_some())
         + u16::from(request.readonly.iter().any(|blob| blob.name == ".dynamic"));
     let header_end = 64 + u64::from(phnum) * 56;
-    let (defined, text_end) = defined_layout(request, header_end)?;
+    let (defined, text_end, layout) = defined_layout(request, header_end)?;
     if !defined.contains_key(request.entry.as_str()) {
         return Err(format!("入口符号 {} 不存在", request.entry));
     }
     let start = *defined
         .get("_start")
         .ok_or_else(|| "rt0 入口缺失".to_owned())?;
-    let (resolved_targets, relocs) = resolve_and_collect_relocs(request, &defined)?;
-    let limit_va = defined["__gugu_stack_limit"];
-    let reloc_va = reloc_table_va(limit_va, request)?;
-    let relro_end = reloc_va + relocs.len() as u64 * 16;
-    let rw_va = align_down(limit_va, PAGE);
+    let (resolved_targets, mut relocs) = resolve_and_collect_relocs(request, &defined)?;
+    let reloc_va = layout.reloc_va;
     // 静态块排在启动载荷之后，可写区必须覆盖到最后一个块，否则它们落在映射之外。
     let payload_end = defined["__gugu_rt0_payload"] + entry::Rt0Payload::bytes();
     let mut rw_end = payload_end.max(
@@ -1412,10 +1329,9 @@ fn finish(
         &resolved_targets,
         interpreter.as_deref(),
         phnum,
-        &relocs,
-        rw_va,
+        &mut relocs,
+        &layout,
         rw_end,
-        relro_end,
     )?;
     let mut out = LinuxImage {
         bytes: image,
@@ -1453,7 +1369,7 @@ fn confirm_bias_zero(file: &[u8], reloc_vaddr: u64, count: u32) -> Result<(), St
 fn defined_layout<'a>(
     request: &'a LinkRequest,
     header_end: u64,
-) -> Result<(SymbolMap<'a>, u64), String> {
+) -> Result<(SymbolMap<'a>, u64, blobs::Layout), String> {
     let text_off = align_up(header_end, 16)?;
     let mut cursor = text_off;
     let estimated = request.symbols.len() + request.readonly.len() + request.globals.len() + 64;
@@ -1523,23 +1439,27 @@ fn defined_layout<'a>(
     }
     cursor = fragment_base + rva_cursor;
     let ro_va = align_up(cursor, PAGE)?;
-    let mut ro_cursor = ro_va;
-    for blob in &request.readonly {
-        ro_cursor = align_up(ro_cursor, 16)?;
-        map.insert(Cow::Borrowed(blob.name.as_str()), ro_cursor);
-        ro_cursor = ro_cursor.saturating_add(blob.bytes.len() as u64);
+    let layout = blobs::layout(
+        ro_va,
+        request
+            .readonly
+            .iter()
+            .map(|blob| (blob.name.as_str(), blob.bytes.len())),
+        request.imports.len(),
+        &request.blob_relocations,
+        reloc_count(request)?,
+    )?;
+    for (blob, &va) in request.readonly.iter().zip(&layout.addresses) {
+        map.insert(Cow::Borrowed(blob.name.as_str()), va);
     }
-    let rw_va = align_up(ro_cursor, PAGE)?;
+    let rw_va = layout.rw_va;
     map.insert(Cow::Borrowed("__gugu_stack_limit"), rw_va);
     for (index, import) in request.imports.iter().enumerate() {
         let got = rw_va + 128 + u64::try_from(index).map_err(|_| "GOT 下标溢出")? * 8;
         map.insert(Cow::Owned(format!("__gugu_got_{}", import.name)), got);
     }
     // 保留可写区紧接重定位表之后并独占页：rt0 只把只读区收尾，保留区保持可写。
-    let mut reserved = align_up(
-        reloc_table_va(rw_va, request)? + reloc_count(request)? * 16,
-        PAGE,
-    )?;
+    let mut reserved = align_up(layout.relro_end, PAGE)?;
     map.insert(Cow::Borrowed("__gugu_initial_slot"), reserved);
     reserved = align_up(reserved + SLOT_BYTES, 64)?;
     map.insert(Cow::Borrowed("__gugu_runtime_state"), reserved);
@@ -1573,7 +1493,7 @@ fn defined_layout<'a>(
     }
     map.insert(Cow::Borrowed("__gugu_fragments_base"), fragment_base);
     let _ = text_off;
-    Ok((map, text_end))
+    Ok((map, text_end, layout))
 }
 
 /// 初始协程槽保留字节数：`CoroutineSlot` 与对齐余量。
@@ -1581,7 +1501,7 @@ const SLOT_BYTES: u64 = entry::INITIAL_SLOT_BYTES;
 /// runtime 状态区保留字节数：首部是 `MorestackMailbox`。
 const STATE_BYTES: u64 = entry::RUNTIME_STATE_BYTES;
 
-/// 相对重定位条数：符号里的 Abs64 与实际存在的启动载荷地址字段。
+/// 不含 blob 的相对重定位条数：符号里的 Abs64 与实际存在的启动载荷地址字段。
 fn reloc_count(request: &LinkRequest) -> Result<u64, String> {
     let abs = request
         .symbols
@@ -1628,7 +1548,7 @@ pub fn rt0_len() -> u64 {
 type ResolvedRelocs = (Vec<u64>, Vec<(u64, u64)>);
 
 /// 单遍校验并解析所有符号重定位，返回与 `symbols[*].relocs[*]` 一一对应的目标地址以及
-/// 排序后的 `R_X86_64_RELATIVE` 表，避免在校验、收集与写出三阶段重复查表。
+/// `R_X86_64_RELATIVE` 表。blob 回填结束后统一排序。
 fn resolve_and_collect_relocs(
     request: &LinkRequest,
     defined: &SymbolMap<'_>,
@@ -1716,7 +1636,6 @@ fn resolve_and_collect_relocs(
             meta,
         ));
     }
-    relocs.sort_by_key(|item| item.0);
     Ok((resolved, relocs))
 }
 
@@ -1779,14 +1698,6 @@ pub fn reject_writable_executable(write: bool, execute: bool) -> Result<(), Stri
     Ok(())
 }
 
-fn reloc_table_va(limit: u64, request: &LinkRequest) -> Result<u64, String> {
-    align_up(limit + 128 + got_bytes(request), 16)
-}
-
-fn got_bytes(request: &LinkRequest) -> u64 {
-    request.imports.len() as u64 * 8
-}
-
 fn plt_name(index: usize) -> String {
     format!("__gugu_plt_{index}")
 }
@@ -1802,14 +1713,14 @@ fn assemble(
     resolved_targets: &[u64],
     interpreter: Option<&str>,
     phnum: u16,
-    relocs: &[(u64, u64)],
-    rw_va: u64,
+    relocs: &mut Vec<(u64, u64)>,
+    layout: &blobs::Layout,
     rw_end: u64,
-    protect_end: u64,
 ) -> Result<Vec<u8>, String> {
     let start = defined["_start"];
     let ro_va = align_up(text_end, PAGE)?;
-    let ro_end = readonly_end(request, defined, ro_va)?;
+    let ro_end = layout.ro_end;
+    let rw_va = layout.rw_va;
     let mut file = vec![0_u8; rw_end as usize];
     write_ehdr(&mut file, start, phnum)?;
     let interp = interpreter.and_then(|path| {
@@ -1823,14 +1734,32 @@ fn assemble(
     )?;
     write_text(&mut file, request, defined, resolved_targets)?;
     write_readonly(&mut file, request, defined)?;
-    apply_blob_relocations_into_image(&mut file, request, defined)?;
+    layout.apply(
+        &mut file,
+        &request.blob_relocations,
+        relocs,
+        |name| {
+            request
+                .readonly
+                .iter()
+                .find(|blob| blob.name == name)
+                .and_then(|blob| Some((blob.bytes.len(), *defined.get(name)?)))
+        },
+        |sym| defined.get(sym).copied(),
+    )?;
     dynamic::patch(&mut file, defined, request)?;
-    write_relro(&mut file, request, defined, relocs)?;
+    write_relro_from(
+        &mut file,
+        rw_va,
+        request.imports.len(),
+        layout.reloc_va,
+        relocs,
+    )?;
     write_payload(&mut file, defined, request)?;
     let cage = crate::runtime::cage_control::CageControlRecord::boot_bytes(request.cage_bytes);
     let at = defined["__gugu_cage_control"] as usize;
     file[at..at + cage.len()].copy_from_slice(&cage);
-    write_params(&mut file, defined, request, relocs, rw_va, protect_end)?;
+    write_params(&mut file, defined, request, layout)?;
     reject_writable_executable(false, true)?;
     Ok(file)
 }
@@ -1844,16 +1773,6 @@ fn dynamic_span(request: &LinkRequest, defined: &SymbolMap<'_>) -> Option<(u64, 
         .map(|blob| blob.bytes.len() as u64)
         .unwrap_or(0);
     Some((va, len))
-}
-
-fn readonly_end(request: &LinkRequest, defined: &SymbolMap<'_>, ro_va: u64) -> Result<u64, String> {
-    let mut end = ro_va;
-    for blob in &request.readonly {
-        if let Some(va) = defined.get(blob.name.as_str()) {
-            end = end.max(va + blob.bytes.len() as u64);
-        }
-    }
-    Ok(end.max(ro_va))
 }
 
 fn write_ehdr(file: &mut [u8], entry: u64, phnum: u16) -> Result<(), String> {
@@ -2101,38 +2020,11 @@ fn write_readonly(
     Ok(())
 }
 
-fn write_relro(
-    file: &mut [u8],
-    request: &LinkRequest,
-    defined: &SymbolMap<'_>,
-    relocs: &[(u64, u64)],
-) -> Result<(), String> {
-    let limit = defined["__gugu_stack_limit"];
-    let limit_at = usize::try_from(limit).map_err(|_| "栈界限超出镜像".to_owned())?;
-    if limit_at + 128 > file.len() {
-        return Err("栈界限超出镜像".to_owned());
-    }
-    file[limit_at..limit_at + 128].fill(0xff);
-    for index in 0..request.imports.len() {
-        put_u64(file, limit_at + 128 + index * 8, 0)?;
-    }
-    let mut at =
-        usize::try_from(reloc_table_va(limit, request)?).map_err(|_| "重定位表越界".to_owned())?;
-    for (slot, addend) in relocs {
-        put_u64(file, at, *slot)?;
-        put_u64(file, at + 8, *addend)?;
-        at += 16;
-    }
-    Ok(())
-}
-
 fn write_params(
     file: &mut [u8],
     defined: &SymbolMap<'_>,
     request: &LinkRequest,
-    relocs: &[(u64, u64)],
-    rw_va: u64,
-    protect_end: u64,
+    layout: &blobs::Layout,
 ) -> Result<(), String> {
     use entry::rt0_params;
     let entry = *defined
@@ -2141,10 +2033,10 @@ fn write_params(
     let params = defined["__gugu_rt0_params"] as usize;
     let mut words = [0_u64; rt0_params::WORDS];
     words[rt0_params::BIAS_BASELINE] = 64;
-    words[rt0_params::RELOC_TABLE] = reloc_table_va(defined["__gugu_stack_limit"], request)?;
-    words[rt0_params::RELOC_COUNT] = relocs.len() as u64;
-    words[rt0_params::PROTECT_VA] = rw_va;
-    words[rt0_params::PROTECT_LEN] = protect_end - rw_va;
+    words[rt0_params::RELOC_TABLE] = layout.reloc_va;
+    words[rt0_params::RELOC_COUNT] = layout.reloc_count;
+    words[rt0_params::PROTECT_VA] = layout.rw_va;
+    words[rt0_params::PROTECT_LEN] = layout.relro_end - layout.rw_va;
     words[rt0_params::ENTRY] = entry;
     words[rt0_params::BOOT_R14] = defined["__gugu_initial_slot"];
     words[rt0_params::PROCESSOR] = defined["__gugu_processor"];
@@ -2354,8 +2246,4 @@ fn align_up(value: u64, align: u64) -> Result<u64, String> {
         .checked_add(align - 1)
         .map(|sum| sum & !(align - 1))
         .ok_or_else(|| "对齐溢出".to_owned())
-}
-
-fn align_down(value: u64, align: u64) -> u64 {
-    value & !(align - 1)
 }

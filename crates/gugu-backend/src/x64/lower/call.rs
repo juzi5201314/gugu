@@ -2,8 +2,8 @@
 //!
 //! 调用 lowering 分三步：按分类结果把实参搬进 ABI 槽（寄存器与 caller outgoing 区栈
 //! piece 都要落位）、发射目标（直接符号、间接寄存器或 vtable 槽）、最后把返回值搬回虚拟
-//! 寄存器。间接调用的目标是分类阶段定位的 `Provenance::Code` 参数，动态派发目标是
-//! `Provenance::Metadata` 参数指向的 vtable，都不占用普通参数槽。
+//! 寄存器。间接调用的目标是分类阶段定位的 `Provenance::Code` 参数，不占普通参数槽。
+//! 动态派发则从接收者自己的方法表取入口，接收者仍按普通实参传递。
 
 use crate::lir::body::{Call, CallTarget, Op, Symbol};
 use crate::x64::abi::{self, AbiLayout, AbiSlot, Dispatch};
@@ -139,13 +139,7 @@ pub(super) fn emit_target(
             builder.emit("call", RM64, Access::Read, vec![reg(callee)]);
             Ok(())
         }
-        CallTarget::Vtable { slot } => emit_dispatch(
-            builder,
-            "call",
-            operands,
-            layout.dispatch,
-            vtable_disp(*slot)?,
-        ),
+        CallTarget::Vtable { slot } => emit_dispatch(builder, "call", layout, vtable_disp(*slot)?),
     }
 }
 
@@ -175,13 +169,7 @@ pub(super) fn emit_jump_target(
             builder.emit("jmp", RM64, Access::Read, vec![reg(callee)]);
             Ok(())
         }
-        CallTarget::Vtable { slot } => emit_dispatch(
-            builder,
-            "jmp",
-            operands,
-            layout.dispatch,
-            vtable_disp(*slot)?,
-        ),
+        CallTarget::Vtable { slot } => emit_dispatch(builder, "jmp", layout, vtable_disp(*slot)?),
     }
 }
 
@@ -189,15 +177,23 @@ pub(super) fn emit_jump_target(
 fn emit_dispatch(
     builder: &mut Builder,
     mnemonic: &'static str,
-    operands: &[SiteValue],
-    dispatch: Option<Dispatch>,
+    layout: &AbiLayout,
     slot: i32,
 ) -> Result<(), LoweringError> {
-    let dispatch = dispatch.ok_or(LoweringError::InvalidOperands)?;
+    let dispatch = layout.dispatch.ok_or(LoweringError::InvalidOperands)?;
     let index = match dispatch {
         Dispatch::Lane(index) | Dispatch::Pairs(index) => index,
     };
-    let receiver = operand_reg(operands, Some(index))?;
+    // 此时参数已完成并行搬运。再次使用原虚拟寄存器会重新加载溢出值，
+    // 可能覆盖已经放进 rax 的 sret 指针或其它就位的实参。
+    let Some(AbiSlot::Integer(receiver)) = layout
+        .arguments
+        .get(index as usize)
+        .and_then(|arg| arg.slot)
+    else {
+        return Err(LoweringError::InvalidOperands);
+    };
+    let receiver = Reg::Gpr(receiver);
     let vtable = match dispatch {
         Dispatch::Lane(_) => receiver,
         Dispatch::Pairs(_) => {

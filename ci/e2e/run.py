@@ -115,6 +115,7 @@ def main():
             ("channel_worker", 0),
             ("channel_fan_in", 0),
             ("async_references", 0),
+            ("dyn_receivers", 0),
             ("wide_arguments", 0),
             ("float_writeback", 0),
             ("primitive_method", 0),

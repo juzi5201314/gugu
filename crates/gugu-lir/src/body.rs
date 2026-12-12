@@ -457,6 +457,45 @@ pub struct Call {
     pub poll_free_leaf: bool,
 }
 
+/// 动态派发只从接收者车道读取方法表；索引包含可选的隐藏 sret。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum VtableSource {
+    /// 按值 `dyn` 的第二条车道直接携带方法表。
+    Lane(u32),
+    /// `&dyn` 指向胖对，方法表位于该地址的 +8。
+    Pairs(u32),
+}
+
+impl Call {
+    pub fn vtable_source(&self) -> Option<VtableSource> {
+        if !matches!(self.target, CallTarget::Vtable { .. }) {
+            return None;
+        }
+        let receiver = match self.sret {
+            None => 0,
+            Some((0, ..)) => 1,
+            Some(_) => return None,
+        };
+        let first = self.parameters.get(receiver as usize)?;
+        if first.ty != Type::Ptr
+            || matches!(
+                first.provenance,
+                Some(Provenance::Metadata | Provenance::Code)
+            )
+        {
+            return None;
+        }
+        // 后续实参也可能是 dyn；不能在整个参数表里搜索 Metadata。
+        if self.parameters.get(receiver as usize + 1)
+            == Some(&ValueType::pointer(Provenance::Metadata))
+        {
+            Some(VtableSource::Lane(receiver + 1))
+        } else {
+            Some(VtableSource::Pairs(receiver))
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum Op {
     IConst(u64),
