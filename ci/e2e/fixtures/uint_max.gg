@@ -4,4 +4,8 @@ fn main() {
     println("before")
     let u: uint = 18446744073709551615
     println(u)
+    let previous: u128 = 340282366920938463463374607431768211454
+    let maximum: u128 = 340282366920938463463374607431768211455
+    println(previous)
+    println(maximum)
 }
