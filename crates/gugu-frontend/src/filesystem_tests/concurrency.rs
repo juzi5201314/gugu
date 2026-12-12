@@ -27,6 +27,62 @@ fn async_results(target: TargetName) {
 }
 
 #[test]
+fn async_erased_calls_keep_the_selected_environment_and_payload() {
+    fn hook(
+        harness: &mut Harness<'_>,
+        target: &CallTarget,
+        args: &[u64],
+        memory: &mut Vec<u8>,
+    ) -> Option<Vec<u64>> {
+        if matches!(target, CallTarget::Runtime(RuntimeCall::Spawn)) {
+            assert_ne!(
+                args[0],
+                0,
+                "第 {} 次启动必须携带有效入口",
+                harness.calls.len() + 1
+            );
+        }
+        let output = async_result_calls(harness, target, args, memory);
+        if matches!(target, CallTarget::Runtime(RuntimeCall::Spawn)) {
+            harness.calls.last_mut().unwrap().1.push(args[2]);
+        }
+        output
+    }
+    let output = Compiler::shared().compile_full_for_test(CompileRequest::single_file(
+        "main.gg",
+        include_str!("../../../../ci/e2e/fixtures/async_handles.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(output.is_success(), "{:?}", output.diagnostics().items());
+    let mut harness = Harness::new(&output);
+    harness.root_frames = Some(Default::default());
+    harness.call_hook = Some(hook);
+    assert!(
+        harness
+            .invoke("main.gg", "check", &[], &mut vec![0; 262144])
+            .is_empty()
+    );
+    let root = |lane| {
+        crate::runtime::coroutine_pack_trace_code(0)
+            << crate::runtime::coroutine_pack_trace_shift(lane)
+    };
+    let traces: Vec<_> = harness.calls.iter().map(|(_, args)| args[1]).collect();
+    assert_eq!(
+        traces,
+        [
+            root(0) | root(1),
+            root(0),
+            root(0),
+            root(0) | root(1),
+            root(0) | root(2),
+            root(0) | root(1) | root(2),
+            root(0) | root(1),
+        ],
+        "只登记环境、接收者载荷、实参载荷和隐藏结果，不登记代码与表"
+    );
+}
+
+#[test]
 fn async_methods_launch_the_selected_generic_and_trait_instances() {
     let calls = run_async(
         include_str!("fixtures/async_method_instances.gg"),

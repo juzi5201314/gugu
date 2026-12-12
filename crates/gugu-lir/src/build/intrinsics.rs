@@ -343,8 +343,24 @@ impl Builder<'_> {
             g::IntrinsicOp::Spawn(g::SpawnTarget::Body(definition)) => {
                 self.closure(*definition, ty, true, None)
             }
-            g::IntrinsicOp::Spawn(g::SpawnTarget::Callee { callee, site }) => {
-                self.spawn_callee(callee, *site, operands, ty)
+            g::IntrinsicOp::Spawn(g::SpawnTarget::Function(site)) => {
+                let (function, arguments) = operands
+                    .split_first()
+                    .ok_or_else(|| invalid("异步函数调用缺少目标"))?;
+                self.spawn_callee(&g::Callee::Value(function.clone()), *site, arguments, ty)
+            }
+            g::IntrinsicOp::Spawn(g::SpawnTarget::Method { dispatch, site }) => {
+                let method = self
+                    .owner
+                    .dispatches
+                    .get(*dispatch as usize)
+                    .ok_or_else(|| invalid("异步方法的派发编号越界"))?;
+                let callee = if method.dynamic {
+                    g::Callee::Dynamic(*dispatch)
+                } else {
+                    g::Callee::Dispatch(*dispatch)
+                };
+                self.spawn_callee(&callee, *site, operands, ty)
             }
             g::IntrinsicOp::Asm(index) => self.inline_asm(*index, operands, ty),
             g::IntrinsicOp::DeferChainEmpty => {
@@ -829,23 +845,73 @@ impl Builder<'_> {
     ) -> Result<Computed, Diagnostic> {
         // 同一定义可同时有多个闭合实例；复用普通调用的位点绑定与隐藏环境参数。
         let mut lanes = Vec::new();
-        let crate::body::CallTarget::Instance(instance) = self.callee(callee, site, &mut lanes)?
-        else {
-            return Err(invalid("spawn 目标必须有明确代码身份"));
+        let mut arguments = operands.iter();
+        let code = match self.callee(callee, site, &mut lanes)? {
+            crate::body::CallTarget::Instance(instance) => self.emit_one(
+                Op::SymbolAddr(Symbol::Instance(instance)),
+                &[],
+                ValueType::pointer(Provenance::Code),
+                Origin::Symbol,
+            ),
+            crate::body::CallTarget::Indirect => {
+                // 函数句柄的第一字为适配入口，第二字（包括空环境）仍是它的首个实参。
+                let [code, environment] = lanes.as_slice() else {
+                    return Err(invalid("异步函数句柄缺少代码或环境"));
+                };
+                if self.machine_type(*code) != ValueType::pointer(Provenance::Code)
+                    || self.machine_type(*environment) != ValueType::pointer(Provenance::GcHeap)
+                {
+                    return Err(invalid("异步函数句柄车道与适配入口不匹配"));
+                }
+                lanes.remove(0)
+            }
+            crate::body::CallTarget::Vtable { slot } => {
+                let receiver = arguments
+                    .next()
+                    .ok_or_else(|| invalid("异步动态派发缺少接收者"))?;
+                self.spawn_dispatch(receiver, slot, &mut lanes)?
+            }
+            _ => return Err(invalid("异步调用需要受管函数入口")),
         };
-        let code = self.emit_one(
-            Op::SymbolAddr(Symbol::Instance(instance)),
-            &[],
-            ValueType::pointer(Provenance::Code),
-            Origin::Symbol,
-        );
-        for operand in operands.iter().skip(1) {
+        for operand in arguments {
             let value = self.spawn_argument(operand)?;
             lanes.extend(self.computed_values(value)?);
         }
         // 根种类与 sret 标志随入口 ABI 一同交给调度器。
         let result_kind = self.spawn_result_kind(ty)?;
         self.spawn_call(code, &lanes, ty, result_kind)
+    }
+
+    /// 与普通动态调用进入同一 shim。入口与载荷必须来自同一份胖对，
+    /// 不能在任务运行时从已被重新绑定的 dyn 局部再次取得载荷。
+    fn spawn_dispatch(
+        &mut self,
+        receiver: &g::Operand,
+        slot: u32,
+        lanes: &mut Vec<ValueId>,
+    ) -> Result<ValueId, Diagnostic> {
+        let value = self.spawn_argument(receiver)?;
+        let ty = value.ty();
+        let values = self.computed_values(value)?;
+        let table = match (self.kind(ty), values.as_slice()) {
+            (TypeKind::Dynamic, &[data, table]) => {
+                lanes.extend([data, table]);
+                table
+            }
+            (TypeKind::Reference(inner), &[pair])
+                if matches!(self.kind(*inner), TypeKind::Dynamic) =>
+            {
+                let inner = *inner;
+                let saved = self.spawn_payload(inner)?;
+                self.copy_memory(saved, pair, inner)?;
+                lanes.push(saved);
+                let address = self.offset(saved, 8);
+                self.load(address, ValueType::pointer(Provenance::Metadata), 8, false)
+            }
+            _ => return Err(invalid("异步动态派发的接收者不是 dyn 或 &dyn")),
+        };
+        let address = self.offset(table, 8 + u64::from(slot) * 8);
+        Ok(self.load(address, ValueType::pointer(Provenance::Code), 8, false))
     }
 
     /// 间接参数和 sret 都可能跨过创建者的栈帧，必须由包持有带类型描述符的对象。

@@ -28,7 +28,7 @@ use gugu_base::SharedTable;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-pub const WORLD_SCHEMA: u32 = 7;
+pub const WORLD_SCHEMA: u32 = 8;
 
 /// 缓存每个 `GirBody` 的规范指纹，避免在 `world_fingerprint` 与 `fragments_of` 中反复重编码内建前缀。
 #[derive(Clone, Debug, Default)]

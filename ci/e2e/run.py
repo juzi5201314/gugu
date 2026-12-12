@@ -118,6 +118,7 @@ def main():
             ("dyn_receivers", 0),
             ("higher_order_calls", 0),
             ("variadic_storage", 0),
+            ("async_handles", 0),
             ("wide_arguments", 0),
             ("float_writeback", 0),
             ("primitive_method", 0),

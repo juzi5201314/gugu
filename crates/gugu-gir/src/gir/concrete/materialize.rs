@@ -1,7 +1,6 @@
 use super::super::body::{
     AggregateKind, BlockId, Callee, CheckOpKind, ConstId, ConstValue, Constant, GirBlock, GirBody,
-    IntrinsicOp, LocalId, Operand, Place, Projection, Rvalue, SpawnTarget, Statement,
-    StatementKind, Terminator,
+    IntrinsicOp, LocalId, Operand, Place, Projection, Rvalue, Statement, StatementKind, Terminator,
 };
 use super::{
     ConcreteCall, Diagnostic, InstanceSummaryV1, MonoContext, MonoWorldV1, id, index, invalid,
@@ -165,18 +164,13 @@ fn rvalue_types(
             candidate.signature = layouts.source(candidate.signature)?
         }
         Rvalue::Intrinsic {
-            op,
-            operands,
-            types,
+            operands, types, ..
         } => {
             for ty in types {
                 *ty = layouts.source(*ty)?;
             }
             for operand in operands {
                 operand_type(operand, layouts)?;
-            }
-            if let IntrinsicOp::Spawn(SpawnTarget::Callee { callee, .. }) = op {
-                callee_type(callee, layouts)?;
             }
         }
         _ => {}

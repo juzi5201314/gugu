@@ -23,22 +23,24 @@ impl Builder<'_> {
             return Ok(None);
         }
         if spawn {
-            let first = match &callee {
-                Callee::Value(operand) => operand.clone(),
-                _ => {
-                    let local = self.temp(self.primitives.unit);
-                    copy_of(local)
+            let site = crate::mono::instantiate::CallSite::Expression(id.0);
+            let target = match callee {
+                Callee::Value(operand) => {
+                    args.insert(0, operand);
+                    SpawnTarget::Function(site)
+                }
+                Callee::Dispatch(dispatch) | Callee::Dynamic(dispatch) => {
+                    SpawnTarget::Method { dispatch, site }
+                }
+                Callee::Builtin(_) | Callee::StaticInit(_) => {
+                    return Err(self.error("异步调用缺少函数或方法", &self.source_of(id).location));
                 }
             };
-            args.insert(0, first);
             let dest = self.temp(self.expr_ty(id));
             self.assign(
                 Place::local(dest),
                 Rvalue::Intrinsic {
-                    op: IntrinsicOp::Spawn(SpawnTarget::Callee {
-                        callee,
-                        site: crate::mono::instantiate::CallSite::Expression(id.0),
-                    }),
+                    op: IntrinsicOp::Spawn(target),
                     operands: args,
                     types: Vec::new(),
                 },

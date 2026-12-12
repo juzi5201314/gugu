@@ -52,7 +52,7 @@ GIR 和 LIR 分别以一个函数、闭包、初始化器或编译器生成 glue
 - `signature`：规范化参数、返回类型和 effect；
 - `source_scopes`：可恢复到 HIR span 的内联作用域树；
 - `flags`：是否可 panic、可 suspend、可分配、含 unsafe 或属于 runtime glue；
-- `revision`：GIR 的结构版本由 `GIR_REVISION` 固定；当前 GIR 为 15，LIR 为 43，concrete GIR schema 为 10，LIR build schema 为 47。
+- `revision`：GIR 的结构版本由 `GIR_REVISION` 固定；当前 GIR 为 16，LIR 为 44，concrete GIR schema 为 10，LIR build schema 为 48。
 
 HIR 聚合与具体 GIR 布局按声明顺序保存枚举判别值，稳定类型键包含这张表。语义 GIR 的变体编号仍为稠密下标；LIR 在写入 tag 时映射到 repr 值，读取判别值、比较与根初始化时恢复该编号。128 位 repr 的高字为符号扩展，因为语言判别值必须是 `int`；低 64 位足以唯一辨认变体。
 
@@ -204,7 +204,7 @@ terminator 固定为：
 - `Suspend { reason, resume, cancelled, safepoint }`；
 - `SelectCommit { cases, ready, suspend, safepoint }`。
 
-`Panic.location` 固定为原始 panic 表达式位置，包括编译器生成的检查失败与 channel send 取消；它不从 block source 推断。LIR lowering 使用 `SourceMap` 将该位置转为只读常量路径、1-based 行号和列号，通过 `RuntimeCall::Panic` 的显式 ABI lanes 传入镜像 runtime；常量内不含指针，因此复用普通 `Symbol::Data` relocation。`ResumePanic` 的机器入口取出已展开帧的调用者返回 PC，在 unwind 表中查找该调用点的 landing：外围清理 landing 完成后再次进入 `ResumePanic`，最近的 `std.panic.catch` landing 则以 `PanicTake` 取得消息与原始位置并构造 `Err(Panic)`。传播时以精确返回 PC 查询调用者安全点，接受普通返回与挂起返回类别；函数表中存在调用帧却没有该 PC 的 landing 仍属 fatal。未遇到捕获边界时沿既有协程完成路径交付未处理 panic。`BuildGenericGir` 当前 schema 为 37，包含 defer 的统一调用准备、切片模式长度检查、Range 值端点快照、PanicTake 捕获边及异常出口的独立存储状态；LIR build schema 为 47，包含协程局部槽定位、动态切片下标、显式枚举判别值、受管静态槽根登记、通道结果分支构造及 PanicTake runtime 调用。
+`Panic.location` 固定为原始 panic 表达式位置，包括编译器生成的检查失败与 channel send 取消；它不从 block source 推断。LIR lowering 使用 `SourceMap` 将该位置转为只读常量路径、1-based 行号和列号，通过 `RuntimeCall::Panic` 的显式 ABI lanes 传入镜像 runtime；常量内不含指针，因此复用普通 `Symbol::Data` relocation。`ResumePanic` 的机器入口取出已展开帧的调用者返回 PC，在 unwind 表中查找该调用点的 landing：外围清理 landing 完成后再次进入 `ResumePanic`，最近的 `std.panic.catch` landing 则以 `PanicTake` 取得消息与原始位置并构造 `Err(Panic)`。传播时以精确返回 PC 查询调用者安全点，接受普通返回与挂起返回类别；函数表中存在调用帧却没有该 PC 的 landing 仍属 fatal。未遇到捕获边界时沿既有协程完成路径交付未处理 panic。`BuildGenericGir` 当前 schema 为 37，包含 defer 的统一调用准备、切片模式长度检查、Range 值端点快照、PanicTake 捕获边及异常出口的独立存储状态；LIR build schema 为 48，包含协程局部槽定位、动态切片下标、显式枚举判别值、受管静态槽根登记、通道结果分支构造及 PanicTake runtime 调用。
 
 `Panic` 保留单字句柄 ABI。字段投影先读句柄，再从自持记录的偏移 0 和 16 取得 `string` 消息和 `std.src.Location`；位置内部继续按普通字段投影。`OnceLock` 与 `timeout` 共用 `panic_rethrow`，在恢复六字记录后走 `ResumePanic`，不把重新传播点当成原始调用点。
 返回 `!` 的普通调用保留原有 unwind 边并以 `Unreachable` 终止 normal 块，不将不存在的返回值复制到分支合流槽。
@@ -229,7 +229,7 @@ HIR同样提供保持源码臂优先级的 pattern matrix。GIR把它编译成�
 
 ### generic GIR 构造
 
-`BuildGenericGir`（query 11，当前 schema 37，输入域 `gugu-build-generic-gir-v2`）在冻结 HIR 上为每个 owner 构造一份 generic body；键是 owner 的单元依赖指纹——owner 带类型表（表达式类型、局部、模式、分派、调整、检查、可变参数调用、借用约束）按 `hir::Type` 展开的传递闭包，加上闭包内定义的稳定键与签名，不再折叠世界 HIR 指纹，因此改动某个用户模块不会让其它模块的 body 失效，经结构/前驱/`StorageLive`/`StorageDead`/cleanup 序列/cancelled/scoped view/`NoSafepoint` verifier 后写入 `GirWorldV1`。`FrontendOutput`、`BuildIr`、`ImagePlan` 与 `ActionInputs` 消费该 world；`-Zdump-gir` 打印稳定文本 dump（见[工具链 CLI](../spec/toolchain-cli.md#development-interface)）。差异诊断为 `E0055`。
+`BuildGenericGir`（query 11，当前 schema 38，输入域 `gugu-build-generic-gir-v2`）在冻结 HIR 上为每个 owner 构造一份 generic body；键是 owner 的单元依赖指纹——owner 带类型表（表达式类型、局部、模式、分派、调整、检查、可变参数调用、借用约束）按 `hir::Type` 展开的传递闭包，加上闭包内定义的稳定键与签名，不再折叠世界 HIR 指纹，因此改动某个用户模块不会让其它模块的 body 失效，经结构/前驱/`StorageLive`/`StorageDead`/cleanup 序列/cancelled/scoped view/`NoSafepoint` verifier 后写入 `GirWorldV1`。`FrontendOutput`、`BuildIr`、`ImagePlan` 与 `ActionInputs` 消费该 world；`-Zdump-gir` 打印稳定文本 dump（见[工具链 CLI](../spec/toolchain-cli.md#development-interface)）。差异诊断为 `E0055`。
 
 异常出口生成 `StorageDead` 时保存并恢复正常路径的存储状态；初始化守卫构造 unwind 边不能令正常边已有的局部 static 地址槽再次 `StorageLive`。
 
@@ -255,13 +255,13 @@ Range 原生循环按迭代对象的类型识别，不依赖 HIR 是否仍是区
 完成复制后立即结束 RHS 自有临时租约；调用结果只在正常后继记为已写入，不能因未记录而漏释放。
 
 栈根表是 enum 变体的并集，初始全零可追踪不表示以后能无条件追踪标量载荷。
-`SpawnTarget::Callee` 与普通调用一样携带 `CallSite::Expression`。LIR 从本次实例的 `call_targets` 精确绑定子协程入口，复用同步调用的捕获环境参数路径；不允许按方法定义号取第一个实例，也不依赖泛型 trait 声明上的函数编号。
+`SpawnTarget::Function` 与 `SpawnTarget::Method` 和普通调用一样携带 `CallSite::Expression`。前者只在首操作数保存函数值，名字传播、复制消除与类型物化都重写这一份；后者只保存派发编号，操作数直接从接收者开始，不伪造 unit 占位。LIR 从本次实例的 `call_targets` 精确绑定子协程入口，复用同步调用的捕获环境参数路径；不允许按方法定义号取第一个实例，也不依赖泛型 trait 声明上的函数编号。擦除函数取适配入口并把环境保留为实参；动态方法通过接收者自己的表头后方法槽加载同一 shim。按值 `dyn` 传递数据和表；`&dyn` 在启动点保存一份带类型描述符的胖对，只复制句柄而不复制载荷。两条路径都由参数包保活环境或数据，不把代码和表地址列为根。
 
 协程参数包按内部 ABI 独立推进整数与浮点车道。浮点值按原类型写入 16 字节槽的低位，槽内剩余字节保持零；禁止把 `f32` 数值升宽为 `f64`。直接返回浮点标量时，`spawn` 的 `result_kind` 携带 `COROUTINE_RESULT_FLOAT`，供调度器读取浮点返回寄存器的原始位。
 
 `spawn_argument` 从已准备的实参副本交接。间接 ABI 的按值参数用与 sret 相同的 `spawn_payload` 路径按实际类型分配，由参数包直接根保活，不能把调用方临时地址交给异步入口。包含资源的载荷使用 `Resource` placement；`ValueTransfer` 发布并搬运资源，`ValueForget` 清空已移交的源槽。入口复制到参数槽后同样清空中转载荷的资源字段，不重复取得或释放租约。
 
-LIR query/world schema 为 47、body revision 为 43，包含逐根动态字节地址、C 聚合自然对齐、零大小 dyn 载荷分配、scoped callback 的 view 参数车道、函数句柄入口适配及协程 sret 参数包定位，以及按协程定位的 static、切片模式下标、整数 repr 判别值、受管静态槽的根登记调用、通道结果的分支构造及 Panic 记录字段投影、Any 类型查询与恢复的直接降级。
+LIR query/world schema 为 48、body revision 为 44，包含逐根动态字节地址、C 聚合自然对齐、零大小 dyn 载荷分配、scoped callback 的 view 参数车道、函数句柄入口适配及协程 sret 参数包定位，以及按协程定位的 static、切片模式下标、整数 repr 判别值、受管静态槽的根登记调用、通道结果的分支构造及 Panic 记录字段投影、Any 类型查询与恢复的直接降级。
 受管 sret 和间接按值入口参数均按内部指针追踪，以覆盖调用方栈槽和可移动的协程载荷对象；C 回调适配器中的原生参数包仍保持 Foreign 来源，不通过 pointer cast 提升追踪权限。
 
 `try_send` / `try_recv` 的 Result 按 runtime 状态分别构造成功与失败变体。成功时才复制接收载荷，失败时才写错误判别字；不能把两个变体依次写入同一联合载荷槽，也不能在失败时读取尚未交付的接收临时槽。
@@ -578,7 +578,7 @@ LIR verifier 至少检查：
 
 release 编译器在进入代码生成前也必须运行完整 verifier。验证失败属于编译器内部错误并停止产出镜像，不能降级成保守机器码继续运行。
 
-`BuildLir`（query 15，schema 47）按具体实例键、GIR/布局、late、placement 与目标指纹隔离缓存。输入身份只在 query key 里：body（revision 43）不携带整世界输入指纹，同一实例在任何 world 里降级出同一份 body，restore 只核对 revision、实例与目标。构造结果与缓存恢复都必须经过同一结构 verifier，只有校验凭据能够进入 backend/image plan；失败诊断为 `E0057`。此构造边界验证 SSA、Mem、source scope、指针来源、原子序与 region/barrier 的结构，不要求尚未运行的屏障预留 pass 已经完成，也不冒充 target legalization、预算化 poll、寄存器分配或机器码联合校验。固定优化管线在 world 级确定性运行、不写入该缓存；冷/热编译必须得到相同的 `dump_lir` 与 `lir_fingerprint`，每个 pass 之后运行结构 verifier，整条管线结束后运行完整 verifier。
+`BuildLir`（query 15，schema 48）按具体实例键、GIR/布局、late、placement 与目标指纹隔离缓存。输入身份只在 query key 里：body（revision 44）不携带整世界输入指纹，同一实例在任何 world 里降级出同一份 body，restore 只核对 revision、实例与目标。构造结果与缓存恢复都必须经过同一结构 verifier，只有校验凭据能够进入 backend/image plan；失败诊断为 `E0057`。此构造边界验证 SSA、Mem、source scope、指针来源、原子序与 region/barrier 的结构，不要求尚未运行的屏障预留 pass 已经完成，也不冒充 target legalization、预算化 poll、寄存器分配或机器码联合校验。固定优化管线在 world 级确定性运行、不写入该缓存；冷/热编译必须得到相同的 `dump_lir` 与 `lir_fingerprint`，每个 pass 之后运行结构 verifier，整条管线结束后运行完整 verifier。
 
 ## IR dump
 

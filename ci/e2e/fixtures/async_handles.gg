@@ -1,0 +1,68 @@
+//! 异步入口保留擦除函数的环境及动态接收者的原始载荷。
+use std.io.{println}
+use std.test.{assert}
+
+struct Triple { first: int, second: int, third: int }
+
+trait Score {
+    fn read(self: &Self, other: dyn Score) int
+    fn take(self, other: dyn Score) int
+    fn split(self: &Self, other: dyn Score) Triple
+    fn value(self: &Self) int
+}
+
+struct A { n: int }
+struct B { n: int }
+
+impl Score for A {
+    fn read(self: &Self, other: dyn Score) int = self.n + other.value()
+    fn take(self, other: dyn Score) int = self.n * 10 + other.value()
+    fn split(self: &Self, other: dyn Score) Triple = Triple {
+        first: 1, second: self.n, third: other.value(),
+    }
+    fn value(self: &Self) int = self.n
+}
+
+impl Score for B {
+    fn read(self: &Self, other: dyn Score) int = 1000 + self.n + other.value()
+    fn take(self, other: dyn Score) int = 1000 + self.n * 10 + other.value()
+    fn split(self: &Self, other: dyn Score) Triple = Triple {
+        first: 2, second: self.n, third: other.value(),
+    }
+    fn value(self: &Self) int = self.n + 100
+}
+
+fn increment(x: int) int = x + 1
+fn launch(f: fn(int) int) Join[int] = async f(2)
+fn from_closure(n: int) Join[int] = launch(fn(x: int) int = n + x)
+fn triplet(f: fn(int) Triple) Join[Triple] = async f(4)
+fn read(a: dyn Score, b: dyn Score) Join[int] = async a.read(b)
+fn finish(job: Join[int]) int = match job.wait() { Ok(v) => v, Err(_) => panic("wait") }
+
+fn check() {
+    let add = 38
+    let wide = triplet(fn(x: int) Triple = Triple { first: x, second: add, third: x + add })
+    let named = launch(increment)
+    let captured = from_closure(40)
+    let a: dyn Score = A { n: 1 }
+    let b: dyn Score = B { n: 7 }
+    let first = read(a, b)
+    let second = async b.take(a)
+    let parts = async a.split(b)
+    a = B { n: 11 }
+    let last = async a.read(b)
+    let t = match wide.wait() { Ok(v) => v, Err(_) => panic("wide") }
+    assert(t.first == 4 && t.second == 38 && t.third == 42)
+    assert(finish(named) == 3)
+    assert(finish(captured) == 42)
+    assert(finish(first) == 108)
+    assert(finish(second) == 1071)
+    let x = match parts.wait() { Ok(v) => v, Err(_) => panic("parts") }
+    assert(x.first == 1 && x.second == 1 && x.third == 107)
+    assert(finish(last) == 1118)
+}
+
+fn main() {
+    check()
+    println("ok")
+}

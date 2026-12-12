@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
 /// GIR schema revision（见 gir-lir.md「共同表示规则」）。
-pub const GIR_REVISION: u32 = 15;
+pub const GIR_REVISION: u32 = 16;
 
 macro_rules! ids {
     ($($name:ident),* $(,)?) => { $(
@@ -488,7 +488,13 @@ pub enum IntrinsicOp {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum SpawnTarget {
     Body(DefId),
-    Callee { callee: Callee, site: CallSite },
+    /// 首操作数是函数，后续是实参。函数只保留一份，复制传播不会留下悬空的旧临时槽。
+    Function(CallSite),
+    /// 操作数从接收者开始；动态性由当前 owner 的 dispatch 记录决定。
+    Method {
+        dispatch: u32,
+        site: CallSite,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
