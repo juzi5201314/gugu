@@ -4,6 +4,7 @@ use std::{
 };
 
 use gugu_compiler::{Project, format_source};
+use serde_json::{Value, json};
 
 use crate::{
     GlobalArgs,
@@ -40,58 +41,102 @@ pub(crate) fn run(check: bool, all: bool, options: &GlobalArgs) -> i32 {
         }
         files.sort();
         for path in files {
-            let relative = match path.strip_prefix(project.workspace().root()) {
-                Ok(relative) => relative,
-                Err(error) => {
-                    emit_cli_error(format, &error.to_string());
-                    return 1;
-                }
-            };
-            let source = match fs::read_to_string(&path) {
-                Ok(source) => source,
-                Err(error) => {
-                    emit_cli_error(format, &error.to_string());
-                    return 1;
-                }
-            };
-            let rendered = match format_source(relative, &source) {
-                Ok(rendered) => rendered,
-                Err(error) => {
-                    if format == OutputFormat::Text {
-                        let color = should_color(options.color.unwrap_or_default());
-                        eprintln!("{}", error.render_human(color));
-                    } else {
-                        emit_cli_error(format, &error.message());
-                    }
-                    return 1;
-                }
-            };
-            let differs = source != rendered;
-            changed |= differs;
-            if differs && !check {
-                let temporary = path.with_extension("gg.gugu-fmt-tmp");
-                if let Err(error) =
-                    fs::write(&temporary, rendered).and_then(|()| fs::rename(&temporary, &path))
-                {
-                    emit_cli_error(format, &error.to_string());
-                    return 1;
-                }
-            }
-            if differs && format == OutputFormat::Text {
-                println!("格式差异：{}", relative.display());
-            }
-            if differs && format == OutputFormat::Json {
-                println!(
-                    "{{\"event\":\"fmt-diff\",\"path\":{}}}",
-                    serde_json::to_string(&relative.display().to_string()).expect("路径可编码")
-                );
+            match format_file(&path, project.workspace().root(), check, options) {
+                Ok(differs) => changed |= differs,
+                Err(()) => return 1,
             }
         }
     }
     if format == OutputFormat::Json {
-        println!("{{\"event\":\"fmt-result\",\"changed\":{changed},\"check\":{check}}}");
+        let result = format_event("fmt-result", json!({ "changed": changed, "check": check }));
+        println!("{result}");
     }
     if check { i32::from(changed) } else { 0 }
+}
+
+fn format_file(path: &Path, root: &Path, check: bool, options: &GlobalArgs) -> Result<bool, ()> {
+    let format = options.format.unwrap_or_default();
+    let relative = path
+        .strip_prefix(root)
+        .map_err(|error| emit_cli_error(format, &error.to_string()))?;
+    let io_error = |error: std::io::Error| emit_cli_error(format, &error.to_string());
+    let source = fs::read_to_string(path).map_err(io_error)?;
+    let rendered = format_source(relative, &source).map_err(|error| {
+        if format == OutputFormat::Text {
+            let color = should_color(options.color.unwrap_or_default());
+            eprintln!("{}", error.render_human(color));
+        } else {
+            emit_cli_error(format, &error.message());
+        }
+    })?;
+    let Some(position) = first_difference(&source, &rendered) else {
+        return Ok(false);
+    };
+    if !check {
+        let temporary = path.with_extension("gg.gugu-fmt-tmp");
+        fs::write(&temporary, rendered)
+            .and_then(|()| fs::rename(&temporary, path))
+            .map_err(io_error)?;
+    }
+    if let Some(report) = difference_report(format, relative, position, check) {
+        println!("{report}");
+    }
+    Ok(true)
+}
+
+// 比较共同前缀；若只是补末尾换行，首处差异就是原文末尾。
+fn first_difference(source: &str, rendered: &str) -> Option<(usize, usize)> {
+    if source == rendered {
+        return None;
+    }
+    let (mut line, mut column) = (1, 1);
+    let mut after_cr = false;
+    for (old, new) in source.chars().zip(rendered.chars()) {
+        if old != new {
+            break;
+        }
+        match old {
+            '\n' if after_cr => {}
+            '\n' | '\r' => {
+                line += 1;
+                column = 1;
+            }
+            _ => column += 1,
+        }
+        after_cr = old == '\r';
+    }
+    Some((line, column))
+}
+
+fn difference_report(
+    format: OutputFormat,
+    relative: &Path,
+    (line, column): (usize, usize),
+    check: bool,
+) -> Option<String> {
+    match format {
+        OutputFormat::Text => Some(format!("格式差异：{}:{line}:{column}", relative.display())),
+        OutputFormat::Json => {
+            let payload = json!({
+                "path": relative.to_string_lossy().replace('\\', "/"),
+                "line": line,
+                "column": column,
+                "changed": true,
+                "check": check,
+            });
+            Some(format_event("fmt-diff", payload).to_string())
+        }
+        OutputFormat::JsonDiagnosticShort => None,
+    }
+}
+
+// 旧版脚本读取顶层字段。与全局信封共用一份载荷，避免重复发送同一事件。
+fn format_event(reason: &str, payload: Value) -> Value {
+    let mut event = payload.clone();
+    event["event"] = json!(reason);
+    event["reason"] = json!(reason);
+    event["payload"] = payload;
+    event
 }
 
 fn collect_gg(root: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
@@ -116,4 +161,54 @@ fn collect_gg(root: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn first_difference_uses_original_scalar_positions_and_eof() {
+        for (before, after, expected) in [
+            ("", "", None),
+            ("abc\n", "abc\n", None),
+            ("", "\n", Some((1, 1))),
+            ("橘子🍊", "橘子🍊\n", Some((1, 4))),
+            ("a\n\t中=x", "a\n\t中 = x", Some((2, 3))),
+            ("a\r\nb", "a\nb", Some((1, 2))),
+            ("a\r\nb", "a\r\nb\n", Some((2, 2))),
+            ("a\rb", "a\rc", Some((2, 1))),
+            ("a\n\n", "a\n", Some((2, 1))),
+        ] {
+            assert_eq!(first_difference(before, after), expected, "{before:?}");
+        }
+    }
+
+    #[test]
+    fn formatter_reports_one_difference_in_the_selected_channel() {
+        let path = Path::new("src/main.gg");
+        let report = |format| difference_report(format, path, (2, 21), true);
+        assert_eq!(
+            report(OutputFormat::Text).as_deref(),
+            Some("格式差异：src/main.gg:2:21")
+        );
+        assert_eq!(report(OutputFormat::JsonDiagnosticShort), None);
+        let line = report(OutputFormat::Json).unwrap();
+        let diff: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(diff["reason"], "fmt-diff");
+        assert_eq!(diff["event"], diff["reason"]);
+        assert_eq!(diff["path"], "src/main.gg");
+        assert_eq!(
+            diff["payload"],
+            json!({
+                "path": "src/main.gg", "line": 2, "column": 21, "changed": true, "check": true,
+            })
+        );
+        let result = format_event("fmt-result", json!({"changed": false, "check": true}));
+        assert_eq!(result["reason"], "fmt-result");
+        assert_eq!(result["event"], result["reason"]);
+        assert_eq!(result["check"], true);
+        assert_eq!(result["changed"], false);
+        assert_eq!(result["payload"], json!({"changed": false, "check": true}));
+    }
 }
