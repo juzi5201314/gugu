@@ -155,6 +155,14 @@ fn collect_gg(root: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
             .map_err(|error| error.to_string())?
             .is_dir()
         {
+            // 子包只由外层的 package 选择逻辑纳入，不能随父包递归处理。
+            if path
+                .join("gugu.toml")
+                .try_exists()
+                .map_err(|error| error.to_string())?
+            {
+                continue;
+            }
             collect_gg(&path, files)?;
         } else if path.extension().is_some_and(|extension| extension == "gg") {
             files.push(path);
@@ -166,6 +174,68 @@ fn collect_gg(root: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn formatter_workspace() -> tempfile::TempDir {
+        let root = tempfile::tempdir().unwrap();
+        let write = |name: &str, source: &str| {
+            let path = root.path().join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, source).unwrap();
+        };
+        write(
+            "gugu.toml",
+            "[package]\nname = \"app\"\n[workspace]\nmembers = [\"packages/*\"]\nexclude = [\"packages/old\"]\n",
+        );
+        for (dir, name) in [
+            ("packages/util", "util"),
+            ("packages/old", "old"),
+            ("standalone", "local"),
+            ("packages/util/nested", "nested"),
+        ] {
+            write(
+                &format!("{dir}/gugu.toml"),
+                &format!("[package]\nname = \"{name}\"\n"),
+            );
+            write(&format!("{dir}/src/lib.gg"), "fn count() int = 1\n");
+        }
+        for name in [
+            "build.gg",
+            "src/main.gg",
+            "src/sub/helper.gg",
+            "target/skip.gg",
+            "vendor/skip.gg",
+            ".git/skip.gg",
+        ] {
+            write(name, "fn main() {}\n");
+        }
+        root
+    }
+
+    #[test]
+    fn package_sources_stop_at_nested_manifests() {
+        let root = formatter_workspace();
+        let project = Project::discover(root.path()).unwrap();
+        let sources = |dir: &Path| {
+            let mut files = Vec::new();
+            collect_gg(dir, &mut files).unwrap();
+            files.sort();
+            files
+        };
+        let workspace = project.workspace().root();
+        let mut expected = vec![
+            workspace.join("build.gg"),
+            workspace.join("src/main.gg"),
+            workspace.join("src/sub/helper.gg"),
+        ];
+        assert_eq!(sources(project.current_package().unwrap().root()), expected);
+        expected.push(workspace.join("packages/util/src/lib.gg"));
+        let all = project
+            .packages()
+            .iter()
+            .flat_map(|package| sources(package.root()))
+            .collect::<Vec<_>>();
+        assert_eq!(all, expected);
+    }
 
     #[test]
     fn first_difference_uses_original_scalar_positions_and_eof() {

@@ -20,6 +20,8 @@
 
 无路径选择器时，`gugu fmt` 格式化当前 package 的源码文件和 package 根的 `build.gg`。它不读取或改写 `target/`、全局缓存、`vendor/`、VCS 数据和发布归档中的临时副本。`--all` 格式化当前 workspace 所有成员的相同文件集合；workspace 成员顺序按规范化相对路径排序。
 
+遇到另有 `gugu.toml` 的子目录时，当前 package 的扫描在此停止。若根 package 的 `packages/util/` 是 workspace 成员，根目录下的 `gugu fmt` 不会格式化它；`gugu fmt --all` 则把它作为独立成员处理一次。被 `workspace.exclude` 排除的包和未列入成员的嵌套包在两种模式下都不会随父包处理。`--check` 采用相同的文件选择规则，不重复报告成员文件。需要处理多个成员时请显式使用 `--all`，入选文件的排版及诊断位置规则不变。
+
 `gugu fmt` 不格式化 `gugu.toml`、`gugu.lock` 或外部依赖源码。清单和锁文件的字段顺序、路径表示与发布约束由[包、依赖与构建模型](packages-builds.md)和[发布与生态](publishing-ecosystem.md)规定。编辑器可以在保存时调用 `gugu fmt`，但不能用自定义排版器宣称源码符合 Gugu 规范。
 
 ### 写入与检查
