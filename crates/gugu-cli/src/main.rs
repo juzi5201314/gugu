@@ -308,6 +308,7 @@ pub(crate) enum Command {
         /// 从根开始限制依赖层数，0 只显示根。
         #[arg(long)]
         depth: Option<u32>,
+        /// 只显示存在多个版本的包，并反向列出各版本的依赖方。
         #[arg(long)]
         duplicates: bool,
         /// 以指定包为根，逐层显示哪些包依赖它。

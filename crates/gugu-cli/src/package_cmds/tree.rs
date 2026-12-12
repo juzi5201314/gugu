@@ -17,12 +17,13 @@ struct Tree<'a> {
 }
 
 impl<'a> Tree<'a> {
-    fn new(lock: &'a LockGraph, invert: Option<&str>) -> Result<Self, String> {
+    fn new(lock: &'a LockGraph, invert: Option<&str>, duplicates: bool) -> Result<Self, String> {
+        let reverse = invert.is_some() || duplicates;
         let mut tree = Self::default();
         for package in &lock.packages {
             let id = &package.id;
-            if let Some(name) = invert {
-                if id.name() == name {
+            if reverse {
+                if invert.is_none_or(|name| id.name() == name) {
                     tree.roots.push(id);
                 }
                 for edge in &package.dependencies {
@@ -40,11 +41,23 @@ impl<'a> Tree<'a> {
                 tree.children.insert(id, children);
             }
         }
-        if let Some(name) = invert {
-            if tree.roots.is_empty() {
+        if reverse {
+            if let Some(name) = invert
+                && tree.roots.is_empty()
+            {
                 return Err(format!("锁图中没有 package `{name}`"));
             }
             tree.roots.sort_unstable();
+            if duplicates {
+                // PackageId 按包名、版本、来源排序。先按包名分组，再比较版本，不能只数节点。
+                tree.roots = tree
+                    .roots
+                    .chunk_by(|a, b| a.name() == b.name())
+                    .filter(|group| group.iter().any(|id| id.version() != group[0].version()))
+                    .flatten()
+                    .copied()
+                    .collect();
+            }
             // 别名或依赖域不同，仍可能指向同一对包；反向视图只列一次直接依赖方。
             for parents in tree.children.values_mut() {
                 parents.sort_unstable();
@@ -69,19 +82,13 @@ fn print_tree(
     prefix: &str,
     last: bool,
     expanded: &mut BTreeSet<String>,
-    duplicates: bool,
 ) {
     let marker = if last { "└── " } else { "├── " };
     println!("{prefix}{marker}{id}");
-    let key = id.to_string();
-    if expanded.contains(&key) && !duplicates {
+    if !expanded.insert(id.to_string()) || depth == Some(0) {
         return;
     }
-    expanded.insert(key);
     let next_depth = depth.map(|d| d.saturating_sub(1));
-    if matches!(depth, Some(0)) {
-        return;
-    }
     let children = tree.children(id);
     let child_prefix = format!("{prefix}{}   ", if last { " " } else { "│" });
     let count = children.len();
@@ -93,7 +100,6 @@ fn print_tree(
             &child_prefix,
             index + 1 == count,
             expanded,
-            duplicates,
         );
     }
 }
@@ -119,17 +125,14 @@ fn tree_json(
     id: &PackageId,
     depth: Option<u32>,
     expanded: &mut BTreeSet<String>,
-    duplicates: bool,
 ) -> serde_json::Value {
-    let key = id.to_string();
-    let repeated = expanded.contains(&key);
-    expanded.insert(key);
+    let repeated = !expanded.insert(id.to_string());
     let truncated = matches!(depth, Some(0));
     let mut dependencies = Vec::new();
-    if !(repeated && !duplicates) && !truncated {
+    if !repeated && !truncated {
         let next_depth = depth.map(|value| value.saturating_sub(1));
         for child in tree.children(id) {
-            dependencies.push(tree_json(tree, child, next_depth, expanded, duplicates));
+            dependencies.push(tree_json(tree, child, next_depth, expanded));
         }
     }
     json!({
@@ -157,7 +160,7 @@ pub(crate) fn run_tree(
         Ok(value) => value,
         Err(code) => return code,
     };
-    let tree = match Tree::new(&context.lock, invert) {
+    let tree = match Tree::new(&context.lock, invert, duplicates) {
         Ok(tree) => tree,
         Err(error) => return fail(format, 2, error),
     };
@@ -165,7 +168,7 @@ pub(crate) fn run_tree(
         OutputFormat::Text => {
             for id in &tree.roots {
                 let mut expanded = BTreeSet::new();
-                print_tree(&tree, id, depth, "", true, &mut expanded, duplicates);
+                print_tree(&tree, id, depth, "", true, &mut expanded);
             }
         }
         OutputFormat::Json => {
@@ -174,7 +177,7 @@ pub(crate) fn run_tree(
                 .iter()
                 .map(|id| {
                     let mut expanded = BTreeSet::new();
-                    tree_json(&tree, id, depth, &mut expanded, duplicates)
+                    tree_json(&tree, id, depth, &mut expanded)
                 })
                 .collect::<Vec<_>>();
             emit_event("package-tree", json!({ "roots": roots }));
@@ -241,15 +244,15 @@ mod tests {
             ],
         };
         let mut expanded = BTreeSet::new();
-        let view = Tree::new(&lock, None).unwrap();
-        let tree = tree_json(&view, &root, None, &mut expanded, false);
+        let view = Tree::new(&lock, None, false).unwrap();
+        let tree = tree_json(&view, &root, None, &mut expanded);
         assert_eq!(tree["name"], "root");
         assert_eq!(tree["version"], "1.0.0");
         assert_eq!(tree["source"], json!({ "kind": "path", "path": "root" }));
         assert_eq!(tree["dependencies"][0]["name"], "child");
         assert_eq!(tree["dependencies"][1]["repeated"], true);
         let mut expanded = BTreeSet::new();
-        let truncated = tree_json(&view, &root, Some(0), &mut expanded, false);
+        let truncated = tree_json(&view, &root, Some(0), &mut expanded);
         assert_eq!(truncated["truncated"], true);
         assert_eq!(truncated["dependencies"].as_array().unwrap().len(), 0);
     }
@@ -284,13 +287,13 @@ mod tests {
                 package(&own, &[]),
             ],
         };
-        let view = Tree::new(&lock, Some("leaf")).unwrap();
+        let view = Tree::new(&lock, Some("leaf"), false).unwrap();
         assert_eq!(view.roots, [&leaf]);
         assert_eq!(view.children(&leaf), [&left, &right]);
         assert_eq!(view.children(&left), [&app]);
         assert_eq!(view.children(&right), [&app]);
         assert!(view.children(&app).is_empty());
-        let render = |depth| tree_json(&view, &leaf, depth, &mut BTreeSet::new(), false);
+        let render = |depth| tree_json(&view, &leaf, depth, &mut BTreeSet::new());
         let full = render(None);
         assert_eq!(full["dependencies"][0]["dependencies"][0]["name"], "app");
         assert_eq!(full["dependencies"][1]["dependencies"][0]["repeated"], true);
@@ -300,11 +303,11 @@ mod tests {
         let root = render(Some(0));
         assert_eq!(root["name"], "leaf");
         assert_eq!(root["dependencies"], json!([]));
-        let top = Tree::new(&lock, Some("app")).unwrap();
+        let top = Tree::new(&lock, Some("app"), false).unwrap();
         assert_eq!(top.roots, [&app]);
         assert!(top.children(&app).is_empty());
-        assert!(Tree::new(&lock, Some("alias")).is_err());
-        assert!(Tree::new(&lock, Some("missing")).is_err());
+        assert!(Tree::new(&lock, Some("alias"), false).is_err());
+        assert!(Tree::new(&lock, Some("missing"), false).is_err());
     }
 
     #[test]
@@ -333,10 +336,71 @@ mod tests {
                 package(&b, &[("second", &v2)]),
             ],
         };
-        let view = Tree::new(&lock, Some("core")).unwrap();
+        let view = Tree::new(&lock, Some("core"), false).unwrap();
         assert_eq!(view.roots, [&v1, &other, &v2]);
         assert_eq!(view.children(&v1), [&a]);
         assert_eq!(view.children(&v2), [&b]);
         assert!(view.children(&other).is_empty());
+    }
+
+    #[test]
+    fn duplicate_tree_lists_every_version_with_its_own_dependents() {
+        let [app, left, right, v1, common] =
+            ["app", "left", "right", "core", "common"].map(lock_id);
+        let v2 = PackageId::new(
+            "core",
+            gugu_compiler::Version::new(2, 0, 0),
+            PackageSource::Registry {
+                registry: "main".to_owned(),
+            },
+        );
+        let lock = LockGraph {
+            version: 1,
+            packages: vec![
+                package(&app, &[("left", &left), ("right", &right)]),
+                package(&right, &[("new", &v2)]),
+                package(&v2, &[("common", &common)]),
+                package(&left, &[("old", &v1)]),
+                package(&v1, &[("common", &common)]),
+                package(&common, &[]),
+            ],
+        };
+        let view = Tree::new(&lock, None, true).unwrap();
+        assert_eq!(view.roots, [&v1, &v2]);
+        assert_eq!(view.children(&v1), [&left]);
+        assert_eq!(view.children(&v2), [&right]);
+        let direct = tree_json(&view, &v2, Some(1), &mut BTreeSet::new());
+        assert_eq!(direct["version"], "2.0.0");
+        assert_eq!(direct["source"]["kind"], "registry");
+        assert_eq!(direct["dependencies"][0]["name"], "right");
+        assert_eq!(direct["dependencies"][0]["truncated"], true);
+        let core = Tree::new(&lock, Some("core"), true).unwrap();
+        assert_eq!(core.roots, view.roots);
+        let common = Tree::new(&lock, Some("common"), true).unwrap();
+        assert!(common.roots.is_empty());
+        assert!(Tree::new(&lock, Some("missing"), true).is_err());
+    }
+
+    #[test]
+    fn duplicate_tree_ignores_aliases_and_different_sources_of_one_version() {
+        let [app, one] = ["app", "core"].map(lock_id);
+        let other = PackageId::new(
+            "core",
+            one.version().clone(),
+            PackageSource::Path {
+                path: "other".to_owned(),
+            },
+        );
+        let lock = LockGraph {
+            version: 1,
+            packages: vec![
+                package(&app, &[("first", &one), ("again", &one), ("other", &other)]),
+                package(&one, &[]),
+                package(&other, &[]),
+            ],
+        };
+        assert!(Tree::new(&lock, None, true).unwrap().roots.is_empty());
+        let ordinary = Tree::new(&lock, Some("core"), false).unwrap();
+        assert_eq!(ordinary.roots, [&one, &other]);
     }
 }
