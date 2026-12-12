@@ -508,6 +508,7 @@ fn resource_lifecycle_admission_and_directory_contracts() {
     pressure_threshold_does_not_overflow_at_largest_memory_limit(&output);
     startup_environment_reads_gc_target_and_memory_limit_keys(&output);
     startup_environment_reads_diagnostics_and_backtrace_keys(&output);
+    startup_environment_checks_wide_entries(&output);
     file_pool_initialization_does_not_allocate_worker_stacks(&output);
     worker_stack_is_reused_then_trimmed_only_after_thread_exit(&output);
     pressure_reuses_completed_stack_for_waiter_before_trimming(&output);
@@ -1044,7 +1045,71 @@ fn startup_environment_reads_gc_target_and_memory_limit_keys(output: &Compilatio
     for name in ["is_gc_target_key", "is_memory_limit_key"] {
         let mut harness = ResourceHarness::new(output);
         let mut memory = vec![0];
-        assert_eq!(harness.run("core", name, &[0], &mut memory), vec![0]);
+        assert_eq!(harness.run("core", name, &[0, 1], &mut memory), vec![0]);
+    }
+}
+
+fn startup_environment_checks_wide_entries(output: &Compilation) {
+    fn environment(text: &str) -> Vec<u8> {
+        let mut memory = vec![0; 1024];
+        memory.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+        memory.extend([0; 4]);
+        memory.resize(16384, 0);
+        memory
+    }
+    let mut harness = ResourceHarness::new(output);
+    // 固定环境块不足 256 个码元，每码元扫描及键分派合计不超过 16 个基本块。
+    harness.block_budget = 256 * 16;
+    let mut memory = environment(concat!(
+        "路径=目录\0GUGU_RUNTIME_PROCS_SUFFIX=0\0GUGU_RUNTIME_PROCS=2\0",
+        "GUGU_RUNTIME_MEMORY_LIMIT=2MiB\0GUGU_RUNTIME_STACK_MAX=128KiB\0",
+        "GUGU_RUNTIME_GC_TARGET=off\0GUGU_RUNTIME_TRACE=gc,panic,gc\0",
+        "GUGU_RUNTIME_DIAGNOSTICS=json\0GUGU_BACKTRACE=full",
+    ));
+    harness.run(
+        "core",
+        "parse_startup_environment",
+        &[1025, 512],
+        &mut memory,
+    );
+    for (index, expected) in [0, 2097152, 1, 1024, 2, 10, 131072, 1, 2]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(word(&memory, 512 + 8 * index as u64), expected);
+    }
+    for entry in [
+        "GUGU_RUNTIME_PROCS=0",
+        "GUGU_RUNTIME_PROCS=abc",
+        "GUGU_RUNTIME_PROCS=ı",
+        "GUGU_RUNTIME_MEMORY_LIMIT=1KB",
+        "GUGU_BACKTRACE=bogus",
+        "GUGU_RUNTIME_DIAGNOSTICS=",
+    ] {
+        let mut harness = ResourceHarness::new(output);
+        // 错误路径还要逐字节扫描固定诊断文本，再交给 ReportWrite。
+        harness.block_budget = 1024;
+        let mut memory = environment(entry);
+        let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            harness.run(
+                "core",
+                "parse_startup_environment",
+                &[1025, 512],
+                &mut memory,
+            )
+        }))
+        .expect_err(entry);
+        assert_eq!(
+            failure.downcast_ref::<RuntimeExit>().unwrap().0,
+            2,
+            "{entry}"
+        );
+        assert!(
+            harness
+                .reports
+                .concat()
+                .starts_with(b"termination[invalid-configuration]")
+        );
     }
 }
 

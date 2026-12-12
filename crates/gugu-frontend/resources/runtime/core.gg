@@ -88,230 +88,166 @@ pub fn gc_startup_record(config: &GcStartupConfig) uint {
     config.gc_target + config.memory_limit + config.flags + config.environment
 }
 
-unsafe fn fatal_configuration() {
-    unsafe {
-        let report = c"runtime fatal: invalid GC configuration\n"
-        _ = std.runtime.report_write(2, report, 40)
-        std.runtime.process_exit(2)
-    }
-}
+unsafe fn fatal_configuration() { std.runtime.report.invalid_configuration() }
 
-unsafe fn startup_decimal(value: uint, bytes: bool, allow_off: bool) uint { unsafe {
-    if value == 0 { fatal_configuration() }
-    if allow_off && byte_at(value) == byte(111) && byte_at(value + 1) == byte(102) && byte_at(value + 2) == byte(102) && byte_at(value + 3) == byte(0) {
-        return 0
+// 启动时尚不能分配托管字符串。只按环境编码读取一个完整码元，不截断 UTF-16 高字节。
+unsafe fn startup_unit(address: uint, step: uint) uint { unsafe {
+    if step == 2 { word16(address) } else { uint(byte_at(address)) }
+} }
+
+// 匹配 ASCII 前缀，成功返回其后的地址。遇到环境项终止符立即停止，不作越界宽读。
+unsafe fn startup_prefix(address: uint, step: uint, prefix: *byte) uint { unsafe {
+    let cursor = address
+    let expected = std.mem.transmute[*byte, uint](prefix)
+    while byte_at(expected) != 0 {
+        if startup_unit(cursor, step) != uint(byte_at(expected)) { return 0 }
+        cursor += step
+        expected += 1
     }
+    cursor
+} }
+
+unsafe fn startup_is(address: uint, step: uint, text: *byte) bool { unsafe {
+    let end = startup_prefix(address, step, text)
+    end != 0 && startup_unit(end, step) == 0
+} }
+
+unsafe fn startup_decimal(value: uint, step: uint, bytes: bool) uint { unsafe {
     let cursor = value
     let result: uint = 0
-    let max_value = ~uint(0)
-    let digits: uint = 0
-    let done = false
-    while done == false {
-        let current = byte_at(cursor)
-        if current >= byte(48) && current <= byte(57) {
-            let digit = uint(current - byte(48))
-            if result > (max_value - digit) / uint(10) { fatal_configuration() }
-            result = result * uint(10) + digit
-            digits = digits + 1
-            cursor = cursor + 1
-        } else {
-            done = true
-        }
+    let maximum = ~uint(0)
+    loop {
+        let current = startup_unit(cursor, step)
+        if current < 48 || current > 57 { break }
+        let digit = current - 48
+        if result > (maximum - digit) / 10 { fatal_configuration() }
+        result = result * 10 + digit
+        cursor += step
     }
-    if digits == 0 { fatal_configuration() }
-    if bytes {
-        let multiplier: uint = 1
-        let suffix = cursor
-        if byte_at(suffix) == byte(0) {
-            cursor = suffix
-        } else {
-            if byte_at(suffix) == byte(66) {
-                cursor = suffix + 1
-            } else {
-                if byte_at(suffix + 1) != byte(105) || byte_at(suffix + 2) != byte(66) { fatal_configuration() }
-                if byte_at(suffix) == byte(75) { multiplier = uint(1024) }
-                if byte_at(suffix) == byte(77) { multiplier = uint(1048576) }
-                if byte_at(suffix) == byte(71) { multiplier = uint(1073741824) }
-                if byte_at(suffix) == byte(84) { multiplier = uint(1099511627776) }
-                if multiplier == uint(1) { fatal_configuration() }
-                cursor = suffix + 3
-            }
-        }
-        if byte_at(cursor) != byte(0) || result == 0 || result > max_value / multiplier { fatal_configuration() }
-        return result * multiplier
+    if cursor == value { fatal_configuration() }
+    if !bytes {
+        if startup_unit(cursor, step) != 0 || result > 4294967295 { fatal_configuration() }
+        return result
     }
-    if byte_at(cursor) != byte(0) { fatal_configuration() }
-    result
+    if result == 0 { fatal_configuration() }
+    if startup_unit(cursor, step) == 0 || startup_is(cursor, step, c"B") { return result }
+    let multiplier: uint = 0
+    if startup_is(cursor, step, c"KiB") { multiplier = 1024 }
+    if startup_is(cursor, step, c"MiB") { multiplier = 1048576 }
+    if startup_is(cursor, step, c"GiB") { multiplier = 1073741824 }
+    if startup_is(cursor, step, c"TiB") { multiplier = 1099511627776 }
+    if multiplier == 0 || result > maximum / multiplier { fatal_configuration() }
+    result * multiplier
+} }
+
+unsafe fn is_gc_target_key(entry: uint, step: uint) bool = unsafe {
+    startup_prefix(entry, step, c"GUGU_RUNTIME_GC_TARGET=") != 0
+}
+
+unsafe fn is_memory_limit_key(entry: uint, step: uint) bool = unsafe {
+    startup_prefix(entry, step, c"GUGU_RUNTIME_MEMORY_LIMIT=") != 0
+}
+
+unsafe fn parse_diagnostics(value: uint, step: uint) uint { unsafe {
+    if value == 0 || startup_is(value, step, c"text") { return 0 }
+    if startup_is(value, step, c"json") { return 1 }
+    if startup_is(value, step, c"both") { return 2 }
+    fatal_configuration()
+    0
+} }
+
+unsafe fn parse_backtrace(value: uint, step: uint) uint { unsafe {
+    if value == 0 || startup_is(value, step, c"1") { return 1 }
+    if startup_is(value, step, c"0") { return 0 }
+    if startup_is(value, step, c"full") { return 2 }
+    fatal_configuration()
+    0
+} }
+
+unsafe fn parse_trace(value: uint, step: uint) uint { unsafe {
+    if value == 0 || startup_is(value, step, c"off") { return 0 }
+    if startup_is(value, step, c"all") { return 15 }
+    let mask: uint = 0
+    let cursor = value
+    loop {
+        let end = startup_prefix(cursor, step, c"scheduler")
+        let flag: uint = 1
+        if end == 0 { end = startup_prefix(cursor, step, c"gc"); flag = 2 }
+        if end == 0 { end = startup_prefix(cursor, step, c"signal"); flag = 4 }
+        if end == 0 { end = startup_prefix(cursor, step, c"panic"); flag = 8 }
+        if end == 0 { fatal_configuration() }
+        mask = mask | flag
+        let separator = startup_unit(end, step)
+        if separator == 0 { break }
+        if separator != 44 { fatal_configuration() }
+        cursor = end + step
     }
-}
+    mask
+} }
 
-fn has_key_bytes(entry: uint, count: uint) bool {
-    let index: uint = 0
-    while index < count {
-        if unsafe { byte_at(entry + index) } == byte(0) { return false }
-        index = index + 1
-    }
-    true
-}
-
-unsafe fn is_gc_target_key(entry: uint) bool {
-    unsafe { has_key_bytes(entry, 23) && word(entry) == uint(0x4e55525f55475547) && word(entry + 8) == uint(0x5f43475f454d4954) && word(entry + 15) == uint(0x3d5445475241545f) }
-}
-
-unsafe fn is_memory_limit_key(entry: uint) bool {
-    unsafe { has_key_bytes(entry, 26) && word(entry) == uint(0x4e55525f55475547) && word(entry + 8) == uint(0x4d454d5f454d4954) && word(entry + 16) == uint(0x494d494c5f59524f) && byte_at(entry + 24) == byte(84) && byte_at(entry + 25) == byte(61) }
-}
-
-/* `GUGU_RUNTIME_PROCS=`：名称 18 字节，`=` 在 18，值从 +19 开始。*/
-unsafe fn is_procs_key(entry: uint) bool {
-    unsafe { has_key_bytes(entry, 19) && word(entry) == uint(0x4e55525f55475547) && word(entry + 8) == uint(0x4f52505f454d4954) && word(entry + 16) & uint(16777215) == uint(0x3d5343) }
-}
-
-/* `GUGU_RUNTIME_STACK_MAX=`：名称 22 字节，值从 +23 开始。*/
-unsafe fn is_stack_max_key(entry: uint) bool {
-    unsafe { has_key_bytes(entry, 23) && word(entry) == uint(0x4e55525f55475547) && word(entry + 8) == uint(0x4154535f454d4954) && word(entry + 16) & uint(72057594037927935) == uint(0x3d58414d5f4b43) }
-}
-
-/* `GUGU_RUNTIME_TRACE=`：名称 18 字节，值从 +19 开始。*/
-unsafe fn is_trace_key(entry: uint) bool {
-    unsafe { has_key_bytes(entry, 19) && word(entry) == uint(0x4e55525f55475547) && word(entry + 8) == uint(0x4152545f454d4954) && word(entry + 16) & uint(16777215) == uint(0x3d4543) }
-}
-
-/* `GUGU_RUNTIME_DIAGNOSTICS=`：名称 24 字节，`=` 在 24，值从 +25 开始。*/
-unsafe fn is_diagnostics_key(entry: uint) bool {
-    unsafe { has_key_bytes(entry, 25) && word(entry) == uint(0x4e55525f55475547) && word(entry + 8) == uint(0x4149445f454d4954) && word(entry + 16) == uint(0x53434954534f4e47) && byte_at(entry + 24) == byte(61) }
-}
-
-/* `GUGU_BACKTRACE=`：名称 14 字节，`=` 在 14，值从 +15 开始。*/
-unsafe fn is_backtrace_key(entry: uint) bool {
-    unsafe { has_key_bytes(entry, 15) && word(entry) == uint(0x4341425f55475547) && word(entry + 8) & uint(72057594037927935) == uint(0x3d45434152544b) }
-}
-
-/* 诊断格式：text=0, json=1, both=2。其它值属于 InvalidConfiguration。*/
-unsafe fn parse_diagnostics(value: uint) uint {
-    unsafe {
-        if byte_at(value + 4) != byte(0) { fatal_configuration() }
-        let name = word(value) & uint(4294967295)
-        if name == uint(0x74786574) { return uint(0) }
-        if name == uint(0x6e6f736a) { return uint(1) }
-        if name == uint(0x68746f62) { return uint(2) }
-        fatal_configuration()
-        uint(0)
-    }
-}
-
-/* 回溯范围：0=0(off), 1=1(triggering), full=2。其它值属于 InvalidConfiguration。*/
-unsafe fn parse_backtrace(value: uint) uint {
-    unsafe {
-        if byte_at(value) == byte(48) && byte_at(value + 1) == byte(0) { return uint(0) }
-        if byte_at(value) == byte(49) && byte_at(value + 1) == byte(0) { return uint(1) }
-        if byte_at(value + 4) == byte(0) && word(value) & uint(4294967295) == uint(0x6c6c7566) { return uint(2) }
-        fatal_configuration()
-        uint(0)
-    }
-}
-
-/* trace 类别名：scheduler=1, gc=2, signal=4, panic=8；all=15, off=0。未知名属于
- * InvalidConfiguration。返回段 mask，段为 [start, end)。*/
-unsafe fn trace_name(start: uint, end: uint) uint {
-    unsafe {
-        let len = end - start
-        if len == 2 && byte_at(start) == byte(103) && byte_at(start + 1) == byte(99) { return uint(2) }
-        if len == 3 && byte_at(start) == byte(97) && byte_at(start + 1) == byte(108) && byte_at(start + 2) == byte(108) { return uint(15) }
-        if len == 3 && byte_at(start) == byte(111) && byte_at(start + 1) == byte(102) && byte_at(start + 2) == byte(102) { return uint(0) }
-        if len == 5 && byte_at(start) == byte(112) && byte_at(start + 1) == byte(97) && byte_at(start + 2) == byte(110) && byte_at(start + 3) == byte(105) && byte_at(start + 4) == byte(99) { return uint(8) }
-        if len == 6 && byte_at(start) == byte(115) && byte_at(start + 1) == byte(105) && byte_at(start + 2) == byte(103) && byte_at(start + 3) == byte(110) && byte_at(start + 4) == byte(97) && byte_at(start + 5) == byte(108) { return uint(4) }
-        if len == 9 && word(start) == uint(0x656c756465686373) && byte_at(start + 8) == byte(114) { return uint(1) }
-        fatal_configuration()
-        uint(0)
-    }
-}
-
-unsafe fn parse_trace(value: uint) uint {
-    unsafe {
-        let mask: uint = 0
-        let seg = value
-        let done = false
-        while done == false {
-            let end = seg
-            while byte_at(end) != byte(44) && byte_at(end) != byte(0) { end = end + 1 }
-            mask = mask | trace_name(seg, end)
-            if byte_at(end) == byte(0) { done = true } else { seg = end + 1 }
-        }
-        mask
-    }
-}
-
+// 先收集原生值地址，再优先校验诊断选项，保证失败报告不依赖变量排列顺序。
 unsafe fn parse_startup_environment(environment: uint, destination: uint) { unsafe {
-    let tagged = environment & uint(1)
+    let step = 1 + (environment & uint(1))
     let environment = environment & ~uint(1)
-    if tagged != 0 {
-        store_word(destination + 0, 100)
-        store_word(destination + 8, 0)
-        store_word(destination + 16, 0)
-        store_word(destination + 24, environment)
-        store_word(destination + 32, 0)
-        store_word(destination + 40, 0)
-        store_word(destination + 48, 0)
-        store_word(destination + 56, 0)
-        store_word(destination + 64, 1)
-        return
-    }
-    let target: uint = 100
-    let memory_limit: uint = 0
-    let flags: uint = 0
+    let cursor = environment
+    let target: uint = 0
+    let limit: uint = 0
     let procs: uint = 0
     let trace: uint = 0
-    let stack_max: uint = 0
+    let stack: uint = 0
     let diagnostics: uint = 0
-    let backtrace: uint = 1
-    let cursor = environment
+    let backtrace: uint = 0
     while cursor != 0 {
-        let entry = word(cursor)
-        if entry == 0 {
-            cursor = 0
-        } else {
-            if is_gc_target_key(entry) {
-                let value = startup_decimal(entry + 23, false, true)
-                target = value
-                if value == 0 { flags = flags | GC_TARGET_OFF } else { let _ = 0 }
-            }
-            if is_memory_limit_key(entry) {
-                let value = startup_decimal(entry + 26, true, true)
-                memory_limit = value
-                if value == 0 { flags = flags | MEMORY_LIMIT_OFF } else { let _ = 0 }
-            }
-            if is_procs_key(entry) {
-                procs = startup_decimal(entry + 19, false, false)
-            }
-            if is_stack_max_key(entry) {
-                let value = startup_decimal(entry + 23, true, false)
-                if value < uint(65536) || value > uint(9223372036854775807) { fatal_configuration() }
-                stack_max = value
-            }
-            if is_trace_key(entry) {
-                trace = parse_trace(entry + 19)
-            }
-            if is_diagnostics_key(entry) {
-                diagnostics = parse_diagnostics(entry + 25)
-            }
-            if is_backtrace_key(entry) {
-                backtrace = parse_backtrace(entry + 15)
-            }
-            cursor = cursor + 8
-        }
+        let entry = if step == 2 { cursor } else { word(cursor) }
+        if entry == 0 || (step == 2 && word16(entry) == 0) { break }
+        if step == 2 {
+            while word16(cursor) != 0 { cursor += 2 }
+            cursor += 2
+        } else { cursor += 8 }
+        if startup_unit(entry, step) != 71 { continue }
+        if is_gc_target_key(entry, step) { target = entry + 23 * step; continue }
+        if is_memory_limit_key(entry, step) { limit = entry + 26 * step; continue }
+        let value = startup_prefix(entry, step, c"GUGU_RUNTIME_PROCS=")
+        if value != 0 { procs = value; continue }
+        value = startup_prefix(entry, step, c"GUGU_RUNTIME_TRACE=")
+        if value != 0 { trace = value; continue }
+        value = startup_prefix(entry, step, c"GUGU_RUNTIME_STACK_MAX=")
+        if value != 0 { stack = value; continue }
+        value = startup_prefix(entry, step, c"GUGU_RUNTIME_DIAGNOSTICS=")
+        if value != 0 { diagnostics = value; continue }
+        value = startup_prefix(entry, step, c"GUGU_BACKTRACE=")
+        if value != 0 { backtrace = value }
     }
-    store_word(destination + 0, target)
-    store_word(destination + 8, memory_limit)
+    diagnostics = parse_diagnostics(diagnostics, step)
+    backtrace = parse_backtrace(backtrace, step)
+    std.runtime.report.init(diagnostics)
+    let flags: uint = 0
+    if target == 0 { target = 100 } else {
+        if startup_is(target, step, c"off") { target = 0; flags = GC_TARGET_OFF }
+        else { target = startup_decimal(target, step, false) }
+    }
+    if limit != 0 {
+        if startup_is(limit, step, c"off") { limit = 0; flags = flags | MEMORY_LIMIT_OFF }
+        else { limit = startup_decimal(limit, step, true) }
+    }
+    if procs != 0 {
+        procs = startup_decimal(procs, step, false)
+        if procs == 0 { fatal_configuration() }
+    }
+    if stack != 0 {
+        stack = startup_decimal(stack, step, true)
+        if stack < 65536 || stack > 9223372036854775807 { fatal_configuration() }
+    }
+    store_word(destination, target)
+    store_word(destination + 8, limit)
     store_word(destination + 16, flags)
     store_word(destination + 24, environment)
     store_word(destination + 32, procs)
-    store_word(destination + 40, trace)
-    store_word(destination + 48, stack_max)
+    store_word(destination + 40, parse_trace(trace, step))
+    store_word(destination + 48, stack)
     store_word(destination + 56, diagnostics)
     store_word(destination + 64, backtrace)
-    }
-}
+} }
 
 /// `MorestackMailbox` 的字段偏移（`hot`/`system_context`/`return_value`/`processor` =
 /// 0/40/88/96）与 `CoroutineContext` 的 `rsp`/`rip` = 0/8，全部来自机器契约；runtime 源内不

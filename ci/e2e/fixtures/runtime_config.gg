@@ -1,0 +1,5 @@
+//! rt0 在调用用户代码前校验启动配置并发布并行度。
+use std.io.{println}
+use std.runtime.{parallelism}
+
+fn main() { println(parallelism()) }

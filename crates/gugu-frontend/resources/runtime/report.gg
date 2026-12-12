@@ -20,6 +20,16 @@ pub fn main_error() {
     }
 }
 
+pub fn invalid_configuration() {
+    if mode != 1 {
+        write_literal(c"termination[invalid-configuration]: InvalidConfiguration\n  = exit: runtime-failure (2)\n")
+    }
+    if mode != 0 {
+        write_literal(c"{\"schema\":\"gugu-runtime-report-v1\",\"event\":\"termination\",\"class\":\"runtime-failure\",\"reason\":\"invalid-configuration\",\"message\":\"InvalidConfiguration\",\"location\":null,\"backtrace\":[],\"exit_code\":2}\n")
+    }
+    unsafe { std.runtime.process_exit(2) }
+}
+
 pub fn allocation_failure() {
     unsafe {
         if mode != 1 {

@@ -69,6 +69,7 @@ source-role 受限的 runtime glue。`gc_alloc_slow`、`gc_refill_line`、`gc_mo
 ## 启动配置与动态控制
 
 启动配置在 `Booting` 中从进程环境读取一次。变量名按完整键精确匹配，值不参与键名比较；无关的短变量名不得导致越过字符串终止符读取。环境变量不存在时使用表中的默认值；`std.env.set` 或 `std.env.remove` 后续改变的是宿主环境快照，不会重新配置 runtime。动态 API 的设置覆盖启动值，并按调用在线性化点的先后顺序生效。
+Windows 的 UTF-16 环境块和 Unix 的字节串环境表适用同一套校验。配置语法只接受表中所列的 ASCII 字符，不能截断非 ASCII 码元来匹配键或值。非法配置在 `main` 前报告 `invalid-configuration` 并以 2 退出。
 
 | 环境变量 | 取值 | 默认值 | 作用 |
 |----------|------|--------|------|
