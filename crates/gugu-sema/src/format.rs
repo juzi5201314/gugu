@@ -93,45 +93,20 @@ fn render(source: &str, tokens: &[Token], trivia: &[Trivia]) -> String {
     let mut line_start = true;
     let mut before_previous = None;
     let mut previous = None;
-    for token in layout_tokens(tokens).filter(|token| token.kind != TokenKind::Eof) {
+    for token in layout_tokens(tokens) {
         let start = usize::try_from(token.trivia_start).expect("trivia 下标可表示");
         let end = start + usize::try_from(token.trivia_len).expect("trivia 长度可表示");
-        for item in &trivia[start..end] {
-            let text = &source[usize::try_from(item.start).expect("偏移可表示")
-                ..usize::try_from(item.end).expect("偏移可表示")];
-            match item.kind {
-                TriviaKind::LineComment | TriviaKind::DocComment | TriviaKind::InnerDocComment => {
-                    if !line_start {
-                        output.push(' ');
-                    }
-                    write_indent(&mut output, indent, line_start);
-                    output.push_str(text);
-                    output.push('\n');
-                    line_start = true;
-                }
-                TriviaKind::BlockComment => {
-                    if !line_start {
-                        output.push(' ');
-                    }
-                    write_indent(&mut output, indent, line_start);
-                    output.push_str(text);
-                    line_start = false;
-                }
-                TriviaKind::Newline => {
-                    if !line_start {
-                        output.push('\n');
-                        line_start = true;
-                    }
-                }
-                TriviaKind::Whitespace => {}
-            }
+        line_start = write_trivia(&mut output, source, &trivia[start..end], indent, line_start);
+        if token.kind == TokenKind::Eof {
+            break;
         }
         if token.kind == TokenKind::RBrace {
             indent = indent.saturating_sub(1);
-            if !line_start {
-                output.push('\n');
-                line_start = true;
-            }
+        }
+        // 分号后的行内注释先贴回本行，下一条语句再换行。
+        if !line_start && (token.kind == TokenKind::RBrace || previous == Some(TokenKind::Semi)) {
+            output.push('\n');
+            line_start = true;
         }
         if !line_start && needs_space(before_previous, previous, token.kind) {
             output.push(' ');
@@ -139,26 +114,58 @@ fn render(source: &str, tokens: &[Token], trivia: &[Trivia]) -> String {
         write_indent(&mut output, indent, line_start);
         output.push_str(token.text(source));
         line_start = false;
-        match token.kind {
-            TokenKind::LBrace => {
-                indent += 1;
-                output.push('\n');
-                line_start = true;
-            }
-            TokenKind::Semi => {
-                output.push('\n');
-                line_start = true;
-            }
-            _ => {}
+        if token.kind == TokenKind::LBrace {
+            indent += 1;
+            output.push('\n');
+            line_start = true;
         }
         before_previous = previous;
         previous = Some(token.kind);
     }
-    while output.ends_with([' ', '\n']) {
-        output.pop();
+    if !output.ends_with('\n') {
+        output.push('\n');
     }
-    output.push('\n');
     output
+}
+
+fn write_trivia(
+    output: &mut String,
+    source: &str,
+    leading: &[Trivia],
+    indent: usize,
+    mut line_start: bool,
+) -> bool {
+    for item in leading {
+        let text = &source[usize::try_from(item.start).expect("偏移可表示")
+            ..usize::try_from(item.end).expect("偏移可表示")];
+        match item.kind {
+            TriviaKind::LineComment | TriviaKind::DocComment | TriviaKind::InnerDocComment => {
+                if !line_start {
+                    output.push(' ');
+                }
+                write_indent(output, indent, line_start);
+                output.push_str(text);
+                output.push('\n');
+                line_start = true;
+            }
+            TriviaKind::BlockComment => {
+                if !line_start {
+                    output.push(' ');
+                }
+                write_indent(output, indent, line_start);
+                output.push_str(text);
+                line_start = false;
+            }
+            TriviaKind::Newline => {
+                if !line_start {
+                    output.push('\n');
+                    line_start = true;
+                }
+            }
+            TriviaKind::Whitespace => {}
+        }
+    }
+    line_start
 }
 
 fn write_indent(output: &mut String, indent: usize, line_start: bool) {
@@ -257,6 +264,39 @@ fn permits_adjacent_delimiter(kind: TokenKind) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn end_of_file_keeps_trailing_and_comment_only_source() {
+        for (source, expected) in [
+            ("// only", "// only\n"),
+            (
+                "fn main(){let n=1; // count\n_=n}",
+                "fn main() {\n    let n = 1; // count\n    _ = n\n}\n",
+            ),
+            (
+                "fn answer() int = 1; // final",
+                "fn answer() int = 1; // final\n",
+            ),
+            (
+                "//! 模块说明\r\n// 保留  \r\n\r\n",
+                "//! 模块说明\n// 保留  \n",
+            ),
+            (
+                "fn main(){} // done\n// end",
+                "fn main() {\n} // done\n// end\n",
+            ),
+            (
+                "fn main(){}\n/* a /* b */ c */",
+                "fn main() {\n}\n/* a /* b */ c */\n",
+            ),
+            ("fn main(){}    \n\n", "fn main() {\n}\n"),
+            (" \t\n", "\n"),
+        ] {
+            let formatted = format_source("main.gg", source).expect("文件末尾的注释可格式化");
+            assert_eq!(formatted, expected, "{source:?}");
+            assert_eq!(format_source("main.gg", &formatted).unwrap(), formatted);
+        }
+    }
 
     #[test]
     fn fstrings_preserve_literal_bytes_and_interpolation_trivia() {
