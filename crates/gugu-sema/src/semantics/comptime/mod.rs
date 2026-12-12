@@ -194,7 +194,11 @@ pub(super) fn evaluate(
             *blake3::hash(configuration.as_bytes()).as_bytes(),
         );
         context.record_dependency(
-            QueryKey::new(QueryKind::ResolveImports, 1, b"names"),
+            QueryKey::new(
+                QueryKind::ResolveImports,
+                crate::names::IMPORT_SCHEMA,
+                b"names",
+            ),
             model.name_fingerprint(),
         );
         match collected.unwrap_or_else(|| collect(model, installed)) {

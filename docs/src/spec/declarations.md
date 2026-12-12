@@ -36,6 +36,8 @@ use std.io as io2
 | `use std.io.{print as p}` | 项别名 |
 | `pub use green.{bar}` | 再导出：本模块的调用者可以 `use this_mod.{bar}` |
 
+大括号导入先查找模块的公开项和再导出，再回退到同名子模块。例如 `use std.runtime.{collect}` 导入公开函数，也可以通过 `as` 改名或用 `pub use` 再导出；它不开放同名私有实现模块，`use std.runtime.collect as hidden` 仍然报错。
+
 禁止 `use green.*` 全打散。循环 `use` 报错。`use` 不执行代码。
 
 标准库公开项也可直接使用 `std` 开头的完整路径，无需先 `use`：例如参数类型 `&std.test.Bencher`、公开再导出的类型 `std.collections.BTreeMap[string, int]` 与函数调用 `std.io.println("ok")`。完整路径遵守与导入相同的可见性规则，不能访问私有声明、私有导入或 `std.prelude`、`std.runtime.*` 等实现模块。类型路径解析失败时，诊断指向实际路径，而非文件末尾。

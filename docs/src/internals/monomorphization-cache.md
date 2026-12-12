@@ -116,7 +116,7 @@ query kind 使用固定 `u16` 编号和独立 schema 版本。当前注册表为
 | 3 | `Parse` | source fingerprint | AST file |
 | 4 | `Configure` | AST + target cfg | 启用项集合 |
 | 5 | `CollectDefinitions` | package | 定义表 |
-| 6 | `ResolveImports` | package | 模块绑定表 |
+| 6 | `ResolveImports` | package | 模块绑定表（schema 2，公开项和再导出先于私有子模块检查） |
 | 7 | `LowerHir` | stable owner key | HIR owner |
 | 8 | `TypeCheck` | stable owner key | typeck 侧表 |
 | 9 | `TraitSelection` | canonical obligation | impl selection |

@@ -3,6 +3,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 mod model;
 mod prelude;
 
+/// 大括号优先解析公开项或再导出，只有回退到子模块时才检查私有路径。
+pub(crate) const IMPORT_SCHEMA: u32 = 2;
+
 use model::is_reserved_name;
 pub use model::{
     DefId, Definition, DefinitionKind, ModuleId, NameResolution, Namespace, ResolvedImport,
@@ -714,7 +717,8 @@ fn collect_imports(
                         }
                         let member = &module.arena.use_items[index];
                         let name = module.tokens.intern.get_str(member.name).to_owned();
-                        if !module.builtin {
+                        // 外部占位模块没有本地绑定表；本地模块必须先查公开项，再查子模块。
+                        if !module.builtin && matches!(target, ModuleTarget::External(_)) {
                             let member_path = format!("{}.{name}", path.join("."));
                             if private_builtin_module(&member_path)
                                 && (member_path == "std.platform" || builtin.contains(&member_path))
@@ -1131,7 +1135,20 @@ fn resolve_local_item(
         } else {
             format!("{}.{}", modules[target_module.index()].path, name)
         };
-        if let Some(&module) = module_paths.get(child_path.as_str()) {
+        let child = module_paths.get(child_path.as_str()).copied();
+        // 只有没有公开绑定才会走到这里。例如 std.runtime.collect 既是公开函数的
+        // 完整名字，又是私有模块路径；导入函数不授予访问该模块的权限。
+        if !modules[import.module.index()].builtin
+            && private_builtin_module(&child_path)
+            && (child_path == "std.platform" || child.is_some_and(|id| modules[id.index()].builtin))
+        {
+            return Err(Diagnostic::error(
+                DiagnosticCode::ReservedName,
+                format!("`{child_path}` 是 std 的私有实现模块，不是 package API"),
+                Some(import.span.clone()),
+            ));
+        }
+        if let Some(module) = child {
             bindings.push(Binding {
                 namespace: Namespace::Module,
                 target: BindingTarget::Module(module),

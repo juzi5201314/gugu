@@ -1,0 +1,13 @@
+//! 选择性导入公开函数时，不能被同名私有实现模块遮蔽。
+use std.runtime.{collect}
+pub use std.runtime.{collect as trigger}
+use std.test.{assert}
+
+fn main() {
+    let n = 7
+    let saved: fn() int = fn() int = n
+    collect()
+    n = 42
+    trigger()
+    assert(saved() == 42)
+}

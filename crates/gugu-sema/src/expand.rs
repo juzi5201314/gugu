@@ -671,7 +671,11 @@ fn evaluate_macro(
             *blake3::hash(configuration.as_bytes()).as_bytes(),
         );
         context.record_dependency(
-            QueryKey::new(QueryKind::ResolveImports, 1, b"names"),
+            QueryKey::new(
+                QueryKind::ResolveImports,
+                crate::names::IMPORT_SCHEMA,
+                b"names",
+            ),
             model.name_fingerprint(),
         );
         let evaluated = match evaluated
