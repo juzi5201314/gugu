@@ -57,6 +57,16 @@ fn case_array_rest() int {
     rest.len() * 100 + rest[0] * 10 + rest[1]
 }
 
+fn case_suffix_bindings() int {
+    let a = [1, 2, 3, 4, 5]
+    let [.., last] = a
+    let s = a[1..]
+    match s {
+        [first, mid @ .., x, y] => last * 10000 + first * 1000 + mid[0] * 100 + x * 10 + y,
+        _ => -1,
+    }
+}
+
 fn main() {
     _ = case_ends(4)
     _ = case_exact(3)
@@ -64,4 +74,5 @@ fn main() {
     _ = case_middle(4)
     _ = case_empty_middle()
     _ = case_array_rest()
+    _ = case_suffix_bindings()
 }
