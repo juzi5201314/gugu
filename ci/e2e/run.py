@@ -37,10 +37,18 @@ def run_compile_failure(gugu, target, scratch, name, diagnostic):
     print(f"通过 {name}: 编译期拒绝，未生成镜像", flush=True)
 
 
-def run_case(gugu, target, scratch, name, expected_status, inputs=((),), *, env=None):
-    build_case(gugu, target, scratch, name, check=True)
+def run_case(gugu, target, scratch, name, expected_status, inputs=((),), *, env=None, test=None):
     suffix = ".exe" if target == "x86_64-windows" else ""
-    executable = scratch / f"{name}{suffix}"
+    if test is None:
+        build_case(gugu, target, scratch, name, check=True)
+        executable = scratch / f"{name}{suffix}"
+    else:
+        subprocess.run(
+            [gugu, "build", "--test", test, "--target", target, "--target-dir", scratch,
+             "--cache-dir", scratch / "cache"],
+            cwd=FIXTURES / name, timeout=180, check=True,
+        )
+        executable = scratch / target / "tests" / f"{test}{suffix}"
     if os.name != "nt":
         executable.chmod(0o755)
 
@@ -113,6 +121,7 @@ def main():
             run_case(gugu, args.target, scratch, name, status)
         run_case(gugu, args.target, scratch, "runtime_config", 0,
                  env={**os.environ, "GUGU_RUNTIME_PROCS": "2"})
+        run_case(gugu, args.target, scratch, "panic_tests", 1, test="sp")
         # 每个分片单独执行，限制单进程分配量，同时覆盖全部 UAX #15 数据。
         inputs = [(path,) for path in sorted(FIXTURES.glob("NormalizationTest.*.utf8"))]
         run_case(gugu, args.target, scratch, "normalization", 0, inputs)

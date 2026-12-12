@@ -1,0 +1,12 @@
+version = 1
+
+[[package]]
+name = "suite"
+version = "0.1.0"
+source = "path+."
+dependencies = []
+
+[package.features]
+normal = ["default"]
+test = ["default"]
+build = ["default"]

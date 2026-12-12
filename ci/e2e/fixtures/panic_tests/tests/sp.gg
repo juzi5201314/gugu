@@ -1,0 +1,26 @@
+//! 检查应当 panic 的测试不会被忽略，且严格比较消息。
+
+/// 未限定消息时捕捉任意 panic。
+#[test]
+#[should_panic]
+fn must_panic() { panic("expected death") }
+
+/// 未发生 panic 必须失败。
+#[test]
+#[should_panic]
+fn wrongly_passes() {}
+
+/// 完整消息相等才通过。
+#[test]
+#[should_panic(eq = "expected")]
+fn exact() { panic("expected") }
+
+/// 后缀相同不算完整匹配。
+#[test]
+#[should_panic(eq = "expected")]
+fn mismatch() { panic("unexpected") }
+
+/// 默认只报告，不执行。
+#[test]
+#[ignore]
+fn ignored_one() { panic("ignored") }
