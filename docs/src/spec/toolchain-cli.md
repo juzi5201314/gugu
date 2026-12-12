@@ -61,6 +61,8 @@
 
 创建新 package 或 workspace。`--lib` 创建 lib package，`--bin` 创建 bin package（默认），`--workspace` 创建 workspace 根（`members = ["*"]` 且 `exclude = ["target", "vendor"]`）。生成的 `gugu.toml` 只含必要字段。`init` 不覆盖已存在的 `src/main.gg`/`src/lib.gg` 入口；骨架文件一律不覆盖已有路径。
 
+新建 bin 包的 `src/main.gg` 只包含 `fn main() {}` 和末尾换行。`new` 与 `init` 新写入的入口文件无需再排版即可通过 `gugu fmt --check`；已有入口文件不会为满足此规则而被改写。
+
 ### `gugu init`
 
 在当前目录初始化 package 或 workspace，语义同 `new`，但不创建目录。

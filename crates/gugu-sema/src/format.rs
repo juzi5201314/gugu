@@ -91,12 +91,18 @@ fn render(source: &str, tokens: &[Token], trivia: &[Trivia]) -> String {
     let mut output = String::with_capacity(source.len() + 16);
     let mut indent = 0usize;
     let mut groups = Vec::new();
-    let mut line_start = true;
     let (mut before_previous, mut previous) = (None, None);
     for token in layout_tokens(tokens) {
         let start = usize::try_from(token.trivia_start).expect("trivia 下标可表示");
         let end = start + usize::try_from(token.trivia_len).expect("trivia 长度可表示");
-        line_start = write_trivia(&mut output, source, &trivia[start..end], indent, line_start);
+        let mut line_start = write_leading(
+            &mut output,
+            source,
+            &trivia[start..end],
+            indent,
+            previous,
+            token.kind,
+        );
         if token.kind == TokenKind::Eof {
             break;
         }
@@ -106,7 +112,7 @@ fn render(source: &str, tokens: &[Token], trivia: &[Trivia]) -> String {
         // 方括号里的分号分隔数组长度，但数组元素的块内仍可包含语句。
         let after_statement =
             previous == Some(TokenKind::Semi) && groups.last() != Some(&TokenKind::LBracket);
-        if !line_start && (token.kind == TokenKind::RBrace || after_statement) {
+        if !line_start && after_statement {
             output.push('\n');
             line_start = true;
         }
@@ -115,14 +121,11 @@ fn render(source: &str, tokens: &[Token], trivia: &[Trivia]) -> String {
         }
         write_indent(&mut output, indent, line_start);
         output.push_str(token.text(source));
-        line_start = false;
         match token.kind {
             TokenKind::LBracket => groups.push(token.kind),
             TokenKind::LBrace => {
                 groups.push(token.kind);
                 indent += 1;
-                output.push('\n');
-                line_start = true;
             }
             TokenKind::RBracket | TokenKind::RBrace => {
                 groups.pop();
@@ -135,6 +138,42 @@ fn render(source: &str, tokens: &[Token], trivia: &[Trivia]) -> String {
         output.push('\n');
     }
     output
+}
+
+fn write_leading(
+    output: &mut String,
+    source: &str,
+    leading: &[Trivia],
+    indent: usize,
+    previous: Option<TokenKind>,
+    current: TokenKind,
+) -> bool {
+    // 看见下一个记号再决定是否换行，不能把仅含注释的块当成空块。
+    let after_open = previous == Some(TokenKind::LBrace);
+    if after_open
+        && current == TokenKind::RBrace
+        && leading
+            .iter()
+            .all(|item| matches!(item.kind, TriviaKind::Whitespace | TriviaKind::Newline))
+    {
+        return false;
+    }
+    if after_open {
+        output.push('\n');
+    }
+    let line_start = write_trivia(
+        output,
+        source,
+        leading,
+        indent,
+        previous.is_none() || after_open,
+    );
+    if current == TokenKind::RBrace && !line_start {
+        output.push('\n');
+        true
+    } else {
+        line_start
+    }
 }
 
 fn write_trivia(
@@ -377,6 +416,42 @@ mod tests {
     }
 
     #[test]
+    fn empty_braces_collapse_but_comments_keep_their_block() {
+        assert_formats(&[
+            ("fn main(){}", "fn main() {}\n"),
+            ("fn main(){\n\t\n} // 完成", "fn main() {} // 完成\n"),
+            (
+                "fn main(){if true {} else { }}",
+                "fn main() {\n    if true {} else {}\n}\n",
+            ),
+            (
+                "fn main(){if true { /* 说明 */ } else {}}",
+                "fn main() {\n    if true {\n        /* 说明 */\n    } else {}\n}\n",
+            ),
+            (
+                "fn main(){// 暂不执行\n}",
+                "fn main() {\n    // 暂不执行\n}\n",
+            ),
+            (
+                "fn main(){/* a /* b */ c */}",
+                "fn main() {\n    /* a /* b */ c */\n}\n",
+            ),
+            (
+                "fn main(){let a=[{};2];_=a}",
+                "fn main() {\n    let a = [{}; 2];\n    _ = a\n}\n",
+            ),
+            (
+                "struct Empty {}\nfn main(){let e=Empty{};_=e}",
+                "struct Empty {}\nfn main() {\n    let e = Empty {};\n    _ = e\n}\n",
+            ),
+            (
+                "fn first() {\r\n}\r\nfn second() { }",
+                "fn first() {}\nfn second() {}\n",
+            ),
+        ]);
+    }
+
+    #[test]
     fn end_of_file_keeps_trailing_and_comment_only_source() {
         assert_formats(&[
             ("// only", "// only\n"),
@@ -394,13 +469,13 @@ mod tests {
             ),
             (
                 "fn main(){} // done\n// end",
-                "fn main() {\n} // done\n// end\n",
+                "fn main() {} // done\n// end\n",
             ),
             (
                 "fn main(){}\n/* a /* b */ c */",
-                "fn main() {\n}\n/* a /* b */ c */\n",
+                "fn main() {}\n/* a /* b */ c */\n",
             ),
-            ("fn main(){}    \n\n", "fn main() {\n}\n"),
+            ("fn main(){}    \n\n", "fn main() {}\n"),
             (" \t\n", "\n"),
         ]);
     }

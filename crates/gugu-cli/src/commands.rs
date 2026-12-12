@@ -173,7 +173,7 @@ fn scaffold(dir: &Path, options: &GlobalArgs) -> Result<Vec<PathBuf>, String> {
     let (entry, body) = if options.lib {
         (src.join("lib.gg"), "fn answer() int {\n    return 42\n}\n")
     } else {
-        (src.join("main.gg"), "fn main() {\n}\n")
+        (src.join("main.gg"), "fn main() {}\n")
     };
     // init 进已有源码的目录时不覆盖入口；占位符号链接同样不穿透。
     if write_new(&entry, body)? {
@@ -804,6 +804,12 @@ mod tests {
             )
         );
         assert!(written.iter().any(|path| path.ends_with("main.gg")));
+        let entry = fs::read_to_string(dir.join("src/main.gg")).unwrap();
+        assert_eq!(entry, "fn main() {}\n");
+        assert_eq!(
+            gugu_compiler::format_source("src/main.gg", &entry).unwrap(),
+            entry
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }
