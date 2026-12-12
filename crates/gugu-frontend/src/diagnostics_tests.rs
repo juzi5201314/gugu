@@ -33,9 +33,8 @@ const TARGET: TargetName = TargetName::X86_64Linux;
 
 #[test]
 fn lowering_errors_retain_the_call_span_through_the_query_cache() {
-    // TypeId 已有标准库格式化实现；用尚未登记的 Default 保留内建调用诊断覆盖。
-    let source =
-        "//! 保留调用诊断。\n\nfn main() {\n    let value: int = int::default()\n    _ = value\n}";
+    // 标量已有标准库实现；元组 Default 仍走未登记的内建调用诊断。
+    let source = "//! 保留调用诊断。\n\nfn main() {\n    let value: (int, bool) = Default::default()\n    _ = value\n}";
     let compiler = Compiler::shared();
     for _ in 0..2 {
         let compilation =
@@ -48,14 +47,14 @@ fn lowering_errors_retain_the_call_span_through_the_query_cache() {
             .unwrap_or_else(|| panic!("{:?}", compilation.diagnostics().items()));
         assert_eq!(error.message(), "内建 trait 方法没有登记 lowering");
         let span = error.span().expect("未实现的内建调用必须保留表达式位置");
-        assert_eq!((span.line(), span.column()), (4, 22));
+        assert_eq!((span.line(), span.column()), (4, 30));
         assert_eq!(
             &source[span.start() as usize..span.end() as usize],
-            "int::default()"
+            "Default::default()"
         );
         let rendered = error.render_human(compilation.source_map(), false);
-        assert!(rendered.contains("src/main.gg:4:22"), "{rendered}");
-        assert!(rendered.contains("int::default()"), "{rendered}");
+        assert!(rendered.contains("src/main.gg:4:30"), "{rendered}");
+        assert!(rendered.contains("Default::default()"), "{rendered}");
     }
 }
 /// `Input::Sources` 行的入口与源码根，与 `frontend/stage10_tests.rs` 的约定一致。

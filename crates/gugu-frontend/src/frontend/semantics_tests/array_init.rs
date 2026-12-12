@@ -40,10 +40,16 @@ fn accepts(source: &str, length: hir::ArrayLength) -> hir::Validated {
 }
 
 fn plans(hir: &hir::Validated) -> Vec<&hir::ArrayInitLoop> {
+    plans_in(hir, "main.gg")
+}
+
+fn plans_in<'a>(hir: &'a hir::Validated, path: &str) -> Vec<&'a hir::ArrayInitLoop> {
+    // 安装的标准库已有自己的初始化循环；按源文件分别验证，不能替代用户代码中的证明。
     hir.module()
         .owners
         .iter()
         .flat_map(|owner| &owner.expressions)
+        .filter(|expression| hir.module().sources[expression.location.source as usize].path == path)
         .filter_map(|expression| match &expression.kind {
             hir::ExprKind::For {
                 initializations, ..
@@ -52,6 +58,15 @@ fn plans(hir: &hir::Validated) -> Vec<&hir::ArrayInitLoop> {
         })
         .flatten()
         .collect()
+}
+
+#[test]
+fn array_default_has_its_own_symbolic_initialization_plan() {
+    let hir = check("fn main() {}", &QueryEngine::new()).unwrap();
+    assert!(plans(&hir).is_empty());
+    let defaults = plans_in(&hir, "std/mem.gg");
+    assert_eq!(defaults.len(), 1);
+    assert!(matches!(defaults[0].length, hir::ArrayLength::Param(_)));
 }
 
 #[test]
@@ -64,6 +79,9 @@ fn array_init_loop_positive_contracts() {
     let mut invalid = hir.module().clone();
     for owner in &mut invalid.owners {
         for expression in &mut owner.expressions {
+            if invalid.sources[expression.location.source as usize].path != "main.gg" {
+                continue;
+            }
             if let hir::ExprKind::For {
                 initializations, ..
             } = &mut expression.kind

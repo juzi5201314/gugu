@@ -1,0 +1,31 @@
+//! 默认构造遵循具体实现；零长数组不得尝试构造元素。
+use std.io.{println}
+
+struct Bare {}
+struct Count { value: int }
+static CALLS: int = 0
+impl Default for Count {
+    fn default() Self {
+        CALLS += 1
+        Count { value: CALLS }
+    }
+}
+
+fn fresh[T: Default](_value: T) T = Default::default()
+
+fn main() {
+    let unit: () = Default::default()
+    let none: Option[Bare] = Default::default()
+    println(unit, "|", bool::default(), "|", char::default() == '\0', "|", string::default() == "")
+    println(i8::default(), i16::default(), i32::default(), int::default(), i128::default())
+    println(byte::default(), u16::default(), u32::default(), uint::default(), u128::default())
+    let inferred = fresh(Some(Bare {}))
+    println(match none { None => true, Some(_) => false }, "|", match inferred { None => true, Some(_) => false })
+    let empty: [Count; 0] = Default::default()
+    println(empty.len(), "|", CALLS)
+    let values: [Count; 3] = Default::default()
+    println(values[0].value, "|", values[1].value, "|", values[2].value, "|", CALLS)
+    let nested: [[Option[int]; 2]; 2] = Default::default()
+    println(nested)
+    println(fresh(9), "|", fresh("before") == "", "|", fresh(Count { value: 0 }).value)
+}

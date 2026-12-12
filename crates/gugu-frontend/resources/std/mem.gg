@@ -1,6 +1,31 @@
 use std.runtime.pinning.{pin_prepare, pin_acquire, pin_release}
 use std.runtime.heap.{gc_arena_local_reset, gc_arena_local_destroy, gc_arena_shared_reset, gc_arena_shared_destroy}
 
+impl Default for () { fn default() Self = () }
+impl Default for bool { fn default() Self = false }
+impl Default for char { fn default() Self = '\0' }
+impl Default for string { fn default() Self = "" }
+impl Default for i8 { fn default() Self = 0 }
+impl Default for i16 { fn default() Self = 0 }
+impl Default for i32 { fn default() Self = 0 }
+impl Default for int { fn default() Self = 0 }
+impl Default for i128 { fn default() Self = 0 }
+impl Default for byte { fn default() Self = 0 }
+impl Default for u16 { fn default() Self = 0 }
+impl Default for u32 { fn default() Self = 0 }
+impl Default for uint { fn default() Self = 0 }
+impl Default for u128 { fn default() Self = 0 }
+impl[T] Default for Option[T] { fn default() Self = None }
+
+impl[T: Default, comptime N: int] Default for [T; N] {
+    fn default() Self {
+        // 每个槽独立调用 T 的实现；零长数组没有调用，也不构造种子值。
+        let result: [T; N]
+        for i in 0..N { result[i] = Default::default() }
+        result
+    }
+}
+
 // 单态化选中内建 Clone 后复用普通取值，按具体类型完成语义复制和 COW 封存。
 fn clone_value[T](value: &T) T = *value
 

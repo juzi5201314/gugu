@@ -8,6 +8,57 @@ fn aggregate_traits_preserve_element_implementations() {
 }
 
 #[test]
+fn default_values_call_each_element_and_leave_empty_arrays_untouched() {
+    let actual = printing::output(include_str!("fixtures/default_values.gg"), &[]);
+    assert_eq!(
+        actual,
+        [
+            "()|false|true|true\n",
+            "00000\n",
+            "00000\n",
+            "true|true\n",
+            "0|0\n",
+            "1|2|3|3\n",
+            "[[None, None], [None, None]]\n",
+            "0|true|4\n",
+        ]
+        .into_iter()
+        .map(|text| (1, text.as_bytes().to_vec()))
+        .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn default_requires_element_evidence_and_rejects_user_overrides() {
+    for (source, code, message) in [
+        (
+            "struct Missing {}\nfn main() { let a: [Missing; 0] = Default::default()\n _ = a }",
+            crate::DiagnosticCode::InvalidType,
+            "Missing 不满足 trait Default",
+        ),
+        (
+            "impl Default for int { fn default() Self = 7 }\nfn main() {}",
+            crate::DiagnosticCode::InvalidDeclaration,
+            "不能覆盖编译器提供的语言实现",
+        ),
+    ] {
+        let compiled = Compiler::shared().compile_sema_for_test(CompileRequest::single_file(
+            "main.gg",
+            source,
+            TargetName::X86_64Linux,
+        ));
+        assert!(!compiled.is_success(), "{source}");
+        let errors = compiled.diagnostics().items();
+        assert!(
+            errors
+                .iter()
+                .any(|error| { error.code() == code && error.message().contains(message) }),
+            "{source}: {errors:?}"
+        );
+    }
+}
+
+#[test]
 fn associated_constants_select_each_generic_receiver_and_trait_argument() {
     associated_constants(TargetName::X86_64Linux);
 }
