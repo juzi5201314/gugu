@@ -40,7 +40,7 @@ pub const DYNAMIC_ROOT_FLAG_INITIALIZED: u64 = 1;
 /// 后续类别（协程结果之外的 channel 槽、select 获胜项、Join 结果、active TurnRegion、消息、
 /// pin 记录）在各自生产者落地时按同一枚举追加判别值，在此之前不预登记空种类。
 pub const DYNAMIC_ROOT_KIND_SPAWN_PAYLOAD: u64 = 0;
-/// 已结束协程的结果字：载荷槽是冷记录里的结果槽，`count` 为 1，描述为 lane map。
+/// 已结束协程的结果字：载荷槽是冷记录里的结果槽，`count` 为 1 或 2，描述为 lane map。
 pub const DYNAMIC_ROOT_KIND_RESULT: u64 = 1;
 /// channel 环槽：载荷槽是环内的那条槽，描述是**元素类型的受管车道表地址**（表首字为条数，
 /// 其后每条是 `(偏移, lane map 编码)`），因为环里存的是任意类型的内联字节，车道偏移不固定。

@@ -636,9 +636,9 @@ fn roots_pack_lane_offset(lane: uint) uint {
 /// 遍历处理器的 typed 动态根登记表，把每条载荷的受管车道写进 `out`。
 ///
 /// 载荷描述按类别解释，都是 lane map 语义（每个车道 3 位，0 = 非根，n+1 = 栈图根种类判别值 n）：
-/// spawn 参数包的车道按包内固定布局排布，结果载荷只有一个车道、就是结果槽本身，channel 环槽的
+/// spawn 参数包的车道按包内固定布局排布，直接结果载荷按两个结果字的物理位置排布，channel 环槽的
 /// 描述是元素类型的受管车道表（表首字为条数，其后每条是 `(偏移, 编码)`）。因此这里按车道精确
-/// 取根，不做任何保守扫描；未知类别、未初始化载荷、越过车道数的 `count`、结果载荷里非 0 的
+/// 取根，不做任何保守扫描；未知类别、未初始化载荷、越过车道数的 `count`、结果载荷里越界的
 /// 车道号都是 RuntimeInvariant fatal，绝不跳过。返回需要的根数（写满时只截断记录、不丢 `needed`）。
 pub fn gc_visit_dynamic_roots(processor: uint, out: uint, capacity: uint) uint {
     // 登记表是**稀疏**的：发布填第一个空槽、结清把该槽清零。因此不能按 `0..count`
@@ -670,13 +670,13 @@ pub fn gc_visit_dynamic_roots(processor: uint, out: uint, capacity: uint) uint {
         } else {
             let lanes = roots_word(record + DYNAMIC_ROOT_COUNT_OFFSET)
             if lanes > COROUTINE_PACK_LANES { roots_fail(uint(12), lanes, COROUTINE_PACK_LANES, slot, 0, 0) }
+            if kind == DYNAMIC_ROOT_KIND_RESULT && lanes > 2 { roots_fail(uint(13), lanes, kind, slot, 0, 0) }
             let lane: uint = 0
             while lane < lanes {
                 let code = (map >> (lane * COROUTINE_PACK_TRACE_BITS)) & uint(7)
                 if code != COROUTINE_PACK_TRACE_NONE {
                     let address = if kind == DYNAMIC_ROOT_KIND_RESULT {
-                        if lane != 0 { roots_fail(uint(13), lane, kind, slot, 0, 0) }
-                        slot
+                        slot + lane * 8
                     } else {
                         slot + roots_pack_lane_offset(lane)
                     }

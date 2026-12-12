@@ -67,15 +67,15 @@ pub const PROCESSOR_DYNAMIC_ROOTS_OFFSET: uint = 4064
 /// 冷记录的载荷发布状态字（与 Rust 侧 `CoroutineCold` 同偏移同语义）。
 ///
 /// 载荷的生死互不重叠，因此一个状态字足够表达：位 0 = spawn 参数包已发布（入队前发布、结束时
-/// 就地结清），位 1 = 结果载荷已发布（结束时发布、被 Join/select 取走时结清），位 3 起 3 位是
-/// 结果根的栈图根种类判别值（0 = 结果字不含根，非 0 时结束时必须发布结果登记）。位必须按顺序
+/// 就地结清），位 1 = 结果载荷已发布（结束时发布、被 Join/select 取走时结清），位 3..5 和
+/// 8..10 分别记录结果两字的根种类（0 = 该字不含根，任一字含根就发布结果登记）。位必须按顺序
 /// 推进：没有发布过结果的协程不允许结清结果，重复结清是不变量错误。
 pub const COROUTINE_COLD_PAYLOAD_STATE_OFFSET: uint = 504
 /// 位 0：spawn 参数包已发布，结束时必须结清。
 pub const COROUTINE_COLD_SPAWN_PUBLISHED_BIT: uint = 1
 /// 位 1：结果载荷已发布，被 Join 或 select 取走时必须结清。
 pub const COROUTINE_COLD_RESULT_PUBLISHED_BIT: uint = 2
-/// 结果根种类位段：位 3 起 3 位，lane map 编码（0 = 结果字不含根，n+1 = 栈图根种类判别值 n，
+/// 结果根种类位段：位 3..5 和 8..10，lane map 编码（0 = 该字不含根，n+1 = 栈图根种类判别值 n，
 /// 即 Direct=1、Interior=2、Handle=3、Compressed=4、StackInterior=5）。
 pub const COROUTINE_COLD_RESULT_KIND_SHIFT: uint = 3
 pub const COROUTINE_COLD_RESULT_KIND_MASK: uint = 7
@@ -83,6 +83,8 @@ pub const COROUTINE_COLD_RESULT_KIND_MASK: uint = 7
 pub const COROUTINE_RESULT_SRET: uint = 8
 /// 直接浮点结果由返回片段保存在邮箱的 required 槽，和栈增长互斥。
 pub const COROUTINE_RESULT_FLOAT: uint = 16
+/// spawn 第四参的位 5..7：第二个直接结果字的根种类。
+pub const COROUTINE_RESULT_SECOND_SHIFT: uint = 5
 const COROUTINE_FLOAT_RETURN_OFFSET: uint = 24
 /// 冷记录里结果字槽的偏移；结束写、Join 取，`take_result` 是该字的唯读取入口。
 pub const COROUTINE_COLD_COMPLETION_OFFSET: uint = 368
@@ -703,12 +705,16 @@ pub fn finish_hot(hot: uint, value: uint, second: uint) {
     if state & COROUTINE_COLD_SPAWN_PUBLISHED_BIT != 0 {
         dynamic_root_retire(processor, hot)
     }
-    // 受管结果字在 Join 取走之前只存在于冷记录里，必须按编译期给出的根种类登记：lane map 的
-    // 车道 0 指向结果槽本身，载荷对象由自带描述符描述。标量结果不登记。
-    let kind = (state >> COROUTINE_COLD_RESULT_KIND_SHIFT) & COROUTINE_COLD_RESULT_KIND_MASK
-    if kind != 0 {
-        dynamic_root_publish(processor, hot, cold + COROUTINE_COLD_RESULT_OFFSET, kind, 1, DYNAMIC_ROOT_KIND_RESULT)
-        store_word(cold + COROUTINE_COLD_PAYLOAD_STATE_OFFSET, (state & COROUTINE_COLD_SPAWN_PUBLISHED_BIT) | indirect | kind << COROUTINE_COLD_RESULT_KIND_SHIFT | COROUTINE_COLD_RESULT_PUBLISHED_BIT)
+    // 去掉 sret、浮点标志的间隔，恢复按物理位置编码的 lane map。闭包第一字是代码，
+    // 第二字才是环境；即使第一字不含根也不能把第二字左移登记。
+    let result = state >> COROUTINE_COLD_RESULT_KIND_SHIFT
+    let low = result & COROUTINE_COLD_RESULT_KIND_MASK
+    let high = (result >> COROUTINE_RESULT_SECOND_SHIFT) & COROUTINE_COLD_RESULT_KIND_MASK
+    let trace = low | (high << COROUTINE_PACK_TRACE_BITS)
+    if trace != 0 {
+        let count = if high == 0 { uint(1) } else { uint(2) }
+        dynamic_root_publish(processor, hot, cold + COROUTINE_COLD_RESULT_OFFSET, trace, count, DYNAMIC_ROOT_KIND_RESULT)
+        store_word(cold + COROUTINE_COLD_PAYLOAD_STATE_OFFSET, state | COROUTINE_COLD_RESULT_PUBLISHED_BIT)
     } else {
         store_word(cold + COROUTINE_COLD_PAYLOAD_STATE_OFFSET, (state & COROUTINE_COLD_SPAWN_PUBLISHED_BIT) | indirect)
     }

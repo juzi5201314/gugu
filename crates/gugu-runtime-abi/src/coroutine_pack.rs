@@ -21,6 +21,8 @@ pub const COROUTINE_RESULT_BYTES: u64 = 16;
 pub const COROUTINE_RESULT_SRET: u64 = 1 << 3;
 /// spawn 第四参的位 4：直接返回的标量从浮点寄存器取位，不是 GC 根。
 pub const COROUTINE_RESULT_FLOAT: u64 = 1 << 4;
+/// spawn 第四参的位 5..7：直接返回的第二个整数车道的根种类。
+pub const COROUTINE_RESULT_SECOND_SHIFT: u64 = 5;
 
 /// 整数车道在包内的相对偏移。
 pub const fn coroutine_pack_integer_offset(lane: usize) -> usize {

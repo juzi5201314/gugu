@@ -1,0 +1,36 @@
+//! 直接返回的两字值必须按真实 ABI 位置分别保活，不能把代码地址或整数当成根。
+use std.test.{assert}
+
+fn closure() fn(int) int {
+    let n = 40
+    fn(x: int) int = n + x
+}
+
+fn pair() (&int, &int) {
+    let first = 5
+    let second = 8
+    (&first, &second)
+}
+
+fn tail() (int, &int) {
+    let n = 22
+    (17, &n)
+}
+
+fn main() {
+    let a = async closure()
+    let b = async pair()
+    let c = async tail()
+    match a.wait() {
+        Ok(f) => assert(f(2) == 42),
+        Err(_) => panic("closure"),
+    }
+    match b.wait() {
+        Ok((x, y)) => assert(*x + *y == 13),
+        Err(_) => panic("pair"),
+    }
+    match c.wait() {
+        Ok((x, y)) => assert(x + *y == 39),
+        Err(_) => panic("tail"),
+    }
+}

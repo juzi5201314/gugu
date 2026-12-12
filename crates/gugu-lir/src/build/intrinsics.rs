@@ -8,8 +8,8 @@ use crate::gir::placement::PlacementKind;
 use crate::runtime::{
     COROUTINE_PACK_ALIGN, COROUTINE_PACK_BYTES, COROUTINE_PACK_FLOAT_LANES,
     COROUTINE_PACK_INTEGER_LANES, COROUTINE_PACK_TRACE_NONE, COROUTINE_RESULT_FLOAT,
-    COROUTINE_RESULT_SRET, coroutine_pack_float_offset, coroutine_pack_integer_offset,
-    coroutine_pack_trace_code, coroutine_pack_trace_shift,
+    COROUTINE_RESULT_SECOND_SHIFT, COROUTINE_RESULT_SRET, coroutine_pack_float_offset,
+    coroutine_pack_integer_offset, coroutine_pack_trace_code, coroutine_pack_trace_shift,
 };
 use crate::{gir::body as g, hir};
 
@@ -898,7 +898,7 @@ impl Builder<'_> {
         }
     }
 
-    /// sret 结果字指向带描述符的完整载荷对象，直接返回仍按首车道根种类登记。
+    /// sret 结果字指向完整载荷对象；直接返回按 ABI 位置登记两字，不能跳过非根车道。
     fn spawn_result_kind(&self, ty: u32) -> Result<u64, Diagnostic> {
         let Some(payload) = self.spawn_result_type(ty)? else {
             return Ok(0);
@@ -909,11 +909,16 @@ impl Builder<'_> {
         if matches!(self.kind(payload), TypeKind::Float(_)) {
             return Ok(COROUTINE_RESULT_FLOAT);
         }
-        Ok(self
-            .roots(payload)
-            .first()
-            .and_then(|(_, provenance)| provenance.root_kind())
-            .map_or(0, coroutine_pack_trace_code))
+        let mut result = 0;
+        for (offset, _, lane) in self.abi_lanes(payload) {
+            let shift = match offset {
+                0 => 0,
+                8 => COROUTINE_RESULT_SECOND_SHIFT,
+                _ => return Err(invalid("协程直接结果车道超过两字")),
+            };
+            result |= self.lane_trace(&lane, 0) << shift;
+        }
+        Ok(result)
     }
 
     /// `spawn(code, env, trace, result_kind)`：把内部 ABI 车道放进 9 个整数槽和 8 个浮点槽。

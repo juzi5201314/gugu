@@ -36,6 +36,26 @@ fn async_methods_launch_the_selected_generic_and_trait_instances() {
 }
 
 #[test]
+fn async_results_keep_roots_in_their_physical_lanes() {
+    let calls = run_async(
+        include_str!("fixtures/async_result_roots.gg"),
+        TargetName::X86_64Linux,
+    );
+    let high = crate::runtime::COROUTINE_RESULT_SECOND_SHIFT;
+    let direct = crate::runtime::coroutine_pack_trace_code(0);
+    let interior = crate::runtime::coroutine_pack_trace_code(1);
+    let kinds: Vec<_> = calls.iter().map(|(_, args)| args[0]).collect();
+    assert_eq!(
+        kinds,
+        [
+            direct << high,
+            interior | (interior << high),
+            interior << high
+        ]
+    );
+}
+
+#[test]
 fn async_float_lanes_preserve_width_bits_and_independent_bank_order() {
     let calls = run_async(
         include_str!("fixtures/async_float_lanes.gg"),

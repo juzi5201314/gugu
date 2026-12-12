@@ -2382,6 +2382,13 @@ fn coroutine_pack_layout_matches_the_scheduler_mirror() {
         source_uint_constant(super::RUNTIME_SCHEDULER_SOURCE, "COROUTINE_RESULT_FLOAT"),
         pack::COROUTINE_RESULT_FLOAT,
     );
+    assert_eq!(
+        source_uint_constant(
+            super::RUNTIME_SCHEDULER_SOURCE,
+            "COROUTINE_RESULT_SECOND_SHIFT"
+        ),
+        pack::COROUTINE_RESULT_SECOND_SHIFT,
+    );
     let float_slot = source_uint_constant(
         super::RUNTIME_SCHEDULER_SOURCE,
         "COROUTINE_FLOAT_RETURN_OFFSET",

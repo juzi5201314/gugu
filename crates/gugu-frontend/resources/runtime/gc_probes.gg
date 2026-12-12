@@ -5,7 +5,7 @@ use std.runtime.gc.{gc_config_arena_bytes, gc_config_block_bytes, gc_config_card
 use std.runtime.heap.{gc_alloc_slow, gc_move_one, heap_large_resolve, heap_local_arena, heap_mark_begin, heap_mark_end, heap_mark_test_and_set, heap_metadata, heap_resolve_object, heap_stack_scanned, heap_word, ARENA_CARDS_OFFSET, ARENA_MARK_OFFSET, ARENA_PAGE_COVER_OFFSET, CONTROL_FORWARDED, CONTROL_GENERATION_MASK, CONTROL_GENERATION_SHIFT, CONTROL_LARGE_OBJECT, CONTROL_TYPE_MASK, EDGE_RECORDS_OFFSET, EDGE_RECORD_BYTES, GENERATION_OLD, PROCESSOR_BARRIER_SCRATCH_OFFSET, PROCESSOR_EDGE_SCRATCH_OFFSET}
 use std.runtime.trace.{trace_advance, trace_arena_slots, trace_begin, trace_complete, trace_cursor, trace_grant, trace_last_op, trace_last_word, trace_open, trace_pointers, trace_spent, TRACE_COMPLETE, TRACE_PENDING, TRACE_VISIT}
 use std.runtime.channel.{channel_new, channel_receive, channel_send}
-use std.runtime.roots.{gc_walk_roots, gc_visit_dynamic_roots, gc_roots_section, gc_roots_base, gc_roots_length, gc_root_function as root_function, gc_root_map as root_map, ROOT_KIND_DIRECT, ROOT_KIND_INTERIOR, ROOT_NO_ENTRY, ROOT_SCAN_HEADER_BYTES, SAFEPOINT_KIND_CALL_RETURN}
+use std.runtime.roots.{gc_walk_roots, gc_visit_dynamic_roots, gc_roots_section, gc_roots_base, gc_roots_length, gc_root_function as root_function, gc_root_map as root_map, ROOT_KIND_DIRECT, ROOT_KIND_INTERIOR, ROOT_NO_ENTRY, ROOT_RECORD_BYTES, ROOT_SCAN_HEADER_BYTES, SAFEPOINT_KIND_CALL_RETURN}
 use std.runtime.scheduler.{yield_now, dynamic_root_count, dynamic_root_record, COROUTINE_COLD_RESULT_OFFSET, COROUTINE_PACK_LANES, DYNAMIC_ROOT_COUNT_OFFSET, DYNAMIC_ROOT_DESCRIPTOR_OFFSET, DYNAMIC_ROOT_FLAG_INITIALIZED, DYNAMIC_ROOT_FLAGS_OFFSET, DYNAMIC_ROOT_KIND_CHANNEL_SLOT, DYNAMIC_ROOT_KIND_OFFSET, DYNAMIC_ROOT_KIND_SPAWN_PAYLOAD, DYNAMIC_ROOT_SLOT_OFFSET}
 use std.runtime.collect.{gc_collect_major, gc_collect_minor, gc_evacuated_objects, gc_major_cycles, gc_minor_cycles, gc_reclaimed_bytes}
 use std.runtime.region.{region_exports, region_new, region_pin, region_promote, region_reset, region_transfer, region_unpin}
@@ -430,8 +430,8 @@ fn root_map_child(carried: fn(int) int, control: uint, scratch: uint) uint {
     words[1]
 }
 
-/// 结果探针的子协程：无参数、返回一个捕获闭包。闭包在机器层是两个车道，因此结果字必然指向
-/// 带描述符的受管载荷对象——正是需要在 Join 取走之前保持为根的那类结果。
+/// 结果探针的子协程：无参数、返回一个捕获闭包。两个车道中第一字是代码地址，
+/// 第二字才是 Join 取走之前必须保持为根的环境指针。
 fn result_child() fn(int) int {
     let base: int = 11
     let closure: fn(int) int = fn(add: int) int = base + add
@@ -614,7 +614,7 @@ pub fn root_map_probe() uint {
             return 66
         }
         _ = child
-        // 结果载荷：子协程返回捕获闭包后、Join 取走前，结果字必须是已登记的 DIRECT 根，
+        // 结果载荷：子协程返回捕获闭包后、Join 取走前，次字环境必须是已登记的 DIRECT 根，
         // 而且 Join 交给调用方的就是同一个载荷对象。
         let holder = async result_child()
         yield_now()
@@ -635,20 +635,20 @@ pub fn root_map_probe() uint {
         let result_address = probe_word(result_head)
         let result_kind = probe_word(result_head + 8)
         let result_value = probe_word(result_head + 16)
-        if result_address != holder_cold + COROUTINE_COLD_RESULT_OFFSET || result_kind != ROOT_KIND_DIRECT || result_value == 0 {
+        if result_address != holder_cold + COROUTINE_COLD_RESULT_OFFSET + 8 || result_kind != ROOT_KIND_DIRECT || result_value == 0 {
             probe_fail(uint(74), result_address, result_kind, holder_cold)
             probe_fail(uint(174), result_value, uint(0), uint(0))
             return 74
         }
-        // 取走路径必须整份交付载荷：两字闭包的第一字是已登记的对象，第二字必须与冷记录里的
-        // 第二个机器字一致；只搬一个字的实现会让第二字停在未初始化车道。
-        let expected_second = probe_word(holder_cold + COROUTINE_COLD_RESULT_OFFSET + 8)
+        // 取走路径必须整份交付载荷：两字闭包的第二字是已登记的环境，第一字必须与冷记录里的
+        // 代码地址一致。除了逐字比较，还要调用闭包验证捕获值可用。
+        let expected_code = probe_word(holder_cold + COROUTINE_COLD_RESULT_OFFSET)
         match holder.wait() {
             Ok(carried) => {
                 let carried_words: [uint; 2] = std.mem.transmute[fn(int) int, [uint; 2]](carried)
-                if carried_words[0] != result_value || carried_words[1] != expected_second {
+                if carried_words[0] != expected_code || carried_words[1] != result_value || carried(1) != 12 {
                     probe_fail(uint(75), carried_words[0], carried_words[1], result_value)
-                    probe_fail(uint(175), expected_second, uint(0), uint(0))
+                    probe_fail(uint(175), expected_code, uint(0), uint(0))
                     return 75
                 }
                 _ = carried
@@ -659,7 +659,7 @@ pub fn root_map_probe() uint {
             }
         }
         if dynamic_root_count(probe_processor()) != 0 {
-            probe_fail(uint(76), dynamic_root_count(probe_processor()), expected_second, uint(0))
+            probe_fail(uint(76), dynamic_root_count(probe_processor()), expected_code, uint(0))
             return 76
         }
         // channel 环槽：容量 1 的闭包通道，发送后、接收前，环里那条槽必须是已登记的 DIRECT 根，
@@ -727,6 +727,39 @@ pub fn root_map_probe() uint {
     0
 }
 
+fn pair_child() (&int, &int) {
+    let first = 17
+    let second = 25
+    (&first, &second)
+}
+
+/// 一条结果登记可以同时产生两条内部根；取走时只撤销一次登记。
+fn result_pair_probe(processor: uint, buffer: uint, baseline: uint) uint {
+    let job = async pair_child()
+    yield_now()
+    let hot = unsafe { std.mem.transmute[Join[(&int, &int)], uint](job) }
+    let result = probe_word(hot + 48) + COROUTINE_COLD_RESULT_OFFSET
+    if dynamic_root_count(processor) != baseline + 1 { return 120 }
+    probe_store_word(buffer, uint(0))
+    probe_store_word(buffer + 8, uint(0))
+    let visited = gc_visit_dynamic_roots(processor, buffer, uint(4))
+    if visited != 2 { return 121 }
+    let index: uint = 0
+    while index < 2 {
+        let entry = buffer + ROOT_SCAN_HEADER_BYTES + index * ROOT_RECORD_BYTES
+        let address = result + index * 8
+        if probe_word(entry) != address || probe_word(entry + 8) != ROOT_KIND_INTERIOR
+            || probe_word(entry + 16) != probe_word(address) { return 122 }
+        index += 1
+    }
+    match job.wait() {
+        Ok((a, b)) => { if *a != 17 || *b != 25 { return 123 } }
+        Err(_) => { return 124 }
+    }
+    if dynamic_root_count(processor) != baseline { return 125 }
+    0
+}
+
 /// select 发送必须像普通 send 一样登记环槽内的引用；不能只在出队时尝试结清。
 fn select_send_probe(processor: uint, buffer: uint, baseline: uint) uint {
     let mail = chan[&int](1)
@@ -750,8 +783,8 @@ fn select_send_probe(processor: uint, buffer: uint, baseline: uint) uint {
 /// select 获胜项：join 分支的登记/结清时序与载荷整份交付都必须在 select 提交路径上成立。
 ///
 /// 断言：结果发布后 `dynamic_root_count == baseline + 1`；访客按 lane map 读出 `DIRECT` 根、
-/// 地址等于冷记录里的结果字槽；select 分支拿到 `Ok` 且两字闭包整份到齐（第一字等于登记值、
-/// 第二字等于冷记录里的第二个机器字，即 `commit_case` 的 join 分支确实把记录里 `+40` 的元素
+/// 地址等于冷记录里的第二个结果字槽；select 分支拿到 `Ok` 且两字闭包整份到齐（第二字等于登记值、
+/// 第一字等于原始代码地址，即 `commit_case` 的 join 分支确实把记录里 `+40` 的元素
 /// 描述符交给了 `take_result`）；select 取走后登记回到 `baseline`。
 pub fn select_probe() uint {
     let processor = probe_processor()
@@ -774,21 +807,21 @@ pub fn select_probe() uint {
     let visited = gc_visit_dynamic_roots(processor, buffer, uint(4))
     let head = buffer + ROOT_SCAN_HEADER_BYTES
     if visited != 1
-        || probe_word(head) != holder_cold + COROUTINE_COLD_RESULT_OFFSET
+        || probe_word(head) != holder_cold + COROUTINE_COLD_RESULT_OFFSET + 8
         || probe_word(head + 8) != ROOT_KIND_DIRECT
     {
         probe_fail(uint(111), visited, probe_word(head), holder_cold)
         return 111
     }
     let registered = probe_word(head + 16)
-    let registered_second = probe_word(holder_cold + COROUTINE_COLD_RESULT_OFFSET + 8)
+    let code = probe_word(holder_cold + COROUTINE_COLD_RESULT_OFFSET)
     let arm_failure: uint = 0
     select {
         let value = holder.wait() => {
             match value {
                 Ok(payload) => {
                     let payload_words: [uint; 2] = unsafe { std.mem.transmute[fn(int) int, [uint; 2]](payload) }
-                    if payload_words[0] != registered || payload_words[1] != registered_second {
+                    if payload_words[0] != code || payload_words[1] != registered || payload(1) != 12 {
                         arm_failure = 112
                     }
                     _ = payload
@@ -808,6 +841,8 @@ pub fn select_probe() uint {
         probe_fail(uint(114), dynamic_root_count(processor), baseline, uint(0))
         return 114
     }
+    let failure = result_pair_probe(processor, buffer, baseline)
+    if failure != 0 { return failure }
     select_send_probe(processor, buffer, baseline)
 }
 
