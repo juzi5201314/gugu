@@ -134,6 +134,11 @@ fn idle_scheduler_keeps_live_coroutines_until_a_ready_event_x64() {
 }
 
 #[test]
+fn idle_scheduler_keeps_live_coroutines_until_a_ready_event_windows() {
+    idle_scheduler(TargetName::X86_64Windows);
+}
+
+#[test]
 fn idle_scheduler_keeps_live_coroutines_until_a_ready_event_a64() {
     idle_scheduler(TargetName::Aarch64Macos);
 }

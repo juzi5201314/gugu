@@ -112,6 +112,7 @@ runtime 可以使用多于 `parallelism` 的 OS 线程处理阻塞系统调用�
 | 所有用户协程自然结束 | 若没有未处理分离 panic，则记录 `Success`；否则记录 `UnhandledPanic`，然后退出 |
 
 主协程正常返回后，runtime 不隐式取消用户协程，也不因为 channel、锁、`select {}` 或外部调用永久阻塞而推断死锁。需要提前结束必须由程序显式取消任务、关闭资源或调用 `std.process.exit`。
+停在 `recv` 的协程仍计入存活数。调度器在没有就绪任务时可以休眠；若另一个存活协程随后发送消息，接收者应恢复，双方结束后再自然退出。
 
 主协程尚未返回时也遵守相同规则：满 channel 的 `send`、空 channel 的 `recv` 即使没有其它就绪协程或外部等待源，也只保持等待，不触发 runtime invariant 终止。`Result[(), E]` 的入口结果必须完整交付后再决定退出类别；`Ok(())` 与 `Err(e)` 均遵守普通返回值的布局与清理规则，`Err(e)` 的错误文本按 `Print` 写入 stderr。
 

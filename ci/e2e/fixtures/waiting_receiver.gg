@@ -1,0 +1,14 @@
+//! 主协程返回后，调度器仍保留等待任务的协程和唤醒源。
+use std.io.{println}
+use std.time.{sleep, Duration}
+
+fn main() {
+    let jobs = chan[int](0)
+    async {
+        match jobs.recv() { Ok(v) => println(v), Err(_) => panic("任务尚未交付") }
+    }
+    _ = async {
+        sleep(Duration::from_millis(1))
+        jobs.send(42)
+    }
+}
