@@ -100,6 +100,7 @@ pub(super) fn pinned_old_field_survives_minor_after_young_store() {
         [0]
     );
     let moved = word(&memory, OLD + 16);
+    assert_eq!(word(&memory, COORDINATOR + 96), 0, "搬迁不是回收");
     assert!(
         (OLD..OLD + 2097152).contains(&moved),
         "年轻引用必须在清空 nursery 前被更新：{moved}"

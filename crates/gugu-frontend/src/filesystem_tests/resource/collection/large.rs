@@ -127,13 +127,14 @@ pub(super) fn large_mapping_is_traced_then_released_once(output: &Compilation) {
     assert_eq!(word(&memory, meta + 24), 0b101);
     assert!(!harness.released.contains(&(base, bytes)));
     harness.run("pinning", "pin_release", &[lease, payload], &mut memory);
-    for _ in 0..2 {
+    for expected in [40024, 0] {
         harness.run(
             "collect",
             "gc_collect_major",
             &[PROCESSOR, ROOTS, 1],
             &mut memory,
         );
+        assert_eq!(word(&memory, COORDINATOR + 96), expected);
     }
     assert_eq!(
         harness

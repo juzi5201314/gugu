@@ -474,8 +474,8 @@ fn coordinator_reset_nursery(processor: uint, coordinator: uint) uint {
     let line_bytes = gc_config_line_bytes(config)
     let nursery = heap_word(coordinator + COORDINATOR_NURSERY_OFFSET)
     let meta = heap_metadata(nursery, arena_bytes)
-    let recorded = heap_word32(meta + ARENA_ALLOC_CURSOR_OFFSET)
-    let committed = if recorded == ARENA_NO_BLOCK { uint(0) } else { recorded }
+    let header = gc_config_object_header_bytes(config)
+    let reclaimed: uint = 0
     let block_count = arena_bytes / block_bytes
     let block: uint = 0
     let granule = gc_config_granule_bytes(config)
@@ -493,7 +493,13 @@ fn coordinator_reset_nursery(processor: uint, coordinator: uint) uint {
             while offset < (block + 1) * block_bytes {
                 let object = nursery + offset
                 if heap_object_start(nursery, arena_bytes, object, granule) != 0 {
-                    finalize_resource(object)
+                    // 已搬迁对象的第二个头字是转发地址，既不是尺寸，也没有释放其载荷。
+                    if heap_word(object) & CONTROL_FORWARDED == 0 {
+                        let bytes = heap_word(object + 8)
+                        if bytes > (block + 1) * block_bytes - offset - header { heap_fail() }
+                        reclaimed += bytes
+                        finalize_resource(object)
+                    }
                 }
                 offset = offset + granule
             }
@@ -504,7 +510,7 @@ fn coordinator_reset_nursery(processor: uint, coordinator: uint) uint {
     }
     heap_store_word32(meta + ARENA_ALLOC_CURSOR_OFFSET, ARENA_NO_BLOCK)
     heap_open_block(processor, nursery, 0, arena_bytes, block_bytes, line_bytes)
-    committed * block_bytes
+    reclaimed
 }
 
 /// minor cycle：根 → 搬运 → 字段修正 → 重置 nursery。
@@ -553,7 +559,7 @@ pub fn gc_collect_minor(processor: uint, roots: uint, capacity: uint) uint {
         index = index + 1
     }
     coordinator_remembered(coordinator, processor)
-    coordinator_large_tables(coordinator, processor, false)
+    let _ = coordinator_large_tables(coordinator, processor, false)
     coordinator_regions_minor(coordinator, processor)
     coordinator_drain(coordinator, processor)
     let reclaimed = coordinator_reset_nursery(processor, coordinator)
@@ -593,6 +599,7 @@ pub fn gc_heap_live_bytes(processor: uint) uint {
 /// coordinator 计数读取口；探针与后续 pacing 从这里观测真实完成的工作。
 pub fn gc_minor_cycles(processor: uint) uint = heap_word(gc_coordinator(processor) + COORDINATOR_MINOR_CYCLES_OFFSET)
 pub fn gc_evacuated_objects(processor: uint) uint = heap_word(gc_coordinator(processor) + COORDINATOR_EVACUATED_OFFSET)
+/// 上一个收集周期实际释放的对象载荷字节；连续执行的 minor 和 major 共同计费。
 pub fn gc_reclaimed_bytes(processor: uint) uint = heap_word(gc_coordinator(processor) + COORDINATOR_RECLAIMED_OFFSET)
 pub fn gc_major_cycles(processor: uint) uint = heap_word(gc_coordinator(processor) + COORDINATOR_MAJOR_CYCLES_OFFSET)
 
@@ -606,8 +613,9 @@ pub fn gc_large_record(coordinator: uint, address: uint) uint {
 }
 
 /// minor 扫描所有非移动大对象的字段；major 按 epoch 标记并释放不可达映射。
-fn coordinator_large_table(coordinator: uint, processor: uint, arena: uint, sweep: bool) {
-    if arena == 0 { return }
+fn coordinator_large_table(coordinator: uint, processor: uint, arena: uint, sweep: bool) uint {
+    if arena == 0 { return 0 }
+    let reclaimed: uint = 0
     let config = coordinator_config()
     let arena_bytes = gc_config_arena_bytes(config)
     let table = heap_large_table(heap_metadata(arena, arena_bytes), arena_bytes, gc_config_block_bytes(config))
@@ -619,6 +627,7 @@ fn coordinator_large_table(coordinator: uint, processor: uint, arena: uint, swee
             let payload = heap_word(record + 8)
             if sweep {
                 if heap_word(record + 40) != epoch && (heap_word(payload - 16) & CONTROL_PINNED) == 0 {
+                    reclaimed += heap_word(record + 16)
                     finalize_resource(payload - 16)
                     heap_store_word32(record + 28, 0)
                     mapping.release_heap(heap_word(record), heap_word(record + 32))
@@ -627,19 +636,21 @@ fn coordinator_large_table(coordinator: uint, processor: uint, arena: uint, swee
         }
         index = index + 1
     }
+    reclaimed
 }
 
-fn coordinator_large_tables(coordinator: uint, processor: uint, sweep: bool) {
+fn coordinator_large_tables(coordinator: uint, processor: uint, sweep: bool) uint {
     let nursery = heap_word(processor + PROCESSOR_ARENA_OFFSET)
     let old = heap_word(coordinator + COORDINATOR_OLD_OFFSET)
-    coordinator_large_table(coordinator, processor, nursery, sweep)
+    let reclaimed = coordinator_large_table(coordinator, processor, nursery, sweep)
     let node = heap_word(coordinator + COORDINATOR_OLD_ARENAS_OFFSET)
     loop {
-        if old != nursery { coordinator_large_table(coordinator, processor, old, sweep) }
+        if old != nursery { reclaimed += coordinator_large_table(coordinator, processor, old, sweep) }
         if node == 0 { break }
         old = heap_word(node)
         node = heap_word(node + 8)
     }
+    reclaimed
 }
 
 fn coordinator_region_objects(coordinator: uint, processor: uint, control: uint) {
@@ -668,7 +679,8 @@ fn coordinator_regions_minor(coordinator: uint, processor: uint) {
     }
 }
 
-fn coordinator_regions_sweep(coordinator: uint, processor: uint, sweep: bool) {
+fn coordinator_regions_sweep(coordinator: uint, processor: uint, sweep: bool) uint {
+    let reclaimed: uint = 0
     let link = heap_region_head_slot(processor)
     let control = heap_word(link)
     let cursor = heap_word(processor + 3536)
@@ -683,12 +695,15 @@ fn coordinator_regions_sweep(coordinator: uint, processor: uint, sweep: bool) {
            mark 路径的完整比较（mark 仍把它当未标记，正常扫描对象）。*/
         let stamped = heap_word(control + REGION_MARK_EPOCH_OFFSET) & ~REGION_MARK_BORN_BIT
         if sweep && !owned && stamped != epoch {
-            counters.remove(counters.REGION_PAYLOAD, heap_word(control + REGION_PAYLOAD_BYTES_OFFSET))
+            let payload = heap_word(control + REGION_PAYLOAD_BYTES_OFFSET)
+            reclaimed += payload
+            counters.remove(counters.REGION_PAYLOAD, payload)
             heap_store_word(link, next)
             mapping.release_heap_mapping(base, bytes + REGION_CONTROL_BYTES, bytes)
         } else { link = control + REGION_NEXT_OFFSET }
         control = next
     }
+    reclaimed
 }
 
 fn coordinator_mark_object(coordinator: uint, address: uint) {
@@ -795,7 +810,7 @@ fn coordinator_sweep_major(arena: uint) uint {
                     } else {
                         finalize_resource(object_header)
                         heap_clear_object_start(arena, arena_bytes, object_header, granule)
-                        reclaimed = reclaimed + header + bytes
+                        reclaimed += bytes
                     }
                 } else { let _ = 0 }
                 granule_index = granule_index + 1
@@ -803,7 +818,6 @@ fn coordinator_sweep_major(arena: uint) uint {
             heap_clear_block_cards(arena, arena_bytes, block_bytes, card, block)
             if live_objects == 0 {
                 heap_block_set_state(arena, arena_bytes, block_bytes, block, BLOCK_STATE_FREE)
-                reclaimed = reclaimed + block_bytes
             } else {
                 heap_block_set_state(arena, arena_bytes, block_bytes, block, BLOCK_STATE_ALLOCATING)
             }
@@ -847,12 +861,11 @@ pub fn gc_collect_major(processor: uint, roots: uint, capacity: uint) uint {
     }
     coordinator_pin_roots(coordinator)
     coordinator_shared_roots(coordinator)
-    coordinator_regions_sweep(coordinator, processor, false)
+    let _ = coordinator_regions_sweep(coordinator, processor, false)
     coordinator_major_drain(coordinator, processor)
-    coordinator_regions_sweep(coordinator, processor, true)
-    coordinator_large_tables(coordinator, processor, true)
+    let reclaimed = coordinator_regions_sweep(coordinator, processor, true)
+    reclaimed += coordinator_large_tables(coordinator, processor, true)
     shared.shared_sweep()
-    let reclaimed: uint = 0
     arena = heap_word(coordinator + COORDINATOR_OLD_OFFSET)
     node = heap_word(coordinator + COORDINATOR_OLD_ARENAS_OFFSET)
     loop {
@@ -961,7 +974,9 @@ pub fn gc_dispatch(request: uint, entry_rsp: uint) uint {
         let capacity = heap_word(coordinator + COORDINATOR_ROOT_CAPACITY_OFFSET)
         status = gc_collect_minor(processor, combined, capacity)
         if status == 0 {
+            let nursery_reclaimed = gc_reclaimed_bytes(processor)
             status = gc_collect_major(processor, combined, capacity)
+            heap_store_word(coordinator + COORDINATOR_RECLAIMED_OFFSET, nursery_reclaimed + gc_reclaimed_bytes(processor))
         }
         let finished = unsafe { std.runtime.monotonic_nanos() }
         gc_record_pause(processor, started, finished)

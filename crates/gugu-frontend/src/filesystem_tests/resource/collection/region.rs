@@ -95,13 +95,14 @@ pub(super) fn retired_region_keeps_fields_and_pin_until_last_root_then_releases_
     assert_eq!(word(&memory, meta + 24), 0b101);
     assert!(!harness.released.iter().any(|entry| entry.0 == base));
     harness.run("pinning", "pin_release", &[lease, payload], &mut memory);
-    for _ in 0..2 {
+    for expected in [40, 0] {
         harness.run(
             "collect",
             "gc_collect_major",
             &[PROCESSOR, ROOTS, 1],
             &mut memory,
         );
+        assert_eq!(word(&memory, COORDINATOR + 96), expected);
     }
     assert_eq!(
         harness

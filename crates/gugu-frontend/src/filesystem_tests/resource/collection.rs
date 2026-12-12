@@ -205,6 +205,7 @@ fn major_collection_preserves_reachable_resource_then_releases_cycle_once() {
     assert_eq!(harness.submitted, vec![vec![SECOND_CONTROL, 43, 1]]);
     assert_eq!(word(&memory, meta + 24), 0b101, "清扫只移除不可达对象");
     assert_eq!(word(&memory, COORDINATOR + 152), 24);
+    assert_eq!(word(&memory, COORDINATOR + 96), 8, "不计对象头");
     assert_eq!(
         harness.run("collect", "gc_heap_live_bytes", &[PROCESSOR], &mut memory),
         [24]
@@ -224,6 +225,7 @@ fn major_collection_preserves_reachable_resource_then_releases_cycle_once() {
         &mut memory,
     );
     assert_eq!(word(&memory, CONTROL), 0);
+    assert_eq!(word(&memory, COORDINATOR + 96), 24, "整块释放不重复计费");
     assert_eq!(
         harness.submitted,
         vec![vec![SECOND_CONTROL, 43, 1], vec![CONTROL, 42, 1]]
@@ -241,6 +243,7 @@ fn major_collection_preserves_reachable_resource_then_releases_cycle_once() {
         &mut memory,
     );
     assert_eq!(harness.submitted.len(), 2, "空堆重复收集不得重新终结");
+    assert_eq!(word(&memory, COORDINATOR + 96), 0, "每轮单独结算");
     assert_eq!(word(&memory, meta + 24), 0);
     assert_eq!(word(&memory, COORDINATOR + 144), 3);
     assert_eq!(

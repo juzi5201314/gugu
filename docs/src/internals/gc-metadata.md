@@ -160,7 +160,9 @@ x64 普通对象快分配在对象头写入之后、返回 payload 之前，用 
 `gc_heap_live_bytes` 读取 nursery/old 的 object-start，跳过 forwarded 旧副本，累加载荷长度，
 并加入有效大对象记录的 payload 字节；同一 arena 不重复遍历。只读取置位对象头，空位不访问
 未提交数据页；不把页提交量、对象头和对齐间隙算作 payload。minor/major 完成后将观测写入
-coordinator+152。三对象真实 major 回归验证载荷 32→24→0，大对象回归验证 40000 字节
+coordinator+152。`gc_reclaimed_bytes` 从 coordinator+96 读取最近一轮释放的载荷；
+minor 只计未转发对象，major 累加旧代不可达对象、大对象登记与退役区域，dispatcher 合并两阶段。
+清空块与解除映射不重复计费。三对象真实 major 回归验证载荷 32→24→0，大对象回归验证 40000 字节
 载荷与更大的页提交量分开；采样不进行额外收集。TurnRegion 打开时先提交数据页再写对象头，
 数据归 heap 分区、控制记录归非 heap；快慢分配都累加实际 payload，区域控制+96 保存本区总量，
 processor 的区域载荷计数保留全部尚未 reset 的区域。reset 门禁通过后扣载荷并清本区计数，

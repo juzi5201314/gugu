@@ -205,6 +205,7 @@ fn main() {
         ("gc-alloc", "gc:gc-alloc:ok\n"),
         ("gc-refill", "gc:gc-refill:ok\n"),
         ("gc-minor", "gc:gc-minor:ok\n"),
+        ("gc-pressure", "gc:gc-pressure:ok\n"),
         ("gc-interior", "gc:gc-interior:ok\n"),
         ("gc-root-map", "gc:gc-root-map:ok\n"),
         ("gc-raw-not-root", "gc:gc-raw-not-root:ok\n"),
@@ -242,6 +243,14 @@ fn main() {
     }
     #[cfg(feature = "runtime-gc-probes")]
     if case_filter.is_some_and(|filter| filter == "all") {
+        // 在同一堆上连续执行，以捕捉单独运行各用例时被空栈或空堆掩盖的回归。
+        launch_request(
+            "gc-all",
+            CompileRequest::runtime_gc_probe("all", TargetName::X86_64Linux),
+            0,
+            "gc:gc-atomics:ok\ngc:gc-root-map:ok\n",
+            "",
+        );
         launch_request(
             "gc-atomics",
             CompileRequest::runtime_gc_probe("gc-atomics", TargetName::X86_64Linux),

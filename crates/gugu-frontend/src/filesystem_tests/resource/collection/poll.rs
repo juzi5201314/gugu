@@ -19,7 +19,12 @@ fn pressure_poll_dispatches_gc_once_and_preserves_stack_resource() {
     for block in 0..64 {
         put32(&mut memory, meta + 55576 + block * 64 + 56, 6);
     }
-    put(&mut memory, PROCESSOR + 3520, nursery + 16);
+    // 首个 nursery 块中有 16 字节不可达载荷，old 另有一个 8 字节文件对象。
+    put32(&mut memory, meta + 55576 + 56, 0);
+    put32(&mut memory, meta + 16, 1);
+    put(&mut memory, meta + 24, 1);
+    put(&mut memory, nursery + 8, 16);
+    put(&mut memory, PROCESSOR + 3520, nursery + 32);
     put(&mut memory, PROCESSOR + 3528, nursery + 32768);
     put(&mut memory, PROCESSOR + 3592, nursery);
     // minor 现在实际消费 staging；空表仍须是启动期已登记的有效页。
@@ -77,6 +82,7 @@ fn pressure_poll_dispatches_gc_once_and_preserves_stack_resource() {
     assert!(harness.clock.is_empty());
     assert_eq!(word(&memory, COORDINATOR + 80), 1);
     assert_eq!(word(&memory, COORDINATOR + 144), 1);
+    assert_eq!(word(&memory, COORDINATOR + 96), 24, "合并两阶段回收载荷");
     assert_eq!(word(&memory, COORDINATOR + 160), 125);
     assert_eq!(word(&memory, PROCESSOR + 3904), 1);
     assert_eq!(word(&memory, PROCESSOR + 3912), 1);
