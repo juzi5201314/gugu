@@ -54,13 +54,27 @@ pub(crate) fn run(check: bool, all: bool, options: &GlobalArgs) -> i32 {
     if check { i32::from(changed) } else { 0 }
 }
 
+fn source_io_error(relative: &Path, operation: &str, error: std::io::Error) -> String {
+    let path = relative.to_string_lossy().replace('\\', "/");
+    format!("{operation}源文件 `{path}` 失败：{error}")
+}
+
+fn read_source(path: &Path, relative: &Path) -> Result<String, String> {
+    let bytes = fs::read(path).map_err(|error| source_io_error(relative, "读取", error))?;
+    String::from_utf8(bytes).map_err(|error| {
+        // 仅在解码失败时借用前端的快照诊断，正常输入不重复构建行索引。
+        gugu_compiler::SourceSnapshot::from_bytes(relative, error.as_bytes())
+            .expect_err("非法 UTF-8 不能创建源码快照")
+            .to_string()
+    })
+}
+
 fn format_file(path: &Path, root: &Path, check: bool, options: &GlobalArgs) -> Result<bool, ()> {
     let format = options.format.unwrap_or_default();
     let relative = path
         .strip_prefix(root)
         .map_err(|error| emit_cli_error(format, &error.to_string()))?;
-    let io_error = |error: std::io::Error| emit_cli_error(format, &error.to_string());
-    let source = fs::read_to_string(path).map_err(io_error)?;
+    let source = read_source(path, relative).map_err(|error| emit_cli_error(format, &error))?;
     let rendered = format_source(relative, &source).map_err(|error| {
         if let Some(diagnostic) = machine_diagnostic(format, &error) {
             emit_diagnostic(diagnostic, format);
@@ -78,7 +92,7 @@ fn format_file(path: &Path, root: &Path, check: bool, options: &GlobalArgs) -> R
         let temporary = path.with_extension("gg.gugu-fmt-tmp");
         fs::write(&temporary, rendered)
             .and_then(|()| fs::rename(&temporary, path))
-            .map_err(io_error)?;
+            .map_err(|error| emit_cli_error(format, &source_io_error(relative, "写回", error)))?;
     }
     if let Some(report) = difference_report(format, relative, position, check) {
         println!("{report}");
@@ -247,6 +261,42 @@ mod tests {
             .flat_map(|package| sources(package.root()))
             .collect::<Vec<_>>();
         assert_eq!(all, expected);
+    }
+
+    #[test]
+    fn source_read_errors_identify_the_workspace_file() {
+        let root = tempfile::tempdir().unwrap();
+        let relative = Path::new("packages/demo/src/main.gg");
+        let missing = read_source(&root.path().join(relative), relative).unwrap_err();
+        assert!(missing.contains("packages/demo/src/main.gg"), "{missing}");
+        assert!(!missing.contains(&root.path().display().to_string()));
+        let write = source_io_error(relative, "写回", std::io::Error::other("busy"));
+        assert_eq!(write, "写回源文件 `packages/demo/src/main.gg` 失败：busy");
+    }
+
+    #[test]
+    fn source_read_errors_report_the_original_byte_offset() {
+        let root = tempfile::tempdir().unwrap();
+        let relative = Path::new("packages/demo/src/坏文件.gg");
+        let path = root.path().join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        for (bytes, offset) in [
+            (b"\xff".as_slice(), 0),
+            (b"\xe6\xa9\x98\xff", 3),
+            (b"ok\r\n\xe2\x82", 4),
+        ] {
+            fs::write(&path, bytes).unwrap();
+            let message = read_source(&path, relative).unwrap_err();
+            assert!(message.contains("packages/demo/src/坏文件.gg"), "{message}");
+            assert!(message.contains("UTF-8"), "{message}");
+            assert!(message.contains(&format!("字节 {offset}")), "{message}");
+            assert_eq!(fs::read(&path).unwrap(), bytes);
+        }
+        fs::write(&path, "//! 橘子\r\nfn main() {}\r\n").unwrap();
+        assert_eq!(
+            read_source(&path, relative).unwrap(),
+            "//! 橘子\r\nfn main() {}\r\n"
+        );
     }
 
     #[test]

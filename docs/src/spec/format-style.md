@@ -44,6 +44,8 @@
 
 `gugu fmt` 和 `gugu fmt --check` 遇到词法或语法错误时，两种 JSON 模式都按[命令行诊断协议](toolchain-cli.md)输出 `compiler-diagnostic`。`payload` 中的 `file`、`line`、`column`、`code`、`severity`、`message` 和 `suggestion` 与编译诊断同形，位置指向未被写回的原文。例如，`fn main( {` 的语法错误 `E0020` 在第 1 行第 10 列。原先从 `cli-error` 的消息中拆分位置的脚本应改读这些字段。读取文件、编码或项目配置失败等没有源码范围的错误仍使用 `cli-error`。
 
+读取或写回源码失败时，文本诊断和 `cli-error` 的 `message` 都标出源文件的工作区相对路径，路径分隔符为 `/`。源文件含非法 UTF-8 时，还标出首个无效序列在原文件中的字节偏移（从 0 开始），而不是按字符计算的列号。例如，`src/main.gg` 的前三个字节是一个汉字，紧随其后的字节非法时，偏移为 `3`。该文件不会被写回。
+
 `fmt-diff` 的 `payload` 含工作区相对路径 `path`（使用 `/`）、原文中的 `line` 和 `column`、`changed: true` 以及是否只检查的 `check`。`fmt-result` 的 `payload` 含整个命令的 `changed` 和 `check`。已有脚本可继续读取顶层 `event`、`path` 或 `changed`、`check`；新脚本按全局协议读取 `reason` 和 `payload`。同一事件只输出一次。
 
 ## 文件与换行布局
