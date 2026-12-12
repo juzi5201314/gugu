@@ -241,10 +241,12 @@ pub(crate) enum Command {
     /// 编译并运行 bench target。
     #[command(trailing_var_arg = true)]
     Bench { args: Vec<OsString> },
-    /// 格式化源码。
+    /// 格式化并写回当前包的源码。
     Fmt {
+        /// 只检查，不写回；发现格式差异时退出码为 1。
         #[arg(long)]
         check: bool,
+        /// 处理工作区的全部成员，可与 --check 同用。
         #[arg(long)]
         all: bool,
     },
@@ -612,22 +614,28 @@ fn resolve_global(raw: &GlobalArgs) -> Result<GlobalArgs, String> {
     Ok(options)
 }
 
+fn help_tree() -> clap::Command {
+    // 在选取子命令之前构建整棵树，让 clap 传递完整调用路径和全局选项。
+    let mut root = Cli::command();
+    root.build();
+    root
+}
+
 fn print_help(command_name: Option<&str>) -> i32 {
-    let mut command = Cli::command();
-    if let Some(name) = command_name {
-        let Some(subcommand) = command.find_subcommand_mut(name) else {
+    let mut root = help_tree();
+    let command = if let Some(name) = command_name {
+        let Some(subcommand) = root.find_subcommand_mut(name) else {
             emit_cli_error(OutputFormat::Text, &format!("未知帮助主题 `{name}`"));
             return 2;
         };
-        if subcommand.print_help().is_err() {
-            eprintln!("无法输出帮助");
-            return 101;
-        }
-    } else if command.print_help().is_err() {
+        subcommand
+    } else {
+        &mut root
+    };
+    if command.print_help().is_err() {
         eprintln!("无法输出帮助");
         return 101;
     }
-    println!();
     0
 }
 

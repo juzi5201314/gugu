@@ -2,6 +2,38 @@ use super::{Cli, Command};
 use clap::Parser;
 
 #[test]
+fn named_help_matches_direct_help_for_every_subcommand() {
+    let mut root = super::help_tree();
+    for topic in root.get_subcommands_mut() {
+        let name = topic.get_name().to_owned();
+        let direct = Cli::try_parse_from(["gugu", &name, "--help"]).unwrap_err();
+        assert_eq!(direct.kind(), clap::error::ErrorKind::DisplayHelp, "{name}");
+        let named = topic.render_help().to_string();
+        assert_eq!(named, direct.to_string(), "{name}");
+    }
+}
+
+#[test]
+fn fmt_help_explains_read_only_check_and_workspace_selection() {
+    let mut root = super::help_tree();
+    let fmt = root.find_subcommand_mut("fmt").unwrap();
+    let help = fmt.render_help().to_string();
+    for detail in ["不写回", "退出码为 1", "工作区的全部成员"] {
+        assert!(help.contains(detail), "缺少 {detail}：{help}");
+    }
+    for flags in [["--check", "--all"], ["--all", "--check"]] {
+        let cli = Cli::try_parse_from(["gugu", "fmt", flags[0], flags[1]]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Some(Command::Fmt {
+                check: true,
+                all: true
+            })
+        ));
+    }
+}
+
+#[test]
 fn optimization_aliases_and_conflicts() {
     use super::{OptimizationGoal, parse_arguments};
     let parse = |args: &[&str]| parse_arguments(args.iter().map(std::ffi::OsString::from));
