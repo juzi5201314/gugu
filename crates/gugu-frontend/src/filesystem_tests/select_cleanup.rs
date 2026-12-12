@@ -84,6 +84,7 @@ fn parked_select_copies_completed_join_payload_at_each_case_index() {
         h.park_hook = Some(|h, memory| {
             assert_eq!(word(memory, CHILD_COLD + 512), HOT);
             h.invoke(SCHEDULER, "finish_hot", &[CHILD, 123, 456], memory);
+            assert_eq!(word(memory, CHANNEL + 64), 0, "Join 胜出时立即撤销通道登记");
         });
         assert_eq!(select(&mut h, &mut memory), [index, 0]);
         assert_eq!(word(&memory, 9224), 123);
@@ -129,6 +130,23 @@ fn timeout_winner_detaches_late_join_before_parent_finishes() {
     h.invoke(SCHEDULER, "finish_hot", &[CHILD, 7, 0], &mut memory);
     assert_eq!(h.woken, [HOT], "迟到的 operation 不得重唤醒已退出主协程");
     assert_eq!(word(&memory, HOT), 16);
+}
+
+#[test]
+fn rendezvous_withdraws_other_cases_before_the_selector_resumes() {
+    let (mut h, mut memory) = setup();
+    put(&mut memory, RECORDS, 1);
+    put(&mut memory, RECORDS + 8, OTHER_CHANNEL);
+    h.park_hook = Some(|h, memory| {
+        for (channel, expected) in [(CHANNEL, 1), (OTHER_CHANNEL, 0)] {
+            assert_eq!(
+                h.invoke(CHANNEL_MODULE, "channel_try_send", &[channel, 0, 0], memory),
+                [expected]
+            );
+        }
+        assert_eq!(h.woken, [HOT]);
+    });
+    assert_eq!(select(&mut h, &mut memory), [1, 0]);
 }
 
 #[test]

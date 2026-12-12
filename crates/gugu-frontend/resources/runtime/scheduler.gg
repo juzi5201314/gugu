@@ -702,7 +702,7 @@ pub fn finish_hot(hot: uint, value: uint, second: uint) {
     }
     store_word(cold + COROUTINE_COLD_COMPLETION_OFFSET, 1)
     let joiner = word(cold + COROUTINE_COLD_JOIN_WAITER_OFFSET)
-    if joiner != 0 { ready_hot(joiner) }
+    if joiner != 0 { std.runtime.channel.wake_waiter(joiner) }
     store_word(hot, 16)
     let _ = unregister_coroutine(processor, hot)
     mapping.retire_stack(processor, word(hot + 88))

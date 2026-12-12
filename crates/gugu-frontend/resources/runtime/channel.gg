@@ -132,7 +132,7 @@ fn wake_node(node: uint) {
     if node == 0 { return }
     let hot = word(node)
     store_word(hot + 40, word(node + 24))
-    ready_hot(hot)
+    wake_waiter(hot)
 }
 
 /// 容量与元素描述符决定环。句柄是控制块地址。
@@ -383,7 +383,22 @@ fn select_order(base: uint, count: uint) {
 fn ordered_case(base: uint, count: uint, cursor: uint) uint =
     if count == 1 { 0 } else { word(order_slot(base, cursor)) }
 
-/// 胜出分支返回前撤去本轮全部等待；败选源稍后完成不得再次唤醒旧协程。
+// select_scratch 的 case_count 和 wait_block 只在本轮挂起期间有效。
+const SELECT_COUNT: uint = 472
+const SELECT_RECORDS: uint = 488
+
+/// 单 managed worker 上，撤销所有败选登记和发布就绪必须在同一次唤醒内完成。
+pub fn wake_waiter(hot: uint) {
+    let cold = word(hot + 48)
+    let count = word(cold + SELECT_COUNT)
+    if count != 0 {
+        unregister_select(word(cold + SELECT_RECORDS), count, hot)
+        store_word(cold + SELECT_COUNT, 0)
+        store_word(cold + SELECT_RECORDS, 0)
+    }
+    ready_hot(hot)
+}
+
 fn unregister_select(base: uint, count: uint, hot: uint) {
     let index: uint = 0
     while index < count {
@@ -463,6 +478,9 @@ pub fn select_commit(records: *(), count: uint, has_default: byte) (uint, uint) 
     if has_default != 0 { return (1000000, 0) }
     cursor = 0
     let hot = current_hot()
+    let cold = word(hot + 48)
+    store_word(cold + SELECT_COUNT, count)
+    store_word(cold + SELECT_RECORDS, base)
     // 通道节点会写入胜出下标；Join 只唤醒，因此用越界哨兵区分唤醒来源。
     store_word(hot + 40, count)
     while cursor < count {
@@ -481,7 +499,6 @@ pub fn select_commit(records: *(), count: uint, has_default: byte) (uint, uint) 
     park_current()
     let hot = current_hot()
     let winner = word(hot + 40)
-    unregister_select(base, count, hot)
     if winner == count {
         cursor = 0
         while cursor < count {

@@ -1,0 +1,24 @@
+//! 结束信号的发送严格晚于五次无缓冲会合。
+use std.io.{println}
+
+fn main() {
+    let a = chan[int](0)
+    let b = chan[int](0)
+    async {
+        let i = 0
+        while i < 5 {
+            a.send(i)
+            i = i + 1
+        }
+        b.send(1)
+    }
+    let events = 0
+    let running = true
+    while running {
+        select {
+            let _r = a.recv() => { events = events + 1 },
+            let _s = b.recv() => { running = false },
+        }
+    }
+    println(events)
+}

@@ -231,6 +231,7 @@ local deque满时，owner一次认领最旧128项，按 newest-to-oldest串成pu
 ### Select scratch
 
 `SelectTxn` 描述符占用 `CoroutineCold.select_scratch` 的 4 个 `u64`，不是可任意增长的 `Vec`。每次 `select` 先用 processor-local `SelectScratchCache` 的 0 号 class（内联 8 个 `u64`）处理不超过 8 个 case；超过 8 个 case 时按 `1, 2, 4, ... 1024` 个 word 的 size class 从该 processor 的 raw cache 取得，超过 1024 word 则从 owner slab/extent 取得精确或向上取整的临时 allocation。`SelectTxn` 记录相位、winner、scratch handle 与 wait-block；scratch 只含 bitmap 和规范化 source index，不含 managed pointer。
+镜像的单 managed worker 在等待期间把分支数和本轮记录基址放入 `select_scratch` 的 `case_count`、`wait_block`。channel 和 Join 共用唤醒入口，在发布 ready 之前撤销同一等待集的全部登记并清空这两个字段，不能等到选择者重新取得执行权才注销。
 
 规范化 source 顺序、case-to-word mapping和去重结果组成 immutable `SelectPlanKey`；同一编译期固定 plan 可在 coroutine cold cache中复用 mapping，但 readiness bits和 winner state每次清零。动态 case集合不得伪装成固定 plan，仍按 `WaitSourceId`排序去重并逐 source登记。
 
