@@ -33,7 +33,8 @@ const TARGET: TargetName = TargetName::X86_64Linux;
 
 #[test]
 fn lowering_errors_retain_the_call_span_through_the_query_cache() {
-    let source = "use std.hash.{Hasher}\nfn main() {\n    let values: [int; 2] = [1, 2]\n    let hasher = Hasher::with_seed(0)\n    values.hash(&hasher)\n}";
+    // 数组 Hash 已有标准库实现；保留一个确实缺少 lowering 的内建调用。
+    let source = "use std.fmt.{Formatter}\nfn main() {\n    let value = type_id[int]()\n    let out = Formatter::new()\n    value.print(&out)\n}";
     let compiler = Compiler::shared();
     for _ in 0..2 {
         let compilation =
@@ -44,16 +45,16 @@ fn lowering_errors_retain_the_call_span_through_the_query_cache() {
             .iter()
             .find(|error| error.code() == DiagnosticCode::LirInvariant)
             .unwrap_or_else(|| panic!("{:?}", compilation.diagnostics().items()));
-        assert!(error.message().contains("Hash.hash"));
+        assert_eq!(error.message(), "内建 trait 方法没有登记 lowering");
         let span = error.span().expect("未实现的内建调用必须保留表达式位置");
         assert_eq!((span.line(), span.column()), (5, 5));
         assert_eq!(
             &source[span.start() as usize..span.end() as usize],
-            "values.hash(&hasher)"
+            "value.print(&out)"
         );
         let rendered = error.render_human(compilation.source_map(), false);
         assert!(rendered.contains("src/main.gg:5:5"), "{rendered}");
-        assert!(rendered.contains("values.hash(&hasher)"), "{rendered}");
+        assert!(rendered.contains("value.print(&out)"), "{rendered}");
     }
 }
 /// `Input::Sources` 行的入口与源码根，与 `frontend/stage10_tests.rs` 的约定一致。

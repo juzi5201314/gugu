@@ -1,5 +1,5 @@
 use super::{CompileRequest, Compiler, TargetName, harness::Harness, printing::capture};
-use gugu_runtime_world::hash::{HashFamily, HashOutput, Hasher};
+use gugu_runtime_world::hash::{HashFamily, HashOutput, Hasher, StableKey};
 
 fn expected(hasher: &Hasher, seed: u64) -> String {
     let HashOutput::Bits64(value) = hasher.finish(HashFamily::FoldHashFast { seed }) else {
@@ -209,20 +209,50 @@ fn main() {{
 }
 
 #[test]
-fn unsupported_builtin_hash_has_explicit_diagnostic() {
-    let compiled = Compiler::shared().compile_frontend_for_test(CompileRequest::single_file(
+fn arrays_and_type_ids_hash_semantic_values_and_work_as_keys() {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",
-        "fn main() { let h = Hasher::with_seed(0)\nlet values: [int; 2] = [1, 2]\nvalues.hash(&h) }",
+        include_str!("fixtures/hash_keys.gg"),
         TargetName::X86_64Linux,
     ));
-    assert!(!compiled.is_success());
     assert!(
-        compiled
-            .diagnostics()
-            .items()
-            .iter()
-            .any(|diagnostic| { diagnostic.message().contains("暂不支持调用 Hash.hash") }),
+        compiled.is_success(),
         "{:?}",
         compiled.diagnostics().items()
     );
+    let mut values = Hasher::new();
+    [1_i64, 2].feed(&mut values);
+    let mut nested = Hasher::new();
+    [[-7_i64, 3], [3, -7]].feed(&mut nested);
+    let digest = expected(&values, 31);
+    assert_eq!(
+        run_entry(&compiled, "main"),
+        format!(
+            "{digest}{digest}{}true\nSome(7)Some(8)2\n",
+            expected(&nested, 31)
+        )
+    );
+}
+
+#[test]
+fn arrays_require_hashable_elements_even_when_empty() {
+    for (length, values) in [(1, "[Missing {}]"), (0, "[]")] {
+        let source = format!(
+            "struct Missing {{}}\nfn main() {{ let h = Hasher::with_seed(0)\n\
+             let values: [Missing; {length}] = {values}\nvalues.hash(&h) }}"
+        );
+        let compiled = Compiler::shared().compile_sema_for_test(CompileRequest::single_file(
+            "main.gg",
+            source,
+            TargetName::X86_64Linux,
+        ));
+        assert!(!compiled.is_success());
+        assert!(
+            compiled.diagnostics().items().iter().any(|diagnostic| {
+                diagnostic.message().contains("Missing 不满足 trait Hash")
+            }),
+            "{:?}",
+            compiled.diagnostics().items()
+        );
+    }
 }

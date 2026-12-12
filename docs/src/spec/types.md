@@ -344,7 +344,7 @@ type_id_count()       // int；late comptime 常量
 没有从整数构造 `TypeId` 的安全 API。`transmute` 出越界编号再拿去索引类型表是未定义行为。
 
 `TypeId` 的 `==` / `!=` / 序比较由编译器按类型身份或冻结后的编号直接实现，并实现
-`Eq`、`Ord`、`Print`（打印规范类型名）。固有方法：
+`Eq`、`Ord`、`Hash`、`StableHash`、`StableOrd`、`Print`（打印规范类型名）。固有方法：
 
 ```text
 fn as_int(self) int          // 运行时为普通读取；comptime 调用属于 late comptime

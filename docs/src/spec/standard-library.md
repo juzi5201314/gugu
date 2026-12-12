@@ -510,7 +510,7 @@ impl Hasher {
 
 `write_int` / `write_uint` 馈送 64 位小端补码 / 无符号整数；bool 馈送一个 0 或 1 字节，char 馈送 Unicode 标量的 32 位小端值。string 馈送 UTF-8，Bytes 馈送原始字节，两者均先馈送 64 位小端字节长度。所有写入拼成一个字节流；`with_seed(seed)` 构造的 `finish` 等价于 Rust 参照模型对整个流执行一次 FoldHash-fast `FixedState::with_seed(seed)` 写入。重复 `finish` 不改变状态；之后仍可继续写入，下一次 `finish` 覆盖全部新旧输入。空输入也有定义。不承诺此输出跨工具链稳定。
 
-内建 Hash 对不超过 64 位的有符号 / 无符号整数分别调用 `write_int` / `write_uint`（先扩展到 64 位），128 位整数按低、高两个 64 位字馈送；bool、char、string、Bytes 使用对应写入方法，unit 不写入。元组按字段顺序递归馈送；Option 用 64 位标签 0（None）/ 1（Some）后接载荷，Result 用 0（Ok）/ 1（Err）后接载荷。浮点不满足 Hash；数组与 TypeId 暂保留内建 trait 资格，但直接调用 Hash.hash 会明确编译报错。
+内建 Hash 对不超过 64 位的有符号 / 无符号整数分别调用 `write_int` / `write_uint`（先扩展到 64 位），128 位整数按低、高两个 64 位字馈送；bool、char、string、Bytes 使用对应写入方法，unit 不写入。`TypeId` 用 `write_int` 馈送当前镜像中的 `as_int()`，不把编号或其哈希当作跨镜像标识。元组按字段顺序、定长数组按下标递增顺序递归调用元素的 `Hash`，不额外写入长度；空数组不写入。Option 用 64 位标签 0（None）/ 1（Some）后接载荷，Result 用 0（Ok）/ 1（Err）后接载荷。浮点不满足 Hash。
 
 `with_keys` 对相同输入与密钥产生确定的 SipHash 1-3 输出；`secure` 从 OS CSPRNG 获取两个 64 位密钥。三种构造共享相同的字段馈送编码，`finish` 使用构造时选定的算法且不改变状态；显式种子或密钥构造不会自动增加系统熵。
 

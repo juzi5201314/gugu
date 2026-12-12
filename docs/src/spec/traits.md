@@ -151,7 +151,7 @@ trait Default {
 }
 ```
 
-`Default` 是无接收者的关联函数。`Option[T]` 的 `default` 是 `None`，不要求 `T: Default`。`Result` 没有 `Default`。标量 `()`、`bool`、整数、`char`、`string` 有 `Default`；数组与元组在每个元素都有 `Default` 时有 `Default`。`Print` 与 `Debug` 覆盖 `()`、`bool`、整数、浮点、`char`、`string`、`TypeId`，以及元素满足 `Debug` 的 `Option`、`Result`、数组和元组；聚合的默认输出同样采用结构化调试表示。`Hash` 覆盖 `()`、bool、整数、char、string、Bytes，并在元素满足 `Hash` 时覆盖 `Option`、`Result` 和元组；浮点不满足 Hash，数组与 TypeId 暂保留内建 trait 资格，但调用 Hash.hash 会明确编译报错。`Binary`、`Octal`、`LowerHex`、`UpperHex` 只覆盖整数；`LowerExp` 与 `UpperExp` 只覆盖浮点。`Error` 由具体错误类型自行实现，编译器不提供覆盖用户 impl 的内建实现。
+`Default` 是无接收者的关联函数。`Option[T]` 的 `default` 是 `None`，不要求 `T: Default`。`Result` 没有 `Default`。标量 `()`、`bool`、整数、`char`、`string` 有 `Default`；数组与元组在每个元素都有 `Default` 时有 `Default`。`Print` 与 `Debug` 覆盖 `()`、`bool`、整数、浮点、`char`、`string`、`TypeId`，以及元素满足 `Debug` 的 `Option`、`Result`、数组和元组；聚合的默认输出同样采用结构化调试表示。`Hash` 覆盖 `()`、bool、整数、char、string、Bytes、`TypeId`，并在元素满足 `Hash` 时覆盖 `Option`、`Result`、定长数组和元组；即使数组长度为零也要求元素满足 `Hash`。浮点不满足 `Hash`。`Binary`、`Octal`、`LowerHex`、`UpperHex` 只覆盖整数；`LowerExp` 与 `UpperExp` 只覆盖浮点。`Error` 由具体错误类型自行实现，编译器不提供覆盖用户 impl 的内建实现。
 
 标准库提供 `impl[T: Print] Print for &T` 与 `impl[T: Debug] Debug for &T`，通过引用转发到被引用值的对应实现，保留同一个 `Formatter`。因此 `println(&value)` 与 `println(value)` 的文本一致，多层引用和泛型参数同样适用；引用不会让缺少 `Print` 或 `Debug` 的类型获得该能力。
 

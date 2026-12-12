@@ -207,6 +207,12 @@ impl Hash for char { fn hash(self: &Self, hasher: &Hasher) { hasher.write_char(*
 impl Hash for string { fn hash(self: &Self, hasher: &Hasher) { hasher.write_str(*self) } }
 impl Hash for () { fn hash(self: &Self, hasher: &Hasher) {} }
 impl Hash for Bytes { fn hash(self: &Self, hasher: &Hasher) { hasher.write_bytes(*self) } }
+impl Hash for TypeId { fn hash(self: &Self, hasher: &Hasher) { hasher.write_int((*self).as_int()) } }
+impl[T: Hash, comptime N: int] Hash for [T; N] {
+    fn hash(self: &Self, hasher: &Hasher) {
+        for i in 0..N { self[i].hash(hasher) }
+    }
+}
 impl[T: Hash] Hash for Option[T] {
     fn hash(self: &Self, hasher: &Hasher) {
         match *self {

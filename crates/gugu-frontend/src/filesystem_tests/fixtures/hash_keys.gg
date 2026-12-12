@@ -1,0 +1,37 @@
+//! 定长数组、用户定义的哈希与镜像内类型标识共享同一套键语义。
+
+use std.io.{println}
+
+type Number = int
+struct Key { value: int, ignored: int }
+impl Hash for Key {
+    fn hash(self: &Self, hasher: &Hasher) { hasher.write_int(self.value) }
+}
+
+fn digest[T: Hash](key: T) uint {
+    let h = Hasher::with_seed(31)
+    key.hash(&h)
+    h.finish()
+}
+
+fn main() {
+    let h = Hasher::with_seed(31)
+    let values: [int; 2] = [1, 2]
+    values.hash(&h)
+    println(h.finish())
+    let empty: [int; 0] = []
+    empty.hash(&h)
+    println(h.finish())
+    let a = Key { value: -7, ignored: 101 }
+    let b = Key { value: 3, ignored: 102 }
+    println(digest([[a, b], [b, a]]))
+
+    let ids = [type_id[int](), type_id[string]()]
+    println(digest(ids[1]) == digest(ids[1].as_int()))
+    let keys = HashMap[[TypeId; 2], int]::new()
+    _ = keys.insert(ids, 7)
+    let same = [type_id[Number](), type_id[string]()]
+    let reversed = [ids[1], ids[0]]
+    _ = keys.insert(reversed, 8)
+    println(keys.get(&same), keys.get(&reversed), keys.len())
+}
