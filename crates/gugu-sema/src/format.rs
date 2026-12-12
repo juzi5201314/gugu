@@ -180,8 +180,16 @@ fn needs_space(
     current: TokenKind,
 ) -> bool {
     match (previous, current) {
+        // 剩余模式中的 `..` 是独立项，保留逗号和 `@` 后的空格。
+        (left, TokenKind::DotDot) => matches!(left, Some(TokenKind::Comma | TokenKind::At)),
         (
-            Some(TokenKind::LParen | TokenKind::LBracket | TokenKind::Dot | TokenKind::PathSep),
+            Some(
+                TokenKind::LParen
+                | TokenKind::LBracket
+                | TokenKind::Dot
+                | TokenKind::DotDot
+                | TokenKind::PathSep,
+            ),
             _,
         ) => false,
         (
@@ -190,6 +198,8 @@ fn needs_space(
             | TokenKind::RBracket
             | TokenKind::RBrace
             | TokenKind::Comma
+            | TokenKind::Colon
+            | TokenKind::Question
             | TokenKind::Dot
             | TokenKind::PathSep
             | TokenKind::Semi,
@@ -201,7 +211,6 @@ fn needs_space(
                 !previous.is_some_and(permits_adjacent_delimiter)
             }
         }
-        (Some(TokenKind::Comma), _) => true,
         _ => true,
     }
 }
@@ -256,6 +265,7 @@ fn permits_adjacent_delimiter(kind: TokenKind) -> bool {
             | TokenKind::KwSizeOf
             | TokenKind::KwAlignOf
             | TokenKind::KwOffsetOf
+            | TokenKind::Question
             | TokenKind::RParen
             | TokenKind::RBracket
     )
@@ -264,6 +274,56 @@ fn permits_adjacent_delimiter(kind: TokenKind) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn punctuation_distinguishes_ranges_from_rest_patterns() {
+        for (source, expected) in [
+            (
+                "fn next(n :int) int{let x :int=n+1\nx}",
+                "fn next(n: int) int {\n    let x: int = n + 1\n    x\n}\n",
+            ),
+            (
+                "fn main(){let p=Point{x :1,y:2};_=p}",
+                "fn main() {\n    let p = Point {\n        x: 1, y: 2\n    };\n    _ = p\n}\n",
+            ),
+            (
+                "fn read() Result[int,int]{let n=parse() ?;Ok(n)}",
+                "fn read() Result[int, int] {\n    let n = parse()?;\n    Ok(n)\n}\n",
+            ),
+            (
+                "fn read() Result[int,int]{Ok(get() ? [0])}",
+                "fn read() Result[int, int] {\n    Ok(get()?[0])\n}\n",
+            ),
+            (
+                "fn main(){for n in 1 .. 4 {show(n)}}",
+                "fn main() {\n    for n in 1..4 {\n        show(n)\n    }\n}\n",
+            ),
+            (
+                "fn main(){let xs=[1,2,3];show(xs[ .. 2],xs[1 .. ],xs[ .. ],xs[1 .. 3])}",
+                "fn main() {\n    let xs = [1, 2, 3];\n    show(xs[..2], xs[1..], xs[..], xs[1..3])\n}\n",
+            ),
+            (
+                "fn pick(n :int) int=match n{0 .. 2=>1,_=>0}",
+                "fn pick(n: int) int = match n {\n    0..2 => 1, _ => 0\n}\n",
+            ),
+            (
+                "fn main(){let [a,rest @ ..,b]=[1,2,3];_=rest}",
+                "fn main() {\n    let [a, rest @ .., b] = [1, 2, 3];\n    _ = rest\n}\n",
+            ),
+            (
+                "fn main(){let [a,..,b]=[1,2,3];_=b}",
+                "fn main() {\n    let [a, .., b] = [1, 2, 3];\n    _ = b\n}\n",
+            ),
+            (
+                "fn main(){let Point{x,..}=p;_=x}",
+                "fn main() {\n    let Point {\n        x, ..\n    } = p;\n    _ = x\n}\n",
+            ),
+        ] {
+            let formatted = format_source("main.gg", source).expect("记号间空白可规范化");
+            assert_eq!(formatted, expected, "{source:?}");
+            assert_eq!(format_source("main.gg", &formatted).unwrap(), formatted);
+        }
+    }
 
     #[test]
     fn end_of_file_keeps_trailing_and_comment_only_source() {
