@@ -130,6 +130,8 @@ let result = transform(value).filter(predicate).collect()
 
 排序按 Unicode 标量的字节序比较路径和名称，大小写保持区分。被独立注释或空行分隔的区域分别排序；注释作为其后一个 `use` 项的附属文本移动，不跨越其它声明。两个 `use` 目标发生别名冲突时，格式化器不修复或隐藏编译错误。
 
+单行的分组导入不是语句块。`use` 或 `pub use` 的花括号内只有名称、别名和逗号时，若规范化后的声明不超过 100 列（含显式分号），保留单行。花括号内侧不留空格，逗号后和 `as` 两侧各留一个空格，例如 `use std.io.{print, println as say}`。已有换行、内部注释或属性的列表保留多行布局；过长的列表也在花括号内换行。旧版已拆开的短列表可先手动合并，再运行 `gugu fmt`。
+
 ```text
 use std.io.{print, println}
 use std.path as path

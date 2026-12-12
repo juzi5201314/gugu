@@ -79,9 +79,10 @@ pub fn format_source(path: impl AsRef<Path>, source: &str) -> Result<String, For
 
 // 插值不可嵌套，词法、语法检查成功后，第一个 FStringEnd 就是该字面量的结束。
 // 保留首记号的前导 trivia，整段源码只排版一次，内部的空白、注释和格式说明不拆开。
-fn layout_tokens(tokens: &[Token]) -> impl Iterator<Item = Token> {
+fn layout_tokens(tokens: &[Token]) -> impl Iterator<Item = (Token, &[Token])> {
     let mut tokens = tokens.iter();
     std::iter::from_fn(move || {
+        let remaining = tokens.as_slice();
         let mut token = *tokens.next()?;
         if token.kind == TokenKind::FStringStart {
             let end = tokens
@@ -90,7 +91,7 @@ fn layout_tokens(tokens: &[Token]) -> impl Iterator<Item = Token> {
             token.kind = TokenKind::String;
             token.end = end.end;
         }
-        Some(token)
+        Some((token, remaining))
     })
 }
 
@@ -129,13 +130,61 @@ fn leading_trivia<'a>(token: &Token, trivia: &'a [Trivia]) -> &'a [Trivia] {
     &trivia[start..end]
 }
 
+// 只有分组导入使用 .{...}。按实际排版后的前缀和间隔计宽，换行、注释、属性留给块布局。
+fn inline_import(output: &str, tokens: &[Token], trivia: &[Trivia]) -> bool {
+    let mut width = output
+        .rsplit('\n')
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .count();
+    let mut previous = Some(TokenKind::Dot);
+    for (index, token) in tokens.iter().enumerate() {
+        let leading = leading_trivia(token, trivia);
+        if leading
+            .iter()
+            .any(|item| item.kind != TriviaKind::Whitespace)
+        {
+            return false;
+        }
+        let kind = match token.kind {
+            TokenKind::LBrace if index == 0 => TokenKind::LBracket,
+            TokenKind::Ident | TokenKind::KwAs | TokenKind::Comma => token.kind,
+            TokenKind::RBrace => {
+                let semi = tokens
+                    .get(index + 1)
+                    .is_some_and(|next| next.kind == TokenKind::Semi);
+                return width + 1 + usize::from(semi) <= 100;
+            }
+            _ => return false,
+        };
+        // 此处只有 ASCII 标识符、关键字和标点，字节数即列数。
+        width += (token.end - token.start) as usize
+            + usize::from(needs_space(previous, kind, false, leading));
+        if width >= 100 {
+            return false;
+        }
+        previous = Some(kind);
+    }
+    false
+}
+
 fn render(source: &str, tokens: &[Token], trivia: &[Trivia], prefixes: &[u32]) -> String {
     let mut output = String::with_capacity(source.len() + 16);
     let mut indent = 0usize;
     let mut groups = Vec::new();
     let mut previous = None;
     let mut after_prefix = false;
-    for token in layout_tokens(tokens) {
+    for (mut token, remaining) in layout_tokens(tokens) {
+        // 单行导入沿用方括号列表的间隔和分组规则，输出仍取源文件中的花括号。
+        if token.kind == TokenKind::LBrace
+            && previous == Some(TokenKind::Dot)
+            && inline_import(&output, remaining, trivia)
+        {
+            token.kind = TokenKind::LBracket;
+        } else if token.kind == TokenKind::RBrace && groups.last() == Some(&TokenKind::LBracket) {
+            token.kind = TokenKind::RBracket;
+        }
         let leading = leading_trivia(&token, trivia);
         let mut line_start =
             write_leading(&mut output, source, leading, indent, previous, token.kind);
@@ -368,6 +417,51 @@ mod tests {
                 "{source:?}"
             );
         }
+    }
+
+    #[test]
+    fn grouped_imports_keep_short_lists_inline_and_preserve_block_layout() {
+        assert_formats(&[
+            (
+                "use std.io.{print,println} // I/O\n\nfn main(){println(1)}",
+                "use std.io.{print, println} // I/O\n\nfn main() {\n    println(1)\n}\n",
+            ),
+            (
+                "pub use green . { bar,baz as other };use std.io.{println};",
+                "pub use green.{bar, baz as other};\nuse std.io.{println};\n",
+            ),
+            (
+                "use std.io.{\nprint,\nprintln,\n}",
+                "use std.io.{\n    print,\n    println,\n}\n",
+            ),
+            (
+                "use std.io.{print, // keep\nprintln}",
+                "use std.io.{\n    print, // keep\n    println\n}\n",
+            ),
+            (
+                "use std.io.{/* keep */print,println}",
+                "use std.io.{\n    /* keep */ print, println\n}\n",
+            ),
+            (
+                "use std.io.{#[cfg(true)] print,println}",
+                "use std.io.{\n    #[cfg(true)] print, println\n}\n",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn grouped_import_width_counts_normalized_spaces_and_semicolon() {
+        let name = "x".repeat(87);
+        assert_formats(&[
+            (
+                &format!("use a.{{  ab ,  {name} }};"),
+                &format!("use a.{{ab, {name}}};\n"),
+            ),
+            (
+                &format!("use a.{{ab,{name}x}};"),
+                &format!("use a.{{\n    ab, {name}x\n}};\n"),
+            ),
+        ]);
     }
 
     #[test]
