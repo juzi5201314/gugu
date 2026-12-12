@@ -22,6 +22,34 @@ fn windows_bound_sockets_close_once_before_winsock_shutdown_without_coroutine_st
     }
 }
 
+#[test]
+fn windows_resolver_only_frees_addresses_before_winsock_shutdown() {
+    let program = super::super::process::protocol_source_with_entries(
+        TargetName::X86_64Windows,
+        include_str!("../fixtures/net_resolver.gg"),
+        &[("std/runtime/net_platform.gg", "family6")],
+    );
+    let mut h = program.harness();
+    h.call_hook = Some(shutdown_calls);
+    h.bridge_hook = Some(super::platform::resolver_response);
+    h.park_hook = Some(|h, memory| h.run_scheduled(0, memory));
+    let mut memory = vec![0; 524288];
+    put(&mut memory, h.current + 16, PROCESSOR);
+    put(&mut memory, h.current + 48, 1024);
+    put(&mut memory, SYSTEM_SLOT + 16, PROCESSOR);
+    h.script.extend([(12, 0, 0), (13, 0, 0)]);
+    assert_eq!(h.invoke("main.gg", "socket_addrs", &[], &mut memory), [2]);
+    h.current = SYSTEM_SLOT;
+    h.invoke(NETWORK, "shutdown_filesystem", &[PROCESSOR], &mut memory);
+    h.invoke(NETWORK, "shutdown", &[PROCESSOR], &mut memory);
+    assert_eq!(
+        h.calls.iter().map(|call| call.0).collect::<Vec<_>>(),
+        [12, 100, 101, 13]
+    );
+    assert!(h.allocations.is_empty());
+    assert!(h.script.is_empty());
+}
+
 fn socket_shutdown(program: &Protocol, entry: &str, explicit: bool) {
     let mut h = program.harness();
     h.call_hook = Some(shutdown_calls);
@@ -86,7 +114,8 @@ fn shutdown_calls(
     }
     if matches!(
         name,
-        Some((FILESYSTEM, "ensure_pool" | "enqueue_close")) | Some((NETWORK, "install"))
+        Some((FILESYSTEM, "ensure_pool" | "enqueue_close"))
+            | Some((NETWORK, "install" | "install_resolver"))
     ) {
         return Some(h.run(h.bodies[key], args, memory));
     }

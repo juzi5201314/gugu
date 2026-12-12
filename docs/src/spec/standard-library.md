@@ -815,6 +815,7 @@ TcpStream.connect 对单个 SocketAddr 只发起一次连接；对多个地址�
 对回环地址的连接遵守相同规则：解析与连接协程共享各自的完成状态，返回的成功流持有有效 socket 租约；连接失败返回 `ConnectError`，等待连接完成期间也不能因网络事件处理或资源交接终止进程。
 
 服务端不复用 ToSocketAddrs：`TcpListener.bind` 只接受一个已经确定的数字 SocketAddr，避免域名或地址列表只监听首个成功地址却被误认为覆盖全部地址。监听多个地址时，调用方必须逐个 bind，并在任一失败时自行关闭已经创建的 listener。
+仅调用 `socket_addrs()` 也可以独立使用系统解析服务。返回的地址是值副本；归还系统地址列表不影响结果，正常退出无需额外创建或关闭 socket。
 
 ```text
 enum Ipv6BindMode { V6Only, DualStack }

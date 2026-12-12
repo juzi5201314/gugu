@@ -139,7 +139,11 @@ fn resolver_contract(target: TargetName) {
     }
 }
 
-fn resolver_response(h: &mut Harness<'_>, args: &[u64], memory: &mut Vec<u8>) -> Vec<u64> {
+pub(super) fn resolver_response(
+    h: &mut Harness<'_>,
+    args: &[u64],
+    memory: &mut Vec<u8>,
+) -> Vec<u64> {
     let packet = args[1];
     let symbol = word(memory, packet);
     h.calls.push((symbol, args.to_vec()));
@@ -178,7 +182,7 @@ fn resolver_address(h: &mut Harness<'_>, memory: &mut [u8], family6: u64, ipv6: 
     let family = if ipv6 { family6 } else { 2 };
     put(memory, info + 4, family);
     put(memory, info + 16, length);
-    put(memory, info + if family6 == 30 { 32 } else { 24 }, address);
+    put(memory, info + if family6 == 10 { 24 } else { 32 }, address);
     let at = address as usize;
     if family6 == 30 {
         memory[at] = length as u8;

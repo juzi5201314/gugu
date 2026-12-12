@@ -1,4 +1,5 @@
-use std.net.{Resolver, IpAddr}
+//! 系统解析与 ToSocketAddrs 共用平台服务，独立解析也需正常退出。
+use std.net.{Resolver, IpAddr, ToSocketAddrs}
 
 #[used]
 fn resolve_numeric() int = resolve("127.0.0.1")
@@ -14,4 +15,14 @@ fn resolve(host: string) int {
     }
     families
 }
-fn main() {}
+#[used]
+fn socket_addrs() int {
+    match "localhost:80".socket_addrs() {
+        Ok(addresses) => addresses.len(),
+        Err(_) => -1,
+    }
+}
+
+fn main() {
+    if socket_addrs() < 1 { panic("本机地址解析失败") }
+}
