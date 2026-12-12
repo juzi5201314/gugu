@@ -5,6 +5,10 @@ fn parsed[T](result: Result[T, ParseIntError]) T {
 }
 
 fn integer_edges() bool {
+    let x: int = 100
+    if x.checked_add(1) != Some(101) || x.saturating_add(1) != 101 { return false }
+    if x.overflowing_add(1) != (101, false) { return false }
+    if x.leading_zeros() != 57 || x.trailing_zeros() != 2 || x.count_ones() != 3 { return false }
     let small: i8 = 127
     let minimum: i128 = -170141183460469231731687303715884105728
     if small.checked_add(1) != None { panic("i8 checked_add") }

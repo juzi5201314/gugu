@@ -1273,6 +1273,7 @@ fn panic(message: string) !
 `std.math` 只稳定机器整数和 IEEE `f32` / `f64` 的完整数值层。BigInt、Decimal、Rational、Complex 与 SIMD 是官方 Registry package，不进入 std。
 
 每个整数类型提供 checked、saturating 与 overflowing 的 add/sub/mul/div/rem/neg（无符号类型没有 neg），以及 rotate_left/right、leading/trailing_zeros、count_ones、swap_bytes、reverse_bits、min、max、clamp 和 radix parse/format。checked 运算失败返回 None；saturating 钳位到类型边界；overflowing 返回 `(wrapped_value, overflowed)`。运行时普通算术仍按[类型系统](types.md)的环绕规则。
+位计数以实际整数类型的全部位为范围，结果为 `uint`；例如 `int` 值 100 的 `leading_zeros()`、`trailing_zeros()`、`count_ones()` 分别为 57、2、3。
 
 上述整数方法同时支持值接收者和类型限定调用，例如 `7.checked_add(3)` 与 `int::checked_add(7, 3)`。除数为零时 checked_div/checked_rem 返回 None，saturating/overflowing 的 div/rem panic；有符号最小值除以 -1 属于溢出，余数的环绕值为零。radix 解析入口为 `T::parse(text, radix)`，格式化入口为 `value.format_radix(radix)`；两者返回 Result，`ParseIntError` 区分 `InvalidRadix`、`InvalidDigit` 与 `Overflow`。`ParseIntError` 与 `ParseFloatError` 均实现 `Error`、`Print` 和 `Debug`；`Print` 与供人阅读的中文 `message()` 一致，`source()` 为 `None`，机器处理使用具体错误类型与变体。
 
