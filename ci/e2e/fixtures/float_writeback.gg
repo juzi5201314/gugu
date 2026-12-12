@@ -1,0 +1,16 @@
+//! 浮点运算的结果跨打印调用保持活跃，供后续运算使用。
+use std.io.{println}
+
+fn main() {
+    let f = 1.5
+    f += 0.5
+    println(f)
+    f *= 3.0
+    println(f)
+    f -= 1.0
+    println(f)
+    let y = 1.0 + 1.0
+    println(y)
+    let z = y + 1.0
+    println(z)
+}
