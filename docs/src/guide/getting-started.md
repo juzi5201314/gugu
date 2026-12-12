@@ -65,6 +65,18 @@ total = 14
 
 试着把 `1..4` 改成 `1..5` 再运行一次。多算了 `4 * 4`，结果就变成 30。更多循环和分支写法见[表达式与语句](../spec/expressions.md)。
 
+## 检查排版
+
+把平方和程序第 7 行的 `let total = 0` 改成 `let total=0`，保留行首的四个空格。程序仍能通过 `gugu check`，但在 `hello` 目录运行 `gugu fmt --check` 会看到：
+
+```text
+格式差异：src/main.gg:7:14
+```
+
+`7:14` 表示第 7 行第 14 列，也就是 `=` 所在的位置。检查不会改文件。运行 `gugu fmt` 补回空格，再运行 `gugu fmt --check`，这次没有输出，退出码为 `0`。
+
+`gugu check` 检查程序能否编译，`gugu fmt --check` 检查排版。提交前可以两条命令都跑一次。工作区用法见 [CLI 命令](../reference/cli.md#formatting)。
+
 ## 编译与运行
 
 ```text
