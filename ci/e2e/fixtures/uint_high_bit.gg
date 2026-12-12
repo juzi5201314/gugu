@@ -4,4 +4,9 @@ fn main() {
     println("before")
     let u: uint = 9223372036854775808
     println(u)
+    println(1 << 64)
+    println(1 << 65)
+    println(u >> 127)
+    println(u8(1) << 9)
+    println(u128(1) << 129)
 }

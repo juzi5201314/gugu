@@ -347,7 +347,14 @@ impl Builder<'_> {
         let zero = self.constant(0, Type::I64);
         let sixty_four = self.constant(64, Type::I64);
         let mask = self.constant(63, Type::I64);
-        let small = self.compare_value(Condition::Lt, false, amount, sixty_four);
+        // 模 128 后只有第 6 位决定是否跨字，低 6 位给出字内移位量。
+        let cross = self.emit_one(
+            Op::Integer(IntOp::And),
+            &[amount, sixty_four],
+            kind,
+            Origin::None,
+        );
+        let small = self.compare_value(Condition::Eq, false, cross, zero);
         let count = self.emit_one(Op::Integer(IntOp::And), &[amount, mask], kind, Origin::None);
         let reverse = self.emit_one(
             Op::Integer(IntOp::Sub),
