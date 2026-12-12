@@ -94,7 +94,7 @@ pub struct TimedOut {
 fn joined[T](result: Result[T, Panic]) Result[T, TimedOut] {
     match result {
         Ok(value) => Ok(value),
-        Err(_) => panic("timeout 内的 operation panic"),
+        Err(failure) => std.runtime.sync.panic_rethrow(failure),
     }
 }
 
@@ -121,10 +121,11 @@ pub fn timeout[T](duration: Duration, operation: fn(&CancelToken) T) Result[T, T
         let status = unsafe { timer.sleep_until(deadline, timer_token.raw_control()) }
         if status == 0 { fired.send(()) } else { let _ = 0 }
     }
-    let outcome = select {
-        let result = join.wait() => joined(result)
+    select {
+        let result = join.wait() => {
+            timer_source.cancel()
+            joined(result)
+        }
         let _ = fired.recv() => expired(&source, join)
     }
-    timer_source.cancel()
-    outcome
 }

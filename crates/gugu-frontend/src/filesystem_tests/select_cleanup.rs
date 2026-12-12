@@ -110,6 +110,35 @@ fn parked_select_preserves_join_panic_status_and_handle() {
     assert_eq!(word(&memory, CHILD_COLD + 544), 0);
     assert_eq!(word(&memory, CHILD_COLD + 512), 0);
     assert_eq!(word(&memory, CHANNEL + 64), 0);
+    assert_eq!(
+        word(&memory, CHILD_COLD + 368),
+        7,
+        "已处理的完成记录仍是 panic"
+    );
+    put(&mut memory, 9216, 0);
+    put(&mut memory, 9224, 0);
+    assert_eq!(select(&mut h, &mut memory), [0, 0]);
+    assert_eq!(word(&memory, 9216), 1);
+    assert_eq!(word(&memory, 9224), 999);
+}
+
+#[test]
+fn repeated_join_settles_group_panic_only_once() {
+    let (mut h, mut memory) = setup();
+    let group = 9472;
+    put(&mut memory, CHILD_COLD + 536, group);
+    put(&mut memory, CHILD_COLD + 544, 2);
+    put(&mut memory, group, 1);
+    put(&mut memory, group + 8, 2);
+    h.invoke(SCHEDULER, "finish_hot", &[CHILD, 999, 0], &mut memory);
+    assert_eq!(word(&memory, CHILD_COLD + 368), 3);
+    for _ in 0..2 {
+        assert_eq!(
+            h.invoke(CHANNEL_MODULE, "join_panic", &[CHILD], &mut memory),
+            [999]
+        );
+        assert_eq!(word(&memory, group + 8), 1);
+    }
 }
 
 #[test]

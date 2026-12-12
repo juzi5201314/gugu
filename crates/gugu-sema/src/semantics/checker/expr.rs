@@ -43,7 +43,7 @@ impl Checker<'_, '_> {
                     bits: 8,
                 })),
             },
-            ExprKind::Path(path) => self.path_value(id, path, true, expected, AstRange::empty()),
+            ExprKind::Path(path) => self.path_value(id, path, None, expected, AstRange::empty()),
             ExprKind::TypeCallee(ty) => self.type_as_value(id, ty),
             ExprKind::Paren(inner) => self.expression(inner, expected),
             ExprKind::Block { stmts, tail } => {
@@ -648,10 +648,12 @@ impl Checker<'_, '_> {
         &mut self,
         expression: ExprId,
         path: PathId,
-        read: bool,
+        place_read: Option<bool>,
         expected: Option<&Ty>,
         type_args: AstRange<GenericArg>,
     ) -> Ty {
+        // 普通表达式只取值；作为槽访问时另需区分首次写入和带读取的操作。
+        let read = place_read.unwrap_or(true);
         let a = self.arena();
         let p = &a.paths[path.0 as usize];
         let segs = p.segments.as_slice(&a.segments);
@@ -667,6 +669,9 @@ impl Checker<'_, '_> {
                 );
             }
             for s in &segs[1..] {
+                if place_read.is_some() {
+                    self.check_field_place(&ty, &s.span);
+                }
                 ty = self.field(&ty, self.model.name(self.module, s.name), &s.span);
             }
             if path_arguments.len != 0 {
@@ -713,6 +718,9 @@ impl Checker<'_, '_> {
                 match self.model.value_type_at(def, &p.span) {
                     Ok(mut ty) => {
                         for segment in &segs[root_len..] {
+                            if place_read.is_some() {
+                                self.check_field_place(&ty, &segment.span);
+                            }
                             ty = self.field(
                                 &ty,
                                 self.model.name(self.module, segment.name),
@@ -772,7 +780,7 @@ impl Checker<'_, '_> {
                     return Ty::Error;
                 };
                 let index_ty =
-                    self.path_value(expression, path, true, Some(&Ty::int()), AstRange::empty());
+                    self.path_value(expression, path, None, Some(&Ty::int()), AstRange::empty());
                 self.unify(&index_ty, &Ty::int(), span);
                 match ty.strip_refs() {
                     Ty::Array(element, _) | Ty::Slice(element) => {
@@ -796,6 +804,7 @@ impl Checker<'_, '_> {
             ExprKind::Paren(inner) => self.place(inner, read),
             ExprKind::Field { base, name } => {
                 let ty = self.place(base, true);
+                self.check_field_place(&ty, &expr.span);
                 self.field(&ty, self.model.name(self.module, name), &expr.span)
             }
             ExprKind::TupleField { base, index } => {
@@ -845,9 +854,18 @@ impl Checker<'_, '_> {
             );
             return Ty::Error;
         }
-        self.path_value(expression, path, read, None, AstRange::empty())
+        self.path_value(expression, path, Some(read), None, AstRange::empty())
     }
 
+    fn check_field_place(&mut self, base: &Ty, span: &Span) {
+        if matches!(base.strip_refs(), Ty::Panic) {
+            self.error(
+                DiagnosticCode::InvalidExpression,
+                "Panic 字段只读，请先复制字段值",
+                span.clone(),
+            );
+        }
+    }
     pub(super) fn dereference(&mut self, ty: Ty, span: &Span) -> Ty {
         match ty {
             Ty::Ref(inner) => *inner,

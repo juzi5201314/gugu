@@ -267,7 +267,7 @@ fn once_panic_calls(
             Some(vec![record])
         }
         CallTarget::Instance(key)
-            if harness.names.get(key) == Some(&("std/runtime/sync.gg", "once_rethrow")) =>
+            if harness.names.get(key) == Some(&("std/runtime/sync.gg", "panic_rethrow")) =>
         {
             // ResumePanic 是原生异常转移；以同一记录注入解释器，不构造新 panic。
             let body = harness.bodies[key];

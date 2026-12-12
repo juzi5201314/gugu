@@ -348,6 +348,7 @@ fn catch_runs_inner_defers_and_leaves_outer_scope_alive() {
     );
     assert_eq!(h.invoke("main.gg", "nested", &[], &mut memory), [1]);
     assert_eq!(h.invoke("main.gg", "function_value", &[], &mut memory), [1]);
+    assert_eq!(h.invoke("main.gg", "read_fields", &[], &mut memory), [705]);
     assert!(h.calls.is_empty(), "catch 不产生 panic 报告");
 }
 

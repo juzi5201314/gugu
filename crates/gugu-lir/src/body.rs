@@ -28,7 +28,8 @@ use std::{num::NonZeroU32, ops::Range};
 /// 34：Any 恢复读取 vtable 类型头，不再序列化未实现的反射 runtime 调用。
 /// 35：纯 bit 聚合常量按布局写入只读数据，未取地址的单赋值临时槽直接投影读取。
 /// 36：原子 CAS 按字段布局物化语言元组，保留独立的失败内存序。
-pub const REVISION: u32 = 36;
+/// 37：Panic 字段先从单字句柄取得自持记录，再按消息与位置布局投影。
+pub const REVISION: u32 = 37;
 
 macro_rules! ids {
     ($($name:ident),* $(,)?) => { $(

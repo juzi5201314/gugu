@@ -13,10 +13,6 @@ pub const FLAG_IGNORE: uint = 1
 pub const FLAG_SHOULD_PANIC: uint = 2
 pub const FLAG_EXPECT: uint = 4
 
-/// `#[should_panic]` 判定用：Panic 记录布局 {msg_ptr, msg_len, path_ptr, path_len, line, column}。
-const PANIC_MSG_PTR: uint = 0
-const PANIC_MSG_LEN: uint = 8
-
 #[track_caller]
 pub fn assert(cond: bool) {
     if !cond { panic("assertion failed") }
@@ -180,15 +176,6 @@ pub fn __bench_run(case: fn(&Bencher)) BenchSample {
     }
 }
 
-fn word(address: uint) uint {
-    unsafe { std.ptr.read_unaligned[uint](std.mem.transmute[uint, *uint](address)) }
-}
-
-fn write_raw(fd: uint, ptr: uint, len: uint) {
-    if len == uint(0) { return }
-    unsafe { _ = std.runtime.report_write(fd, std.mem.transmute[uint, *byte](ptr), len) }
-}
-
 fn sb(value: string) &[byte] {
     unsafe { Bytes::from_string(value).as_slice() }
 }
@@ -263,22 +250,6 @@ fn __args() HarnessArgs {
     args
 }
 
-/// `#[should_panic(eq)]` 的消息比较：只比 Panic.message 的 UTF-8 字节。
-fn panic_eq(handle: uint, expect: string) bool {
-    if handle == uint(0) { return false }
-    let len = word(handle + PANIC_MSG_LEN)
-    let ptr = word(handle + PANIC_MSG_PTR)
-    let eb = sb(expect)
-    if uint(eb.len()) != len { return false }
-    let i = 0
-    while uint(i) < len {
-        let byte = unsafe { std.ptr.read_unaligned[byte](std.mem.transmute[uint, *byte](ptr + uint(i))) }
-        if eb[i] != byte { return false }
-        i = i + 1
-    }
-    true
-}
-
 fn report_case(name: string, verdict: string) {
     write_str(1, "test ")
     write_str(1, name)
@@ -287,12 +258,10 @@ fn report_case(name: string, verdict: string) {
     write_str(1, "\n")
 }
 
-fn panic_message(handle: uint) {
-    let len = word(handle + PANIC_MSG_LEN)
-    let ptr = word(handle + PANIC_MSG_PTR)
-    if len == uint(0) { return }
+fn panic_message(message: string) {
+    if message == "" { return }
     write_str(1, "    panic: ")
-    write_raw(1, ptr, len)
+    write_str(1, message)
     write_str(1, "\n")
 }
 
@@ -338,33 +307,19 @@ pub fn __run_tests(
             },
             TestCase::Running(id, group, join) => {
                 let f = flags(id)
-                let panicked = false
-                let panic_handle: uint = uint(0)
                 let returned_err = false
-                match join.wait() {
-                    Ok(inner) => match inner {
-                        Ok(()) => (),
-                        Err(_) => { returned_err = true },
+                let failure: Option[Panic] = match join.wait() {
+                    Ok(inner) => {
+                        if let Err(_) = inner { returned_err = true }
+                        None
                     },
-                    Err(p) => {
-                        panicked = true
-                        panic_handle = unsafe { std.mem.transmute[Panic, uint](p) }
-                    },
+                    Err(p) => Some(p),
                 }
                 while subtree_group_pending(group) != uint(0) { yield_now() }
                 let descendants = subtree_group_panics(group)
-                let case_ok = if panicked {
-                    if (f & FLAG_SHOULD_PANIC) != uint(0) {
-                        if (f & FLAG_EXPECT) != uint(0) {
-                            panic_eq(panic_handle, expect(id))
-                        } else {
-                            true
-                        }
-                    } else {
-                        false
-                    }
-                } else {
-                    !returned_err && (f & FLAG_SHOULD_PANIC) == uint(0)
+                let case_ok = match failure {
+                    Some(p) => (f & FLAG_SHOULD_PANIC) != 0 && ((f & FLAG_EXPECT) == 0 || p.message == expect(id)),
+                    None => !returned_err && (f & FLAG_SHOULD_PANIC) == 0,
                 }
                 let ok = case_ok && descendants == uint(0)
                 let nm = name(id)
@@ -372,7 +327,7 @@ pub fn __run_tests(
                     report_case(nm, "ok")
                 } else {
                     report_case(nm, "FAILED")
-                    if panicked { panic_message(panic_handle) }
+                    if let Some(p) = failure { panic_message(p.message) }
                     if descendants != uint(0) {
                         write_str(1, "    未处理的分离协程 panic: ")
                         write_uint(1, descendants)
@@ -437,32 +392,20 @@ pub fn __run_bench(
         subtree_group_attach(group)
         let join = spawn(id)
         subtree_group_attach(uint(0))
-        let panicked = false
-        let panic_handle: uint = uint(0)
-        let got: Option[&BenchSample] = None
-        match join.wait() {
-            Ok(sample) => { got = Some(sample) },
-            Err(p) => {
-                panicked = true
-                panic_handle = unsafe { std.mem.transmute[Panic, uint](p) }
-            },
-        }
+        let result = join.wait()
         while subtree_group_pending(group) != uint(0) { yield_now() }
         let descendants = subtree_group_panics(group)
-        let ok = match got {
-            Some(_) => descendants == uint(0),
-            None => false,
+        let ok = match result {
+            Ok(_) => descendants == uint(0),
+            Err(_) => false,
         }
         if ok {
-            match got {
-                Some(sample) => report_bench(nm, sample),
-                None => (),
-            }
+            if let Ok(sample) = result { report_bench(nm, sample) }
         } else {
             write_str(1, "bench ")
             write_str(1, nm)
             write_str(1, " ... FAILED\n")
-            if panicked { panic_message(panic_handle) }
+            if let Err(p) = result { panic_message(p.message) }
             if descendants != uint(0) {
                 write_str(1, "    未处理的分离协程 panic: ")
                 write_uint(1, descendants)

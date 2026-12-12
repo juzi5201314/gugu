@@ -83,6 +83,11 @@ pub const COROUTINE_COLD_RESULT_KIND_MASK: uint = 7
 pub const COROUTINE_RESULT_SRET: uint = 8
 /// 冷记录里结果字槽的偏移；结束写、Join 取，`take_result` 是该字的唯读取入口。
 pub const COROUTINE_COLD_COMPLETION_OFFSET: uint = 368
+// 与 CompletionRecord.status 一致：低两位是结果类别，位 2 单独记录是否已处理。
+const COMPLETION_PANIC: uint = 3
+const COMPLETION_HANDLED: uint = 4
+
+pub fn completed_with_panic(cold: uint) bool = (word(cold + COROUTINE_COLD_COMPLETION_OFFSET) & uint(3)) == COMPLETION_PANIC
 pub const COROUTINE_COLD_RESULT_OFFSET: uint = 376
 pub const COROUTINE_COLD_JOIN_WAITER_OFFSET: uint = 512
 /// 测试 harness 子树归属：组记录地址，spawn 时从当前协程冷记录继承；零表示无归属。
@@ -700,7 +705,8 @@ pub fn finish_hot(hot: uint, value: uint, second: uint) {
     } else {
         store_word(cold + COROUTINE_COLD_PAYLOAD_STATE_OFFSET, (state & COROUTINE_COLD_SPAWN_PUBLISHED_BIT) | indirect)
     }
-    store_word(cold + COROUTINE_COLD_COMPLETION_OFFSET, 1)
+    let completion = if word(cold + COROUTINE_COLD_PANIC_RESULT_OFFSET) != 0 { COMPLETION_PANIC } else { uint(1) }
+    store_word(cold + COROUTINE_COLD_COMPLETION_OFFSET, completion)
     let joiner = word(cold + COROUTINE_COLD_JOIN_WAITER_OFFSET)
     if joiner != 0 { std.runtime.channel.wake_waiter(joiner) }
     store_word(hot, 16)
@@ -727,9 +733,11 @@ pub fn take_result(hot: uint, dst: uint, descriptor: uint) {
     // panic 完成记录不按 T 载荷复制：RESULT+0 是 Panic 句柄，取走即「已处理」。
     // panic_result 记录发布时计入了哪个未处理计数，这里按同一归属减回；
     // 已登记等待者的 panic 没有计数，不动任何账目。句柄本体由 `join_panic` 读取。
-    let panic_kind = word(cold + COROUTINE_COLD_PANIC_RESULT_OFFSET)
-    if panic_kind != 0 {
+    if completed_with_panic(cold) {
+        let panic_kind = word(cold + COROUTINE_COLD_PANIC_RESULT_OFFSET)
+        if panic_kind == 0 { return }
         store_word(cold + COROUTINE_COLD_PANIC_RESULT_OFFSET, 0)
+        store_word(cold + COROUTINE_COLD_COMPLETION_OFFSET, COMPLETION_PANIC | COMPLETION_HANDLED)
         if panic_kind == COROUTINE_COLD_PANIC_GROUPED {
             let group = word(cold + COROUTINE_COLD_SUBTREE_GROUP_OFFSET)
             if group != 0 { store_word(group + 8, word(group + 8) - 1) }

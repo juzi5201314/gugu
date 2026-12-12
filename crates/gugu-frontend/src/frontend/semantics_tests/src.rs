@@ -1,6 +1,12 @@
 use super::{accept_cases, accepts};
 
 accept_cases! {
+    panic_location_matches_caller_type: true,
+        "fn location(p: &Panic) std.src.Location = p.location\nfn main() {}";
+    panic_record_rejects_direct_write: false,
+        "fn change(p: Panic) { p.message = \"changed\" }\nfn main() {}";
+    panic_record_rejects_nested_write: false,
+        "fn change(p: Panic) { p.location.line += 1 }\nfn main() {}";
     /* file/line/column 在调用点折叠为字面量：普通调用直接定型为 string/int。*/
     std_src_callsite_fold_00: true,
         "use std.src.{file, line, column}\nfn main() { let f = file()\n let l = line()\n let c = column()\n if l < 1 || c < 1 || f == \"\" { panic(\"src\") } else {} }";

@@ -1,0 +1,29 @@
+//! 捕获、重复等待与重新传播都保留消息和原始调用点。
+use std.io.{println}
+use std.panic.{catch}
+use std.time.{Duration, timeout}
+
+fn fail() int {
+    panic("custom-message-123")
+}
+
+fn check(p: Panic) {
+    let location: std.src.Location = p.location
+    if location.file == "" || location.column != 5 { panic("位置错误") }
+    println(p.message)
+    println(p.location.line)
+}
+
+fn main() {
+    match catch(fn() int { fail() }) {
+        Err(p) => check(p),
+        Ok(_) => panic("未捕获异常"),
+    }
+    let j = async { fail() }
+    match j.wait() { Err(p) => check(p), Ok(_) => panic("子协程应失败") }
+    match j.wait() { Err(p) => check(p), Ok(_) => panic("完成记录已丢失") }
+    let result = catch(fn() {
+        _ = timeout(Duration::from_secs(1), fn(_token) { fail() })
+    })
+    match result { Err(p) => check(p), Ok(_) => panic("未传播异常") }
+}

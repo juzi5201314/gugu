@@ -251,6 +251,11 @@ impl Builder<'_> {
             site: crate::mono::instantiate::CallSite::Expression(id.0),
         });
         self.switch_to(normal);
+        if self.expr_ty(id) == self.primitives.never {
+            // `!` 只参与类型合流，调用的正常边没有可以写入结果槽的值。
+            self.terminate(Terminator::Unreachable);
+            return Ok(None);
+        }
         self.mark_written(Place::local(dest));
         self.set_value(id, dest);
         Ok(Some(dest))
@@ -743,7 +748,7 @@ impl Builder<'_> {
         arguments: Range<u32>,
     ) -> Result<Option<LocalId>, Diagnostic> {
         let definition = &self.module.definitions[self.owner.definition.index()];
-        if definition.name == "once_rethrow"
+        if definition.name == "panic_rethrow"
             && definition.location.as_ref().is_some_and(|location| {
                 self.module.sources[location.source as usize].path == "std/runtime/sync.gg"
             })

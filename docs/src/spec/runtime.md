@@ -179,6 +179,7 @@ struct Panic {
 }
 ```
 
+`catch` 和 `Join.wait()` 的 `Err(p)` 都可以直接读取 `p.message` 及 `p.location`。后者与 `std.src.caller()` 返回同一 `std.src.Location` 类型，包含 `file`、`line` 和 `column`。捕获到的字段是原始记录的只读快照，复制出来的值可以独立使用；重复等待不会清除或改写记录。
 `Panic.location` 是原始 panic 调用点，不是 `catch`、`Join.wait` 或报告点。被 `catch` 或 `Join.wait` 处理的 panic 不自动产生 runtime 报告；未处理 panic 的 JSON `location` 使用调用点源码逻辑路径及 1-based 行列，路径与消息按 JSON 字符串规则转义。编译器生成的检查失败和关闭 channel 的 send 取消使用运行时约定的字符串消息，并报告其对应表达式位置。
 
 ## fatal 与资源耗尽 {#fatal-resource-exhaustion}

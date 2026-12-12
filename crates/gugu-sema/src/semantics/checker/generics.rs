@@ -252,7 +252,7 @@ impl Checker<'_, '_> {
         let ty = if arguments.len == 0 {
             self.expression(expression, expected)
         } else if let ExprKind::Path(path) = self.arena().exprs[expression.0 as usize].kind {
-            let ty = self.path_value(expression, path, true, expected, arguments);
+            let ty = self.path_value(expression, path, None, expected, arguments);
             self.expressions.push((expression, ty.clone()));
             ty
         } else {

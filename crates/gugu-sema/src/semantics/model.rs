@@ -111,6 +111,12 @@ impl<'a> Model<'a> {
             .map_or(Ty::Formatter, |index| Ty::Named(index, Vec::new()))
     }
 
+    pub(super) fn location_ty(&self) -> Option<Ty> {
+        let module = *self.builtin_module_path_index.get("std.src")?;
+        let definition = self.resolve(module, &["Location"]).ok()?;
+        Some(Ty::Named(self.nominal_index(definition)?, Vec::new()))
+    }
+
     #[inline]
     pub(super) fn nominal_index(&self, def: DefRef) -> Option<usize> {
         self.nominal_by_def.get(&def).copied()
@@ -1159,6 +1165,13 @@ impl<'a> Model<'a> {
         }
     }
     pub fn find_field(&self, ty: &Ty, name: &str) -> Option<(usize, Ty, bool)> {
+        if matches!(ty.strip_refs(), Ty::Panic) {
+            return match name {
+                "message" => Some((0, Ty::String, true)),
+                "location" => Some((1, self.location_ty()?, true)),
+                _ => None,
+            };
+        }
         let Ty::Named(index, arguments) = ty.strip_refs() else {
             let Ty::Range = ty.strip_refs() else {
                 return None;

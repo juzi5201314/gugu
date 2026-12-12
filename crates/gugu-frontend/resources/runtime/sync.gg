@@ -247,12 +247,13 @@ pub fn once_failed(cell: uint) {
 }
 
 pub fn once_state(cell: uint) uint {
-    if word(cell) == 3 { once_rethrow(word(cell + 24)) }
+    if word(cell) == 3 { panic_rethrow(unsafe { std.mem.transmute[uint, Panic](word(cell + 24)) }) }
     word(cell)
 }
 
 // 恢复原始 panic 记录；编译器将本函数末尾的 panic 降为 ResumePanic。
-fn once_rethrow(record: uint) ! {
+pub fn panic_rethrow(failure: Panic) ! {
+    let record = unsafe { std.mem.transmute[Panic, uint](failure) }
     let processor = word(unsafe { std.runtime.current_slot() } + 16)
     let state = word(processor + 4080)
     let offset: uint = 0
@@ -261,7 +262,7 @@ fn once_rethrow(record: uint) ! {
         offset += 8
     }
     store_word(state + 104, 1)
-    panic("OnceLock 初始化失败")
+    panic("继续传播原始异常")
 }
 
 #[used]

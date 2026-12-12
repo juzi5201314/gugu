@@ -212,7 +212,7 @@ impl Checker<'_, '_> {
     pub(super) fn type_as_value(&mut self, expression: ExprId, ty: TyId) -> Ty {
         let span = &self.arena().tys[ty.0 as usize].span;
         match self.arena().tys[ty.0 as usize].kind {
-            TyKind::Path(path) => self.path_value(expression, path, true, None, AstRange::empty()),
+            TyKind::Path(path) => self.path_value(expression, path, None, None, AstRange::empty()),
             TyKind::Ptr(inner) => {
                 let value = self.type_as_value(expression, inner);
                 self.dereference(value, span)

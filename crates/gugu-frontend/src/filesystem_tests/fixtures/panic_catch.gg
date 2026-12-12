@@ -71,3 +71,16 @@ fn dynamic_value() int {
     let result = catch(fn() int { value.fail() })
     match result { Ok(_) => 0, Err(_) => 1 }
 }
+
+#[used]
+fn read_fields() int {
+    let result = catch(fn() int { fail() })
+    match result {
+        Ok(_) => 0,
+        Err(p) => {
+            let loc = p.location
+            if p.message != "boom" || loc.file != "main.gg" { return 0 }
+            p.location.line * 100 + loc.column
+        },
+    }
+}

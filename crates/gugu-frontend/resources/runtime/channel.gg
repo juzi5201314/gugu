@@ -1,5 +1,5 @@
 use std.runtime.heap.{copy_bytes, value_size}
-use std.runtime.scheduler.{dynamic_root_publish, dynamic_root_retire, park_current, ready_hot, take_result, COROUTINE_COLD_COMPLETION_OFFSET, COROUTINE_COLD_JOIN_WAITER_OFFSET, COROUTINE_COLD_PANIC_RESULT_OFFSET, COROUTINE_COLD_RESULT_OFFSET, DYNAMIC_ROOT_KIND_CHANNEL_SLOT}
+use std.runtime.scheduler.{dynamic_root_publish, dynamic_root_retire, park_current, ready_hot, take_result, COROUTINE_COLD_COMPLETION_OFFSET, COROUTINE_COLD_JOIN_WAITER_OFFSET, completed_with_panic, COROUTINE_COLD_RESULT_OFFSET, DYNAMIC_ROOT_KIND_CHANNEL_SLOT}
 use std.runtime.entropy.{XoshiroState, xoshiro_seed, xoshiro_below}
 
 /* 等待源控制块的 Gugu 定义；与 compiler runtime layout query 逐字段交叉校验。
@@ -315,7 +315,7 @@ pub fn channel_try_recv(handle: uint, payload: *(), desc: *()) byte {
 #[used]
 pub fn join_wait(handle: uint, out: *(), desc: *()) byte {
     let cold = word(handle + 48)
-    if word(cold + COROUTINE_COLD_COMPLETION_OFFSET) == 1 {
+    if word(cold + COROUTINE_COLD_COMPLETION_OFFSET) != 0 {
         return join_deliver(handle, cold, as_uint(out), as_uint(desc))
     }
     store_word(cold + COROUTINE_COLD_JOIN_WAITER_OFFSET, current_hot())
@@ -325,7 +325,7 @@ pub fn join_wait(handle: uint, out: *(), desc: *()) byte {
 
 /// 完成记录分流：panic 结果返回 2（panic 载荷由 `join_panic` 取走），正常结果复制后返回 1。
 fn join_deliver(handle: uint, cold: uint, dst: uint, descriptor: uint) byte {
-    if word(cold + COROUTINE_COLD_PANIC_RESULT_OFFSET) != 0 { return 2 }
+    if completed_with_panic(cold) { return 2 }
     take_result(handle, dst, descriptor)
     1
 }
@@ -337,7 +337,7 @@ fn join_deliver(handle: uint, cold: uint, dst: uint, descriptor: uint) byte {
 #[used]
 pub fn join_panic(handle: uint) uint {
     let cold = word(handle + 48)
-    if word(cold + COROUTINE_COLD_PANIC_RESULT_OFFSET) == 0 { return 0 }
+    if !completed_with_panic(cold) { return 0 }
     take_result(handle, 0, 0)
     word(cold + COROUTINE_COLD_RESULT_OFFSET)
 }
@@ -429,9 +429,9 @@ fn commit_case(base: uint, index: uint) byte {
     }
     if op == 2 {
         let cold = word(handle + 48)
-        if word(cold + COROUTINE_COLD_COMPLETION_OFFSET) == 1 {
+        if word(cold + COROUTINE_COLD_COMPLETION_OFFSET) != 0 {
             let result = word(at + 32)
-            if word(cold + COROUTINE_COLD_PANIC_RESULT_OFFSET) != 0 {
+            if completed_with_panic(cold) {
                 // panic 完成：把 Err 判别字与 Panic 句柄写进结果对象，再结清登记。
                 let panic = join_panic(handle)
                 store_word(result, 1)

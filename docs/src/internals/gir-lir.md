@@ -200,7 +200,10 @@ terminator 固定为：
 - `Suspend { reason, resume, cancelled, safepoint }`；
 - `SelectCommit { cases, ready, suspend, safepoint }`。
 
-`Panic.location` 固定为原始 panic 表达式位置，包括编译器生成的检查失败与 channel send 取消；它不从 block source 推断。LIR lowering 使用 `SourceMap` 将该位置转为只读常量路径、1-based 行号和列号，通过 `RuntimeCall::Panic` 的显式 ABI lanes 传入镜像 runtime；常量内不含指针，因此复用普通 `Symbol::Data` relocation。`ResumePanic` 的机器入口取出已展开帧的调用者返回 PC，在 unwind 表中查找该调用点的 landing：外围清理 landing 完成后再次进入 `ResumePanic`，最近的 `std.panic.catch` landing 则以 `PanicTake` 取得消息与原始位置并构造 `Err(Panic)`。传播时以精确返回 PC 查询调用者安全点，接受普通返回与挂起返回类别；函数表中存在调用帧却没有该 PC 的 landing 仍属 fatal。未遇到捕获边界时沿既有协程完成路径交付未处理 panic。`BuildGenericGir` 当前 schema 为 27，包含 defer 的统一调用准备、切片模式长度检查、Range 值端点快照、PanicTake 捕获边及异常出口的独立存储状态；LIR build schema 为 33，包含协程局部槽定位、动态切片下标、显式枚举判别值、受管静态槽根登记、通道结果分支构造及 PanicTake runtime 调用。
+`Panic.location` 固定为原始 panic 表达式位置，包括编译器生成的检查失败与 channel send 取消；它不从 block source 推断。LIR lowering 使用 `SourceMap` 将该位置转为只读常量路径、1-based 行号和列号，通过 `RuntimeCall::Panic` 的显式 ABI lanes 传入镜像 runtime；常量内不含指针，因此复用普通 `Symbol::Data` relocation。`ResumePanic` 的机器入口取出已展开帧的调用者返回 PC，在 unwind 表中查找该调用点的 landing：外围清理 landing 完成后再次进入 `ResumePanic`，最近的 `std.panic.catch` landing 则以 `PanicTake` 取得消息与原始位置并构造 `Err(Panic)`。传播时以精确返回 PC 查询调用者安全点，接受普通返回与挂起返回类别；函数表中存在调用帧却没有该 PC 的 landing 仍属 fatal。未遇到捕获边界时沿既有协程完成路径交付未处理 panic。`BuildGenericGir` 当前 schema 为 32，包含 defer 的统一调用准备、切片模式长度检查、Range 值端点快照、PanicTake 捕获边及异常出口的独立存储状态；LIR build schema 为 41，包含协程局部槽定位、动态切片下标、显式枚举判别值、受管静态槽根登记、通道结果分支构造及 PanicTake runtime 调用。
+
+`Panic` 保留单字句柄 ABI。字段投影先读句柄，再从自持记录的偏移 0 和 16 取得 `string` 消息和 `std.src.Location`；位置内部继续按普通字段投影。`OnceLock` 与 `timeout` 共用 `panic_rethrow`，在恢复六字记录后走 `ResumePanic`，不把重新传播点当成原始调用点。
+返回 `!` 的普通调用保留原有 unwind 边并以 `Unreachable` 终止 normal 块，不将不存在的返回值复制到分支合流槽。
 
 编译器生成的 panic payload 固定为 `string`，即使源码 owner 没有显式引用该类型。HIR primitive type table 必须包含 `string`，具体 GIR 在该 owner 中为消息字面量物化对应类型和布局；不能把缺失的 owner-local 引用降为 `unit`，因为那会使 `RuntimeCall::Panic` 缺少消息 ABI lanes，并破坏 runtime glue 签名校验。冻结类型宇宙对含 panic 检查、panic 效果或 suspend 操作的 owner 登记相同类型键。
 

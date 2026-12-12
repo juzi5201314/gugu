@@ -572,7 +572,7 @@ impl Module {
         }
         match &self.types[ty.index()] {
             Type::Tuple(fields) => Some(fields.len()),
-            Type::Range => Some(2),
+            Type::Range | Type::Panic => Some(2),
             Type::Named { definition, .. } => {
                 let aggregate_index = *aggregate_by_def.get(definition.index())?;
                 if aggregate_index == u32::MAX {

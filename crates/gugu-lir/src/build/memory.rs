@@ -193,7 +193,10 @@ impl Builder<'_> {
                     address = Some(pointer);
                     ty = inner;
                 }
-                Projection::Field { index, .. } | Projection::TupleField { index, .. } => {
+                Projection::Field {
+                    index, field_ty, ..
+                }
+                | Projection::TupleField { index, field_ty } => {
                     if let TypeKind::Reference(inner) = self.kind(ty) {
                         if shared {
                             return Err(invalid(
@@ -212,6 +215,23 @@ impl Builder<'_> {
                             self.local_values(place.local)?[0]
                         });
                         ty = inner;
+                    }
+                    if matches!(self.kind(ty), TypeKind::Panic) {
+                        // Panic 是单字句柄，记录由 runtime 自持，后续 Location 字段照常投影。
+                        let record = match address {
+                            Some(slot) => {
+                                self.load(slot, ValueType::pointer(Provenance::GcHeap), 8, false)
+                            }
+                            None => self.local_values(place.local)?[0],
+                        };
+                        let offset = match index {
+                            0 => 0,
+                            1 => 16,
+                            _ => return Err(invalid("Panic 字段投影越界")),
+                        };
+                        address = Some(self.offset(record, offset));
+                        ty = field_ty.0;
+                        continue;
                     }
                     let fields = match self.kind(ty) {
                         TypeKind::Aggregate { variants, .. } => {
