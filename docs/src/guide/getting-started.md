@@ -1,6 +1,6 @@
 # 语言入门
 
-本章用 15 分钟跑通 Gugu 的最小闭环：建包、写代码、编译、运行、测试。语言语义的权威定义在[语言规范](../spec/overview.md)；本章只教使用顺序。
+本章从一个空目录开始，创建并运行一个 Gugu 程序，再用测试验证循环的取值范围。语言规则见[语言规范](../spec/overview.md)。
 
 ## 新建包
 
@@ -13,43 +13,57 @@ cd hello
 
 ## 第一个程序
 
-最小可执行入口是 `fn main()`；返回值是 `()`：
+把 `src/main.gg` 的内容替换为下面的代码。程序从 `fn main()` 开始执行；省略返回类型时，返回值是 `()`。
 
 ```gugu
-use std.io.{println}
-
+//! 打印问候语。
+use std.io
 fn main() {
-    println("hello, gugu")
+    io.println("hello, gugu")
 }
 ```
 
-输出：
+`//!` 开头的是模块说明。`use std.io` 导入 `io` 模块，`io.println` 打印一行。也可以用 `use std.io.{println}` 直接导入函数，调用时就写 `println("hello, gugu")`。详见[声明与模块](../spec/declarations.md)。
+
+在 `hello` 目录执行 `gugu run`。编译信息之后是程序的输出：
 
 <!-- docs-example: output -->
 ```text
 hello, gugu
 ```
 
-绑定写作 `let 名字 = 值`，类型标注可选（`let i: int = 0`）；返回类型写在参数列表之后、只用空白分隔。绑定默认可变，没有 `mut` 关键字：
+## 用循环求平方和
+
+把 `src/main.gg` 替换为下面的程序，计算 1、2、3 的平方和：
 
 ```gugu
-fn inc(i: int) int = i + 1
+//! 计算平方和。
+use std.io
+
+fn square(n: int) int = n * n
 
 fn main() {
-    let i = 0
-    i = i + 1
-    if inc(i) != 2 {
-        panic("unexpected")
+    let total = 0
+    for n in 1..4 {
+        total += square(n)
     }
+    io.println("total = ", total)
 }
 ```
 
-要点：
+再次执行 `gugu run`，程序输出：
 
-- `if`/`else`、`for i in 0..n`、`loop`、`match` 都是表达式或语句形式，见[表达式与语句](../spec/expressions.md)。
-- 字符串插值写 `f"value={name}"`；输出与断言走标准库 `std.io`/`std.test`，见[标准库](../spec/standard-library.md)。
-- 当前运行时尚未提供浮点 `Print` 实现，不能直接把浮点值传给 `print` / `println` 或放进运行时 f-string；整数、bool、char 和 string 已支持。
-- `use std.fs as fs` 引入模块名，`use std.io.{Error, Read}` 打散导入。规则见[声明与模块](../spec/declarations.md)。
+<!-- docs-example: output -->
+```text
+total = 14
+```
+
+- `square` 的参数和返回值都是 `int`。参数列表后的 `int` 是返回类型，`=` 右边的表达式给出返回值。
+- `let total = 0` 也可以写成 `let total: int = 0`。绑定默认可变，不用写 `mut`。
+- `1..4` 包含起点 1，不包含终点 4。每轮循环都把 `square(n)` 加到 `total` 上，所以它依次变为 1、5、14。
+- `io.println` 依次打印各个参数，不会自动加空格。最后一行也可以写成 `io.println(f"total = {total}")`，用 `{total}` 插入变量的值。浮点数可以直接打印，也可以用 `f"{3.5:.2}"` 保留两位小数，得到 `3.50`。详见[静态格式化](../spec/standard-library.md#static-formatting)。
+
+试着把 `1..4` 改成 `1..5` 再运行一次。多算了 `4 * 4`，结果就变成 30。更多循环和分支写法见[表达式与语句](../spec/expressions.md)。
 
 ## 编译与运行
 
@@ -64,16 +78,24 @@ gugu check          # 只检查，不物化镜像
 
 ## 跑测试
 
-在源文件里写 `#[test]`，`gugu test` 收集并执行：
+在 `hello` 下新建 `tests/range.gg`，验证 `1..4` 最后一次取到的是 3。`gugu test` 默认收集库和 `tests/` 下的测试，不收集 `src/main.gg` 里的测试。
 
 ```gugu-test
-use std.test.{assert_eq}
+//! 检查区间的取值范围。
+use std.test
 
+/// 循环在右端点之前停止。
 #[test]
-fn adds() {
-    assert_eq(1 + 1, 2)
+fn range_stops_before_end() {
+    let last = 0
+    for n in 1..4 {
+        last = n
+    }
+    test.assert_eq(last, 3)
 }
 ```
+
+在 `hello` 目录运行 `gugu test`，确认有 1 个测试通过。若看到 0 个测试，先检查 `tests/` 是否和 `src/` 在同一级目录。
 
 完整的测试语义（`#[should_panic]`、`#[ignore]`、并行调度）见[测试](../spec/testing.md)与[测试教程](testing.md)。
 
