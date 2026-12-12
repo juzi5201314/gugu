@@ -52,6 +52,8 @@ fn windows_generated_paths_normalize_separators_at_native_boundary() {
     );
     let mut harness = Harness::new(&compiled);
     let mut memory = vec![0; 262144];
+    harness.invoke("main.gg", "main", &[], &mut memory);
+    harness.reset_for_next_call(&mut memory);
     for (base, separator) in [
         (r"C:\工程\target\out", '/'),
         (r"\\?\C:\工程\target\out", '\\'),

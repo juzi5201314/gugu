@@ -15,6 +15,14 @@ fn generated_path(base: &string) Bytes {
 }
 
 fn main() {
+    let unc = Path::from_string(raw"\\\\server\share")
+    assert(unc.is_absolute())
+    assert(Path::from_string("//server/share").is_absolute())
+    assert(Path::from_string(raw"\/server\share").is_absolute())
+    let single = Path::from_string(raw"\\server\share")
+    assert(single.to_string_lossy() == "\\server\\share")
+    assert(single.is_relative())
+    assert(Path::from_string("C:/base").join(unc).to_string_lossy() == "\\\\server\\share")
     let base = "\\\\?\\C:\\工程\\target\\out"
     _ = generated_path(&base)
 }

@@ -718,6 +718,7 @@ Windows 原生序列是 UTF-16 code unit，分隔符是 `0x005C` 与 `0x002F`。
 传给 Windows 文件系统的 `\\?\C:\…` 与 `\\?\UNC\server\share\…` 扩展长度路径在 UTF-16 边界将 `/` 转为 `\`，保留完整绝对根和 Unicode 内容，不修改原 Path 的文本快照。普通路径保持原分隔符，由 Win32 按普通路径规则解析。因而以 `/文件名` 拼接 `build.out_dir()` 的结果仍可交给 `std.fs`。
 
 `is_absolute`：Linux 与 macOS 以 `/` 开头；Windows 以盘符加冒号加分隔符（`C:\`、`C:/`）或两个分隔符开头。其余都是 relative。`join`：`child` 为 absolute 时返回 `child` 的副本；否则父路径为空直接返回 child，父路径已以分隔符结尾时直接拼接，否则插入一个原生分隔符（Linux 与 macOS `/`，Windows `\`）。
+这里数的是解码后的路径分隔符。按[词法规则](lexical.md)，`raw` 中 `\\` 仍表示一个反斜杠，所以 UNC 路径可写作 `raw"\\\\server\share"` 或 `"//server/share"`，`raw"\\server\share"` 则只有一个起始分隔符。
 
 `components` 按分隔符切分，保留空组件，不删除 `.` 或 `..`；首尾与连续分隔符各保留对应的空组件，空路径产生一个空组件。返回独立的 `Vec[OsString]`，替换或增删组件不改变原路径，各组件保留原生编码。`parent` 去掉最后一个组件及其前导分隔符；结果为空或原路径没有分隔符时返回 `None`。根路径（Linux 与 macOS `/`，Windows `C:\` 或 `\\server`）的 parent 是 `None`。`file_name` 是最后一个非空组件；没有时 `None`。`extension` 是最后一个组件里最后一个 `.` 之后的部分，且点不能是组件首字符；无点、点在首字符或点在末尾都返回 `None`。`file_stem` 是去掉该扩展名及点后的部分。
 
