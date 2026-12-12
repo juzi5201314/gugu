@@ -556,7 +556,7 @@ pub fn gc_root_map(pc: uint, kind: uint) uint {
 
 /// 枚举从 `(frame, pc, kind)` 出发的整条帧链根，返回需要的记录数。
 ///
-/// `out` 是调用方的记录缓冲区，头两个字写 `needed`/`written`（调用前清零），记录从
+/// `out` 是调用方的记录缓冲区，头两个字累计 `needed`/`written`（首次调用前清零），记录从
 /// `ROOT_SCAN_HEADER_BYTES` 起；`capacity` 是记录条数上限。`gpr` 是保存的通用寄存器文件
 /// （`gpr_valid` 标出其中有效的槽位），寄存器根写回同一份文件，恢复时即可装上修正值。
 /// 帧链在返回地址不属于任何函数记录时结束（入口哨兵是独立片段，不在函数表里）。

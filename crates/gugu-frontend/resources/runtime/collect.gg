@@ -68,14 +68,13 @@ pub use std.runtime.heap.{COORDINATOR_OLD_ARENAS_OFFSET}
 pub const COORDINATOR_MINOR_CYCLES_OFFSET: uint = 80
 pub const COORDINATOR_EVACUATED_OFFSET: uint = 88
 pub const COORDINATOR_RECLAIMED_OFFSET: uint = 96
-/// 根快照缓冲区：栈图缓冲区、动态根缓冲区与合并后的收集器输入各自一片。
-pub const COORDINATOR_STACK_ROOTS_OFFSET: uint = 104
-pub const COORDINATOR_DYNAMIC_ROOTS_OFFSET: uint = 112
+/// 栈图根、动态根和停驻协程根共用一份快照。容量按记录数计，不含扫描头。
+pub const COORDINATOR_ROOT_CAPACITY_OFFSET: uint = 104
 pub const COORDINATOR_COMBINED_ROOTS_OFFSET: uint = 120
-/// 单条根记录字节数的别名；合并时按它整份搬运。
+/// 根记录尺寸与扫描器保持一致。
 pub const GC_ROOT_RECORD_BYTES: uint = ROOT_RECORD_BYTES
 pub const GC_ROOT_BUFFER_BYTES: uint = 16384
-/// 一片缓冲区能容纳的根记录数：去掉扫描头部后按记录尺寸整除。
+/// 初始快照能容纳的根记录数：去掉扫描头部后按记录尺寸整除。
 pub const GC_ROOT_RECORDS: uint = (GC_ROOT_BUFFER_BYTES - ROOT_SCAN_HEADER_BYTES) / GC_ROOT_RECORD_BYTES
 /// 工作列表位于 coordinator 页内：`[1024, 4096)` 可容纳 384 个对象地址。
 pub use std.runtime.heap.{COORDINATOR_WORKLIST_BYTES}
@@ -153,10 +152,9 @@ fn coordinator_create(processor: uint, state: uint) uint {
         at = at + 8
     }
     heap_store_word(page + COORDINATOR_MODE_OFFSET, GC_MODE_MUTATOR)
-    let buffers = heap_alloc(processor, GC_ROOT_BUFFER_BYTES * 3)
-    heap_store_word(page + COORDINATOR_STACK_ROOTS_OFFSET, buffers)
-    heap_store_word(page + COORDINATOR_DYNAMIC_ROOTS_OFFSET, buffers + GC_ROOT_BUFFER_BYTES)
-    heap_store_word(page + COORDINATOR_COMBINED_ROOTS_OFFSET, buffers + GC_ROOT_BUFFER_BYTES * 2)
+    let buffer = heap_alloc(processor, GC_ROOT_BUFFER_BYTES)
+    heap_store_word(page + COORDINATOR_ROOT_CAPACITY_OFFSET, GC_ROOT_RECORDS)
+    heap_store_word(page + COORDINATOR_COMBINED_ROOTS_OFFSET, buffer)
     // 发布必须在全部字段写完之后：读取方只看到「已发布」或「未发布」两种状态。
     heap_store_word(state + GC_COORDINATOR_STATE_OFFSET, page)
     page
@@ -886,45 +884,33 @@ fn coordinator_trim_old(coordinator: uint, processor: uint, arena: uint, config:
     let _ = heap_trim_free_blocks(processor, arena, arena_bytes, gc_config_block_bytes(config))
 }
 
-/// 根快照合并：把栈图根与 typed 动态根写进收集器的唯一输入。
-///
-/// 两片缓冲各自按 `roots.gg` 的扫描头布局写出；合并时按记录整份搬运并重算 `written`。
-/// `GC_ROOT_RECORDS` 是硬上界，超出即契约错误，不静默截断。
-fn gc_merge_roots(combined: uint, stack: uint, dynamic: uint) uint {
-    let stack_written = heap_word(stack + 8)
-    let dynamic_written = heap_word(dynamic + 8)
-    let total = stack_written + dynamic_written
-    if total > GC_ROOT_RECORDS { heap_fail() } else { let _ = 0 }
-    let index: uint = 0
-    while index < stack_written {
-        let source = stack + ROOT_SCAN_HEADER_BYTES + index * GC_ROOT_RECORD_BYTES
-        let target = combined + ROOT_SCAN_HEADER_BYTES + index * GC_ROOT_RECORD_BYTES
-        let offset: uint = 0
-        while offset < GC_ROOT_RECORD_BYTES {
-            heap_store_word(target + offset, heap_word(source + offset))
-            offset = offset + 8
+/// 在 mutator 停驻期间追加到同一张根表。截断时只利用 needed 决定容量，不读取不完整的记录；
+/// 放大后从发起者重新扫描，交给收集器的一定是完整快照，后续周期复用同一片缓冲。
+fn gc_snapshot_roots(processor: uint, coordinator: uint, frame: uint, pc: uint, kind: uint) uint {
+    let roots = heap_word(coordinator + COORDINATOR_COMBINED_ROOTS_OFFSET)
+    let capacity = heap_word(coordinator + COORDINATOR_ROOT_CAPACITY_OFFSET)
+    if roots == 0 || capacity == 0 { heap_fail() }
+    let current = heap_word(coordinator + COORDINATOR_SAVED_R14_OFFSET)
+    loop {
+        heap_store_word(roots, 0)
+        heap_store_word(roots + 8, 0)
+        let _ = gc_walk_roots(roots, capacity, frame, pc, kind, 0, 0)
+        let _ = gc_visit_dynamic_roots(processor, roots, capacity)
+        let needed = gc_append_parked_roots(processor, current, roots, capacity)
+        if needed <= capacity {
+            if heap_word(roots + 8) != needed { heap_fail() }
+            return roots
         }
-        index = index + 1
+        while capacity < needed { capacity *= 2 }
+        roots = heap_alloc(processor, ROOT_SCAN_HEADER_BYTES + capacity * GC_ROOT_RECORD_BYTES)
+        heap_store_word(coordinator + COORDINATOR_ROOT_CAPACITY_OFFSET, capacity)
+        heap_store_word(coordinator + COORDINATOR_COMBINED_ROOTS_OFFSET, roots)
     }
-    let moved: uint = 0
-    while moved < dynamic_written {
-        let source = dynamic + ROOT_SCAN_HEADER_BYTES + moved * GC_ROOT_RECORD_BYTES
-        let target = combined + ROOT_SCAN_HEADER_BYTES + (stack_written + moved) * GC_ROOT_RECORD_BYTES
-        let offset: uint = 0
-        while offset < GC_ROOT_RECORD_BYTES {
-            heap_store_word(target + offset, heap_word(source + offset))
-            offset = offset + 8
-        }
-        moved = moved + 1
-    }
-    heap_store_word(combined, total)
-    heap_store_word(combined + 8, total)
-    total
 }
 
 /// 保存的 context.rsp 已越过 context_switch 返回地址，rip 是调用点续点。
 /// 未启动协程只有入口包，仍由动态根表保活，不把入口哨兵当作 managed 帧。
-pub fn gc_append_parked_roots(processor: uint, current: uint, combined: uint, scratch: uint) uint {
+pub fn gc_append_parked_roots(processor: uint, current: uint, combined: uint, capacity: uint) uint {
     let node = heap_word(processor + PROCESSOR_COROUTINE_REGISTRY_OFFSET)
     let remaining = heap_word(processor + 4032)
     while node != 0 {
@@ -940,21 +926,13 @@ pub fn gc_append_parked_roots(processor: uint, current: uint, combined: uint, sc
             let context = cold + 8
             let pc = heap_word(context + 8)
             if pc != heap_word(processor + 4072) {
-                heap_store_word(scratch, 0)
-                heap_store_word(scratch + 8, 0)
-                let needed = gc_walk_roots(scratch, GC_ROOT_RECORDS, heap_word(context), pc, SAFEPOINT_KIND_CALL_RETURN, 0, 0)
-                let previous = heap_word(combined + 8)
-                if needed > GC_ROOT_RECORDS || previous > GC_ROOT_RECORDS - needed { heap_fail() }
-                copy_bytes(combined + ROOT_SCAN_HEADER_BYTES + previous * GC_ROOT_RECORD_BYTES,
-                    scratch + ROOT_SCAN_HEADER_BYTES, needed * GC_ROOT_RECORD_BYTES)
-                heap_store_word(combined, previous + needed)
-                heap_store_word(combined + 8, previous + needed)
+                let _ = gc_walk_roots(combined, capacity, heap_word(context), pc, SAFEPOINT_KIND_CALL_RETURN, 0, 0)
             };
         }
         node = heap_word(node)
         remaining = remaining - 1
     }
-    heap_word(combined + 8)
+    heap_word(combined)
 }
 
 /// GC dispatcher：在 runtime 专用 system stack 上取根并推进一个回收周期。
@@ -978,25 +956,13 @@ pub fn gc_dispatch(request: uint, entry_rsp: uint) uint {
         let frame = located.0
         let pc = located.1
         if frame == 0 || pc == 0 { heap_fail() } else { let _ = 0 }
-        let stack = heap_word(coordinator + COORDINATOR_STACK_ROOTS_OFFSET)
-        heap_store_word(stack, 0)
-        heap_store_word(stack + 8, 0)
         let root_kind = if from_poll { SAFEPOINT_KIND_POLL_RESUME } else { SAFEPOINT_KIND_CALL_RETURN }
-        let needed = gc_walk_roots(stack, GC_ROOT_RECORDS, frame, pc, root_kind, 0, 0)
-        if needed > GC_ROOT_RECORDS { heap_fail() } else { let _ = 0 }
-        let dynamic = heap_word(coordinator + COORDINATOR_DYNAMIC_ROOTS_OFFSET)
-        let combined = heap_word(coordinator + COORDINATOR_COMBINED_ROOTS_OFFSET)
-        heap_store_word(dynamic, 0)
-        heap_store_word(dynamic + 8, 0)
-        let visited = gc_visit_dynamic_roots(processor, dynamic, GC_ROOT_RECORDS)
-        if visited > GC_ROOT_RECORDS { heap_fail() } else { let _ = 0 }
-        let total = gc_merge_roots(combined, stack, dynamic)
-        let _ = gc_append_parked_roots(processor, heap_word(coordinator + COORDINATOR_SAVED_R14_OFFSET), combined, stack)
-        status = gc_collect_minor(processor, combined, GC_ROOT_RECORDS)
+        let combined = gc_snapshot_roots(processor, coordinator, frame, pc, root_kind)
+        let capacity = heap_word(coordinator + COORDINATOR_ROOT_CAPACITY_OFFSET)
+        status = gc_collect_minor(processor, combined, capacity)
         if status == 0 {
-            status = gc_collect_major(processor, combined, GC_ROOT_RECORDS)
+            status = gc_collect_major(processor, combined, capacity)
         }
-        if total == 0 { let _ = 0 } else { let _ = total }
         let finished = unsafe { std.runtime.monotonic_nanos() }
         gc_record_pause(processor, started, finished)
         if from_poll {

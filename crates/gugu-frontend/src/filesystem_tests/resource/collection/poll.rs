@@ -32,8 +32,7 @@ fn pressure_poll_dispatches_gc_once_and_preserves_stack_resource() {
     put(&mut memory, PROCESSOR + 3912, 1);
     put(&mut memory, PROCESSOR + 3616, 1);
     put(&mut memory, PROCESSOR + 4064, 57344);
-    put(&mut memory, COORDINATOR + 104, 73728);
-    put(&mut memory, COORDINATOR + 112, 90112);
+    put(&mut memory, COORDINATOR + 104, 509);
     put(&mut memory, COORDINATOR + 120, 106496);
     put(&mut memory, COORDINATOR + 136, HOT);
     let section_at = 40960;

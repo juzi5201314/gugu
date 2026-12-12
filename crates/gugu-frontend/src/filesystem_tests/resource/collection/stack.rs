@@ -58,6 +58,67 @@ fn foreign_return_maps_preserve_caller_resource_during_native_wait() {
     }
 }
 
+#[test]
+fn root_snapshot_retries_with_full_counts_and_reuses_the_larger_buffer() {
+    let mut harness = runtime_harness();
+    harness.gc_config = CONFIG;
+    harness.block_budget = 32768;
+    let (mut memory, _) = graph_memory(&mut harness);
+    let dynamic = 81920;
+    let payload = dynamic + 128;
+    let node = 90112;
+    let parked = 96000;
+    let cold = 96256;
+    for (at, value) in [
+        (PROCESSOR + 4000, node),
+        (PROCESSOR + 4032, 1),
+        (node + 8, parked),
+        (parked + 48, cold),
+        (cold + 8, CALLER),
+        (cold + 16, CODE_BASE + 0x2010),
+        (PROCESSOR + 4048, 73728),
+        (PROCESSOR + 4056, 81920),
+        (PROCESSOR + 3840, 81920),
+        (PROCESSOR + 4064, dynamic),
+        (dynamic, 1),
+        (payload, ARENA + 16),
+        (COORDINATOR + 104, 1),
+        (COORDINATOR + 120, ROOTS),
+        (COORDINATOR + 136, HOT),
+        (ROOTS + 128, 0xcafe),
+    ] {
+        put(&mut memory, at, value);
+    }
+    harness.run(
+        "scheduler",
+        "dynamic_root_publish",
+        &[PROCESSOR, 5, payload, 1, 1, 1],
+        &mut memory,
+    );
+    // 发起者、动态根、停驻协程各贡献一条；截断到一条后仍要继续计数。
+    for _ in 0..2 {
+        let snapshot = harness.run(
+            "collect",
+            "gc_snapshot_roots",
+            &[PROCESSOR, COORDINATOR, CALLER, CODE_BASE + 0x2010, 0],
+            &mut memory,
+        )[0];
+        assert_eq!(snapshot, 73728);
+        assert_eq!(word(&memory, COORDINATOR + 104), 4);
+        assert_eq!(word(&memory, COORDINATOR + 120), snapshot);
+        assert_eq!(word(&memory, snapshot), 3);
+        assert_eq!(word(&memory, snapshot + 8), 3);
+        for (index, address) in [CALLER, payload, CALLER].into_iter().enumerate() {
+            let entry = snapshot + 96 + index as u64 * 32;
+            assert_eq!(word(&memory, entry), address);
+            assert_eq!(word(&memory, entry + 16), word(&memory, address));
+        }
+    }
+    assert_eq!(word(&memory, ROOTS), 3);
+    assert_eq!(word(&memory, ROOTS + 8), 1);
+    assert_eq!(word(&memory, ROOTS + 128), 0xcafe);
+}
+
 fn parked_stack_preserves_file_until_coroutine_leaves_registry() {
     let mut harness = runtime_harness();
     harness.gc_config = CONFIG;
@@ -67,7 +128,7 @@ fn parked_stack_preserves_file_until_coroutine_leaves_registry() {
     let parked = 96000;
     let cold = 96256;
     let newborn = 97024;
-    let scratch = 73728;
+    let capacity = 3;
     put(&mut memory, PROCESSOR + 4000, nodes);
     put(&mut memory, PROCESSOR + 4032, 3);
     put(&mut memory, PROCESSOR + 4072, 0xfeed);
@@ -85,7 +146,7 @@ fn parked_stack_preserves_file_until_coroutine_leaves_registry() {
         harness.run(
             "collect",
             "gc_append_parked_roots",
-            &[PROCESSOR, HOT, ROOTS, scratch],
+            &[PROCESSOR, HOT, ROOTS, capacity],
             &mut memory
         ),
         [1]
@@ -112,7 +173,7 @@ fn parked_stack_preserves_file_until_coroutine_leaves_registry() {
         harness.run(
             "collect",
             "gc_append_parked_roots",
-            &[PROCESSOR, HOT, ROOTS, scratch],
+            &[PROCESSOR, HOT, ROOTS, capacity],
             &mut memory
         ),
         [0]

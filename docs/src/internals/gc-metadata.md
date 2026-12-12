@@ -141,7 +141,7 @@ CallReturn 帧时传空寄存器保存区；合成 SuspendResume 寄存器根用
 不表示当前文件镜像使用该保存协议。单 managed owner 的活跃协程通过 processor+4000 注册，
 启动主协程与子协程入队前登记，完成后摘除。dispatcher 合并发起者和动态根后，继续枚举其它
 已启动协程保存的 context.rsp/rip，以 CallReturn 栈图追加根；未启动协程的入口包由动态根表保活，
-不扫描入口哨兵。追加复用原栈根缓冲，容量不足进入不变量失败，不接受截断根集合。
+不扫描入口哨兵。三类根按顺序写进同一片缓冲，不再逐条复制合并。初始为 16 KiB，可容纳 509 条记录；`needed` 超过容量时，调度堆上按倍数扩容并在所有 mutator 仍停驻时重扫。只有 `written == needed` 才交给 minor 或 major，后续收集复用已扩大的快照。
 固定暂停栈回归验证仅从另一协程栈可达的文件在 major 中保留，注销后下一轮才关闭；Join 结果根
 与栈登记独立。`gc_enter` 的同一生产指令序列在编码前执行确定性验证：
 发布 mutator RSP/R14、切换系统栈与 descriptor、传递 request/entry_rsp，dispatcher 钩子

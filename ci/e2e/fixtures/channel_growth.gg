@@ -1,5 +1,6 @@
 //! 缓冲通道的引用槽可以跨越两次根表扩容，并在出队后复用空位。
 use std.io.{println}
+use std.runtime.{collect}
 
 fn take(mail: chan[&int], count: int) int {
     let sum = 0
@@ -27,8 +28,11 @@ fn main() {
         _ = i
         _ = mail.try_send(&second)
     }
+    // 初始根扫描缓冲区只能容纳 509 条记录。收集后引用仍应保持别名关系。
+    collect()
     first = 5
     second = 7
+    collect()
     println(take(mail, 600))
     _ = mail.send(&first)
     first = 11
