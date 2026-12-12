@@ -3,12 +3,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use gugu_compiler::{Project, format_source};
+use gugu_compiler::{Diagnostic, FormatError, Project, format_source};
 use serde_json::{Value, json};
 
 use crate::{
     GlobalArgs,
-    output::{OutputFormat, emit_cli_error, should_color},
+    output::{OutputFormat, emit_cli_error, emit_diagnostic, should_color},
 };
 
 pub(crate) fn run(check: bool, all: bool, options: &GlobalArgs) -> i32 {
@@ -62,7 +62,9 @@ fn format_file(path: &Path, root: &Path, check: bool, options: &GlobalArgs) -> R
     let io_error = |error: std::io::Error| emit_cli_error(format, &error.to_string());
     let source = fs::read_to_string(path).map_err(io_error)?;
     let rendered = format_source(relative, &source).map_err(|error| {
-        if format == OutputFormat::Text {
+        if let Some(diagnostic) = machine_diagnostic(format, &error) {
+            emit_diagnostic(diagnostic, format);
+        } else if format == OutputFormat::Text {
             let color = should_color(options.color.unwrap_or_default());
             eprintln!("{}", error.render_human(color));
         } else {
@@ -82,6 +84,16 @@ fn format_file(path: &Path, root: &Path, check: bool, options: &GlobalArgs) -> R
         println!("{report}");
     }
     Ok(true)
+}
+
+fn machine_diagnostic(format: OutputFormat, error: &FormatError) -> Option<&Diagnostic> {
+    match (format, error) {
+        (
+            OutputFormat::Json | OutputFormat::JsonDiagnosticShort,
+            FormatError::Diagnostic { diagnostic, .. },
+        ) => Some(diagnostic),
+        _ => None,
+    }
 }
 
 // 比较共同前缀；若只是补末尾换行，首处差异就是原文末尾。
@@ -235,6 +247,28 @@ mod tests {
             .flat_map(|package| sources(package.root()))
             .collect::<Vec<_>>();
         assert_eq!(all, expected);
+    }
+
+    #[test]
+    fn machine_format_errors_preserve_compiler_codes_and_source_positions() {
+        for (source, code, line, column) in [
+            ("fn main( {\n", "E0020", 1, 10),
+            ("fn main() {\n    let n=00\n}\n", "E0012", 2, 11),
+            ("fn main() {\n    let s = \"橘子\" + )\n}\n", "E0020", 2, 20),
+        ] {
+            let error = format_source("src/main.gg", source).unwrap_err();
+            assert!(machine_diagnostic(OutputFormat::Text, &error).is_none());
+            for format in [OutputFormat::Json, OutputFormat::JsonDiagnosticShort] {
+                let diagnostic = machine_diagnostic(format, &error).expect("保留编译诊断");
+                let span = diagnostic.span().expect("诊断有源码位置");
+                assert_eq!(diagnostic.code().to_string(), code);
+                assert_eq!(span.path(), Path::new("src/main.gg"));
+                assert_eq!((span.line(), span.column()), (line, column));
+            }
+        }
+        let error = FormatError::Source("文件编码错误".to_owned());
+        assert!(machine_diagnostic(OutputFormat::Json, &error).is_none());
+        assert!(machine_diagnostic(OutputFormat::JsonDiagnosticShort, &error).is_none());
     }
 
     #[test]
