@@ -184,6 +184,24 @@ fn byte_string_literals_form_byte_arrays() {
 }
 
 #[test]
+fn char_indices_and_boundary_queries_use_the_current_utf8_snapshot() {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/char_indices.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    assert_eq!(
+        run_case(&compiled, "main"),
+        "0:65\n1:33590\n4:127861\n8:101\n9:769\n0:\n3:茶\n7:茶🍵\nNone:true:false\n",
+    );
+}
+
+#[test]
 fn split_once_keeps_snapshots_and_omits_only_the_first_separator() {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",

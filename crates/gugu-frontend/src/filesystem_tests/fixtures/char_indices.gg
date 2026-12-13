@@ -1,0 +1,31 @@
+//! char_indices 保留创建时的 UTF-8 快照，切片从自身起点计算偏移。
+use std.io.{println}
+
+fn main() {
+    let text = "A茶🍵e\u{301}"
+    let segment = text[1..8]
+    let entries = text.char_indices()
+    text.clear()
+    for (offset, value) in entries {
+        println(offset, ":", uint(value))
+    }
+    if entries.next() != Some((0, 'A')) {
+        panic("iterator copy")
+    }
+    let scan = segment.char_indices()
+    if scan.next() != Some((0, '茶')) {
+        panic("first")
+    }
+    if scan.next() != Some((3, '🍵')) {
+        panic("second")
+    }
+    if scan.next() != None || scan.next() != None {
+        panic("end")
+    }
+    for i in -1..9 {
+        if segment.is_char_boundary(i) {
+            println(i, ":", segment[..i])
+        };
+    }
+    println(text.char_indices().next(), ":", text.is_char_boundary(0), ":", text.is_char_boundary(1))
+}

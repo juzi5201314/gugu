@@ -548,6 +548,10 @@ impl string {
         Some(data[byte_offset])
     }
 
+    /// 判断字节偏移是否为有效的 UTF-8 切片端点，包括字符串末尾。
+    pub fn is_char_boundary(self: &Self, byte_offset: int) bool =
+        utf8_boundary(string_data(*self), 0, byte_offset)
+
     pub fn char_at(self: &Self, scalar_index: int) Option[char] {
         if scalar_index < 0 { panic("string scalar index must not be negative") }
         let chars = self.chars()
@@ -599,6 +603,8 @@ impl string {
     pub fn trim_end(self: &Self) string = trim_edges(*self, false, true)
 
     pub fn chars(self: &Self) Chars = Chars { data: string_data(*self), offset: 0 }
+    /// 按快照顺序产生每个 Unicode 标量的起始字节偏移和标量值。
+    pub fn char_indices(self: &Self) CharIndices = CharIndices { chars: self.chars() }
     pub fn bytes_view(self: &Self) Bytes = Bytes::from_string(*self)
     pub fn normalize(self: &Self, form: NormalizationForm) string = normalize_text(*self, form)
     pub fn to_lowercase(self: &Self) string = case_mapping(*self, 0)
@@ -660,6 +666,23 @@ impl IntoIter for Chars {
     type Item = char
     type Iter = Chars
     fn into_iter(self: Self) Chars = self
+}
+
+pub struct CharIndices { chars: Chars }
+
+impl Iter for CharIndices {
+    type Item = (int, char)
+    fn next(self: &Self) Option[(int, char)] {
+        let offset = self.chars.offset
+        let value = self.chars.next()?
+        Some((offset, value))
+    }
+}
+
+impl IntoIter for CharIndices {
+    type Item = (int, char)
+    type Iter = CharIndices
+    fn into_iter(self: Self) CharIndices = self
 }
 
 fn string_data(value: string) &[byte] = unsafe { std.runtime.string_bytes(value) }

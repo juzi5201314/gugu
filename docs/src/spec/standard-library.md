@@ -194,6 +194,7 @@ fn truncate(self: &Self, byte_len: int)
 fn replace_range(self: &Self, range: Range, value: string)
 fn byte_at(self: &Self, byte_offset: int) Option[byte]
 fn char_at(self: &Self, scalar_index: int) Option[char]
+fn is_char_boundary(self: &Self, byte_offset: int) bool
 fn find(self: &Self, pattern: string) Option[int]
 fn contains(self: &Self, pattern: string) bool
 fn split_once(self: &Self, separator: string) Option[(string, string)]
@@ -205,11 +206,16 @@ fn trim(self: &Self) string
 fn trim_start(self: &Self) string
 fn trim_end(self: &Self) string
 fn chars(self: &Self) impl IntoIter
+fn char_indices(self: &Self) impl IntoIter
 fn bytes_view(self: &Self) Bytes
 fn normalize(self: &Self, form: NormalizationForm) string
 ```
 
-`len`、capacity、range 与修改位置都按 byte 计。`char_at` 按 Unicode scalar 计并允许线性复杂度；需要全量处理时使用 `chars()`。`cap()` 不小于 `len()`；`with_capacity`、`reserve` 与 `shrink_to_fit` 只是容量提示，不改变内容。负 capacity、负 additional 或负索引 panic。`insert`、`remove`、`truncate`、`replace_range` 和 string range 的端点必须在范围内且位于 UTF-8 scalar 边界，否则 panic。
+`len`、capacity、range 与修改位置都按 byte 计。`char_at` 按 Unicode scalar 计并允许线性复杂度；需要全量处理时使用 `chars()`。`cap()` 不小于 `len()`；`with_capacity`、`reserve` 与 `shrink_to_fit` 只是容量提示，不改变内容。负 capacity、负 additional 或用于访问元素的负索引 panic。`insert`、`remove`、`truncate`、`replace_range` 和 string range 的端点必须在范围内且位于 UTF-8 scalar 边界，否则 panic。
+
+`is_char_boundary(i)` 在常数时间内判断 `i` 能否作为当前字符串的 UTF-8 切片端点。0 和 `len()` 均为合法端点；负数、超过长度的偏移和落在续字节上的位置均返回 `false`，不触发 panic。
+
+`char_indices()` 创建同时实现 `Iter` 和 `IntoIter` 的快照迭代器，依次给出 `(int, char)`，分别是每个 Unicode 标量的起始字节偏移和标量本身。偏移相对于当前字符串的起点，切片中的第一个标量也从 0 开始。空串不产生元素。修改原字符串不会改变已经创建的迭代器。
 
 `trim_start`、`trim_end` 和 `trim` 分别去掉开头、末尾和两端连续的 Unicode `White_Space` 标量，按 [Unicode 17.0.0 属性表](https://www.unicode.org/Public/17.0.0/ucd/PropList.txt) 判定。它们返回文本快照，不修改接收者或中间的空白。空串或全为空白的输入返回空串。U+00A0 和 U+3000 是空白；U+200B 和 U+FEFF 不是。
 
