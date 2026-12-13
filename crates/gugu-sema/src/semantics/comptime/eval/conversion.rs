@@ -204,6 +204,18 @@ impl Model<'_> {
             PatKind::At {
                 name: binding, pat, ..
             } => binding == name || self.constant_pattern_binds(module, pat, name),
+            PatKind::Array {
+                prefix,
+                ref rest,
+                suffix,
+            } => {
+                rest.as_ref().and_then(|item| item.name) == Some(name)
+                    || prefix
+                        .as_slice(&arena.pat_ids)
+                        .iter()
+                        .chain(suffix.as_slice(&arena.pat_ids))
+                        .any(|&part| self.constant_pattern_binds(module, part, name))
+            }
             PatKind::Tuple(patterns) | PatKind::Or(patterns) => patterns
                 .as_slice(&arena.pat_ids)
                 .iter()
@@ -239,6 +251,27 @@ impl Model<'_> {
                     .find(|(part, _)| self.constant_pattern_binds(module, **part, name))
                     .ok_or_else(missing)?;
                 self.constant_pattern_binding_type(module, part, name, ty)
+            }
+            (
+                PatKind::Array {
+                    prefix,
+                    rest,
+                    suffix,
+                },
+                Ty::Array(element, length),
+            ) => {
+                let remaining = array_rest_length(length, prefix.len, suffix.len, rest.is_some())
+                    .ok_or_else(missing)?;
+                if rest.as_ref().and_then(|item| item.name) == Some(name) {
+                    return Ok(Ty::Array(element, remaining));
+                }
+                let &part = prefix
+                    .as_slice(&arena.pat_ids)
+                    .iter()
+                    .chain(suffix.as_slice(&arena.pat_ids))
+                    .find(|&&part| self.constant_pattern_binds(module, part, name))
+                    .ok_or_else(missing)?;
+                self.constant_pattern_binding_type(module, part, name, *element)
             }
             (PatKind::Or(parts), ty) => {
                 // 各选项必须绑定同名同类型的变量，由模式检查器负责验证。

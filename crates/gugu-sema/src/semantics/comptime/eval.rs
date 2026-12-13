@@ -84,15 +84,19 @@ pub enum ConstantValue {
 
 impl ConstantValue {
     // 规范账本为每个聚合槽固定计 64 字节，并递归计算拥有的动态负载；不依赖宿主布局。
+    fn elements_heap_bytes(values: &[Self]) -> u64 {
+        values.iter().fold(0u64, |size, value| {
+            size.saturating_add(64).saturating_add(value.heap_bytes())
+        })
+    }
+
     fn heap_bytes(&self) -> u64 {
         match self {
             Self::String(text) => u64::try_from(text.len()).expect("字符串长度可编码"),
             Self::ParsedSource(fragment) => {
                 u64::try_from(fragment.text.len()).expect("片段长度可编码")
             }
-            Self::Array(values) | Self::Tuple(values) => values.iter().fold(0u64, |size, value| {
-                size.saturating_add(64).saturating_add(value.heap_bytes())
-            }),
+            Self::Array(values) | Self::Tuple(values) => Self::elements_heap_bytes(values),
             Self::Struct(fields) => fields.iter().fold(0u64, |size, (name, value)| {
                 size.saturating_add(64)
                     .saturating_add(u64::try_from(name.len()).expect("字段名长度可编码"))
@@ -104,6 +108,21 @@ impl ConstantValue {
             _ => 0,
         }
     }
+}
+
+// 只绑定整个数组的 rest 能保留原长度参数；其余形状需要已知的长度。
+fn array_rest_length(
+    length: ArrayLength,
+    prefix: u32,
+    suffix: u32,
+    has_rest: bool,
+) -> Option<ArrayLength> {
+    let fixed = u64::from(prefix) + u64::from(suffix);
+    if has_rest && fixed == 0 {
+        return Some(length);
+    }
+    let count = length.known()?.checked_sub(fixed)?;
+    (has_rest || count == 0).then_some(ArrayLength::Known(count))
 }
 
 /// 不透明 `ParsedSource` 的内部表示：生成文本与片段类别。
@@ -661,6 +680,29 @@ impl Model<'_> {
             {
                 for (&pattern, ty) in patterns.as_slice(&arena.pat_ids).iter().zip(elements) {
                     self.bind_constant_type(module, pattern, ty, locals)?;
+                }
+                Ok(())
+            }
+            (
+                PatKind::Array {
+                    prefix,
+                    rest,
+                    suffix,
+                },
+                Ty::Array(element, length),
+            ) => {
+                let remaining =
+                    array_rest_length(length, prefix.len, suffix.len, rest.is_some())
+                        .ok_or_else(|| self.error_at(&pattern.span, "常量数组模式长度不符"))?;
+                for &part in prefix
+                    .as_slice(&arena.pat_ids)
+                    .iter()
+                    .chain(suffix.as_slice(&arena.pat_ids))
+                {
+                    self.bind_constant_type(module, part, (*element).clone(), locals)?;
+                }
+                if let Some(name) = rest.as_ref().and_then(|item| item.name) {
+                    locals.push((name, Ty::Array(element, remaining)));
                 }
                 Ok(())
             }
@@ -1321,6 +1363,43 @@ impl Model<'_> {
                 }
                 true
             }
+            PatKind::Array {
+                prefix,
+                ref rest,
+                suffix,
+            } => {
+                let ConstantValue::Array(values) = value else {
+                    return Err(fail("数组模式要求数组值"));
+                };
+                let prefix = prefix.as_slice(&arena.pat_ids);
+                let suffix = suffix.as_slice(&arena.pat_ids);
+                let fixed = prefix.len() + suffix.len();
+                if fixed > values.len() || (rest.is_none() && fixed != values.len()) {
+                    return Ok(false);
+                }
+                let end = values.len() - suffix.len();
+                for (&part, item) in prefix
+                    .iter()
+                    .zip(values)
+                    .chain(suffix.iter().zip(&values[end..]))
+                {
+                    if !self.match_pattern(module, part, item, state)? {
+                        return Ok(false);
+                    }
+                }
+                // 两端都匹配后才复制具名中段；匿名 .. 无需分配。
+                if let Some(rest) = rest
+                    && let Some(name) = rest.name
+                {
+                    let middle = &values[prefix.len()..end];
+                    state.alloc(ConstantValue::elements_heap_bytes(middle), &rest.span)?;
+                    state.bind(
+                        self.name(module, name).to_owned(),
+                        ConstantValue::Array(middle.to_vec()),
+                    );
+                }
+                true
+            }
             PatKind::Or(patterns) => {
                 let saved = state.frames.last().expect("match 分支帧").len();
                 for pattern in patterns.as_slice(&arena.pat_ids) {
@@ -1360,7 +1439,7 @@ impl Model<'_> {
                     _ => return Err(fail("构造器模式只能匹配 Result 值")),
                 }
             }
-            _ => return Err(fail("comptime match 只支持标量与元组模式")),
+            _ => return Err(fail("comptime match 只支持标量、元组、数组与 Result 模式")),
         })
     }
 
@@ -2162,7 +2241,17 @@ impl Model<'_> {
                 }
                 Ok(())
             }
-            _ => Err(fail("comptime 求值只支持标识符、通配与元组绑定模式")),
+            PatKind::Array { .. } => {
+                if self
+                    .match_pattern(module, pat, value, state)
+                    .map_err(|error| error.diagnostic(&span))?
+                {
+                    Ok(())
+                } else {
+                    Err(fail("comptime 解构的数组长度不一致"))
+                }
+            }
+            _ => Err(fail("comptime 求值只支持标识符、通配、元组与数组绑定模式")),
         }
     }
 

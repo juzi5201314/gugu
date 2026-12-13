@@ -150,6 +150,31 @@ fn constant_group_hints_distinguish_missing_and_explicit_integer_widths() {
 }
 
 #[test]
+fn fixed_array_bindings_keep_middle_values_and_element_types() {
+    for (body, expected) in [
+        ("{ let [x, y] = [3, 4]; x + y }", 7),
+        (
+            "match [2, 4, 6, 8] { [x, middle @ .., y] => x + middle[0] + y }",
+            14,
+        ),
+        ("match [1, 2] { [_, middle @ .., _] => middle.len() }", 0),
+        ("match ([5, 9], [3, 4]) { ([x, _], [_, y]) => x + y }", 9),
+        ("{ let x = 8; match [2, 3] { [x, 7] => x, _ => x } }", 8),
+        (
+            "{ let x = 3; match [u128(-1), u128(0)] { [x, ..] if x / 2 > 0 => 17, _ => x } }",
+            17,
+        ),
+    ] {
+        let source = format!("const OUTPUT = {body}");
+        assert_eq!(
+            evaluate_last_constant(&source).unwrap(),
+            ConstantValue::Int(expected),
+            "{body}"
+        );
+    }
+}
+
+#[test]
 fn match_guards_run_in_pattern_scope_and_only_after_a_match() {
     for (body, expected) in [
         (

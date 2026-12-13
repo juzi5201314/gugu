@@ -1,0 +1,36 @@
+//! 固定数组模式按顺序读取前后缀，具名剩余数组是独立的值。
+use std.io.{println}
+
+fn width() int {
+    match [7, 2, 3, 4] { [_, middle @ .., _] => middle.len() }
+}
+
+fn endpoints([first, .., last]: [int; 4]) int = first + last
+
+fn score() int {
+    let data = [2, 3, 5, 7]
+    let [head, middle @ .., tail] = data
+    let [a, b] = middle
+    let value = match data {
+        [_, 0, ..] => 0,
+        [x, y, .., z] if x + y == 5 => x * 10 + z,
+        _ => -1,
+    }
+    value + head + tail + a + b
+}
+
+fn copy_middle() int {
+    let data = [2, 3, 5]
+    let [_, middle @ .., _] = data
+    middle[0] += 1
+    middle[0] * 10 + data[1]
+}
+
+const EARLY: int = score()
+const SUM: int = endpoints([2, 3, 5, 7])
+const COPY: int = copy_middle()
+
+fn main() {
+    let slots: [byte; width()] = [0; width()]
+    println(EARLY, ":", score(), ":", SUM, ":", COPY, ":", slots.len(), ":", width())
+}

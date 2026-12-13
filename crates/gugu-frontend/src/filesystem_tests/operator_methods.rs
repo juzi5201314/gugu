@@ -153,6 +153,14 @@ fn shifts_agree_across_constant_evaluation_specialization_and_runtime() {
 }
 
 #[test]
+fn fixed_array_patterns_bind_remaining_values_in_early_constants() {
+    check_order(
+        include_str!("fixtures/constant_array_patterns.gg"),
+        b"44:44:9:43:2:2\n",
+    );
+}
+
+#[test]
 fn guarded_matches_preserve_binding_scope_and_effect_order_in_every_phase() {
     check_order(
         include_str!("fixtures/constant_match_guards.gg"),
