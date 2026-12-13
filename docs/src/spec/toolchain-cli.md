@@ -222,6 +222,8 @@ runtime 契约签名的记录目录不计入 executable mono/GIR/LIR body 数量
 
 `--list` 只列出按相同规则筛选的归档文件，不创建输出目录，不写入或覆盖归档。文本模式按归档顺序逐行打印包内相对路径，使用 `/` 分隔；`--format json` 输出一条 `package-list` 事件，`payload.files` 是同序路径数组。`--quiet` 不省略文件列表。无论是否使用 `--list`，`json-diagnostic-short` 成功时都不输出。
 
+打包只收集所选 package，不递归收进带有独立 `gugu.toml` 的子包。归档清单不保留 `[workspace]`，会展开继承的依赖并移除有版本回退的本地 `path` 覆盖；`--list` 和 `publish` 使用同一份文件选择规则。
+
 ### `gugu publish`
 
 `gugu help publish` 区分“不上传”和“不联网”：`--dry-run` 阻止上传，`--offline` 阻止网络访问，需要纯本地预检时同时使用两者。`gugu help yank` 说明撤回和恢复都需要联网。

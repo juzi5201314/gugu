@@ -14,12 +14,15 @@ fn overlapping_target_directory_preserves_manifest_and_sources() {
             target_dir: Some(root.join(dir)),
             ..GlobalArgs::default()
         };
-        let expected = collect_archive_files(package, &options).unwrap();
+        let expected = collect_archive_files(&project, package, &options).unwrap();
         assert_eq!(expected.files().len(), 2);
         assert!(expected.files().contains_key("gugu.toml"));
         assert!(expected.files().contains_key("src/lib.gg"));
         package_report(&project, package, false, &options).unwrap();
-        assert_eq!(collect_archive_files(package, &options).unwrap(), expected);
+        assert_eq!(
+            collect_archive_files(&project, package, &options).unwrap(),
+            expected
+        );
     }
 }
 
@@ -42,18 +45,115 @@ fn custom_output_is_not_an_input_to_the_next_archive() {
         target_dir: Some(root.join("out")),
         ..GlobalArgs::default()
     };
-    let expected = collect_archive_files(package, &options).unwrap();
+    let expected = collect_archive_files(&project, package, &options).unwrap();
     assert_eq!(expected.files().len(), 3);
     assert!(!root.join("out").exists());
     package_report(&project, package, false, &options).unwrap();
     fs::write(root.join("out/generated.txt"), "artifact").unwrap();
-    assert_eq!(collect_archive_files(package, &options).unwrap(), expected);
+    assert_eq!(
+        collect_archive_files(&project, package, &options).unwrap(),
+        expected
+    );
     assert_eq!(
         package_report(&project, package, true, &options)
             .unwrap()
             .unwrap(),
         "gugu.toml\nout-extra/guide.md\nsrc/lib.gg"
     );
+}
+
+#[test]
+fn root_archive_excludes_nested_packages_and_can_be_opened_on_its_own() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    for name in ["", "members/core", "docs/standalone"] {
+        let dir = root.join(name);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/lib.gg"), "//! Library.\n").unwrap();
+        fs::write(dir.join("gugu.toml"), "[package]\nname = \"core\"\n").unwrap();
+    }
+    let original = "[package]\nname = \"root\"\ninclude = [\"**\"]\n[workspace]\nmembers = [\"members/core\"]\n";
+    fs::write(root.join("gugu.toml"), original).unwrap();
+    fs::write(root.join("build.gg"), "fn main() {}\n").unwrap();
+    fs::write(root.join("docs/README.md"), "parent").unwrap();
+    fs::write(root.join("members/core/README.md"), "child").unwrap();
+    let project = Project::discover(root).unwrap();
+    let package = project.current_package().unwrap();
+    let files = collect_archive_files(&project, package, &GlobalArgs::default()).unwrap();
+    assert_eq!(
+        files.files().keys().map(String::as_str).collect::<Vec<_>>(),
+        ["build.gg", "docs/README.md", "gugu.toml", "src/lib.gg"]
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("gugu.toml")).unwrap(),
+        original
+    );
+    let extracted = tempfile::tempdir().unwrap();
+    for (relative, bytes) in files.files() {
+        let path = extracted.path().join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+    let standalone = Project::discover(extracted.path()).unwrap();
+    assert_eq!(standalone.packages().len(), 1);
+    assert_eq!(standalone.packages()[0].name(), "root");
+}
+
+#[test]
+fn archive_expands_workspace_dependencies_and_retains_registry_fallbacks() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let app = root.join("app");
+    fs::create_dir_all(app.join("src")).unwrap();
+    fs::write(app.join("src/lib.gg"), "").unwrap();
+    fs::write(
+        root.join("gugu.toml"),
+        r#"
+[workspace]
+members = ["app"]
+[workspace.dependencies]
+core = { package = "acme/core", path = "../core", version = "~1.2", features = ["base"] }
+"acme/json" = "1.0"
+"#,
+    )
+    .unwrap();
+    let original = r#"
+[package]
+name = "app"
+[dependencies]
+core = { workspace = true, features = ["simd"] }
+[test-dependencies]
+"acme/json" = { workspace = true, default-features = false }
+[target.'cfg(target_os = "linux")'.dependencies]
+native = { path = "../native", version = "2" }
+[build.dependencies]
+local = { path = "../local" }
+[build.target.'cfg(target_os = "linux")'.dependencies]
+core = { workspace = true }
+"#;
+    fs::write(app.join("gugu.toml"), original).unwrap();
+    let project = Project::discover(&app).unwrap();
+    let package = project.current_package().unwrap();
+    let files = collect_archive_files(&project, package, &GlobalArgs::default()).unwrap();
+    let text = std::str::from_utf8(&files.files()["gugu.toml"]).unwrap();
+    let doc: toml::Value = toml::from_str(text).unwrap();
+    let core = &doc["dependencies"]["core"];
+    assert_eq!(core["package"].as_str(), Some("acme/core"));
+    assert_eq!(core["version"].as_str(), Some("~1.2"));
+    assert_eq!(
+        core["features"].as_array().unwrap(),
+        &["base", "simd"].map(|s| toml::Value::String(s.into()))
+    );
+    let check = &doc["test-dependencies"]["acme/json"];
+    assert_eq!(check["version"].as_str(), Some("1.0"));
+    assert_eq!(check["default-features"].as_bool(), Some(false));
+    assert!(!text.contains("workspace"));
+    assert!(!text.contains("../core") && !text.contains("../native"));
+    assert_eq!(
+        doc["build"]["dependencies"]["local"]["path"].as_str(),
+        Some("../local")
+    );
+    assert_eq!(fs::read_to_string(app.join("gugu.toml")).unwrap(), original);
 }
 
 #[test]
@@ -71,6 +171,29 @@ fn member_archive_uses_the_workspace_target_directory() {
     package_report(&project, package, false, &GlobalArgs::default()).unwrap();
     assert!(root.join("target/package/core-0.0.0.tar.gz").is_file());
     assert!(!member.join("target").exists());
+}
+
+#[test]
+fn target_in_a_nested_package_is_not_silently_omitted() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir_all(root.join("child/src")).unwrap();
+    fs::write(
+        root.join("gugu.toml"),
+        "[package]\nname = \"outer\"\n[lib]\npath = \"child/src/lib.gg\"\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("child/gugu.toml"),
+        "[package]\nname = \"child\"\n",
+    )
+    .unwrap();
+    fs::write(root.join("child/src/lib.gg"), "").unwrap();
+    let project = Project::discover(root).unwrap();
+    let package = project.current_package().unwrap();
+    let error = collect_archive_files(&project, package, &GlobalArgs::default()).unwrap_err();
+    assert!(error.contains("target 入口"), "{error}");
+    assert!(!root.join("target").exists());
 }
 
 #[test]

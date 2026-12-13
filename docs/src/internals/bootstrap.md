@@ -93,7 +93,7 @@ CLI 的 build/check、run/test/bench、doc 与 build task 把 `resolve_project_l
 
 `project::cache` 实现外部依赖输入的闭环。`PackageFiles` 只接受规范相对路径，按 UTF-8 字节序和长度前缀编码文件内容，并以 `gugu-package-v1` 内容流计算 SHA-256。gzip tar 归档先解包并拒绝绝对路径、父目录、符号链接和特殊文件，再校验 checksum；校验成功后才进入缓存。
 
-`package` 与 `publish` 通过 `collect_archive_files` 共用文件选择规则。`PackageFiles::from_directory_filtered` 在校验逻辑相对路径之后、读取普通文件内容之前应用筛选条件，避免读取及复制包内已有的输出归档。依赖输入仍使用不带额外筛选条件的 `from_directory`。
+`package` 与 `publish` 通过 `collect_archive_files` 共用文件选择规则。`PackageFiles::collect_for_archive` 遇到带独立清单的子目录就跳过整个子包。其余普通文件先校验逻辑相对路径，再筛选，最后才读取文件内容，因此不会读入上次生成的归档。`normalize_archive_manifest` 只在归档副本中展开继承并移除带显式版本回退的本地路径覆盖，归档写入、SHA-256 和发布预检共用处理后的字节。依赖输入仍使用不带额外筛选条件的 `from_directory`。
 
 `DependencyCache` 使用 `dependencies/v1/packages/<package-key>/`、`tmp/` 和 `quarantine/` 布局。条目记录 package identity、registry checksum、文件长度和 BLAKE3 文件摘要；读取时验证目录结构、记录、每个文件和整体 checksum。损坏条目会原子移入 quarantine，读取不会继续消费不可信字节；同一 package 的并发写入使用临时目录和 create-if-absent 发布。
 

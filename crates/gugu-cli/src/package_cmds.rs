@@ -181,7 +181,7 @@ fn package_report(
     options: &GlobalArgs,
 ) -> Result<Option<String>, String> {
     let format = format_of(options);
-    let files = collect_archive_files(package, options)?;
+    let files = collect_archive_files(project, package, options)?;
     if list {
         let paths: Vec<_> = files.files().keys().map(String::as_str).collect();
         return Ok(match format {
@@ -271,6 +271,7 @@ fn archive_patterns(manifest_path: &Path) -> Result<(Vec<String>, Vec<String>), 
 /// 归档内容规则（publishing-ecosystem 规范）：默认排除产物/凭据/锁文件；
 /// `include` 替换候选集合，`exclude` 随后删减，但不能删掉清单、选中 target 或 build task。
 pub(crate) fn collect_archive_files(
+    project: &Project,
     package: &gugu_compiler::Package,
     options: &GlobalArgs,
 ) -> Result<gugu_compiler::PackageFiles, String> {
@@ -296,7 +297,7 @@ pub(crate) fn collect_archive_files(
         })
     };
     let output = archive_output(package, options);
-    gugu_compiler::PackageFiles::from_directory_filtered(package.root(), |path| {
+    gugu_compiler::PackageFiles::collect_for_archive(project.workspace(), package, |path| {
         // 默认排除（锁文件/临时文件/凭据）优先于保护与 include：
         // 宽匹配 include 不算显式收编凭据的意图。
         if default_excluded(path)

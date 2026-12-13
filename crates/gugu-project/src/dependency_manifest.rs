@@ -144,6 +144,89 @@ where
     Ok(())
 }
 
+/// 在归档副本中展开 workspace 继承，保留 registry 回退而不携带相应的本地路径。
+pub(crate) fn normalize_archive_manifest(
+    workspace_root: &Path,
+    package: &Package,
+    bytes: &mut Vec<u8>,
+) -> Result<(), ProjectError> {
+    let path = package.manifest();
+    let invalid = |error: toml::de::Error| invalid_manifest(path, error.to_string());
+    let text =
+        std::str::from_utf8(bytes).map_err(|error| invalid_manifest(path, error.to_string()))?;
+    let mut source: toml::Table = text.parse().map_err(invalid)?;
+    let workspace = source.remove("workspace");
+    let mut changed = workspace.is_some();
+    let root = if let Some(table) = workspace {
+        Some(
+            table
+                .try_into::<manifest::RawWorkspace>()
+                .map_err(invalid)?,
+        )
+    } else if workspace_root != package.root() {
+        manifest::read_manifest(&workspace_root.join("gugu.toml"))?.workspace
+    } else {
+        None
+    };
+    let inherited = root.and_then(|root| root.dependencies).unwrap_or_default();
+    let mut edit = |alias: &str, entry: &mut toml::Value| {
+        if entry.get("workspace").and_then(toml::Value::as_bool) == Some(true) {
+            *entry = inherited_value(alias, entry, &inherited, path)?;
+            changed = true;
+        }
+        if entry.get("path").is_some() && entry.get("version").is_some() {
+            DependencySpec::validate_manifest_entry(alias, entry, path)?;
+            entry
+                .as_table_mut()
+                .expect("含 path 的依赖条目是表")
+                .remove("path");
+            changed = true;
+        }
+        Ok(())
+    };
+    edit_dependency_tables(
+        &mut source,
+        &["dependencies", "test-dependencies"],
+        &mut edit,
+    )?;
+    if let Some(build) = source.get_mut("build").and_then(toml::Value::as_table_mut) {
+        edit_dependency_tables(build, &["dependencies"], &mut edit)?;
+    }
+    if changed {
+        *bytes = toml::to_string(&source)
+            .map_err(|error| invalid_manifest(path, error.to_string()))?
+            .into_bytes();
+    }
+    Ok(())
+}
+
+fn edit_dependency_tables(
+    parent: &mut toml::Table,
+    keys: &[&str],
+    edit: &mut impl FnMut(&str, &mut toml::Value) -> Result<(), ProjectError>,
+) -> Result<(), ProjectError> {
+    let mut visit = |scope: &mut toml::Table| -> Result<(), ProjectError> {
+        for &key in keys {
+            if let Some(table) = scope.get_mut(key).and_then(toml::Value::as_table_mut) {
+                for (alias, entry) in table {
+                    edit(alias, entry)?;
+                }
+            }
+        }
+        Ok(())
+    };
+    visit(parent)?;
+    if let Some(targets) = parent.get_mut("target").and_then(toml::Value::as_table_mut) {
+        for scope in targets
+            .iter_mut()
+            .filter_map(|(_, value)| value.as_table_mut())
+        {
+            visit(scope)?;
+        }
+    }
+    Ok(())
+}
+
 fn inherited_value(
     alias: &str,
     value: &toml::Value,

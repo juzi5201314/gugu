@@ -38,8 +38,36 @@ impl PackageFiles {
     ) -> Result<Self, CacheError> {
         let root = root.as_ref();
         let mut files = BTreeMap::new();
-        collect_directory_files(root, root, &include, &mut files)?;
+        collect_directory_files(root, root, &include, &mut files, false)?;
         Self::new(files)
+    }
+
+    /// 只收集当前包，生成不依赖工作区布局的归档清单副本。
+    pub fn collect_for_archive(
+        workspace: &crate::Workspace,
+        package: &crate::Package,
+        include: impl Fn(&str) -> bool,
+    ) -> Result<Self, crate::ProjectError> {
+        let root = package.root();
+        let mut files = BTreeMap::new();
+        collect_directory_files(root, root, &include, &mut files, true)?;
+        let manifest = files
+            .get_mut("gugu.toml")
+            .ok_or_else(|| invalid_error(root, "归档中缺少 gugu.toml"))?;
+        crate::dependencies::normalize_archive_manifest(workspace.root(), package, manifest)?;
+        for target in package.targets() {
+            let entry = target.entry();
+            let path = entry
+                .strip_prefix(root)
+                .ok()
+                .and_then(Path::to_str)
+                .ok_or_else(|| invalid_error(entry, "target 入口必须位于包目录内"))?
+                .replace(std::path::MAIN_SEPARATOR, "/");
+            if !files.contains_key(&path) {
+                return Err(invalid_error(entry, "target 入口未进入当前包归档").into());
+            }
+        }
+        Ok(Self::new(files)?)
     }
 
     /// 返回按 UTF-8 字节序排列的文件。
@@ -103,11 +131,25 @@ fn collect_directory_files(
     directory: &Path,
     include: &impl Fn(&str) -> bool,
     files: &mut BTreeMap<String, Vec<u8>>,
+    skip_nested_packages: bool,
 ) -> Result<(), CacheError> {
     let entries = fs::read_dir(directory).map_err(|error| io_error(directory, error))?;
     let mut entries = entries
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| io_error(directory, error))?;
+    // 在读取任何子包内容前判定边界，不能依赖 gugu.toml 在目录内的排序。
+    if skip_nested_packages
+        && directory != root
+        && let Some(manifest) = entries
+            .iter()
+            .find(|entry| entry.file_name() == "gugu.toml")
+        && manifest
+            .file_type()
+            .map_err(|error| io_error(&manifest.path(), error))?
+            .is_file()
+    {
+        return Ok(());
+    }
     entries.sort_by_key(|entry| entry.file_name());
     for entry in entries {
         let path = entry.path();
@@ -126,7 +168,7 @@ fn collect_directory_files(
             .strip_prefix(root)
             .map_err(|_| invalid_error(&path, "无法计算 package 相对路径"))?;
         if file_type.is_dir() {
-            collect_directory_files(root, &path, include, files)?;
+            collect_directory_files(root, &path, include, files, skip_nested_packages)?;
         } else if file_type.is_file() {
             let logical = relative
                 .to_str()

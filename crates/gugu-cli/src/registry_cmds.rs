@@ -558,7 +558,7 @@ pub(crate) fn run_publish(
         );
     }
     let package = &packages[0];
-    let files = match crate::package_cmds::collect_archive_files(package, options) {
+    let files = match crate::package_cmds::collect_archive_files(&project, package, options) {
         Ok(files) => files,
         Err(message) => return fail(format, 1, message),
     };

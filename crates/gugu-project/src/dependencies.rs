@@ -9,6 +9,7 @@ mod resolver;
 #[path = "semver.rs"]
 mod semver;
 
+pub(crate) use dependency_manifest::normalize_archive_manifest;
 pub use dependency_model::*;
 pub(crate) use resolver::resolve_project;
 pub use semver::{Version, VersionReq};
