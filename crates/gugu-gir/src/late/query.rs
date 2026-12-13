@@ -74,51 +74,50 @@ pub(super) fn run(
             if !mandatory && !(requested && program.late[instance][index]) {
                 continue;
             }
+            let (closure, locations) = program.closure(instance, id).map_err(|e| vec![e])?;
             let key = LateKey {
                 instance: digest_of(&summary.mono_key),
                 expression: id.0,
                 ty: program
                     .ty(instance, owner.expression_types[index])
                     .map_err(|e| vec![e])?,
-                closure: program.closure(instance, id).map_err(|e| vec![e])?,
+                closure,
             };
-            requests.insert(key, (instance, id));
+            requests.insert(key, (instance, id, locations));
         }
     }
     let mut results = Vec::with_capacity(requests.len());
-    for (key, (instance, id)) in requests {
-        let input =
-            crate::canonical::to_vec(&(&key, world.universe.fingerprint, registry::summary()))
-                .expect("late query 身份编码");
-        let query_key = QueryKey::new(QueryKind::EvaluateLateComptime, 10, input);
+    for (key, (instance, id, locations)) in requests {
+        let input = crate::canonical::to_vec(&(
+            &key,
+            locations,
+            world.universe.fingerprint,
+            registry::summary(),
+        ))
+        .expect("late query 身份编码");
+        let query_key = QueryKey::new(QueryKind::EvaluateLateComptime, 11, input);
         let mut fresh_value = None;
         let outcome = queries
             .compute(query_key, |query| {
                 query.record_dependency(freeze_key.clone(), frozen.fingerprint());
-                let value = Evaluator::new(&program)
+                let mut evaluator = Evaluator::new(&program, sources);
+                let value = evaluator
                     .evaluate(instance, id)
                     .and_then(|value| {
                         super::validate_value(&value, &key.ty, &world.universe)?;
                         Ok(value)
                     })
-                    .map_err(|error| {
-                        let location =
-                            &program.owner(instance).expect("已选择的 owner").expressions
-                                [id.index()]
-                            .location;
-                        let span = sources
-                            .file_id(&module.sources[location.source as usize].path)
-                            .and_then(|file| {
-                                sources
-                                    .span(
-                                        file,
-                                        location.start as usize,
-                                        location.end as usize,
-                                        crate::ExpansionId::new(location.expansion),
-                                    )
-                                    .ok()
-                            });
-                        store_errors(&[Diagnostic::error(error.code(), error.message(), span)])
+                    .map_err(|mut error| {
+                        if error.span().is_none()
+                            && let Some(span) = evaluator.span(
+                                program.owner(instance).expect("已选择的 owner").expressions
+                                    [id.index()]
+                                .location,
+                            )
+                        {
+                            error = error.with_span(span);
+                        }
+                        store_errors(&[error])
                     })?;
                 let payload = crate::canonical::to_vec(&value).expect("late 值编码");
                 fresh_value = Some(value);

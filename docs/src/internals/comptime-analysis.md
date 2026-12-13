@@ -142,8 +142,12 @@ registry 的规范摘要、条目 evaluator revision 和验证器 revision 都�
 单态化 query。
 
 late 求值由 `gugu_gir::late` 执行 `FreezeTypeUniverse`（query 25，schema 2）和
-`EvaluateLateComptime`（query 26，逐表达式 schema 10）。该步骤发生在 `LowerHir` 冻结之后、
+`EvaluateLateComptime`（query 26，逐表达式 schema 11）。该步骤发生在 `LowerHir` 冻结之后、
 `mono::close` 与全程序分析之间，不再嵌在 `LowerHir` compute 内。
+late panic 按当前执行的 HIR 位置查找源文件路径并保留宏展开身份。query 只为尚未定位的
+错误补充请求根表达式的范围，不覆盖被调用函数内已经确定的范围。由于同一会话也会
+复用失败诊断，query 键额外区分闭包内各表达式的路径、字节范围与展开号。这个位置
+摘要不进入成功结果表的语义键。
 `InstantiateGir` 和实例 world 的 schema 分别为 17 和 9，携带每实例具体类型记录与
 HIR 类型到稳定类型键的绑定；名称、布局、递归字段依赖和 vtable payload 类型
 在实例闭合时收集。opaque 先还原隐藏类型，透明别名复用原类型键。

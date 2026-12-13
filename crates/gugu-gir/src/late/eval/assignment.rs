@@ -58,6 +58,7 @@ impl Evaluator<'_, '_> {
                 assign_op(op),
                 left,
                 value,
+                owner.expressions[rhs.index()].location,
             )?
         } else {
             value

@@ -235,6 +235,40 @@ fn invalid_wide_operands_keep_type_errors_instead_of_overflow() {
 }
 
 #[test]
+fn late_panics_keep_the_innermost_executed_source_range() {
+    for (operation, target) in [
+        ("n + (n + 1)", "1"),
+        ("n += 2; n", "2"),
+        ("n %= 0; n", "0"),
+        ("n / 0", "0"),
+        ("n << -1", "-1"),
+        ("n >>= -1; n", "-1"),
+        ("let t: i8 = -128; -t", "-t"),
+        ("if n > 0 { panic(\"晚期\") }; n", "panic(\"晚期\")"),
+    ] {
+        let source = format!(
+            "fn calc() i8 {{ let n: i8 = 127; {operation} }}\n\
+             fn probe() int {{ if calc() == 0 {{ 1 }} else {{ 2 }} }}\n\
+             const OUTPUT: int = probe() + type_id_count() - type_id_count()\n\
+             fn main() {{ _ = OUTPUT }}"
+        );
+        let compilation = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+            "main.gg",
+            &source,
+            TargetName::X86_64Linux,
+        ));
+        let [error] = compilation.diagnostics().items() else {
+            panic!("{source}: {:?}", compilation.diagnostics().items());
+        };
+        assert_eq!(error.code(), DiagnosticCode::ComptimePanic, "{source}");
+        let span = error.span().expect("late panic 保留实际执行位置");
+        let start = source.find(operation).unwrap() + operation.rfind(target).unwrap();
+        assert_eq!(span.start() as usize, start, "{source}");
+        assert_eq!(span.end() as usize, start + target.len(), "{source}");
+    }
+}
+
+#[test]
 fn narrow_integer_overflow_does_not_wrap_in_either_constant_phase() {
     for (ty, expression) in [
         ("i8", "127 + 1"),

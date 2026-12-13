@@ -4,8 +4,9 @@ use super::{
     universe::{Shape, invalid},
 };
 use crate::{
-    Diagnostic, DiagnosticCode,
+    Diagnostic, DiagnosticCode, SourceMap,
     semantics::comptime::eval::{integer_arithmetic, integer_overflow, integer_panic, shift},
+    source::Span,
 };
 use crate::{
     ast::{AssignOp, BinOp, UnOp},
@@ -19,6 +20,7 @@ const MAX_DEPTH: u32 = 128;
 
 pub(super) struct Evaluator<'p, 'a> {
     pub program: &'p Program<'a>,
+    sources: &'p SourceMap,
     fuel: u64,
     heap: u64,
     depth: u32,
@@ -44,13 +46,27 @@ impl From<Diagnostic> for EvalError {
 }
 
 impl<'p, 'a> Evaluator<'p, 'a> {
-    pub fn new(program: &'p Program<'a>) -> Self {
+    pub fn new(program: &'p Program<'a>, sources: &'p SourceMap) -> Self {
         Self {
             program,
+            sources,
             fuel: 1_000_000,
             heap: 0,
             depth: 0,
         }
+    }
+
+    pub(super) fn span(&self, location: hir::Location) -> Option<Span> {
+        let source = self.program.module.sources.get(location.source as usize)?;
+        let file = self.sources.file_id(&source.path)?;
+        self.sources
+            .span(
+                file,
+                location.start as usize,
+                location.end as usize,
+                crate::ExpansionId::new(location.expansion),
+            )
+            .ok()
     }
 
     pub fn evaluate(&mut self, instance: usize, expr: ExprId) -> Result<Value, Diagnostic> {
@@ -218,6 +234,7 @@ impl<'p, 'a> Evaluator<'p, 'a> {
                     *operation,
                     a,
                     b,
+                    owner.expressions[right.index()].location,
                 )
                 .map_err(Into::into)
             }
@@ -233,7 +250,7 @@ impl<'p, 'a> Evaluator<'p, 'a> {
                             ExprKind::Literal(hir::Literal::Integer(_))
                         )
                     {
-                        return Err(integer_overflow(None).into());
+                        return Err(integer_overflow(self.span(expression.location)).into());
                     }
                     Ok(Value::Integer(v.wrapping_neg()))
                 }
@@ -245,15 +262,21 @@ impl<'p, 'a> Evaluator<'p, 'a> {
                 operation,
                 arguments,
                 types,
-                field,
-            } => self.intrinsic(frame, *operation, values(arguments), types, *field),
+                ..
+            } => self.intrinsic(
+                frame,
+                *operation,
+                values(arguments),
+                types,
+                expression.location,
+            ),
             ExprKind::Call {
                 target,
                 receiver,
                 arguments,
             } => match target {
                 CallTarget::Builtin(builtin) => {
-                    self.intrinsic(frame, *builtin, values(arguments), &[], None)
+                    self.intrinsic(frame, *builtin, values(arguments), &[], expression.location)
                 }
                 CallTarget::Constructor { ty, .. } => {
                     let args = values(arguments);
@@ -486,7 +509,7 @@ impl<'p, 'a> Evaluator<'p, 'a> {
         builtin: Builtin,
         arguments: &[ExprId],
         types: &[hir::TypeId],
-        _field: Option<u32>,
+        location: hir::Location,
     ) -> EvalResult<Value> {
         let universe = &self.program.world.universe;
         let first = |this: &mut Self, frame: &mut Frame| {
@@ -548,7 +571,7 @@ impl<'p, 'a> Evaluator<'p, 'a> {
                 Err(Diagnostic::error(
                     DiagnosticCode::ComptimePanic,
                     "late comptime 执行了 panic",
-                    None,
+                    self.span(location),
                 )
                 .into())
             }
@@ -613,6 +636,7 @@ impl<'p, 'a> Evaluator<'p, 'a> {
         op: BinOp,
         a: Value,
         b: Value,
+        rhs_location: hir::Location,
     ) -> Result<Value, Diagnostic> {
         if crate::semantics::comptime::eval::comparison::is_comparison(op) {
             return self.compare(instance, ty, op, &a, &b).map(Value::Bool);
@@ -627,10 +651,11 @@ impl<'p, 'a> Evaluator<'p, 'a> {
                 let shift::Width { signed, bits } = lhs;
                 let sign = |v| ((v << (128 - bits)) as i128) >> (128 - bits);
                 let result = match op {
-                    BinOp::Add | BinOp::Sub | BinOp::Mul => {
-                        integer_arithmetic(op, [a, b], lhs).ok_or_else(|| integer_overflow(None))?
+                    BinOp::Add | BinOp::Sub | BinOp::Mul => integer_arithmetic(op, [a, b], lhs)
+                        .ok_or_else(|| integer_overflow(self.span(rhs_location)))?,
+                    BinOp::Div | BinOp::Rem if b == 0 => {
+                        return Err(integer_panic(op, self.span(rhs_location)));
                     }
-                    BinOp::Div | BinOp::Rem if b == 0 => return Err(integer_panic(op, None)),
                     BinOp::Div if signed => sign(a).wrapping_div(sign(b)) as u128,
                     BinOp::Rem if signed => sign(a).wrapping_rem(sign(b)) as u128,
                     BinOp::Div => a / b,
@@ -641,7 +666,7 @@ impl<'p, 'a> Evaluator<'p, 'a> {
                     BinOp::Shl | BinOp::Shr => {
                         let rhs = width(rhs_ty).ok_or_else(|| invalid("late 移位量必须是整数"))?;
                         shift::apply(op, [a, b], [lhs, rhs])
-                            .ok_or_else(|| integer_panic(op, None))?
+                            .ok_or_else(|| integer_panic(op, self.span(rhs_location)))?
                     }
                     _ => return Err(invalid("无效 late 整数运算")),
                 };

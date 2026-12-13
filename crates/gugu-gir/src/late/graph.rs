@@ -211,7 +211,12 @@ impl<'a> Program<'a> {
         }
     }
 
-    pub fn closure(&self, instance: usize, expr: ExprId) -> Result<[u8; 32], Diagnostic> {
+    // 结果表只按语义闭包寻址。query 还会记住失败的源码位置，需另外区分位置变更。
+    pub fn closure(
+        &self,
+        instance: usize,
+        expr: ExprId,
+    ) -> Result<([u8; 32], [u8; 32]), Diagnostic> {
         let mut seen = BTreeSet::new();
         let mut pending = vec![(instance, expr)];
         while let Some((instance, expr)) = pending.pop() {
@@ -233,19 +238,24 @@ impl<'a> Program<'a> {
             }
             pending.extend(self.dependencies(instance, expr));
         }
-        let keys: Vec<_> = seen
-            .into_iter()
-            .map(|(i, e)| {
-                (
-                    &self.world.instances[i].mono_key,
-                    e.0,
-                    self.world.instances[i].fragment_input_fingerprint,
-                )
-            })
-            .collect();
-        Ok(crate::hash::hash_domain(
-            "gugu-late-closure-v1",
-            &crate::canonical::to_vec(&keys).expect("闭包可序列化"),
+        let mut keys = Vec::with_capacity(seen.len());
+        let mut locations = Vec::with_capacity(seen.len());
+        for (i, e) in seen {
+            let summary = &self.world.instances[i];
+            keys.push((&summary.mono_key, e.0, summary.fragment_input_fingerprint));
+            let location = self.owner(i)?.expressions[e.index()].location;
+            let path = &self.module.sources[location.source as usize].path;
+            locations.push((path, location.start, location.end, location.expansion));
+        }
+        Ok((
+            crate::hash::hash_domain(
+                "gugu-late-closure-v1",
+                &crate::canonical::to_vec(&keys).expect("闭包可序列化"),
+            ),
+            crate::hash::hash_domain(
+                "gugu-late-locations-v1",
+                &crate::canonical::to_vec(&locations).expect("闭包位置可序列化"),
+            ),
         ))
     }
 }

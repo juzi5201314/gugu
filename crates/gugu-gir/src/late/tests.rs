@@ -157,6 +157,29 @@ fn metadata_fields_and_vtable_references_are_closed() {
 }
 
 #[test]
+fn late_panic_ranges_follow_source_edits_in_the_same_session() {
+    let queries = crate::QueryEngine::new();
+    // 根表达式的偏移不变，只有被调用函数内的失败位置发生移动。
+    let pad = "// 在失败表达式之前插入一行\n";
+    for (prefix, suffix) in [("", pad), (pad, ""), ("", pad)] {
+        let source = format!(
+            "{prefix}fn compute() int {{ let zero = type_id_count() - type_id_count(); 12 / zero }}\n\
+             {suffix}const N: int = compute()\nfn main() {{ _ = N }}"
+        );
+        let start = source.rfind("zero").unwrap();
+        for _ in 0..2 {
+            let errors = compile(&source, &queries).unwrap_err();
+            let [error] = errors.as_slice() else {
+                panic!("{source}: {errors:?}");
+            };
+            assert_eq!(error.code(), crate::DiagnosticCode::ComptimePanic);
+            let span = error.span().expect("late panic 的除数位置");
+            assert_eq!(span.start() as usize, start, "{source}");
+        }
+    }
+}
+
+#[test]
 fn late_execution_failure_keeps_diagnostics() {
     let errors = compile("const N: int = comptime { if type_id_count() > 0 { panic(\"late\") }\n 1 }\nfn main() { _ = N }", &crate::QueryEngine::new()).unwrap_err();
     assert!(

@@ -152,6 +152,8 @@ comptime。late 值只能用于普通运行时值、运行时控制流和不改�
 调用不能用于 late comptime。具体类型集合与稠密 `TypeId` 分配冻结后，编译器执行受限的
 late evaluator；它只能读取已冻结的 type universe，不能发现新定义、类型、impl 或 callee。
 late 求值失败是编译错误，不得改成运行时求值或重新打开宏展开和单态化。
+late 求值触发 `E0047` 时，诊断定位到实际执行的 `panic(...)` 调用、整数取负表达式或
+二元运算的右操作数（含复合赋值）。嵌套调用不把已有位置改成外层常量的初始化位置。
 
 前端以稳定 late 常量键携带尚未物化的标量，冻结后通过不可变结果表提供数值，不回写已
 冻结的 HIR/GIR。阶段、query 和缓存契约见[comptime 与抽象分析](../internals/comptime-analysis.md)。
