@@ -197,6 +197,10 @@ impl<'p, 'a> Evaluator<'p, 'a> {
                 }
                 tail.map_or(Ok(Value::Unit), |e| self.value(frame, e))
             }
+            ExprKind::LetCondition { pattern, value } => {
+                let value = self.value(frame, *value)?;
+                Ok(Value::Bool(self.bind(frame, *pattern, &value)?))
+            }
             ExprKind::If {
                 condition,
                 then_value,

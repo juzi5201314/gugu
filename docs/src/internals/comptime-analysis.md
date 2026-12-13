@@ -159,8 +159,9 @@ registry 的规范摘要、条目 evaluator revision 和验证器 revision 都�
 单态化 query。
 
 late 求值由 `gugu_gir::late` 执行 `FreezeTypeUniverse`（query 25，schema 2）和
-`EvaluateLateComptime`（query 26，逐表达式 schema 12）。该步骤发生在 `LowerHir` 冻结之后、
+`EvaluateLateComptime`（query 26，逐表达式 schema 13）。该步骤发生在 `LowerHir` 冻结之后、
 `mono::close` 与全程序分析之间，不再嵌在 `LowerHir` compute 内。
+晚求值时 `LetCondition` 先计算右值，再把模式匹配结果作为布尔值交给原有短路分支。绑定使用 HIR 独立的局部槽，依赖 late 右值的名字继续传播该依赖。
 late 求值的元组和固定数组模式共用顺序绑定逻辑。数组的前后缀和具名中段都传播 late 依赖；
 两端子模式匹配后，具名中段按元素槽计入 heap 预算并复制，匿名 `..` 不产生额外数组。
 late panic 按当前执行的 HIR 位置查找源文件路径并保留宏展开身份。query 只为尚未定位的

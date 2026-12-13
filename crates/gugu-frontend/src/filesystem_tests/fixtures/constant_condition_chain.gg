@@ -34,6 +34,8 @@ fn width() int {
 const HIT: int = choose((7, 1))
 const MISS: int = choose((7, 2))
 const SUM: int = count()
+const LATE: int = choose((7, 1)) + type_id_count() - type_id_count()
+const LATE_SUM: int = count() + type_id_count() - type_id_count()
 const HALF = if let (x, 1) = (u128(-1), 1) && x / 2 > 0 {
     x / 2
 } else {
@@ -43,5 +45,6 @@ const HALF = if let (x, 1) = (u128(-1), 1) && x / 2 > 0 {
 fn main() {
     let data: [byte; width()] = [0; width()]
     println(HIT, ":", choose((7, 1)), ":", MISS, ":", choose((7, 2)))
+    println(LATE, ":", LATE_SUM)
     println(SUM, ":", count(), ":", HALF, ":", data.len())
 }

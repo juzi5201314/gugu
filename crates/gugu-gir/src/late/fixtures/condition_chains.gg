@@ -1,0 +1,29 @@
+//! let 条件链可以读取冻结类型计数，绑定不进入失败分支。
+const N: int = type_id_count()
+const HIT: int = comptime {
+    if let (x, 1) = (N + 7, 1) && let (y, 2) = (x + 1, 2) && y > x {
+        y - N
+    } else {
+        0
+    }
+}
+const MISS: int = comptime {
+    let x = N + 4
+    if let (x, 1) = (7, 2) && x > 6 {
+        x
+    } else {
+        x - N
+    }
+}
+const SUM: int = comptime {
+    let i = 0
+    let total = 0
+    while let (x, true) = (N + i, i < 4) {
+        total += x - N
+        i += 1
+    }
+    total
+}
+fn main() {
+    _ = (HIT, MISS, SUM)
+}

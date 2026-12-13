@@ -128,12 +128,18 @@ impl<'a> Program<'a> {
 
     fn propagate(&mut self) {
         let mut has_seed = false;
+        // 条件绑定不是独立的 let 语句。按实例顺序一次收集，避免每轮传播再扫描整张表达式表。
+        let mut conditions = Vec::new();
         for instance in 0..self.owners.len() {
             let Ok(owner) = self.owner(instance) else {
                 continue;
             };
             for (index, expression) in owner.expressions.iter().enumerate() {
                 let direct = match &expression.kind {
+                    ExprKind::LetCondition { pattern, value } => {
+                        conditions.push((instance, *pattern, *value));
+                        false
+                    }
                     ExprKind::Intrinsic {
                         operation: hir::Builtin::TypeIdCount | hir::Builtin::TypeAsInt,
                         ..
@@ -159,6 +165,7 @@ impl<'a> Program<'a> {
         }
         loop {
             let mut changed = false;
+            let mut bindings = conditions.iter().peekable();
             for instance in 0..self.owners.len() {
                 let Ok(owner) = self.owner(instance) else {
                     continue;
@@ -184,6 +191,12 @@ impl<'a> Program<'a> {
                             }
                         }
                         _ => {}
+                    }
+                }
+                while let Some(&(_, pattern, value)) = bindings.next_if(|entry| entry.0 == instance)
+                {
+                    if self.late[instance][value.index()] {
+                        mark_pattern(owner, pattern, &mut locals);
                     }
                 }
                 for (index, expression) in owner.expressions.iter().enumerate() {

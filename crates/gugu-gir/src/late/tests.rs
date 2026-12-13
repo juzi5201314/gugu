@@ -130,6 +130,36 @@ fn late_array_parameters_and_bindings_keep_order_and_value_semantics() {
 }
 
 #[test]
+fn late_let_chains_propagate_values_and_restore_outer_bindings() {
+    use crate::hir::{DefId, ExprKind, Res};
+    let source = include_str!("fixtures/condition_chains.gg");
+    let queries = crate::QueryEngine::new();
+    let output = compile(source, &queries).unwrap();
+    for (name, expected) in [("HIT", 8), ("MISS", 4), ("SUM", 6)] {
+        assert_eq!(constant(&output, name), &Value::Integer(expected), "{name}");
+    }
+    // HIT 只有条件绑定 x 和 y；读取 y 的依赖要经过前一段 x，不能只标记整个 if。
+    let module = output.hir.module();
+    let program = super::graph::Program::new(module, &output.mono);
+    let index = module
+        .definitions
+        .iter()
+        .position(|def| def.name == "HIT")
+        .unwrap();
+    let hit = program.constant(DefId(index as u32)).unwrap();
+    let owner = program.owner(hit).unwrap();
+    let mut reads = owner
+        .expressions
+        .iter()
+        .enumerate()
+        .filter(|(_, expr)| matches!(expr.kind, ExprKind::Resolved(Res::Local(_))))
+        .peekable();
+    assert!(reads.peek().is_some());
+    assert!(reads.all(|(index, _)| program.late[hit][index]));
+    assert_eq!(output.mono, compile(source, &queries).unwrap().mono);
+}
+
+#[test]
 fn late_aggregates_have_fixed_shape_and_forbidden_leaves_fail() {
     let output = compile("const VALUES: (int, [int; 2]) = (type_id_count(), [type_id_count(); 2])\nfn main() { _ = VALUES }", &crate::QueryEngine::new()).unwrap();
     let n = Value::Integer(output.mono.universe.records.len() as u128);
