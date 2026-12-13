@@ -1,0 +1,23 @@
+//! 省略常量类型时，浮点字面量接受同组的 f32 约束。
+use std.io.{println}
+
+const DENSE = [16777217.0, f32(16777216.0)]
+const SAME = DENSE[0] == DENSE[1]
+const RIGHT = 1.0 + f32(16777216.0) - 16777216.0
+const LEFT = f32(16777216.0) + 1.0 - 16777216.0
+const BRANCH = if true {
+    16777217.0 - 16777216.0
+} else {
+    f32(0.0)
+}
+const MATCHED = match true {
+    true => 16777217.0 - 16777216.0, false => f32(0.0)
+}
+const COMPARED = [1.0 + 16777216.0] == [f32(16777216.0)]
+const MIXED = [(f32(1.0), 2.0), (1.0, f64(2.0))]
+const WIDE = 16777216.0 + 1.0 - 16777216.0
+
+fn main() {
+    println(SAME, ":", int(RIGHT), ":", int(LEFT), ":", int(BRANCH), ":", int(MATCHED), ":", COMPARED)
+    println(int(MIXED[1].0), ":", int(MIXED[0].1), ":", int(WIDE))
+}

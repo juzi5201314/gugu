@@ -209,6 +209,33 @@ fn binary32_literals_round_before_operations_even_without_a_checked_body() {
 }
 
 #[test]
+fn floating_groups_distinguish_untyped_literals_from_explicit_binary64() {
+    for expression in [
+        "f32(1.0) + -1.0",
+        "1.0 - f32(1.0)",
+        "if true { 16777217.0 - 16777216.0 } else { f32(0.0) }",
+        "[0.0, f32(1.0)][0]",
+        "match 1 { 1 => 0.0, _ => f32(1.0) }",
+    ] {
+        assert_eq!(
+            evaluate_last_constant(&format!("const VALUE = {expression}")).unwrap(),
+            ConstantValue::Float32(0),
+            "{expression}"
+        );
+    }
+    for expression in [
+        "f32(1.0) + f64(1.0)",
+        "[f32(0.0), f64(0.0)]",
+        "1 == f32(1.0)",
+    ] {
+        assert!(
+            evaluate_last_constant(&format!("const VALUE = {expression}")).is_err(),
+            "{expression}"
+        );
+    }
+}
+
+#[test]
 fn inferred_constant_types_combine_arms_and_keep_comparison_results_boolean() {
     for (expression, expected) in [
         ("if true { u128(-1) } else { 0 }", ConstantValue::Int(-1)),

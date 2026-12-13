@@ -1,10 +1,11 @@
-//! 同类型的分支或数组元素共同约束整数位宽。这里只读取源码类型，不执行分支。
+//! 同类型的分支或数组元素共同约束数值类型。这里只读取源码类型，不执行分支。
 use super::*;
 
 // 不能提前把字面量定为 int，也不能把显式的 int 当成可任意改宽的字面量。
 #[derive(Clone)]
 pub(super) enum Evidence {
     Integer,
+    Float,
     // [] 给出长度 0，但不能单独决定元素类型。保留源码位置供最终诊断。
     MissingElement(ExprId),
     Fixed(Ty),
@@ -32,7 +33,7 @@ impl Evidence {
 
     pub(super) fn concrete(self) -> Option<Ty> {
         match self {
-            Self::Integer => None,
+            Self::Integer | Self::Float => None,
             other => other.finish().ok(),
         }
     }
@@ -40,6 +41,7 @@ impl Evidence {
     fn finish(self) -> Result<Ty, ExprId> {
         Ok(match self {
             Self::Integer => Ty::int(),
+            Self::Float => Ty::Float(64),
             Self::MissingElement(source) => return Err(source),
             Self::Fixed(ty) => ty,
             Self::Tuple(parts) => Ty::Tuple(
@@ -56,6 +58,9 @@ impl Evidence {
         match (self, other) {
             (Self::Fixed(Ty::Never), other) | (other, Self::Fixed(Ty::Never)) => Some(other),
             (Self::MissingElement(_), other) | (other, Self::MissingElement(_)) => Some(other),
+            (Self::Float, Self::Float) => Some(Self::Float),
+            (Self::Float, typed @ Self::Fixed(Ty::Float(_)))
+            | (typed @ Self::Fixed(Ty::Float(_)), Self::Float) => Some(typed),
             (Self::Integer, Self::Integer) => Some(Self::Integer),
             (Self::Integer, typed @ Self::Fixed(Ty::Int { .. }))
             | (typed @ Self::Fixed(Ty::Int { .. }), Self::Integer) => Some(typed),
@@ -182,6 +187,7 @@ impl Model<'_> {
                 ))
             }
             _ if hint::untyped(self, module, expr) => Ok(Evidence::Integer),
+            _ if hint::untyped_float(self, module, expr) => Ok(Evidence::Float),
             // 通过表达式本身所在的词法作用域找绑定，避免外层同名变量覆盖模式或块内绑定。
             _ => self
                 .constant_type_scoped(module, expr, stack, &mut Vec::new(), true)

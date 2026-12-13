@@ -65,6 +65,14 @@ fn constant_f32_rounds_each_step_in_shapes_and_value_initializers() {
 }
 
 #[test]
+fn inferred_constant_groups_preserve_binary32_and_default_to_binary64() {
+    check_order(
+        include_str!("fixtures/constant_inferred_floats.gg"),
+        b"true:0:0:0:0:true\n1:2:1\n",
+    );
+}
+
+#[test]
 fn inferred_constant_groups_are_available_to_following_declarations() {
     check_order(
         include_str!("fixtures/constant_inferred_groups.gg"),

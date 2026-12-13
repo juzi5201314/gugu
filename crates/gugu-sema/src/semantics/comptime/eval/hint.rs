@@ -32,7 +32,9 @@ impl Hint<'_> {
                     .constant_type_scoped(module, id, &mut stack, &mut Vec::new(), true)
                     .ok()
             }),
-            Self::Peer(id) if untyped(model, module, id) => None,
+            Self::Peer(id) if untyped(model, module, id) || untyped_float(model, module, id) => {
+                None
+            }
             Self::Peer(id) => Self::Operand(id).resolve(model, module, state),
             Self::Group(..) | Self::Element(..) => self.evidence(model, module, state)?.concrete(),
             Self::Argument(def, index) => {
@@ -83,10 +85,26 @@ impl Hint<'_> {
     }
 }
 
-// 字面量及其组合受上下文约束，已声明的变量、调用或转换保持自身的整数位宽。
+// 字面量及其组合受上下文约束，已声明的变量、调用或转换保持自身的数值类型。
 pub(super) fn untyped(model: &Model<'_>, module: usize, id: ExprId) -> bool {
+    untyped_number(model, module, id, |lit| matches!(lit, LitKind::Int { .. }))
+}
+
+pub(super) fn untyped_float(model: &Model<'_>, module: usize, id: ExprId) -> bool {
+    untyped_number(model, module, id, |lit| {
+        matches!(lit, LitKind::Float { .. })
+    })
+}
+
+fn untyped_number(
+    model: &Model<'_>,
+    module: usize,
+    id: ExprId,
+    accepts: fn(LitKind) -> bool,
+) -> bool {
+    let untyped = |inner| untyped_number(model, module, inner, accepts);
     match model.modules[module].arena.exprs[id.0 as usize].kind {
-        ExprKind::Literal(LitKind::Int { .. }) => true,
+        ExprKind::Literal(lit) => accepts(lit),
         ExprKind::Paren(inner)
         | ExprKind::Comptime(inner)
         | ExprKind::Unsafe(inner)
@@ -96,23 +114,23 @@ pub(super) fn untyped(model: &Model<'_>, module: usize, id: ExprId) -> bool {
         }
         | ExprKind::Block {
             tail: Some(inner), ..
-        } => untyped(model, module, inner),
+        } => untyped(inner),
         ExprKind::If {
             then_block,
             else_branch: Some(other),
             ..
-        } => untyped(model, module, then_block) && untyped(model, module, other),
+        } => untyped(then_block) && untyped(other),
         ExprKind::Match { arms, .. } => {
             arms.len != 0
                 && arms
                     .as_slice(&model.modules[module].arena.match_arms)
                     .iter()
-                    .all(|arm| untyped(model, module, arm.body))
+                    .all(|arm| untyped(arm.body))
         }
         ExprKind::Binary { lhs, rhs, op } => {
             !comparison::is_comparison(op)
-                && untyped(model, module, lhs)
-                && (matches!(op, BinOp::Shl | BinOp::Shr) || untyped(model, module, rhs))
+                && untyped(lhs)
+                && (matches!(op, BinOp::Shl | BinOp::Shr) || untyped(rhs))
         }
         _ => false,
     }

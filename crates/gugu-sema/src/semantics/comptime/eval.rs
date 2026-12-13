@@ -437,12 +437,19 @@ impl Model<'_> {
                 {
                     return Ok(left);
                 }
-                let infer_integer = matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul
-                    | BinOp::Div | BinOp::Rem | BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor)
-                    && matches!((&left, &right), (Ty::Int { .. }, Ty::Int { .. }));
-                if left == right || (infer_integer && hint::untyped(self, module, rhs)) {
+                let untyped_operand = |operand| match (&left, &right) {
+                    (Ty::Float(_), Ty::Float(_)) if matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div) => {
+                        hint::untyped_float(self, module, operand)
+                    }
+                    (Ty::Int { .. }, Ty::Int { .. }) if matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul
+                        | BinOp::Div | BinOp::Rem | BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor) => {
+                        hint::untyped(self, module, operand)
+                    }
+                    _ => false,
+                };
+                if left == right || untyped_operand(rhs) {
                     Ok(left)
-                } else if infer_integer && hint::untyped(self, module, lhs) {
+                } else if untyped_operand(lhs) {
                     Ok(right)
                 } else {
                     Err(self.error_at(span, "常量操作数类型不一致"))
