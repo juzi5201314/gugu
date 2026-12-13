@@ -48,8 +48,50 @@ fn semver_supports_caret_wildcards_relational_and_prerelease() {
 }
 
 #[test]
+fn bare_versions_use_caret_bounds_and_keep_exact_pins_distinct() {
+    for (bare, allowed, rejected) in [
+        ("1.2.3", "1.9.0", "2.0.0"),
+        ("0.2.1", "0.2.8", "0.3.0"),
+        ("0.0.1", "0.0.1", "0.0.2"),
+        ("0", "0.9.0", "1.0.0"),
+        ("0.0", "0.0.9", "0.1.0"),
+        ("1.2.3-alpha.1", "1.2.3-alpha.2", "1.3.0-alpha.1"),
+        ("1.2.3+build", "1.2.4+other", "1.2.2"),
+    ] {
+        let req = VersionReq::parse(bare).unwrap();
+        assert_eq!(req, VersionReq::parse(&format!("^{bare}")).unwrap());
+        assert!(req.matches(&Version::parse(allowed).unwrap()), "{bare}");
+        assert!(!req.matches(&Version::parse(rejected).unwrap()), "{bare}");
+    }
+    let pin = VersionReq::parse("=1.2.3").unwrap();
+    assert!(pin.matches(&Version::new(1, 2, 3)));
+    assert!(!pin.matches(&Version::new(1, 2, 4)));
+}
+
+#[test]
+fn version_prefix_bounds_carry_across_full_components() {
+    let max = u64::MAX;
+    let last_major = VersionReq::parse(&format!("{max}.2.3")).unwrap();
+    assert!(last_major.matches(&Version::new(max, 3, 0)));
+    assert!(!last_major.matches(&Version::new(max, 2, 2)));
+    for req in [format!("1.{max}.*"), format!("~1.{max}.0")] {
+        let range = VersionReq::parse(&req).unwrap();
+        assert!(range.matches(&Version::new(1, max, 1)));
+        assert!(!range.matches(&Version::new(2, 0, 0)));
+    }
+    let last_patch = VersionReq::parse(&format!("0.0.{max}")).unwrap();
+    assert!(last_patch.matches(&Version::new(0, 0, max)));
+    assert!(!last_patch.matches(&Version::new(0, 1, 0)));
+}
+
+#[test]
 fn shorthand_and_table_requirements_resolve_the_same_compatible_version() {
-    for declaration in [r#""1.2""#, r#"{ version = "1.2" }"#] {
+    for declaration in [
+        r#""1.2""#,
+        r#"{ version = "1.2" }"#,
+        r#""1.2.3""#,
+        r#"{ version = "1.2.3" }"#,
+    ] {
         let root = TempDir::new().unwrap();
         let app = package(
             &root,

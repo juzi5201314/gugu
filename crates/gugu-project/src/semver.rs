@@ -291,44 +291,49 @@ fn parse_comparator(input: &str) -> Result<Vec<Comparator>, String> {
     if components.is_empty() {
         return Ok(vec![Comparator::Any]);
     }
-    if wildcard {
-        return Ok(wildcard_bounds(components));
-    }
-    if operator == "^" || (operator.is_empty() && components.len() < 3) {
-        return caret_bounds(components, pre, build);
-    }
-    if operator == "~" {
-        return tilde_bounds(components, pre, build);
+    let precision = components.len();
+    if wildcard || (operator == "=" && precision < 3) {
+        let lower = version_from_components(&components, None, None);
+        return Ok(prefix_bounds(lower, precision.min(2)));
     }
     let version = version_from_components(&components, pre, build);
-    if components.len() < 3 {
-        return match operator {
-            ">" => Ok(vec![Comparator::Greater(version)]),
-            ">=" => Ok(vec![Comparator::GreaterEqual(version)]),
-            "<" => Ok(vec![Comparator::Less(version)]),
-            "<=" => Ok(vec![Comparator::LessEqual(version)]),
-            "=" => Ok(wildcard_bounds(components)),
-            _ => Err(format!("未知版本运算符 `{operator}`")),
-        };
+    if matches!(operator, "" | "^") {
+        // 裸版本始终等价于 caret，包括显式写出 patch 的版本。全零时保留写出的精度。
+        let width = components
+            .iter()
+            .position(|&part| part != 0)
+            .map_or(precision, |index| index + 1);
+        return Ok(prefix_bounds(version, width));
+    }
+    if operator == "~" {
+        return Ok(prefix_bounds(version, precision.min(2)));
     }
     Ok(vec![match operator {
         ">" => Comparator::Greater(version),
         ">=" => Comparator::GreaterEqual(version),
         "<" => Comparator::Less(version),
         "<=" => Comparator::LessEqual(version),
-        "=" | "" => Comparator::Exact(version),
+        "=" => Comparator::Exact(version),
         _ => return Err(format!("未知版本运算符 `{operator}`")),
     }])
 }
 
-fn wildcard_bounds(components: Vec<u64>) -> Vec<Comparator> {
-    let lower = version_from_components(&components, None, None);
-    let upper = if components.len() == 1 {
-        Version::new(components[0] + 1, 0, 0)
-    } else {
-        Version::new(components[0], components[1] + 1, 0)
-    };
-    vec![Comparator::GreaterEqual(lower), Comparator::Less(upper)]
+/// 固定前 width 段，取该前缀的下一个值为开上界。若最高位也无法进位，
+/// 则没有更大的可表示前缀，保留下界即可。
+fn prefix_bounds(lower: Version, width: usize) -> Vec<Comparator> {
+    let mut parts = [lower.major, lower.minor, lower.patch];
+    parts[width..].fill(0);
+    let mut bounds = vec![Comparator::GreaterEqual(lower)];
+    for index in (0..width).rev() {
+        if let Some(next) = parts[index].checked_add(1) {
+            parts[index] = next;
+            let [major, minor, patch] = parts;
+            bounds.push(Comparator::Less(Version::new(major, minor, patch)));
+            break;
+        }
+        parts[index] = 0;
+    }
+    bounds
 }
 
 fn parse_partial_version(input: &str) -> Result<PartialVersion<'_>, String> {
@@ -371,44 +376,4 @@ fn version_from_components(components: &[u64], pre: Option<&str>, build: Option<
     version.pre = parse_identifiers(pre, true).expect("partial version 已验证预发布标识");
     version.build = parse_identifiers(build, false).expect("partial version 已验证 build 标识");
     version
-}
-
-fn caret_bounds(
-    components: Vec<u64>,
-    pre: Option<&str>,
-    build: Option<&str>,
-) -> Result<Vec<Comparator>, String> {
-    let lower = version_from_components(&components, pre, build);
-    let upper = if lower.major != 0 {
-        Version::new(lower.major + 1, 0, 0)
-    } else if lower.minor != 0 {
-        Version::new(0, lower.minor + 1, 0)
-    } else if components.len() >= 3 {
-        Version::new(0, 0, lower.patch + 1)
-    } else if components.len() == 1 {
-        Version::new(1, 0, 0)
-    } else {
-        Version::new(0, lower.minor + 1, 0)
-    };
-    Ok(vec![
-        Comparator::GreaterEqual(lower),
-        Comparator::Less(upper),
-    ])
-}
-
-fn tilde_bounds(
-    components: Vec<u64>,
-    pre: Option<&str>,
-    build: Option<&str>,
-) -> Result<Vec<Comparator>, String> {
-    let lower = version_from_components(&components, pre, build);
-    let upper = if components.len() <= 1 {
-        Version::new(lower.major + 1, 0, 0)
-    } else {
-        Version::new(lower.major, lower.minor + 1, 0)
-    };
-    Ok(vec![
-        Comparator::GreaterEqual(lower),
-        Comparator::Less(upper),
-    ])
 }
