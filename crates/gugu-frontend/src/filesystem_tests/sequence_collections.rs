@@ -101,6 +101,15 @@ fn check_iterator_cases(source: &str, cases: &[(&str, u64)], panics: &[(&str, &s
 }
 
 #[test]
+fn vec_from_slice_respects_offsets_page_boundaries_and_snapshots() {
+    check_iterator_cases(
+        include_str!("fixtures/vec_from_slice.gg"),
+        &[("edges", 73), ("snapshots", 8), ("nested", 3)],
+        &[],
+    );
+}
+
+#[test]
 fn vec_iter_for_preserves_order_cursor_and_snapshot_on_x64() {
     check_vec_iter_for_preserves_order_cursor_and_snapshot(TargetName::X86_64Linux);
 }

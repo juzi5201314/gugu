@@ -1,0 +1,45 @@
+//! Vec::from_slice 按相对下标构建页面，源、句柄和已有迭代快照各自保持契约。
+use std.io.{println}
+
+fn edges() int {
+    let input: [byte; 34] = [0; 34]
+    for i in 0..34 { input[i] = byte(i * 3) }
+    let lengths: [int; 8] = [0, 1, 7, 8, 9, 15, 16, 17]
+    let checked = 0
+    for k in 0..lengths.len() {
+        let n = lengths[k]
+        let values = Vec[byte]::from_slice(input[2..2+n])
+        if values.len() != n { return -1 }
+        if values.get(-1) != None || values.get(n) != None { return -2 }
+        for i in 0..n {
+            if int(values[i]) != (i + 2) * 3 { return -3 }
+            checked += 1
+        }
+        values.push(44)
+        if values.pop() != Some(byte(44)) || values.len() != n { return -4 }
+    }
+    checked
+}
+
+fn snapshots() int {
+    let data: [string; 9] = ["A", "B", "C", "D", "E", "F", "G", "H", "茶"]
+    let letters = Vec[string]::from_slice(&data)
+    let alias = letters
+    let old = letters.iter()
+    data[8] = "new"
+    if letters[8] != "茶" { return -1 }
+    alias[0] = "Z"
+    if data[0] != "A" || letters[0] != "Z" { return -2 }
+    if alias.pop() != Some("茶") { return -3 }
+    if old.next() != Some("A") || old.next_back() != Some("茶") { return -4 }
+    letters.len()
+}
+
+fn nested() int {
+    let data: [Option[int]; 3] = [Some(1), None, Some(3)]
+    let items = Vec[Option[int]]::from_slice(&data)
+    if items.get(1) != Some(None) || items.get(2) != Some(Some(3)) { return -1 }
+    items.len()
+}
+
+fn main() { println(edges(), ":", snapshots(), ":", nested()) }

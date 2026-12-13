@@ -19,9 +19,13 @@ impl[T] Vec[T] {
         Self { state: &state }
     }
     pub fn from_slice(values: &[T]) Self {
-        let result = Self::new()
-        for index in 0..values.len() { result.push(values[index]) }
-        result
+        let length = values.len()
+        if length == 0 { return Self::new() }
+        let level: uint = 0
+        let last = uint(length - 1)
+        while level < 20 && last >> ((level + 1) * 3) != 0 { level += 1 }
+        let state = VecState { root: pack(values, level), level, length }
+        Self { state: &state }
     }
     pub fn len(self: &Self) int = self.state.length
     pub fn is_empty(self: &Self) bool = self.state.length == 0
@@ -77,6 +81,28 @@ impl[T] Vec[T] {
     }
     pub fn iter(self: &Self) VecIter[T] = VecIter {
         root: self.state.root, level: self.state.level, index: 0, length: self.state.length,
+    }
+}
+// 每页只构造一次。传入的区间总是非空，且不超过当前层级的容量。
+fn pack[T](values: &[T], level: uint) &VecPage[T] {
+    if level == 0 {
+        let slots: [Option[T]; 8] = [None; 8]
+        for i in 0..values.len() { slots[i] = Some(values[i]) }
+        let page: VecPage[T] = VecPage::Leaf(slots)
+        &page
+    } else {
+        let branches: [Option[&VecPage[T]]; 8] = [None; 8]
+        let stride = int(uint(1) << (level * 3))
+        let start = 0
+        for slot in 0..8 {
+            if start == values.len() { break }
+            let count = values.len() - start
+            if count > stride { count = stride }
+            branches[slot] = Some(pack(values[start..start + count], level - 1))
+            start += count
+        }
+        let page: VecPage[T] = VecPage::Branch(branches)
+        &page
     }
 }
 fn clear[T](root: &VecPage[T], level: uint, index: uint) &VecPage[T] {

@@ -422,7 +422,7 @@ MultiMap 不作为独立标准类型；使用 `HashMap[K, Vec[V]]` 或 `BTreeMap
 
 Vec、Deque、BinaryHeap、LinkedList、BitSet、SmallVec 和全部 Map/Set 都是共享身份句柄：赋值只复制句柄，通过任一别名修改时，所有别名继续观察同一个逻辑集合。集合内部可以为快照迭代封存并替换 backing；这只改变物理表示，不把集合改成 COW 值语义。
 
-`Vec.new()` 建立空集合，`Vec.from_slice(&[T])` 按顺序复制元素；`len()`、`is_empty()`、`get(index:int) -> Option[T]`、`set(index:int,value:T) -> bool`、`push(value:T)` 和 `pop() -> Option[T]` 操作共享集合。负数或越界的 get 返回 None、set 返回 false；空集合 pop 返回 None，其余删除并返回末项；push 超过 int 可表示长度时 panic。`iter()` 和 IntoIter 保存创建时的元素快照；后来通过任一别名 push/set/pop 不改变已有迭代器。`VecIter.next_back()` 从同一快照末端取值，与 next 共享剩余范围。Resolver 每次创建独立 Vec，返回后修改它不影响系统解析结果或其它调用。
+`Vec.new()` 建立空集合，`Vec.from_slice(&[T])` 在线性时间内按顺序复制当前切片的元素，不保留切片本身。之后替换源槽不会修改 Vec，反之亦然；元素仍按各自的传值规则复制；`len()`、`is_empty()`、`get(index:int) -> Option[T]`、`set(index:int,value:T) -> bool`、`push(value:T)` 和 `pop() -> Option[T]` 操作共享集合。负数或越界的 get 返回 None、set 返回 false；空集合 pop 返回 None，其余删除并返回末项；push 超过 int 可表示长度时 panic。`iter()` 和 IntoIter 保存创建时的元素快照；后来通过任一别名 push/set/pop 不改变已有迭代器。`VecIter.next_back()` 从同一快照末端取值，与 next 共享剩余范围。Resolver 每次创建独立 Vec，返回后修改它不影响系统解析结果或其它调用。
 
 `Deque[T]` 提供 `new`、`len`、`is_empty`、`get`、`set`、`front`、`back`、`push_front`、`push_back`、`pop_front`、`pop_back` 与 `iter`。下标从队首开始；查询、写入和空队列弹出沿用 Vec 的 Option/bool 契约。迭代从队首到队尾。
 
