@@ -17,7 +17,12 @@ fn integer_math_preserves_width_overflow_and_radix_contracts() {
     );
     let mut harness = Harness::new(&compiled);
     let mut memory = vec![0; 262144];
-    for function in ["integer_edges", "bits_and_radix", "numeric_errors"] {
+    for function in [
+        "integer_edges",
+        "zero_edges",
+        "bits_and_radix",
+        "numeric_errors",
+    ] {
         // 128 位整数最多输出 128 位数字；每位的一次长除法固定迭代 128 次。
         // 每轮含 poll 至多四个基本块，另外保留原预算给文本构造及错误格式化。
         harness.block_budget = if function == "bits_and_radix" {

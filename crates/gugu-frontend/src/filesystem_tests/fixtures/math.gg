@@ -4,6 +4,19 @@ fn parsed[T](result: Result[T, ParseIntError]) T {
     match result { Ok(value) => value, Err(_) => panic("数值解析或格式化失败") }
 }
 
+fn zero_edges() bool {
+    let zero: u128 = 0
+    if zero.leading_zeros() != 128 || zero.trailing_zeros() != 128 { return false }
+    if i8(-128).leading_zeros() != 0 || i8(-128).trailing_zeros() != 7 { return false }
+    if i16(-1).leading_zeros() != 0 || u32(0).trailing_zeros() != 32 { return false }
+    for i in [0, 1, 31, 32, 63, 64, 65, 96, 126, 127] {
+        let bit = u128(1) << i
+        if u128::leading_zeros(bit) != uint(127 - i) || bit.trailing_zeros() != uint(i) { return false }
+    }
+    let both = (u128(1) << 101) | (u128(1) << 22)
+    i128(both).leading_zeros() == 26 && i128(both).trailing_zeros() == 22
+}
+
 fn integer_edges() bool {
     let x: int = 100
     if x.checked_add(1) != Some(101) || x.saturating_add(1) != 101 { return false }
@@ -79,6 +92,7 @@ fn numeric_errors() bool =
 
 fn main() {
     _ = integer_edges()
+    _ = zero_edges()
     _ = bits_and_radix()
     _ = square_root(2.0)
     _ = square_root32(2.0)

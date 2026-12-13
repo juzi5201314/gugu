@@ -77,12 +77,30 @@ fn integer_op(left: u128, right: u128, bits: uint, signed: bool, operation: uint
 }
 
 fn zero_count(value: u128, bits: uint, leading: bool) uint {
+    let raw = value & mask(bits)
+    if raw == 0 { return bits }
+    // 128 位先选择靠近计数方向的非零半区，之后只使用机器字。
     let count: uint = 0
-    let value = value & mask(bits)
-    while count < bits {
-        let shift = if leading { bits - count - 1 } else { count }
-        if value & (u128(1) << shift) != 0 { break }
-        count += 1
+    let word = uint(raw)
+    let width = bits
+    if bits == 128 {
+        width = 64
+        let high = uint(raw >> 64)
+        if leading {
+            if high == 0 { count = 64 } else { word = high }
+        } else if word == 0 { word = high; count = 64 }
+    }
+    let edge = if leading { width - 1 } else { uint(0) }
+    if word & (uint(1) << edge) != 0 { return count }
+    // 所有整数位宽均为 2 的幂。每轮排除一半，只有空的那一半计入结果。
+    let step = width >> 1
+    while step > 0 {
+        let side = if leading { word >> step } else { word & ((uint(1) << step) - 1) }
+        if side != 0 { word = side } else {
+            count += step
+            if !leading { word = word >> step }
+        }
+        step = step >> 1
     }
     count
 }
