@@ -212,7 +212,7 @@ impl Package {
         &self.targets
     }
 
-    /// 返回 package 声明的 feature 名（不含隐式默认）。
+    /// 返回可选的 feature 名，包括 default 和未被 dep: 隐藏的隐式依赖别名。
     pub fn declared_features(&self) -> &[String] {
         &self.declared_features
     }

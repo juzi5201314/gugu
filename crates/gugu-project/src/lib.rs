@@ -102,9 +102,13 @@ impl Project {
             manifest_paths.insert(manifest_path.clone());
         }
 
+        let workspace_dependencies = workspace_raw
+            .workspace
+            .as_ref()
+            .and_then(|ws| ws.dependencies.as_ref());
         let mut packages = manifest_paths
             .into_iter()
-            .map(|path| manifest::build_package(&path))
+            .map(|path| manifest::build_package(&path, workspace_dependencies))
             .collect::<Result<Vec<_>, _>>()?;
         packages.sort_by(|left, right| {
             workspace::relative_path(&workspace_root, left.root())

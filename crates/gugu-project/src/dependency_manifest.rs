@@ -41,107 +41,132 @@ fn parse_manifest_metadata(
 ) -> Result<PackageMetadata, ProjectError> {
     let mut metadata = PackageMetadata::new(id);
     metadata.features = raw.features.clone().unwrap_or_default();
-    let mut dependencies = Vec::new();
-    parse_table(
-        &mut dependencies,
-        raw.dependencies.as_ref(),
-        DependencyDomain::Normal,
-        None,
-        manifest_path,
-        workspace_dependencies,
-    )?;
-    parse_table(
-        &mut dependencies,
-        raw.test_dependencies.as_ref(),
-        DependencyDomain::Test,
-        None,
-        manifest_path,
-        workspace_dependencies,
-    )?;
-    if let Some(target) = raw.target.as_ref().and_then(toml::Value::as_table) {
-        for (condition, value) in target {
-            let condition = TargetCondition::parse(condition)
-                .map_err(|message| invalid_manifest(manifest_path, message))?;
-            let table = value
-                .as_table()
-                .ok_or_else(|| invalid_manifest(manifest_path, "target 条件表必须是 TOML table"))?;
-            parse_table(
-                &mut dependencies,
-                table.get("dependencies").and_then(toml::Value::as_table),
-                DependencyDomain::Normal,
-                Some(condition.clone()),
-                manifest_path,
-                workspace_dependencies,
-            )?;
-            parse_table(
-                &mut dependencies,
-                table
-                    .get("test-dependencies")
-                    .and_then(toml::Value::as_table),
-                DependencyDomain::Test,
-                Some(condition),
-                manifest_path,
-                workspace_dependencies,
-            )?;
-        }
-    }
-    if let Some(build) = raw.build.as_ref().and_then(toml::Value::as_table) {
-        parse_table(
-            &mut dependencies,
-            build.get("dependencies").and_then(toml::Value::as_table),
-            DependencyDomain::Build,
-            None,
-            manifest_path,
-            workspace_dependencies,
-        )?;
-        if let Some(target) = build.get("target").and_then(toml::Value::as_table) {
-            for (condition, value) in target {
-                let condition = TargetCondition::parse(condition)
-                    .map_err(|message| invalid_manifest(manifest_path, message))?;
-                let table = value.as_table().ok_or_else(|| {
-                    invalid_manifest(manifest_path, "build.target 条件表必须是 TOML table")
-                })?;
-                parse_table(
-                    &mut dependencies,
-                    table.get("dependencies").and_then(toml::Value::as_table),
-                    DependencyDomain::Build,
-                    Some(condition),
-                    manifest_path,
-                    workspace_dependencies,
-                )?;
-            }
-        }
-    }
-    dependencies.sort();
-    metadata.dependencies = dependencies;
-    Ok(metadata)
-}
-
-fn parse_table<T>(
-    output: &mut Vec<DependencySpec>,
-    table: Option<&T>,
-    domain: DependencyDomain,
-    target: Option<TargetCondition>,
-    manifest_path: &Path,
-    workspace_dependencies: &BTreeMap<String, toml::Value>,
-) -> Result<(), ProjectError>
-where
-    for<'table> &'table T: IntoIterator<Item = (&'table String, &'table toml::Value)>,
-{
-    let Some(table) = table else {
-        return Ok(());
-    };
-    for (alias, raw_value) in table {
-        let value = inherited_value(alias, raw_value, workspace_dependencies, manifest_path)?;
-        output.push(parse_dependency(
+    visit_declarations(raw, manifest_path, |alias, entry, domain, condition| {
+        let value = inherited_value(alias, entry, workspace_dependencies, manifest_path)?;
+        metadata.dependencies.push(parse_dependency(
             alias,
             &value,
             domain,
-            target.clone(),
+            condition.cloned(),
             manifest_path,
         )?);
+        Ok(())
+    })?;
+    metadata.dependencies.sort();
+    Ok(metadata)
+}
+
+/// 目标选择与依赖解析必须遍历同一组普通、测试、构建和条件依赖表。
+fn visit_declarations(
+    raw: &RawManifest,
+    path: &Path,
+    mut visit: impl FnMut(
+        &str,
+        &toml::Value,
+        DependencyDomain,
+        Option<&TargetCondition>,
+    ) -> Result<(), ProjectError>,
+) -> Result<(), ProjectError> {
+    use DependencyDomain::{Build, Normal, Test};
+    for (table, domain) in [(&raw.dependencies, Normal), (&raw.test_dependencies, Test)] {
+        for (alias, entry) in table.iter().flatten() {
+            visit(alias, entry, domain, None)?;
+        }
+    }
+    let build = raw.build.as_ref().and_then(toml::Value::as_table);
+    if let Some(table) = build
+        .and_then(|build| build.get("dependencies"))
+        .and_then(toml::Value::as_table)
+    {
+        for (alias, entry) in table {
+            visit(alias, entry, Build, None)?;
+        }
+    }
+    visit_conditional(
+        raw.target.as_ref(),
+        "target",
+        &[("dependencies", Normal), ("test-dependencies", Test)],
+        path,
+        &mut visit,
+    )?;
+    visit_conditional(
+        build.and_then(|build| build.get("target")),
+        "build.target",
+        &[("dependencies", Build)],
+        path,
+        &mut visit,
+    )
+}
+
+fn visit_conditional(
+    target: Option<&toml::Value>,
+    label: &str,
+    keys: &[(&str, DependencyDomain)],
+    path: &Path,
+    visit: &mut impl FnMut(
+        &str,
+        &toml::Value,
+        DependencyDomain,
+        Option<&TargetCondition>,
+    ) -> Result<(), ProjectError>,
+) -> Result<(), ProjectError> {
+    for (condition, scope) in target.and_then(toml::Value::as_table).into_iter().flatten() {
+        let condition =
+            TargetCondition::parse(condition).map_err(|error| invalid_manifest(path, error))?;
+        let scope = scope
+            .as_table()
+            .ok_or_else(|| invalid_manifest(path, format!("{label} 条件表必须是 TOML table")))?;
+        for &(key, domain) in keys {
+            if let Some(table) = scope.get(key).and_then(toml::Value::as_table) {
+                for (alias, entry) in table {
+                    visit(alias, entry, domain, Some(&condition))?;
+                }
+            }
+        }
     }
     Ok(())
+}
+
+pub(super) fn exposes_optional_alias(
+    features: &BTreeMap<String, Vec<String>>,
+    alias: &str,
+) -> bool {
+    !features.contains_key(alias)
+        && !features
+            .values()
+            .flatten()
+            .any(|reference| reference.strip_prefix("dep:") == Some(alias))
+}
+
+/// 发现阶段只读取可选标记；完整的依赖字段校验仍由 dependency_specs 与 resolver 执行。
+pub(crate) fn declared_features(
+    raw: &RawManifest,
+    path: &Path,
+    workspace: Option<&BTreeMap<String, toml::Value>>,
+) -> Result<Vec<String>, ProjectError> {
+    let empty = BTreeMap::new();
+    let features = raw.features.as_ref().unwrap_or(&empty);
+    let mut names = features.keys().cloned().collect::<Vec<_>>();
+    names.push("default".to_owned());
+    visit_declarations(raw, path, |key, entry, _, _| {
+        let optional = entry.get("optional").or_else(|| {
+            if entry.get("workspace")?.as_bool()? {
+                workspace?.get(key)?.get("optional")
+            } else {
+                None
+            }
+        });
+        if optional.and_then(toml::Value::as_bool) == Some(true) {
+            let alias = normalize_alias(key, path)?;
+            if exposes_optional_alias(features, &alias) {
+                names.push(alias);
+            }
+        }
+        Ok(())
+    })?;
+    names.sort();
+    names.dedup();
+    Ok(names)
 }
 
 /// 在归档副本中展开 workspace 继承，保留 registry 回退而不携带相应的本地路径。

@@ -258,7 +258,10 @@ pub(crate) fn read_manifest(path: &Path) -> Result<RawManifest, ProjectError> {
     })
 }
 
-pub(crate) fn build_package(manifest: &Path) -> Result<Package, ProjectError> {
+pub(crate) fn build_package(
+    manifest: &Path,
+    workspace_dependencies: Option<&BTreeMap<String, toml::Value>>,
+) -> Result<Package, ProjectError> {
     let mut raw = read_manifest(manifest)?;
     resolve_package_fields(&mut raw, manifest)?;
     let package = raw
@@ -285,15 +288,8 @@ pub(crate) fn build_package(manifest: &Path) -> Result<Package, ProjectError> {
     })?;
     let manifest = root.join("gugu.toml");
     let targets = discover_targets(&root, package, &raw, &manifest)?;
-    // `default` 是普通保留 feature；声明集合由 [features] 键提供。
-    let mut declared_features = raw
-        .features
-        .as_ref()
-        .map(|features| features.keys().cloned().collect::<Vec<_>>())
-        .unwrap_or_default();
-    declared_features.push("default".to_owned());
-    declared_features.sort();
-    declared_features.dedup();
+    let declared_features =
+        crate::dependencies::declared_features(&raw, &manifest, workspace_dependencies)?;
     Ok(Package::new(
         root,
         manifest,

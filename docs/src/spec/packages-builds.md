@@ -221,6 +221,8 @@ http = { package = "net/http", version = "2", default-features = false }
 
 Feature 名只能含小写 ASCII 字母、数字、`_`、`-`，不能以分隔符开头或结尾。`default` 是普通保留 feature；依赖未写 `default-features = false` 时自动启用。`dep:alias` 启用可选依赖而不把该依赖名隐式暴露成同名 feature；未被任何 `dep:` 使用的 optional 依赖自动提供同名 feature。`alias/feature` 启用依赖 feature。
 
+隐式 feature 使用依赖的实际别名。例如 `"acme/json-lib" = { version = "1", optional = true }` 提供 `json_lib`。可以用 `--features json_lib`、`--all-features` 或另一个 feature 的引用来启用；从工作区继承的可选依赖同样适用。若清单中任何 feature 引用 `dep:json_lib`，则不再自动声明 `json_lib`，即使该 feature 本次没有启用。显式定义的同名 feature 只展开自身引用；例如 `json_lib = []` 不会自动启用依赖，`json_lib = ["dep:json_lib"]` 才会。`dep:` 是清单中引用依赖的语法，不是可直接传给 `--features` 的名称。目标条件和依赖域的限制仍然生效。
+
 Feature 必须 additive：启用 feature 不能删除 API、禁用依赖或改变同一 API 的类型；互斥 feature 组合是 package 设计错误，resolver 不提供“最后一个获胜”。源码用 `#[cfg(feature = "name")]` 检查当前 package feature。
 
 根包使用 `--no-default-features` 或依赖声明 `default-features = false` 时，只关闭该包的默认 feature。即使启用的 feature 集为空，仍需解析当前域和目标上生效的所有非可选依赖，包括传递依赖。未启用的可选依赖不进入解析图。

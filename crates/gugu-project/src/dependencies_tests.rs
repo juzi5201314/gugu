@@ -284,6 +284,126 @@ fn resolves_path_registry_alias_features_and_domains_deterministically() {
 }
 
 #[test]
+fn optional_dependency_alias_is_a_selectable_feature_until_hidden() {
+    let root = TempDir::new().unwrap();
+    for (reference, exposed) in [("json_lib", true), ("dep:json_lib", false)] {
+        let app = package(
+            &root,
+            "app",
+            &format!(
+                r#"
+[package]
+name = "app"
+[dependencies]
+"acme/json-lib" = {{ version = "1", optional = true }}
+[features]
+bundle = ["{reference}"]
+"#
+            ),
+            &[("src/lib.gg", "")],
+        );
+        let project = Project::discover(app).unwrap();
+        let package = project.current_package().unwrap();
+        let selected =
+            package.select_targets_in(&crate::TargetSelection::Lib, &["json_lib".into()]);
+        assert_eq!(selected.is_ok(), exposed);
+        let resolve = |feature: &str| {
+            project.resolve_dependencies(ResolveOptions {
+                root_features: [("app".to_owned(), vec![feature.to_owned()])].into(),
+                default_registry: "public".to_owned(),
+                registry_packages: vec![registry_candidate("acme/json-lib", "1.2.3")],
+                ..ResolveOptions::default()
+            })
+        };
+        assert_eq!(resolve("json_lib").is_ok(), exposed);
+        assert!(resolve("dep:json_lib").is_err());
+        let graph = resolve("bundle").unwrap();
+        let app = graph
+            .packages
+            .iter()
+            .find(|pkg| pkg.id.name() == "app")
+            .unwrap();
+        assert_eq!(app.dependencies.len(), 1);
+        assert_eq!(app.dependencies[0].alias, "json_lib");
+        assert_eq!(
+            app.features[&DependencyDomain::Normal]
+                .iter()
+                .any(|feature| feature == "json_lib"),
+            exposed
+        );
+    }
+}
+
+#[test]
+fn explicit_feature_does_not_activate_a_dependency_just_because_the_names_match() {
+    let root = TempDir::new().unwrap();
+    let app = package(
+        &root,
+        "app",
+        r#"
+[package]
+name = "app"
+[dependencies]
+codec = { package = "acme/codec", version = "1", optional = true }
+[features]
+default = ["codec"]
+codec = []
+bundle = ["dep:codec"]
+"#,
+        &[("src/lib.gg", "")],
+    );
+    let project = Project::discover(app).unwrap();
+    let graph = project
+        .resolve_dependencies(ResolveOptions::default())
+        .unwrap();
+    assert_eq!(graph.packages.len(), 1);
+    assert!(graph.packages[0].dependencies.is_empty());
+    assert_eq!(
+        graph.packages[0].features[&DependencyDomain::Normal],
+        ["codec", "default"]
+    );
+}
+
+#[test]
+fn optional_feature_names_follow_workspace_overlays_and_conditional_tables() {
+    let root = TempDir::new().unwrap();
+    std::fs::write(
+        root.path().join("gugu.toml"),
+        r#"
+[workspace]
+members = ["app"]
+[workspace.dependencies]
+mock = { package = "acme/mock", version = "1", optional = true }
+plain = { package = "acme/plain", version = "1", optional = true }
+"#,
+    )
+    .unwrap();
+    let app = package(
+        &root,
+        "app",
+        r#"
+[package]
+name = "app"
+[test-dependencies]
+mock = { workspace = true }
+plain = { workspace = true, optional = false }
+[build.dependencies]
+builder = { package = "acme/build", version = "1", optional = true }
+[target.'cfg(target_os = "windows")'.dependencies]
+ui = { package = "acme/ui", version = "1", optional = true }
+[build.target.'cfg(target_os = "linux")'.dependencies]
+codegen = { package = "acme/codegen", version = "1", optional = true }
+"#,
+        &[("src/lib.gg", "")],
+    );
+    let project = Project::discover(app).unwrap();
+    assert_eq!(
+        project.current_package().unwrap().declared_features(),
+        ["builder", "codegen", "default", "mock", "ui"]
+    );
+}
+
+#[test]
 fn empty_root_features_still_resolve_required_edges_in_each_domain() {
     let root = TempDir::new().unwrap();
     let app = package(

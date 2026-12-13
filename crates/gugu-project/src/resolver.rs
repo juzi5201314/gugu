@@ -324,7 +324,8 @@ pub(crate) fn path_metadata_maps(
             if path_packages.contains_key(&resolved) {
                 continue;
             }
-            let package = manifest::build_package(&resolved.join("gugu.toml"))?;
+            let package =
+                manifest::build_package(&resolved.join("gugu.toml"), Some(workspace_dependencies))?;
             let metadata = package_metadata(workspace_root, &package, workspace_dependencies)?;
             path_roots.insert(metadata.id.clone(), resolved.clone());
             path_packages.insert(resolved.clone(), metadata.clone());
@@ -545,16 +546,6 @@ fn activate_node(
                         .optional_dependencies
                         .insert(feature);
                 }
-            } else if let Some(alias) = feature.strip_prefix("dep:") {
-                if !has_optional_dependency(&state.nodes[node_index].metadata, alias) {
-                    return Err(dependency_error(
-                        state.nodes[node_index].metadata.id.name(),
-                        format!("feature 引用了不存在的 optional dependency `{alias}`"),
-                    ));
-                }
-                state.nodes[node_index]
-                    .optional_dependencies
-                    .insert(alias.to_owned());
             } else {
                 return Err(dependency_error(
                     state.nodes[node_index].metadata.id.name(),
@@ -605,6 +596,7 @@ fn activate_feature_reference(
         .metadata
         .features
         .contains_key(reference)
+        && !optional_alias(&state.nodes[node_index].metadata, reference)
     {
         return Err(dependency_error(
             state.nodes[node_index].metadata.id.name(),
@@ -624,7 +616,6 @@ fn refresh_edges(
 ) -> Result<(), ProjectError> {
     let domain = state.nodes[node_index].domain;
     let root = state.nodes[node_index].root;
-    let features = state.nodes[node_index].features.clone();
     let optional = state.nodes[node_index].optional_dependencies.clone();
     let dependency_features = state.nodes[node_index].dependency_features.clone();
     let mut dependencies = state.nodes[node_index].metadata.dependencies.clone();
@@ -638,9 +629,7 @@ fn refresh_edges(
                     &context.target
                 })
             })
-            || (dependency.optional
-                && !optional.contains(&dependency.alias)
-                && !features.contains(&dependency.alias))
+            || (dependency.optional && !optional.contains(&dependency.alias))
         {
             continue;
         }
@@ -721,7 +710,8 @@ fn active_declaration(domain: DependencyDomain, root: bool, declaration: Depende
 }
 
 fn optional_alias(metadata: &PackageMetadata, feature: &str) -> bool {
-    has_optional_dependency(metadata, feature) && !metadata.features.contains_key(feature)
+    has_optional_dependency(metadata, feature)
+        && super::dependency_manifest::exposes_optional_alias(&metadata.features, feature)
 }
 
 fn has_optional_dependency(metadata: &PackageMetadata, alias: &str) -> bool {
