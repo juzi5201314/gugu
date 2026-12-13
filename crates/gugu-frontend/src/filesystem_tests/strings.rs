@@ -220,6 +220,28 @@ fn char_indices_and_boundary_queries_use_the_current_utf8_snapshot() {
 }
 
 #[test]
+fn split_keeps_empty_fields_snapshots_and_scalar_boundaries() {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/split_fields.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    assert_eq!(
+        run_case(&compiled, "main"),
+        concat!(
+            "[][]\n[]\n[a][b][][]\n[][ba]\n[][茶][]\n",
+            "[][A][e][\u{301}][茶][🍵][]\n[é]\n",
+            "true:true\n3:true\ntrue:true\n5\n",
+        )
+    );
+}
+
+#[test]
 fn split_once_keeps_snapshots_and_omits_only_the_first_separator() {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",

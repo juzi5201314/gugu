@@ -1,0 +1,57 @@
+//! 分隔符匹配不重叠，保留空项；空分隔符按 Unicode 标量或原始 byte 分割。
+use std.io.{println}
+use std.text.{Bytes}
+
+fn show(text: string, separator: string) {
+    let out = ""
+    for item in text.split(separator) {
+        out.push_string("[" + item + "]")
+    }
+    println(out)
+}
+
+fn snapshot() {
+    let text = "|A||B|"
+    let delimiter = "|"
+    let parts = text.split(delimiter)
+    text.clear()
+    delimiter.clear()
+    if parts.next() != Some("") {
+        panic("missing leading field")
+    }
+    let copy = parts
+    println(parts.next() == Some("A"), ":", copy.skip(2).take(1).next() == Some("B"))
+    let rest = parts.collect()
+    println(rest.len(), ":", rest.get(1) == Some("B"))
+}
+
+fn raw() {
+    let payload: [byte; 7] = [9, 255, 0, 255, 255, 7, 9]
+    let whole = Bytes::copy_from(&payload)
+    let view = whole.slice(1..6)
+    let iter = view.split(whole.slice(1..2))
+    let first = iter.next()
+    let second = iter.next()
+    let third = iter.next()
+    let fourth = iter.next()
+    if first != Some(Bytes::new()) || third != first {
+        panic("empty fields")
+    }
+    if second != Some(view.slice(1..2)) || fourth != Some(view.slice(4..5)) {
+        panic("raw segments")
+    }
+    println(iter.next() == None, ":", iter.next() == None)
+    println("茶".bytes_view().split(Bytes::new()).collect().len())
+}
+
+fn main() {
+    show("", "")
+    show("", ",")
+    show("a::b::::", "::")
+    show("ababa", "aba")
+    show("🍵茶🍵", "🍵")
+    show("Ae\u{301}茶🍵", "")
+    show("é", "e\u{301}")
+    snapshot()
+    raw()
+}

@@ -288,6 +288,10 @@ impl Bytes {
         Some((self.slice(0..index), self.slice(index + separator.len()..self.len())))
     }
 
+    /// 逐个返回原始字节片段；空分隔符按 byte 切分。
+    pub fn split(self: &Self, separator: Bytes) Split[Bytes] =
+        Split[Bytes]::new(*self, separator)
+
     pub fn starts_with(self: &Self, prefix: Bytes) bool {
         if prefix.len() > self.len() { return false }
         for index in 0..prefix.len() {
@@ -339,6 +343,63 @@ impl Ord for Bytes {
 // 安全构造只持有不可变区间；thaw 后写入会分离，from_owned 要求交出全部可写别名。
 unsafe impl StableHash for Bytes {}
 unsafe impl StableOrd for Bytes {}
+
+/// 按分隔符惰性读取字符串或字节区间，保留首尾和相邻分隔符之间的空项。
+pub struct Split[T] { value: T, separator: Bytes, start: int, finished: bool }
+
+impl[T] Split[T] {
+    fn new(value: T, separator: Bytes) Self {
+        // 空分隔符先产生一个空项，再从每个标量或 byte 的起点开始。
+        let start = if separator.is_empty() { -1 } else { 0 }
+        Self { value, separator, start, finished: false }
+    }
+
+    fn bounds(self: &Self, data: Bytes, by_scalar: bool) Option[(int, int)] {
+        if self.finished { return None }
+        let start = self.start
+        if start < 0 { self.start = 0; return Some((0, 0)) }
+        if self.separator.is_empty() {
+            if start < data.len() {
+                let width = if by_scalar { utf8_width(data.data, start) } else { 1 }
+                self.start = start + width
+                return Some((start, self.start))
+            }
+        } else if let Some(index) = data.slice(start..data.len()).find(self.separator) {
+            self.start = start + index + self.separator.len()
+            return Some((start, start + index))
+        }
+        self.finished = true
+        Some((start, data.len()))
+    }
+}
+
+impl Iter for Split[string] {
+    type Item = string
+    fn next(self: &Self) Option[string] {
+        let (start, end) = self.bounds(self.value.bytes_view(), true)?
+        Some(self.value[start..end])
+    }
+}
+
+impl Iter for Split[Bytes] {
+    type Item = Bytes
+    fn next(self: &Self) Option[Bytes] {
+        let (start, end) = self.bounds(self.value, false)?
+        Some(self.value.slice(start..end))
+    }
+}
+
+impl IntoIter for Split[string] {
+    type Item = string
+    type Iter = Self
+    fn into_iter(self: Self) Self = self
+}
+
+impl IntoIter for Split[Bytes] {
+    type Item = Bytes
+    type Iter = Self
+    fn into_iter(self: Self) Self = self
+}
 
 // 保留不可变切片快照，逐个复制 byte，不暴露 backing 的可写别名。
 pub struct BytesIter {
@@ -596,6 +657,10 @@ impl string {
         let text = *self
         Some((text[..index], text[index + separator.len()..]))
     }
+
+    /// 逐个返回文本片段；空分隔符按 Unicode 标量切分。
+    pub fn split(self: &Self, separator: string) Split[string] =
+        Split[string]::new(*self, separator.bytes_view())
 
     pub fn starts_with(self: &Self, prefix: string) bool =
         self.bytes_view().starts_with(prefix.bytes_view())
