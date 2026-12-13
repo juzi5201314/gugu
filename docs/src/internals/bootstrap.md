@@ -85,7 +85,9 @@ CLI 的 build/check、run/test/bench、doc 与 build task 把 `resolve_project_l
 
 解析上下文固定分为 target 普通图、target 测试图和 host build 图。普通依赖可由测试图和 build 图读取，test 依赖不传播给消费者，build 依赖只在 host 图激活；target 条件在 target 名上求值，build 条件在 host 名上求值。根 package 的 feature 请求、依赖 feature、`dep:` optional 引用和默认 feature 在各域内做并集，未声明 feature、source 候选缺失、版本无解和图循环都在进入 frontend 前报错。
 
-`LockGraph` 只写规范字段：版本、package ID、checksum、已解析依赖边、边的域与条件，以及 normal/test/build feature 集。package、依赖边和 feature 均在编码前稳定排序并去重；path source 只能写规范相对路径，Git source 必须写完整 commit/tree。锁图读取会验证版本、source、SemVer、域、重复 package ID 和悬空边。CLI 普通 `build`/`check` 自动写根锁文件，`--locked` 只读取并要求规范编码与重新解析结果完全一致。
+`LockGraph` 只写规范字段：版本、package ID、checksum、已解析依赖边、边的域与条件，以及 normal/test/build feature 集。package、依赖边和 feature 均在编码前稳定排序并去重；path source 只能写规范相对路径，Git source 必须写完整 commit/tree。锁图读取会验证版本、source、SemVer、域、重复 package ID 和悬空边。CLI 普通 `build`/`check` 按需写根锁文件，`--locked` 只读。
+
+`lock_scope::resolve` 先按所选根解析。非刷新命令选择部分成员时，如果所得图与现有锁不同，只有在锁覆盖所选图、且用同一份候选索引对全工作区重算后规范编码完全一致时才保留整份锁。额外检查不重新抓取索引，也不把未选成员的根 feature 或依赖输入带入本次命令。
 
 本节不负责 registry 协议、发布签名或 patch 远程输入；这些能力由[发布与生态](../spec/publishing-ecosystem.md)规定。下载、缓存、checksum 与 vendor 见下一节。
 

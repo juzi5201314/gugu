@@ -73,6 +73,8 @@ license = "MIT"
 
 想看工作区中的 `app` 直接依赖了谁，运行 `gugu tree -p app --depth 1`。反过来，想看整个工作区中谁直接依赖 `core`，运行 `gugu tree --workspace --invert core --depth 1`。只想检查是否同时引入了多个版本时，运行 `gugu tree --workspace --duplicates --depth 0`。
 
+先运行 `gugu tree --workspace` 生成全工作区锁后，可以用 `gugu check -p app --locked` 只检查 `app`。只要全量锁仍与工作区一致，并覆盖本次检查所需的依赖和 feature，就无需为单个成员重写锁文件。
+
 工作区根如果也是一个包，`gugu package -p <根包名> --list` 只预览根包本身，不会把子包一起装进去。实际打包时，归档里的 `gugu.toml` 不再要求工作区成员目录存在；从 `workspace.dependencies` 继承的依赖会写成独立条目。源清单保持不变。
 
 ## build.gg 与权限门

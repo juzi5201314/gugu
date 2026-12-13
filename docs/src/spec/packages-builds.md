@@ -229,6 +229,8 @@ Feature 必须 additive：启用 feature 不能删除 API、禁用依赖或改�
 
 workspace 使用根目录的一个 `gugu.lock`。普通解析命令采用 Cargo 行为：锁不存在时创建；清单约束变化、选择 target/feature 需要新节点或锁中节点不再合法时，普通 build/check/test 可以自动更新。`--locked` 要求命令不得改变锁，`--offline` 禁止网络，`--frozen` 同时等价于 locked + offline。命令行参数、输出格式与退出码见[工具链与命令行](toolchain-cli.md)。
 
+从全工作区切换到部分成员时，若所选解析结果与现有锁不完全相同，可以复用完整工作区锁，但必须同时满足：按当前清单、目标和 feature 重新解析整个工作区后仍与现有锁一致；所选包的身份、checksum、依赖边和各域 feature 均已被该锁覆盖。此时普通命令不会把锁缩成成员子图，`--locked` 和 `--frozen` 也不因少选了成员而失败。实际编译和查询仍只使用本次选择的解析结果。显式 `gugu update -p` 仍按指定成员更新锁。
+
 含 bin、staticlib 或 cdylib 的应用 workspace 应把锁文件提交版本控制。只有普通 lib 的 workspace 可以不提交，但本地构建仍可生成锁；发布归档默认不包含锁。该规则是发布与协作约定，不改变 resolver 算法。
 
 锁文件稳定记录：

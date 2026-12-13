@@ -8,6 +8,7 @@ mod commands;
 mod config;
 mod doc;
 mod formatting;
+mod lock_scope;
 mod materialize;
 mod output;
 mod package_cmds;
@@ -29,7 +30,7 @@ use gugu_compiler::{
 };
 use serde_json::json;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     env,
     ffi::OsString,
     path::{Path, PathBuf},
@@ -1045,52 +1046,28 @@ pub(crate) fn resolve_project_lock(
         )
     });
     registry_packages.extend(fetch.candidates);
-    let mut roots = Vec::with_capacity(packages.len());
-    let mut root_features = BTreeMap::new();
-    let mut root_default_features = BTreeMap::new();
-    for package in packages {
-        roots.push(package.package_name());
-        let enabled = enabled_features(options, package);
-        root_features.insert(
-            package.package_name(),
-            enabled
-                .into_iter()
-                .filter(|feature| feature != "default")
-                .collect(),
-        );
-        root_default_features.insert(package.package_name(), !options.no_default_features);
-    }
     let host = TargetName::host().unwrap_or(target);
-    let graph = project
-        .resolve_dependencies(ResolveOptions {
-            target: target.to_string(),
-            host: host.to_string(),
-            roots,
-            root_features,
-            root_default_features,
-            registry_aliases: session.aliases(),
-            registry_packages,
-            git_packages,
-            default_registry: fetch.default_identity.clone(),
-        })
-        .map_err(|error| {
-            emit_cli_error(format, &error.to_string());
-        })?;
-    if let Some(existing) = existing {
-        let expected = graph.to_toml().map_err(|error| {
-            emit_cli_error(format, &error.to_string());
-        })?;
-        let actual = existing.to_toml().map_err(|error| {
-            emit_cli_error(format, &error.to_string());
-        })?;
-        if options.locked && actual != expected {
-            emit_cli_error(
-                format,
-                "--locked 要求 gugu.lock 与当前清单、目标和 feature 一致",
-            );
-            return Err(());
-        }
-    }
+    let request = ResolveOptions {
+        target: target.to_string(),
+        host: host.to_string(),
+        registry_aliases: session.aliases(),
+        registry_packages,
+        git_packages,
+        default_registry: fetch.default_identity.clone(),
+        ..ResolveOptions::default()
+    };
+    let lock_scope::Resolution {
+        graph,
+        keep_workspace_lock,
+    } = lock_scope::resolve(
+        project,
+        packages,
+        options,
+        request,
+        existing.as_ref(),
+        refresh,
+    )
+    .map_err(|message| emit_cli_error(format, &message))?;
     let cache_root = options.cache_dir.clone().unwrap_or_else(default_cache_root);
     let cache = DependencyCache::new(cache_root);
     let policy = CachePolicy {
@@ -1119,7 +1096,7 @@ pub(crate) fn resolve_project_lock(
     .map_err(|error| {
         emit_cli_error(format, &error.to_string());
     })?;
-    if !options.locked {
+    if !options.locked && !keep_workspace_lock {
         graph.write(&path).map_err(|error| {
             emit_cli_error(format, &error.to_string());
         })?;
