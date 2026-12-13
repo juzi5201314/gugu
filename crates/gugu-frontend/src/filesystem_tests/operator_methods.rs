@@ -57,6 +57,14 @@ fn constant_branch_widths_agree_across_early_late_and_runtime_evaluation() {
 }
 
 #[test]
+fn inferred_constant_groups_are_available_to_following_declarations() {
+    check_order(
+        include_str!("fixtures/constant_inferred_groups.gg"),
+        b"170141183460469231731687303715884105727:1180591620717411303424:true\n3:8:5\n",
+    );
+}
+
+#[test]
 fn constant_local_records_keep_field_values_and_infer_lengths() {
     check_order(
         include_str!("fixtures/constant_field_paths.gg"),

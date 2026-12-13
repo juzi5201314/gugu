@@ -189,6 +189,65 @@ fn a_panic_in_a_reached_match_guard_is_not_a_mismatch() {
 }
 
 #[test]
+fn inferred_constant_types_combine_arms_and_keep_comparison_results_boolean() {
+    for (expression, expected) in [
+        ("if true { u128(-1) } else { 0 }", ConstantValue::Int(-1)),
+        ("match 1 { 1 => 7, _ => 1 / 0 }", ConstantValue::Int(7)),
+        (
+            "match (u128(-1), 0) { (x, _) => x / 2 }",
+            ConstantValue::Int(i128::MAX),
+        ),
+        ("[1 << 70, u128(0)][0]", ConstantValue::Int(1 << 70)),
+        (
+            "[[1 << 70; 1 + 1], [u128(4); 2]][0][1]",
+            ConstantValue::Int(1 << 70),
+        ),
+        ("u128(-1) / 2", ConstantValue::Int(i128::MAX)),
+        ("u128(-1) > 1", ConstantValue::Bool(true)),
+        ("1 == u128(1)", ConstantValue::Bool(true)),
+        ("[1, u128(0)] == [1, 0]", ConstantValue::Bool(true)),
+        ("(0, byte(2)) == (u128(0), 2)", ConstantValue::Bool(true)),
+        ("[] == [byte(0); 0]", ConstantValue::Bool(true)),
+        (
+            "if true { [] } else { [byte(1); 0] }",
+            ConstantValue::Array(Vec::new()),
+        ),
+        (
+            "match false { true => [int(1); 0], false => [] }",
+            ConstantValue::Array(Vec::new()),
+        ),
+        ("[[], [byte(1); 0]][0]", ConstantValue::Array(Vec::new())),
+    ] {
+        assert_eq!(
+            evaluate_last_constant(&format!("const OUTPUT = {expression}")).unwrap(),
+            expected,
+            "{expression}"
+        );
+    }
+}
+
+#[test]
+fn inferred_constant_types_do_not_coerce_declared_integers_or_unlike_shapes() {
+    for expression in [
+        "if true { int(0) } else { u128(1) }",
+        "match 1 { 1 => byte(1), _ => int(0) }",
+        "[int(0), byte(1)]",
+        "if true { [1, 2] } else { [1, 2, 3] }",
+        "byte(1) == int(1)",
+        "[byte(1)] == [int(1)]",
+        "[] == []",
+        "if true { [] } else { [] }",
+        "[[], []]",
+        "[[], [byte(1)]]",
+    ] {
+        assert!(
+            evaluate_last_constant(&format!("const OUTPUT = {expression}")).is_err(),
+            "{expression}"
+        );
+    }
+}
+
+#[test]
 fn constant_range_patterns_exclude_the_upper_endpoint() {
     for (value, pattern, expected) in [
         ("2", "2..5", 1),

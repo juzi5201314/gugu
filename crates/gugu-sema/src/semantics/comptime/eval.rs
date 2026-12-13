@@ -409,8 +409,9 @@ impl Model<'_> {
         let span = &self.modules[module].arena.exprs[expr.0 as usize].span;
         match self.modules[module].arena.exprs[usize::try_from(expr.0).expect("表达式下标")].kind
         {
-            ExprKind::Array(_) | ExprKind::If { else_branch: Some(_), .. } | ExprKind::Match { .. }
-                if lexical => self.group_type(module, expr, stack),
+            ExprKind::Array(_) | ExprKind::If { else_branch: Some(_), .. } | ExprKind::Match { .. } => {
+                self.finish_evidence(module, self.type_evidence(module, expr, stack)?)
+            }
             ExprKind::Literal(LitKind::Int { .. }) => Ok(Ty::int()),
             ExprKind::Literal(LitKind::Char { .. }) => Ok(Ty::Char),
             ExprKind::Literal(LitKind::ByteChar { .. }) => Ok(Ty::Int {
@@ -423,6 +424,11 @@ impl Model<'_> {
             ExprKind::Paren(inner) | ExprKind::Unary { expr: inner, .. } => {
                 self.constant_type_scoped(module, inner, stack, locals, lexical)
             }
+            ExprKind::Binary { lhs, rhs, op } if comparison::is_comparison(op) => {
+                let operands = self.common_evidence(module, expr, [lhs, rhs].into_iter(), stack)?;
+                self.finish_evidence(module, operands)?;
+                Ok(Ty::Bool)
+            }
             ExprKind::Binary { lhs, rhs, op } => {
                 let left = self.constant_type_scoped(module, lhs, stack, locals, lexical)?;
                 let right = self.constant_type_scoped(module, rhs, stack, locals, lexical)?;
@@ -431,24 +437,16 @@ impl Model<'_> {
                 {
                     return Ok(left);
                 }
-                if left != right {
-                    // 恢复局部绑定类型时，未标注的整数字面量不应抹去另一侧的显式宽度。
-                    if lexical && matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem
-                        | BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor)
-                        && matches!((&left, &right), (Ty::Int { .. }, Ty::Int { .. }))
-                    {
-                        if hint::untyped(self, module, rhs) { return Ok(left); }
-                        if hint::untyped(self, module, lhs) { return Ok(right); }
-                    }
-                    return Err(self.error_at(span, "常量操作数类型不一致"));
+                let infer_integer = matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul
+                    | BinOp::Div | BinOp::Rem | BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor)
+                    && matches!((&left, &right), (Ty::Int { .. }, Ty::Int { .. }));
+                if left == right || (infer_integer && hint::untyped(self, module, rhs)) {
+                    Ok(left)
+                } else if infer_integer && hint::untyped(self, module, lhs) {
+                    Ok(right)
+                } else {
+                    Err(self.error_at(span, "常量操作数类型不一致"))
                 }
-                Ok(
-                    if comparison::is_comparison(op) {
-                        Ty::Bool
-                    } else {
-                        left
-                    },
-                )
             }
             ExprKind::Path(path) => {
                 self.constant_path_type(module, expr, path, stack, locals, lexical)
@@ -467,21 +465,11 @@ impl Model<'_> {
                 locals.truncate(base);
                 result
             }
-            ExprKind::If {
-                then_block,
-                else_branch,
-                ..
-            } => {
-                let then_ty =
-                    self.constant_type_scoped(module, then_block, stack, locals, lexical)?;
-                let else_ty = else_branch
-                    .map(|expr| self.constant_type_scoped(module, expr, stack, locals, lexical))
-                    .transpose()?
-                    .unwrap_or(Ty::Unit);
-                if then_ty != else_ty {
+            ExprKind::If { then_block, else_branch: None, .. } => {
+                if self.constant_type_scoped(module, then_block, stack, locals, lexical)? != Ty::Unit {
                     return Err(self.error_at(span, "常量条件分支类型不一致"));
                 }
-                Ok(then_ty)
+                Ok(Ty::Unit)
             }
             ExprKind::Tuple(elements) if elements.len == 0 => Ok(Ty::Unit),
             ExprKind::Tuple(elements) => elements
@@ -490,25 +478,6 @@ impl Model<'_> {
                 .map(|&item| self.constant_type_scoped(module, item, stack, locals, lexical))
                 .collect::<Result<Vec<_>, _>>()
                 .map(Ty::Tuple),
-            ExprKind::Array(elements) => {
-                let elements = elements.as_slice(&self.modules[module].arena.expr_ids);
-                let Some((&first, rest)) = elements.split_first() else {
-                    return Err(self.error_at(span, "无法推断空数组常量元素类型"));
-                };
-                let element = self.constant_type_scoped(module, first, stack, locals, lexical)?;
-                for &item in rest {
-                    if self.constant_type_scoped(module, item, stack, locals, lexical)? != element {
-                        return Err(self.error_at(
-                            &self.modules[module].arena.exprs[item.0 as usize].span,
-                            "常量数组元素类型不一致",
-                        ));
-                    }
-                }
-                Ok(Ty::Array(
-                    Box::new(element),
-                    ArrayLength::Known(u64::try_from(elements.len()).expect("数组长度可编码")),
-                ))
-            }
             ExprKind::Repeat { elem, count } => {
                 let element = self.constant_type_scoped(module, elem, stack, locals, lexical)?;
                 // 长度求值继承当前依赖链，显式类型与函数调用也不能切断循环检测。

@@ -5,6 +5,8 @@ use super::*;
 #[derive(Clone)]
 pub(super) enum Evidence {
     Integer,
+    // [] 给出长度 0，但不能单独决定元素类型。保留源码位置供最终诊断。
+    MissingElement(ExprId),
     Fixed(Ty),
     Tuple(Vec<Self>),
     Array(Box<Self>, ArrayLength),
@@ -31,22 +33,29 @@ impl Evidence {
     pub(super) fn concrete(self) -> Option<Ty> {
         match self {
             Self::Integer => None,
-            other => Some(other.finish()),
+            other => other.finish().ok(),
         }
     }
 
-    fn finish(self) -> Ty {
-        match self {
+    fn finish(self) -> Result<Ty, ExprId> {
+        Ok(match self {
             Self::Integer => Ty::int(),
+            Self::MissingElement(source) => return Err(source),
             Self::Fixed(ty) => ty,
-            Self::Tuple(parts) => Ty::Tuple(parts.into_iter().map(Self::finish).collect()),
-            Self::Array(item, len) => Ty::Array(Box::new(item.finish()), len),
-        }
+            Self::Tuple(parts) => Ty::Tuple(
+                parts
+                    .into_iter()
+                    .map(Self::finish)
+                    .collect::<Result<_, _>>()?,
+            ),
+            Self::Array(item, len) => Ty::Array(Box::new(item.finish()?), len),
+        })
     }
 
     fn merge(self, other: Self) -> Option<Self> {
         match (self, other) {
             (Self::Fixed(Ty::Never), other) | (other, Self::Fixed(Ty::Never)) => Some(other),
+            (Self::MissingElement(_), other) | (other, Self::MissingElement(_)) => Some(other),
             (Self::Integer, Self::Integer) => Some(Self::Integer),
             (Self::Integer, typed @ Self::Fixed(Ty::Int { .. }))
             | (typed @ Self::Fixed(Ty::Int { .. }), Self::Integer) => Some(typed),
@@ -66,14 +75,17 @@ impl Evidence {
 }
 
 impl Model<'_> {
-    pub(super) fn group_type(
+    pub(super) fn finish_evidence(
         &self,
         module: usize,
-        expr: ExprId,
-        stack: &mut Vec<DefRef>,
+        evidence: Evidence,
     ) -> Result<Ty, Diagnostic> {
-        self.type_evidence(module, expr, stack)
-            .map(Evidence::finish)
+        evidence.finish().map_err(|empty| {
+            self.error_at(
+                &self.modules[module].arena.exprs[empty.0 as usize].span,
+                "无法推断空数组常量元素类型",
+            )
+        })
     }
 
     pub(super) fn common_evidence(
@@ -83,15 +95,25 @@ impl Model<'_> {
         mut expressions: impl Iterator<Item = ExprId>,
         stack: &mut Vec<DefRef>,
     ) -> Result<Evidence, Diagnostic> {
-        let span = &self.modules[module].arena.exprs[group.0 as usize].span;
+        let arena = &self.modules[module].arena;
+        let group = &arena.exprs[group.0 as usize];
+        let span = &group.span;
         let first = expressions
             .next()
-            .ok_or_else(|| self.error_at(span, "无法推断空表达式组的类型"))?;
+            .ok_or_else(|| self.error_at(span, "无法推断空分支的常量类型"))?;
         let mut common = self.type_evidence(module, first, stack)?;
         for expr in expressions {
-            common = common
-                .merge(self.type_evidence(module, expr, stack)?)
-                .ok_or_else(|| self.error_at(span, "常量分支或数组元素类型不一致"))?;
+            common =
+                common
+                    .merge(self.type_evidence(module, expr, stack)?)
+                    .ok_or_else(|| match group.kind {
+                        ExprKind::Array(_) => self
+                            .error_at(&arena.exprs[expr.0 as usize].span, "常量数组元素类型不一致"),
+                        ExprKind::If { .. } => self.error_at(span, "常量条件分支类型不一致"),
+                        ExprKind::Binary { .. } => self.error_at(span, "常量操作数类型不一致"),
+                        _ => self
+                            .error_at(&arena.exprs[expr.0 as usize].span, "常量匹配分支类型不一致"),
+                    })?;
         }
         Ok(common)
     }
@@ -133,7 +155,11 @@ impl Model<'_> {
                 .map(Evidence::Tuple),
             ExprKind::Array(items) => {
                 let items = items.as_slice(&arena.expr_ids);
-                let item = self.common_evidence(module, expr, items.iter().copied(), stack)?;
+                let item = if items.is_empty() {
+                    Evidence::MissingElement(expr)
+                } else {
+                    self.common_evidence(module, expr, items.iter().copied(), stack)?
+                };
                 Ok(Evidence::Array(
                     Box::new(item),
                     ArrayLength::Known(items.len() as u64),
@@ -149,8 +175,11 @@ impl Model<'_> {
                         ArrayLength::Known(n),
                     ));
                 }
-                self.constant_type_scoped(module, expr, stack, &mut Vec::new(), true)
-                    .map(Evidence::fixed)
+                // 非字面量长度也保留元素的未定型证据；只为取得长度沿用当前依赖链。
+                Ok(Evidence::Array(
+                    Box::new(self.type_evidence(module, elem, stack)?),
+                    self.array_length_with_context(module, count, &BTreeMap::new(), stack)?,
+                ))
             }
             _ if hint::untyped(self, module, expr) => Ok(Evidence::Integer),
             // 通过表达式本身所在的词法作用域找绑定，避免外层同名变量覆盖模式或块内绑定。
