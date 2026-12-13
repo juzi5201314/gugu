@@ -430,23 +430,27 @@ fn flush_paragraph(out: &mut String, paragraph: &mut String) {
 /// 文档文本按段落与 ` ``` ` 围栏渲染；gugu 代码块进入 `<pre><code>`。
 fn docs_html(docs: &str) -> String {
     let mut out = String::new();
-    let mut in_fence = false;
+    let mut fence_width = None;
     let mut paragraph = String::new();
     for line in docs.lines() {
-        if line.trim_start().starts_with("```") {
-            if in_fence {
+        let trimmed = line.trim_start();
+        let rest = trimmed.trim_start_matches('`');
+        let width = trimmed.len() - rest.len();
+        if let Some(open) = fence_width {
+            if width >= open && rest.trim().is_empty() {
                 out.push_str("</code></pre>");
-                in_fence = false;
+                fence_width = None;
             } else {
-                flush_paragraph(&mut out, &mut paragraph);
-                out.push_str("<pre><code>");
-                in_fence = true;
+                out.push_str(&esc(line));
+                out.push('\n');
             }
             continue;
         }
-        if in_fence {
-            out.push_str(&esc(line));
-            out.push('\n');
+        // 同一行成对的反引号属于行内代码，不应吞掉后面的段落。
+        if width >= 3 && !rest.contains('`') {
+            flush_paragraph(&mut out, &mut paragraph);
+            out.push_str("<pre><code>");
+            fence_width = Some(width);
             continue;
         }
         if line.trim().is_empty() {
@@ -458,7 +462,7 @@ fn docs_html(docs: &str) -> String {
             paragraph.push_str(line.trim());
         }
     }
-    if in_fence {
+    if fence_width.is_some() {
         out.push_str("</code></pre>");
     }
     flush_paragraph(&mut out, &mut paragraph);
@@ -911,6 +915,26 @@ required-features = ["extra"]
         assert_eq!(
             docs_html("```gugu\n`x`\n```"),
             "<pre><code>`x`\n</code></pre>"
+        );
+    }
+
+    #[test]
+    fn fenced_examples_keep_shorter_markers_and_require_a_standalone_closer() {
+        assert_eq!(
+            docs_html("前言\n  ````text\n```gugu\na < b && `c`\n\n```\n  `````  \n后续 `ok`"),
+            "<p>前言</p><pre><code>```gugu\na &lt; b &amp;&amp; `c`\n\n```\n</code></pre><p>后续 <code>ok</code></p>"
+        );
+        assert_eq!(
+            docs_html("```\n``` 不是闭栏\n````text\n```\t\n正文"),
+            "<pre><code>``` 不是闭栏\n````text\n</code></pre><p>正文</p>"
+        );
+        assert_eq!(
+            docs_html("````text\n```\n未闭合"),
+            "<pre><code>```\n未闭合\n</code></pre>"
+        );
+        assert_eq!(
+            docs_html("```x`y``` 与 `z`"),
+            "<p><code>x`y</code> 与 <code>z</code></p>"
         );
     }
 
