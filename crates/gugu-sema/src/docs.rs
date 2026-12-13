@@ -157,6 +157,17 @@ fn signature_text(source_map: &SourceMap, span: &Span) -> String {
     signature
 }
 
+/// 类型别名和关联类型的右侧也是签名；函数体和常量初值仍不展示。
+fn item_signature(module: &ParsedModule, source_map: &SourceMap, item: &Item) -> String {
+    let mut signature = signature_text(source_map, &item.span);
+    if let ItemKind::TypeAlias { ty: Some(ty), .. } = item.kind {
+        let target = &module.arena.tys[ty.0 as usize];
+        signature.push_str(" = ");
+        signature.push_str(&signature_text(source_map, &target.span));
+    }
+    signature
+}
+
 fn is_generated(module: &ParsedModule) -> bool {
     // `generated.` 是 build task `emit_module` 的保留根。
     module.builtin || module.path.starts_with("__gugu_") || module.path.starts_with("generated.")
@@ -273,7 +284,7 @@ fn item_doc(
                     member.name.map(|name| DocItem {
                         name: module.tokens.intern.get_str(name).to_owned(),
                         kind: "function",
-                        signature: signature_text(source_map, &member.span),
+                        signature: item_signature(module, source_map, member),
                         docs: doc_text(source_map, member.attributes, &module.arena.attrs)
                             .unwrap_or_default(),
                         source_path: source_path.to_owned(),
@@ -289,7 +300,7 @@ fn item_doc(
     Some(DocItem {
         name: module.tokens.intern.get_str(name).to_owned(),
         kind,
-        signature: signature_text(source_map, &item.span),
+        signature: item_signature(module, source_map, item),
         docs: doc_text(source_map, item.attributes, &module.arena.attrs).unwrap_or_default(),
         source_path: source_path.to_owned(),
         line: item.name_span.as_ref().unwrap_or(&item.span).line(),
@@ -377,7 +388,7 @@ fn trait_member_doc(
     Some(DocItem {
         name: module.tokens.intern.get_str(member.name?).to_owned(),
         kind,
-        signature: signature_text(source_map, &member.span),
+        signature: item_signature(module, source_map, member),
         docs: doc_text(source_map, member.attributes, &module.arena.attrs).unwrap_or_default(),
         source_path: source_path.to_owned(),
         line: member.name_span.as_ref().unwrap_or(&member.span).line(),

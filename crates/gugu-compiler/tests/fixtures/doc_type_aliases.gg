@@ -1,0 +1,38 @@
+//! 别名。
+
+/// 计数。
+pub type Count = u32
+
+/// 状态对。
+pub type Pair[T] = (T, T)
+
+/// 字节。
+pub type Buffer = [u8; 4]
+
+/// 值。
+pub const MAX: int = 42
+
+/// 可选值。
+pub type Maybe[T] = Option[T]
+
+/// 回调。
+pub type Mapper[T] = fn(T) T
+
+/// 引用。
+pub type RefPair = (&int, &int)
+
+/// 数组。
+pub type Matrix = [[u8; 3]; 2]
+
+/// 加一。
+pub fn inc(n: int) int = n + 1
+
+/// 容器。
+pub trait Store {
+    /// 元素。
+    type Value
+    /// 标记。
+    type Tag = u32
+}
+
+fn main() {}

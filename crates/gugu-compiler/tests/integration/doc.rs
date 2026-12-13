@@ -55,6 +55,38 @@ fn documentation_and_missing_docs_filter_members_using_their_arena_indices() {
 }
 
 #[test]
+fn doc_signatures_keep_alias_targets_but_not_value_initializers() {
+    let compiler = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS);
+    let output = single_file(&compiler, include_str!("../fixtures/doc_type_aliases.gg"));
+    assert!(output.is_success(), "{:?}", output.diagnostics().items());
+    let world = output.docs().expect("缺少文档");
+    let module = world.modules.iter().find(|m| m.path == "main").unwrap();
+    let signatures: Vec<_> = module
+        .items
+        .iter()
+        .flat_map(|item| std::iter::once(item).chain(&item.members))
+        .map(|item| item.signature.as_str())
+        .collect();
+    assert_eq!(
+        signatures,
+        [
+            "pub type Count = u32",
+            "pub type Pair[T] = (T, T)",
+            "pub type Buffer = [u8; 4]",
+            "pub const MAX: int",
+            "pub type Maybe[T] = Option[T]",
+            "pub type Mapper[T] = fn(T) T",
+            "pub type RefPair = (&int, &int)",
+            "pub type Matrix = [[u8; 3]; 2]",
+            "pub fn inc(n: int) int",
+            "pub trait Store",
+            "type Value",
+            "type Tag = u32",
+        ]
+    );
+}
+
+#[test]
 fn doc_world_and_missing_docs_contracts() {
     let compiler = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS);
 
