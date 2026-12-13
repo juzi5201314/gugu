@@ -627,7 +627,12 @@ pub(crate) fn run_build_task(
         )]
         let compilation = compiler.compile(request);
         if !compilation.is_success() {
-            crate::print_compilation(&compilation, false, options, host);
+            crate::print_compilation(
+                &compilation,
+                crate::output::CompilationReport::Build,
+                options,
+                host,
+            );
             emit_cli_error(format, "build task 编译失败");
             return Err(());
         }

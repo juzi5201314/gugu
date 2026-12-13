@@ -51,6 +51,8 @@ fn main() {
 hello, gugu
 ```
 
+只想看到程序打印的这一行时，运行 `gugu run -q`。也可以用 `gugu run -q > result.txt` 保存输出，编译摘要不会写进文件。
+
 ## 用循环求平方和
 
 把 `src/main.gg` 替换为下面的程序，计算 1、2、3 的平方和：

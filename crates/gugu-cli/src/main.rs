@@ -38,7 +38,9 @@ use std::{
 
 use crate::{
     config::{ConfigValues, environment_flag, environment_path, environment_text, load_config},
-    output::{ColorMode, OutputFormat, emit_cli_error, parse_color, print_compilation},
+    output::{
+        ColorMode, CompilationReport, OutputFormat, emit_cli_error, parse_color, print_compilation,
+    },
     root_resolution::RootResolution,
 };
 #[derive(Clone, Debug, Default, Args)]
@@ -803,7 +805,12 @@ fn run_compile(file: Option<PathBuf>, options: &GlobalArgs, check_only: bool) ->
         CompileRequest::single_file_path(source.clone(), target)
             .with_optimization_goal(options.opt_level.unwrap_or_default()),
     );
-    print_compilation(&compilation, check_only, options, target);
+    print_compilation(
+        &compilation,
+        CompilationReport::standalone(check_only),
+        options,
+        target,
+    );
     if materialize::materialize_single_file(
         &source,
         &compilation,
@@ -916,7 +923,7 @@ pub(crate) fn compile_package(
     package: &Package,
     options: &GlobalArgs,
     target: TargetName,
-    check_only: bool,
+    report: CompilationReport,
     compiler: &Compiler,
     lock: &LockGraph,
     inputs: &[DependencyInput],
@@ -925,6 +932,7 @@ pub(crate) fn compile_package(
     selection: &TargetSelection,
     domain: RunDomain,
 ) -> Result<i32, ()> {
+    let check_only = report == CompilationReport::Check;
     let resolved = RootResolution::new(lock, project_root, package, options, domain);
     let selected = match resolved.targets(selection) {
         Ok(selected) => selected,
@@ -988,7 +996,7 @@ pub(crate) fn compile_package(
                 package_target.kind()
             );
         }
-        print_compilation(&compilation, check_only, options, target);
+        print_compilation(&compilation, report, options, target);
         if materialize::materialize_target(
             project_root,
             package_target,
@@ -1114,7 +1122,7 @@ fn run_project_compile(options: &GlobalArgs, target: TargetName, check_only: boo
             package,
             options,
             target,
-            check_only,
+            CompilationReport::standalone(check_only),
             &compiler,
             &lock,
             &inputs,

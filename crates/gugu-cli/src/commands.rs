@@ -25,7 +25,7 @@ use serde_json::json;
 
 use crate::{
     Command, GlobalArgs, RootResolution, RunDomain, compile_package, materialize,
-    output::{OutputFormat, emit_cli_error},
+    output::{CompilationReport, OutputFormat, emit_cli_error},
     resolve_project_lock,
 };
 
@@ -429,7 +429,7 @@ fn compile_and_exec(
             package,
             options,
             target,
-            false,
+            CompilationReport::BeforeExecution,
             &compiler,
             &context.lock,
             &context.inputs,

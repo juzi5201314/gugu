@@ -329,6 +329,8 @@ runtime 契约签名的记录目录不计入 executable mono/GIR/LIR body 数量
 
 工具链文本错误保留用于定位问题的实际路径，例如未找到 `gugu.toml` 时显示向父目录搜索的起点。凭据仍须脱敏；仅 NDJSON 通道按下文规则隐藏绝对路径，不能将其路径脱敏规则应用到面向人的文本错误。
 
+在文本模式下，`run`、`test` 和 `bench` 的最终结果是程序或运行器的输出。`--quiet` 不输出执行前的编译摘要或机器统计，因而 `gugu run -q` 可直接重定向程序输出，`gugu test -q -- --list` 可逐行读取测试名称。编译诊断仍写入标准错误，显式请求的调试 dump 仍保留。独立 `build` 和 `check` 的最终摘要不受影响。
+
 `build`/`check` 返回成功计划时，机器统计行以目标指令集架构的短名作前缀：x86-64 目标为 `x64:`，AArch64 目标为 `a64:`。该行反映实际代码生成目标，不随宿主平台变化。`build` 成功摘要中的 `image N bytes` 是所选目标镜像格式（ELF、PE 或 Mach-O）的实际镜像字节数，不随宿主平台或交叉编译方向变化。
 
 例如在 x86-64 Linux 上执行 `gugu build --target aarch64-macos hello.gg`，成功摘要按写出的 Mach-O 镜像统计字节数；不能因为 ELF 镜像槽为空而报告 `image 0 bytes`。

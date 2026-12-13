@@ -84,15 +84,38 @@ pub(crate) fn emit_event(reason: &str, payload: Value) {
     println!("{envelope}");
 }
 
+/// 独立构建的摘要是命令结果；执行前的构建只属于中间步骤。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum CompilationReport {
+    Build,
+    Check,
+    BeforeExecution,
+}
+
+impl CompilationReport {
+    pub(crate) fn standalone(check_only: bool) -> Self {
+        if check_only { Self::Check } else { Self::Build }
+    }
+
+    fn show_text_summary(self, quiet: bool) -> bool {
+        !quiet || self != Self::BeforeExecution
+    }
+}
+
 pub(crate) fn print_compilation(
     compilation: &Compilation,
-    check_only: bool,
+    report: CompilationReport,
     options: &GlobalArgs,
     target: TargetName,
 ) {
     match options.format.unwrap_or_default() {
-        OutputFormat::Text => print_compilation_text(compilation, check_only, options, target),
-        OutputFormat::Json => print_compilation_json(compilation, check_only, options, target),
+        OutputFormat::Text => print_compilation_text(compilation, report, options, target),
+        OutputFormat::Json => print_compilation_json(
+            compilation,
+            report == CompilationReport::Check,
+            options,
+            target,
+        ),
         OutputFormat::JsonDiagnosticShort => {
             for diagnostic in compilation.diagnostics().items() {
                 emit_diagnostic(diagnostic, OutputFormat::JsonDiagnosticShort);
@@ -122,7 +145,7 @@ fn machine_stats_label(target: TargetName) -> &'static str {
 
 pub(crate) fn print_compilation_text(
     compilation: &Compilation,
-    check_only: bool,
+    report: CompilationReport,
     options: &GlobalArgs,
     target: TargetName,
 ) {
@@ -169,6 +192,10 @@ pub(crate) fn print_compilation_text(
     if !blocks.is_empty() {
         eprintln!("{}", blocks.join("\n\n"));
     }
+    if !report.show_text_summary(options.quiet) {
+        return;
+    }
+    let check_only = report == CompilationReport::Check;
     if let Some(plan) = compilation.image_plan() {
         if check_only {
             println!("check succeeded: {}", plan.target());
@@ -808,6 +835,18 @@ mod tests {
             let text = cli_error_message(format, "从 /tmp/project 向父目录未找到 gugu.toml", cwd);
             assert_eq!(text, "从 . 向父目录未找到 gugu.toml");
         }
+    }
+
+    #[test]
+    fn quiet_text_keeps_the_final_result_but_not_an_intermediate_build() {
+        for check_only in [true, false] {
+            let standalone = CompilationReport::standalone(check_only);
+            assert_eq!(standalone == CompilationReport::Check, check_only);
+            assert!(standalone.show_text_summary(true));
+            assert!(standalone.show_text_summary(false));
+        }
+        assert!(!CompilationReport::BeforeExecution.show_text_summary(true));
+        assert!(CompilationReport::BeforeExecution.show_text_summary(false));
     }
 
     #[test]
