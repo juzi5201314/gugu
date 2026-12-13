@@ -8,7 +8,7 @@ use crate::token::TokenBuffer;
 
 const SEMICOLONS: &str = include_str!("fixtures/semicolons.gg");
 
-fn parse_source(source: &str) -> (ParseOutput, TokenBuffer) {
+fn parse_with_diagnostics(source: &str) -> (ParseOutput, TokenBuffer) {
     let snapshot = SourceSnapshot::from_str("semicolons.gg", source).expect("合法源码快照");
     let sources = SourceMap::new(vec![snapshot.clone()]).expect("唯一源码路径");
     let file = sources.file_id("semicolons.gg").expect("已登记源码");
@@ -16,6 +16,11 @@ fn parse_source(source: &str) -> (ParseOutput, TokenBuffer) {
     assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
     let mut buffer = lexed.buffer;
     let parsed = parse(source, &sources, file, &mut buffer);
+    (parsed, buffer)
+}
+
+fn parse_source(source: &str) -> (ParseOutput, TokenBuffer) {
+    let (parsed, buffer) = parse_with_diagnostics(source);
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
     (parsed, buffer)
 }
@@ -279,6 +284,32 @@ fn malformed_struct_fields_stop_at_unconsumed_tokens() {
     let (stmts, tail) = function_block(&parsed, &lexed.buffer, "main");
     assert_eq!(stmts.len, 0);
     assert!(tail.is_none());
+}
+
+#[test]
+fn control_operands_report_one_error_each_and_preserve_outer_delimiters() {
+    let source = include_str!("fixtures/ungrouped_operands.gg");
+    let (parsed, buffer) = parse_with_diagnostics(source);
+    let keywords = ["if", "match", "loop", "try", "select", "if", "match"];
+    assert_eq!(
+        parsed.diagnostics.len(),
+        keywords.len(),
+        "{:?}",
+        parsed.diagnostics
+    );
+    for (diagnostic, keyword) in parsed.diagnostics.iter().zip(keywords) {
+        assert_eq!(diagnostic.code(), DiagnosticCode::ParseUnexpected);
+        assert_eq!(
+            diagnostic.message(),
+            format!("此处需要用圆括号包住整个 `{keyword}` 表达式")
+        );
+        let span = diagnostic.span().expect("应定位控制流关键字");
+        assert_eq!(&source[span.start() as usize..span.end() as usize], keyword);
+    }
+    let (stmts, tail) = function_block(&parsed, &buffer, "main");
+    assert_eq!(stmts.len as usize, keywords.len());
+    assert!(tail.is_some());
+    assert!(function_block(&parsed, &buffer, "after").1.is_some());
 }
 
 #[test]

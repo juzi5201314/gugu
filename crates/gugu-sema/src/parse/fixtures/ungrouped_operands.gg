@@ -1,0 +1,14 @@
+//! 这里的控制流操作数均缺少圆括号。每个错误只指向起始关键字。
+
+fn main() {
+    let a = 127 - if true { 8 } else if false { 0 } else { 70 }
+    let b = add(1 + match true { true => 3, false => 5 }, 9)
+    let c = -loop { break 1 }
+    let d = 3 == try { 4 }.unwrap()
+    let e = [0, 1, 2][1 + select { _ => 1 }]
+    let f = !if true { false } else { true }
+    let g = 0..match false { true => 2, false => 4 }
+    99
+}
+
+fn after() int { 7 }

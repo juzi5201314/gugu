@@ -214,6 +214,8 @@ Result[ParsedSource, E]
 
 下标与切片端点按完整表达式解析后，`ParseSource` 升至 schema 3，`ExpandSourceMacro` 升至 schema 5。脚本可捕获旧的解析错误并生成备用代码，所以内外两层都必须失效。
 
+控制流操作数缺少括号时，解析器仍返回 E0020，但会直接说明需要括号并定位起始关键字。`ParseSource` schema 4 和 `ExpandSourceMacro` schema 6 同步更新，避免暖缓存复用旧的错误消息。
+
 ## 源码宏展开
 
 ### 展开轮次
@@ -582,10 +584,10 @@ WholeProgramAnalysis(world_key, analysis_policy)
 
 两个源码宏 query 在前端注册：
 
-- `ParseSource`（编号 21，schema 3）的 key 是 `(source slot 字节, 生成文本 BLAKE3)`；计算闭包
+- `ParseSource`（编号 21，schema 4）的 key 是 `(source slot 字节, 生成文本 BLAKE3)`；计算闭包
   用主 lexer/parser 对文本做一次性闸门解析，成功返回空结果，失败返回首个语法错误的
   消息与字节偏移。诊断只经 payload 传递（结构化 `SyntaxError`），不进入持久缓存。
-- `ExpandSourceMacro`（编号 22，schema 5）的 key 包含 source slot、轮次、调用模块和逻辑位置、
+- `ExpandSourceMacro`（编号 22，schema 6）的 key 包含 source slot、轮次、调用模块和逻辑位置、
   脚本文本、当轮所有源码内容摘要、名称指纹、cfg 规范串与 registry 摘要。
   计算闭包在 SourceExpand 域执行脚本，结果保存 `(source slot, 生成文本, fuel 用量, heap 用量)`；
   求值失败诊断经 `store_errors/restore_errors` 缓存并重绑定当前源码表。

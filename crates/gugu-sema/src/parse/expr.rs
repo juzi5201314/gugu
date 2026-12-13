@@ -456,6 +456,19 @@ impl Parser<'_> {
             TokenKind::Tilde => UnOp::BitNot,
             TokenKind::And => UnOp::Ref,
             TokenKind::Star => UnOp::Deref,
+            TokenKind::KwIf
+            | TokenKind::KwMatch
+            | TokenKind::KwTry
+            | TokenKind::KwLoop
+            | TokenKind::KwSelect => {
+                self.error_here(
+                    DiagnosticCode::ParseUnexpected,
+                    format!("此处需要用圆括号包住整个 `{}` 表达式", self.text()),
+                );
+                // 按补齐括号后的边界恢复，避免把分支或后缀当成外围调用、下标的内容。
+                let expr = self.parse_expr_core(true);
+                return self.parse_postfix_suffix(expr);
+            }
             _ => return self.parse_postfix(),
         };
         let mark = self.start();
