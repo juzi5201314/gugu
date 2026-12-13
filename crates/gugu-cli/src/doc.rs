@@ -106,9 +106,10 @@ pub(crate) fn run(options: &GlobalArgs, open: bool, no_deps: bool) -> i32 {
         let Some(docs) = compilation.docs() else {
             continue;
         };
-        let dir = doc_root.join(sanitize(&package.package_name()));
-        match render_package(&dir, docs, &compilation, &package.package_name()) {
-            Ok(()) => written.push((package.package_name(), dir)),
+        let name = package.package_name();
+        let relative = PathBuf::from(sanitize(&name));
+        match render_package(&doc_root, &relative, docs, &compilation, &name) {
+            Ok(dir) => written.push((name, dir)),
             Err(error) => {
                 emit_cli_error(format, &error);
                 return 2;
@@ -308,9 +309,10 @@ fn render_dependencies(
         let Some(docs) = compilation.docs() else {
             continue;
         };
-        let dir = doc_root.join("deps").join(sanitize(&locked.id.to_string()));
-        match render_package(&dir, docs, &compilation, &locked.id.to_string()) {
-            Ok(()) => written.push((locked.id.to_string(), dir)),
+        let name = locked.id.to_string();
+        let relative = Path::new("deps").join(sanitize(&name));
+        match render_package(doc_root, &relative, docs, &compilation, &name) {
+            Ok(dir) => written.push((name, dir)),
             Err(error) => {
                 emit_cli_error(format, &error);
                 dep_error = true;
@@ -484,8 +486,12 @@ fn module_html(module: &DocModule, package: &str) -> String {
     page(&format!("{package} — {}", module.path), &body)
 }
 
-fn index_html(package: &str, world: &DocWorld) -> String {
-    let mut body = format!("<h1>{package} API 文档</h1><table>");
+fn index_html(package: &str, world: &DocWorld, relative: &Path) -> String {
+    let root = "../".repeat(relative.components().count());
+    let mut body = format!(
+        "<nav><a href=\"{root}index.html\">所有包</a> › {0}</nav><h1>{0} API 文档</h1><table>",
+        esc(package)
+    );
     for module in &world.modules {
         body.push_str(&format!(
             "<tr><td><a href=\"{}.html\"><code>{}</code></a></td><td>{}</td></tr>",
@@ -500,7 +506,8 @@ fn index_html(package: &str, world: &DocWorld) -> String {
 
 fn source_html(module: &DocModule, package: &str, source: &str) -> String {
     let mut body = format!(
-        "<nav><a href=\"{}.html\">{}</a> › 源码</nav><div class=\"src\">",
+        "<nav><a href=\"../index.html\">{}</a> › <a href=\"../{}.html\">{}</a> › 源码</nav><div class=\"src\">",
+        esc(package),
         esc(&module.path),
         esc(&module.path)
     );
@@ -516,12 +523,14 @@ fn source_html(module: &DocModule, package: &str, source: &str) -> String {
 }
 
 fn render_package(
-    dir: &Path,
+    doc_root: &Path,
+    relative: &Path,
     world: &DocWorld,
     compilation: &Compilation,
     package: &str,
-) -> Result<(), String> {
-    fs::create_dir_all(dir).map_err(|error| format!("创建 `{}` 失败：{error}", dir.display()))?;
+) -> Result<PathBuf, String> {
+    let dir = doc_root.join(relative);
+    fs::create_dir_all(&dir).map_err(|error| format!("创建 `{}` 失败：{error}", dir.display()))?;
     let src_dir = dir.join("src");
     fs::create_dir_all(&src_dir)
         .map_err(|error| format!("创建 `{}` 失败：{error}", src_dir.display()))?;
@@ -544,9 +553,9 @@ fn render_package(
         )
         .map_err(|error| format!("写源码页 `{}` 失败：{error}", module.path))?;
     }
-    fs::write(dir.join("index.html"), index_html(package, world))
+    fs::write(dir.join("index.html"), index_html(package, world, relative))
         .map_err(|error| format!("写 index 失败：{error}"))?;
-    Ok(())
+    Ok(dir)
 }
 
 /// doc 根 index：列出本次生成的 package 文档。
@@ -590,4 +599,35 @@ fn open_browser(path: &Path) -> bool {
         .arg(path)
         .spawn()
         .is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn source_navigation_returns_to_the_module_and_package_above_src() {
+        let module = DocModule {
+            path: "math.vector".into(),
+            docs: String::new(),
+            source_path: "src/math/vector.gg".into(),
+            items: Vec::new(),
+        };
+        let source = source_html(&module, "geometry", "//! 向量。\n\npub fn size() int = 2\n");
+        assert!(source.contains(r#"href="../math.vector.html">math.vector</a>"#));
+        assert!(source.contains(r#"href="../index.html">geometry</a>"#));
+        assert!(!source.contains(r#"href="math.vector.html""#));
+        assert!(source.contains(r#"id="L3""#));
+    }
+
+    #[test]
+    fn package_navigation_returns_to_the_same_root_for_members_and_dependencies() {
+        for (relative, target) in [
+            ("geometry", "../index.html"),
+            ("deps/geometry_0.1.0", "../../index.html"),
+        ] {
+            let page = index_html("geometry", &DocWorld::default(), Path::new(relative));
+            assert!(page.contains(&format!(r#"href="{target}">所有包</a>"#)));
+        }
+    }
 }
