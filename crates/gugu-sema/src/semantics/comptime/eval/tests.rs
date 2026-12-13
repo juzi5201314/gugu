@@ -204,6 +204,40 @@ fn let_else_rolls_back_partial_bindings_and_propagates_exits() {
 }
 
 #[test]
+fn let_conditions_short_circuit_and_keep_only_successful_bindings() {
+    for (body, expected) in [
+        (
+            "if let (x, 1) = (7, 1) && let (y, 2) = (x + 1, 2) { x * 10 + y } else { 0 }",
+            78,
+        ),
+        ("if let (x, 1) = (7, 2) && 1 / 0 == 0 { x } else { 4 }", 4),
+        (
+            "let x = 41; if let (x, 1) = (7, 1) && x == 8 { x } else { x }",
+            41,
+        ),
+        (
+            "let n = 0; if let (x, 1) = { n += 1; (7, 2) } && { n += x; true } { 0 } else { n }",
+            1,
+        ),
+        (
+            "let i = 0; let sum = 0; while let n @ 0..4 = i { i += 1; sum += n }; sum",
+            6,
+        ),
+        (
+            "if let (x, 1) = (u128(-1), 1) && x / 2 > 0 { x / 2 } else { 0 }",
+            i128::MAX,
+        ),
+    ] {
+        let source = format!("const OUT = {{ {body} }}");
+        assert_eq!(
+            evaluate_last_constant(&source).unwrap(),
+            ConstantValue::Int(expected),
+            "{body}"
+        );
+    }
+}
+
+#[test]
 fn match_guards_run_in_pattern_scope_and_only_after_a_match() {
     for (body, expected) in [
         (

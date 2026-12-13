@@ -288,13 +288,8 @@ impl Checker<'_, '_> {
         }
     }
     pub(super) fn condition(&mut self, id: ExprId) -> State {
-        let expr = &self.arena().exprs[id.0 as usize];
-        match expr.kind {
-            ExprKind::Binary {
-                op: BinOp::And,
-                lhs,
-                rhs,
-            } => {
+        match self.arena().condition_part(id) {
+            Some(ConditionPart::And { lhs, rhs }) => {
                 let base = self.state.clone();
                 let left_failed = self.condition(lhs);
                 let right_failed = self.condition(rhs);
@@ -305,26 +300,14 @@ impl Checker<'_, '_> {
                 self.expressions.push((id, Ty::Bool));
                 failed
             }
-            ExprKind::Block { stmts, tail: None } if stmts.len == 1 => {
-                let stmt =
-                    &self.arena().stmts[stmts.as_slice(&self.arena().stmt_ids)[0].0 as usize];
-                if let StmtKind::Let {
-                    pat,
-                    init: Some(init),
-                    ..
-                } = stmt.kind
-                {
-                    let ty = self.expression(init, None);
-                    let failed = self.state.clone();
-                    self.bind(pat, &ty, true, Some(true));
-                    self.expressions.push((id, Ty::Bool));
-                    failed
-                } else {
-                    self.expression(id, Some(&Ty::Bool));
-                    self.state.clone()
-                }
+            Some(ConditionPart::Let { pat, init }) => {
+                let ty = self.expression(init, None);
+                let failed = self.state.clone();
+                self.bind(pat, &ty, true, Some(true));
+                self.expressions.push((id, Ty::Bool));
+                failed
             }
-            _ => {
+            None => {
                 self.expression(id, Some(&Ty::Bool));
                 self.state.clone()
             }

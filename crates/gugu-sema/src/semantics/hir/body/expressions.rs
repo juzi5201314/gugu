@@ -386,47 +386,25 @@ impl BodyBuilder<'_, '_, '_, '_> {
 
     fn condition(&mut self, source: ast::ExprId) -> Result<hir::ExprId, Diagnostic> {
         let expression = &self.arena().exprs[source.0 as usize];
-        let normalized = match expression.kind {
-            ast::ExprKind::Binary {
-                op: ast::BinOp::And,
-                lhs,
-                rhs,
-            } => Some((None, Some((lhs, rhs)))),
-            ast::ExprKind::Block { stmts, tail: None } if stmts.len == 1 => {
-                let statement =
-                    &self.arena().stmts[stmts.as_slice(&self.arena().stmt_ids)[0].0 as usize];
-                if let ast::StmtKind::Let {
-                    pat,
-                    init: Some(value),
-                    ..
-                } = statement.kind
-                {
-                    Some((Some((pat, value)), None))
-                } else {
-                    None
-                }
-            }
-            _ => None,
-        };
-        let Some((binding, chain)) = normalized else {
+        let Some(part) = self.arena().condition_part(source) else {
             return self.expression(source);
         };
         let id = self.reserve(&Ty::Bool)?;
         self.expression_map[source.0 as usize] = Some(id);
-        let kind = if let Some((pattern, value)) = binding {
-            let value = self.expression(value)?;
-            hir::ExprKind::LetCondition {
-                pattern: self.bind_pattern(pattern)?,
-                value,
+        let kind = match part {
+            ast::ConditionPart::Let { pat, init } => {
+                let value = self.expression(init)?;
+                hir::ExprKind::LetCondition {
+                    pattern: self.bind_pattern(pat)?,
+                    value,
+                }
             }
-        } else {
-            let (left, right) = chain.expect("条件分类为 let 或 &&");
-            hir::ExprKind::Binary {
+            ast::ConditionPart::And { lhs, rhs } => hir::ExprKind::Binary {
                 operation: ast::BinOp::And,
-                left: self.condition(left)?,
-                right: self.condition(right)?,
+                left: self.condition(lhs)?,
+                right: self.condition(rhs)?,
                 dispatch: None,
-            }
+            },
         };
         self.set_expression(id, kind, self.scope, &expression.span, 0)?;
         Ok(id)

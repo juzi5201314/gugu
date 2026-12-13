@@ -169,6 +169,14 @@ fn constant_let_else_executes_the_initializer_once_and_restores_shadowed_names()
 }
 
 #[test]
+fn constant_let_chains_match_runtime_and_keep_iteration_scope() {
+    check_order(
+        include_str!("fixtures/constant_condition_chain.gg"),
+        b"78:78:41:41\n4:4:170141183460469231731687303715884105727:3\n",
+    );
+}
+
+#[test]
 fn guarded_matches_preserve_binding_scope_and_effect_order_in_every_phase() {
     check_order(
         include_str!("fixtures/constant_match_guards.gg"),

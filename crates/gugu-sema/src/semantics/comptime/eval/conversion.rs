@@ -78,6 +78,27 @@ impl Model<'_> {
         })
     }
 
+    // 条件链右侧只看已经完成的 let 段；同名绑定按从右到左的顺序查找。
+    fn condition_binding_before(
+        &self,
+        module: usize,
+        condition: ExprId,
+        name: crate::intern::Symbol,
+        use_span: &crate::Span,
+    ) -> Option<(PatId, ExprId)> {
+        let arena = &self.modules[module].arena;
+        match arena.condition_part(condition)? {
+            crate::ast::ConditionPart::Let { pat, init } => {
+                (arena.exprs[condition.0 as usize].span.end() <= use_span.start()
+                    && self.constant_pattern_binds(module, pat, name))
+                .then_some((pat, init))
+            }
+            crate::ast::ConditionPart::And { lhs, rhs } => self
+                .condition_binding_before(module, rhs, name, use_span)
+                .or_else(|| self.condition_binding_before(module, lhs, name, use_span)),
+        }
+    }
+
     // 阶段分析只需知道是否存在局部绑定，不能为此重新求值或推断初始化器。
     fn lexical_constant_binding(
         &self,
@@ -98,7 +119,11 @@ impl Model<'_> {
             .filter(|expr| {
                 matches!(
                     expr.kind,
-                    ExprKind::Block { .. } | ExprKind::For { .. } | ExprKind::Match { .. }
+                    ExprKind::Block { .. }
+                        | ExprKind::For { .. }
+                        | ExprKind::Match { .. }
+                        | ExprKind::If { .. }
+                        | ExprKind::While { .. }
                 ) && expr.span.contains(span)
                     && function.is_none_or(|function| function.span.contains(&expr.span))
             })
@@ -106,6 +131,17 @@ impl Model<'_> {
         blocks.sort_unstable_by_key(|block| std::cmp::Reverse(block.span.start()));
         for block in blocks {
             let binding = match block.kind {
+                ExprKind::If {
+                    cond,
+                    then_block: body,
+                    ..
+                }
+                | ExprKind::While { cond, body }
+                    if arena.exprs[cond.0 as usize].span.contains(span)
+                        || arena.exprs[body.0 as usize].span.contains(span) =>
+                {
+                    self.condition_binding_before(module, cond, name, span)
+                }
                 ExprKind::For { pat, iter, body }
                     if arena.exprs[body.0 as usize].span.contains(span)
                         && self.constant_pattern_binds(module, pat, name) =>

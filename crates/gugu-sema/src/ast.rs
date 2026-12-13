@@ -787,7 +787,39 @@ pub struct AstArena {
     pub next_node: u32,
 }
 
+/// 仅在条件位置将解析器编码的单条 let 块解释成模式测试。
+/// 类型检查、常量求值和 HIR 共用这个视图；它不是新的 AST 节点。
+pub(crate) enum ConditionPart {
+    Let { pat: PatId, init: ExprId },
+    And { lhs: ExprId, rhs: ExprId },
+}
+
 impl AstArena {
+    pub(crate) fn condition_part(&self, id: ExprId) -> Option<ConditionPart> {
+        match self.exprs[id.0 as usize].kind {
+            ExprKind::Binary {
+                op: BinOp::And,
+                lhs,
+                rhs,
+            } => Some(ConditionPart::And { lhs, rhs }),
+            ExprKind::Block { stmts, tail: None } => {
+                let &[statement] = stmts.as_slice(&self.stmt_ids) else {
+                    return None;
+                };
+                let StmtKind::Let {
+                    pat,
+                    init: Some(init),
+                    ..
+                } = self.stmts[statement.0 as usize].kind
+                else {
+                    return None;
+                };
+                Some(ConditionPart::Let { pat, init })
+            }
+            _ => None,
+        }
+    }
+
     pub fn with_token_hint(token_len: usize) -> Self {
         let n = token_len.max(8);
         Self {

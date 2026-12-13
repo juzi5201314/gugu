@@ -1110,8 +1110,15 @@ impl Model<'_> {
             } => {
                 let cached = std::cell::OnceCell::new();
                 let hint = Hint::Group(&hint, expression, &cached);
-                if self.condition(module, cond, state)? {
-                    self.hinted_value(module, then_block, state, hint)
+                let selected = state.with_scope(|state| {
+                    if self.condition(module, cond, state)? {
+                        self.hinted_value(module, then_block, state, hint).map(Some)
+                    } else {
+                        Ok(None)
+                    }
+                })?;
+                if let Some(value) = selected {
+                    Ok(value)
                 } else if let Some(else_branch) = else_branch {
                     self.hinted_value(module, else_branch, state, hint)
                 } else {
@@ -1119,12 +1126,20 @@ impl Model<'_> {
                 }
             }
             ExprKind::While { cond, body } => {
-                while self.condition(module, cond, state)? {
-                    state.step(&span)?;
-                    match self.value(module, body, state) {
-                        Ok(_) | Err(EvalError::Unwind(Unwind::Continue)) => {}
-                        Err(EvalError::Unwind(Unwind::Break(_))) => break,
-                        Err(error) => return Err(error),
+                loop {
+                    let again = state.with_scope(|state| {
+                        if !self.condition(module, cond, state)? {
+                            return Ok(false);
+                        }
+                        state.step(&span)?;
+                        match self.value(module, body, state) {
+                            Ok(_) | Err(EvalError::Unwind(Unwind::Continue)) => Ok(true),
+                            Err(EvalError::Unwind(Unwind::Break(_))) => Ok(false),
+                            Err(error) => Err(error),
+                        }
+                    })?;
+                    if !again {
+                        break;
                     }
                 }
                 Ok(ConstantValue::Unit)
@@ -1280,6 +1295,19 @@ impl Model<'_> {
         expression: ExprId,
         state: &mut EvalState,
     ) -> EvalResult<bool> {
+        let arena = &self.modules[module].arena;
+        if let Some(part) = arena.condition_part(expression) {
+            state.step(&arena.exprs[expression.0 as usize].span)?;
+            return match part {
+                crate::ast::ConditionPart::Let { pat, init } => {
+                    let value = self.value(module, init, state)?;
+                    self.match_pattern(module, pat, &value, state)
+                }
+                crate::ast::ConditionPart::And { lhs, rhs } => Ok(self
+                    .condition(module, lhs, state)?
+                    && self.condition(module, rhs, state)?),
+            };
+        }
         match self.value(module, expression, state)? {
             ConstantValue::Bool(value) => Ok(value),
             _ => Err(self.fail(module, expression, "comptime 条件必须是 bool")),
