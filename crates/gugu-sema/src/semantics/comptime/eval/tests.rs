@@ -55,6 +55,33 @@ fn evaluate_last_constant(source: &str) -> Result<ConstantValue, Diagnostic> {
 }
 
 #[test]
+fn shifts_use_the_left_integer_width_and_check_only_negative_counts() {
+    for (ty, expression, expected) in [
+        ("int", "1 << 64", 1),
+        ("int", "-8 >> 65", -4),
+        ("byte", "1 << 9", 2),
+        ("byte", "{ let a: byte = 255; a <<= 1; a }", 254),
+        ("i8", "i8(64) << 1", -128),
+        ("i16", "i16(-8) >> byte(17)", -4),
+        ("int", "int(u128(-1) >> 127)", 1),
+        ("u128", "1 << 127", i128::MIN),
+        ("int", "int(byte(255) >> u128(-1))", 1),
+        ("int", "{ let n: i8 = 64; n <<= 1; int(n / -1) }", -128),
+    ] {
+        let source = format!("fn compute() {ty} = {expression}\nconst OUTPUT: {ty} = compute()");
+        assert_eq!(
+            evaluate_last_constant(&source).unwrap(),
+            ConstantValue::Int(expected),
+            "{expression}"
+        );
+    }
+    for expression in ["1 << -1", "-1 >> i8(-1)", "{ let n = 1; n <<= -4; n }"] {
+        let source = format!("fn compute() int = {expression}\nconst OUTPUT = compute()");
+        assert!(evaluate_last_constant(&source).is_err(), "{expression}");
+    }
+}
+
+#[test]
 fn integer_division_uses_operand_types_before_the_next_expression() {
     for (ty, expression, expected) in [
         ("u128", "u128(-1) / 2", i128::MAX),

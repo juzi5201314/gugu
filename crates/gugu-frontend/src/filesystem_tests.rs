@@ -533,11 +533,16 @@ fn interpret_traced(
                     IntOp::Mul => args[0].wrapping_mul(args[1]),
                     IntOp::And => args[0] & args[1],
                     IntOp::Or => args[0] | args[1],
-                    IntOp::Shl => args[0].wrapping_shl((args[1] % 64) as u32),
-                    IntOp::ShrUnsigned => args[0] >> (args[1] % 64),
-                    IntOp::ShrSigned => {
+                    IntOp::Shl | IntOp::ShrUnsigned | IntOp::ShrSigned => {
                         let ty = body.values[operands[0].index()].kind.ty;
-                        (signed_scalar(args[0], ty) >> (args[1] % (ty.bytes().unwrap() * 8))) as u64
+                        let amount = args[1] % (ty.bytes().unwrap() * 8);
+                        if op == IntOp::Shl {
+                            args[0] << amount
+                        } else if op == IntOp::ShrUnsigned {
+                            args[0] >> amount
+                        } else {
+                            (signed_scalar(args[0], ty) >> amount) as u64
+                        }
                     }
                     _ => panic!("未登记整数操作：{op:?}"),
                 },

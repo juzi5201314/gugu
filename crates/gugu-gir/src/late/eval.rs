@@ -3,7 +3,7 @@ use super::{
     graph::Program,
     universe::{Shape, invalid},
 };
-use crate::{Diagnostic, DiagnosticCode};
+use crate::{Diagnostic, DiagnosticCode, semantics::comptime::eval::shift};
 use crate::{
     ast::{AssignOp, BinOp, UnOp},
     hir::{self, Builtin, CallTarget, ExprId, ExprKind, PatternKind, StatementKind},
@@ -208,7 +208,10 @@ impl<'p, 'a> Evaluator<'p, 'a> {
                 let b = self.value(frame, *right)?;
                 self.binary(
                     frame.instance,
-                    owner.expression_types[left.index()],
+                    [
+                        owner.expression_types[left.index()],
+                        owner.expression_types[right.index()],
+                    ],
                     *operation,
                     a,
                     b,
@@ -577,7 +580,7 @@ impl<'p, 'a> Evaluator<'p, 'a> {
     fn binary(
         &self,
         instance: usize,
-        ty: hir::TypeId,
+        [ty, rhs_ty]: [hir::TypeId; 2],
         op: BinOp,
         a: Value,
         b: Value,
@@ -585,20 +588,20 @@ impl<'p, 'a> Evaluator<'p, 'a> {
         if crate::semantics::comptime::eval::comparison::is_comparison(op) {
             return self.compare(instance, ty, op, &a, &b);
         }
-        let (signed, bits) = match self
-            .program
-            .ty(instance, ty)
-            .ok()
-            .and_then(|key| self.program.world.universe.record(&key).ok())
-        {
-            Some(record) => match record.shape {
-                Shape::Int { signed, bits } => (signed, bits),
-                _ => (false, 128),
-            },
-            None => (false, 128),
+        let width = |id| {
+            let key = self.program.ty(instance, id).ok()?;
+            match self.program.world.universe.record(&key).ok()?.shape {
+                Shape::Int { signed, bits } => Some(shift::Width { signed, bits }),
+                _ => None,
+            }
         };
         match (a, b) {
             (Value::Integer(a), Value::Integer(b)) => {
+                let lhs = width(ty).unwrap_or(shift::Width {
+                    signed: false,
+                    bits: 128,
+                });
+                let shift::Width { signed, bits } = lhs;
                 let sign = |v| ((v << (128 - bits)) as i128) >> (128 - bits);
                 let result = match op {
                     BinOp::Add => a.wrapping_add(b),
@@ -612,12 +615,11 @@ impl<'p, 'a> Evaluator<'p, 'a> {
                     BinOp::BitAnd => a & b,
                     BinOp::BitOr => a | b,
                     BinOp::BitXor => a ^ b,
-                    BinOp::Shl | BinOp::Shr if b >= bits as u128 => {
-                        return Err(invalid("late 移位量越界"));
+                    BinOp::Shl | BinOp::Shr => {
+                        let rhs = width(rhs_ty).ok_or_else(|| invalid("late 移位量必须是整数"))?;
+                        shift::apply(op, [a, b], [lhs, rhs])
+                            .ok_or_else(|| invalid("late 移位量不能为负数"))?
                     }
-                    BinOp::Shl => a << b,
-                    BinOp::Shr if signed => (sign(a) >> b) as u128,
-                    BinOp::Shr => a >> b,
                     _ => return Err(invalid("无效 late 整数运算")),
                 };
                 Ok(Value::Integer(mask(result, bits)))

@@ -1,7 +1,7 @@
 //! 在收集实例边之前折叠仅依赖 comptime 参数的分支，保留运行时条件。
 use super::*;
 use crate::ast::{BinOp, UnOp};
-use crate::semantics::comptime::eval::{ConstantValue, evaluate, in_type};
+use crate::semantics::comptime::eval::{ConstantValue, evaluate, in_type, shift};
 
 impl Expander<'_, '_> {
     pub(super) fn specialize_branch(
@@ -128,11 +128,19 @@ pub(super) fn constant(
             right,
             dispatch: None,
         } => {
-            let left = recur(*left)?;
-            match (operation, &left) {
+            let value = recur(*left)?;
+            match (operation, &value) {
                 (BinOp::And, ConstantValue::Bool(false))
-                | (BinOp::Or, ConstantValue::Bool(true)) => left,
-                _ => evaluate(*operation, left, recur(*right)?)?,
+                | (BinOp::Or, ConstantValue::Bool(true)) => value,
+                (BinOp::Shl | BinOp::Shr, _) => {
+                    let [lhs, rhs] = [left, right].map(|expr| {
+                        context
+                            .type_at(source.expression_types[expr.index()], bindings)
+                            .ok()
+                    });
+                    shift::constant(*operation, [value, recur(*right)?], [&lhs?, &rhs?])?
+                }
+                _ => evaluate(*operation, value, recur(*right)?)?,
             }
         }
         _ => return None,

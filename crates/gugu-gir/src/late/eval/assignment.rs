@@ -52,7 +52,13 @@ impl Evaluator<'_, '_> {
         let owner = self.program.owner(frame.instance)?;
         let ty = owner.expression_types[place.index()];
         let result = if let Some(left) = old {
-            self.binary(frame.instance, ty, assign_op(op), left, value)?
+            self.binary(
+                frame.instance,
+                [ty, owner.expression_types[rhs.index()]],
+                assign_op(op),
+                left,
+                value,
+            )?
         } else {
             value
         };

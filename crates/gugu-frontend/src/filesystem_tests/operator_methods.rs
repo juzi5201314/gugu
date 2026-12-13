@@ -89,6 +89,14 @@ fn constant_division_keeps_unsigned_bits_and_signed_minima() {
 }
 
 #[test]
+fn shifts_agree_across_constant_evaluation_specialization_and_runtime() {
+    check_order(
+        include_str!("fixtures/constant_shift.gg"),
+        b"15:15:15:7:7:7\n",
+    );
+}
+
+#[test]
 fn assignment_preserves_place_and_old_value_across_rhs_mutations() {
     check_order(
         include_str!("fixtures/assignment_places.gg"),

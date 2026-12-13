@@ -1,0 +1,52 @@
+//! 常量、实例化条件与运行时按左值位宽移位，移位量可用另一种整数类型。
+use std.io.{println}
+
+fn shift() int {
+    let score = 0
+    let byte_value: byte = 255
+    let negative: i8 = -8
+    let amount: i16 = 9
+    if byte_value << 1 == 254 && negative >> amount == -4 { score += 1 }
+    if 1 << 64 == 1 && -8 >> 65 == -4 { score += 2 }
+    let word: u128 = 1
+    word <<= 127
+    word >>= 255
+    if word == 1 { score += 4 }
+    let bytes = [byte_value]
+    bytes[0] <<= amount
+    negative >>= amount
+    if bytes[0] == 254 && negative == -4 && byte_value >> amount == 127 { score += 8 }
+    score
+}
+
+fn identity(n: byte) byte = n
+fn literal() byte = 1 << 9
+
+fn context_check() int {
+    let values: [byte; 2] = [1 << 9, 1 << 8]
+    let first: byte = 0
+    first = 1 << 9
+    let wide: i128 = 1 << 64
+    if literal() == identity(1 << 9) && values[0] == first && first == 2 &&
+        values[1] == 1 && wide >> 64 == 1 {
+        7
+    } else {
+        9
+    }
+}
+
+fn number[comptime N: int]() int = N
+
+fn width_branch[comptime N: int]() int {
+    if 1 << N == 1 && -8 >> N == -8 { return 7 }
+    // N = 64 时不得实例化这个负实参。
+    number::[N - 65]()
+}
+
+const EARLY: int = shift()
+const LATE: int = shift() + type_id_count() - type_id_count()
+const WIDTH: int = context_check()
+
+fn main() {
+    println(EARLY, ":", LATE, ":", shift(), ":", WIDTH, ":", context_check(), ":", width_branch::[64]())
+}

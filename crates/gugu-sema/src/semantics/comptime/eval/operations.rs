@@ -7,22 +7,24 @@ impl Model<'_> {
         module: usize,
         operands: [ExprId; 2],
         op: BinOp,
-        left: ConstantValue,
-        right: ConstantValue,
+        [left, right]: [ConstantValue; 2],
         state: &EvalState,
+        hint: Hint<'_>,
     ) -> Option<ConstantValue> {
-        let types = || {
-            operands.map(|id| {
-                self.constant_type_scoped(
-                    module,
-                    id,
-                    &mut state.const_stack.clone(),
-                    &mut Vec::new(),
-                    true,
-                )
-                .ok()
-            })
-        };
+        let types = || operands.map(|id| Hint::Operand(id).resolve(self, module, state));
+        if matches!(op, BinOp::Shl | BinOp::Shr) {
+            let [left_ty, right_ty] = types();
+            let contextual = if hint::untyped(self, module, operands[0]) {
+                hint.resolve(self, module, state)
+                    .filter(|ty| matches!(ty, Ty::Int { .. }))
+            } else {
+                None
+            };
+            let int = Ty::int();
+            let left_ty = contextual.as_ref().or(left_ty.as_ref()).unwrap_or(&int);
+            let right_ty = right_ty.as_ref().unwrap_or(&int);
+            return shift::constant(op, [left, right], [left_ty, right_ty]);
+        }
         if comparison::needs_type(op, &left, &right) {
             return comparison::early(op, &left, &right, types().each_ref().map(Option::as_ref));
         }

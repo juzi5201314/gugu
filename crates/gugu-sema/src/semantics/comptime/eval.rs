@@ -24,7 +24,10 @@ pub mod comparison;
 mod conversion;
 mod fields;
 mod generics;
+mod hint;
 mod operations;
+pub mod shift;
+use hint::Hint;
 #[cfg(test)]
 mod source_tests;
 #[cfg(test)]
@@ -175,6 +178,7 @@ pub(super) struct EvalState<'a> {
     const_arguments: Vec<BTreeMap<String, Option<ConstantValue>>>,
     runtime_parameters: Vec<Vec<usize>>,
     masked_runtime_base: Option<usize>,
+    return_ty: Option<crate::ast::TyId>,
     /// SourceExpand 域的插入上下文与 query 访问；其它域为空。
     expand: Option<ExpandState<'a>>,
     /// `embed_file` 的编译输入根；无文件系统边界的输入为空。
@@ -204,6 +208,7 @@ impl<'a> EvalState<'a> {
             const_arguments: Vec::new(),
             runtime_parameters: Vec::new(),
             masked_runtime_base: None,
+            return_ty: None,
             expand: None,
             embed: None,
         }
@@ -414,6 +419,11 @@ impl Model<'_> {
             ExprKind::Binary { lhs, rhs, op } => {
                 let left = self.constant_type_scoped(module, lhs, stack, locals, lexical)?;
                 let right = self.constant_type_scoped(module, rhs, stack, locals, lexical)?;
+                if matches!(op, BinOp::Shl | BinOp::Shr)
+                    && matches!((&left, &right), (Ty::Int { .. }, Ty::Int { .. }))
+                {
+                    return Ok(left);
+                }
                 if left != right {
                     // 恢复局部绑定类型时，未标注的整数字面量不应抹去另一侧的显式宽度。
                     if lexical && matches!(op, BinOp::Div | BinOp::Rem)
@@ -766,7 +776,7 @@ impl Model<'_> {
             }
         }
         let value = self
-            .value(module, expression, &mut state)
+            .hinted_value(module, expression, &mut state, Hint::Known(ty))
             .map_err(|error| {
                 error.diagnostic(&self.modules[module].arena.exprs[expression.0 as usize].span)
             })?;
@@ -823,6 +833,16 @@ impl Model<'_> {
         expression: ExprId,
         state: &mut EvalState,
     ) -> EvalResult<ConstantValue> {
+        self.hinted_value(module, expression, state, Hint::None)
+    }
+
+    fn hinted_value(
+        &self,
+        module: usize,
+        expression: ExprId,
+        state: &mut EvalState,
+        hint: Hint<'_>,
+    ) -> EvalResult<ConstantValue> {
         let arena = &self.modules[module].arena;
         let span = arena.exprs[expression.0 as usize].span.clone();
         state.step(&span)?;
@@ -838,9 +858,11 @@ impl Model<'_> {
             ExprKind::Paren(inner)
             | ExprKind::Comptime(inner)
             | ExprKind::Unsafe(inner)
-            | ExprKind::TypeApp { base: inner, .. } => self.value(module, inner, state),
+            | ExprKind::TypeApp { base: inner, .. } => {
+                self.hinted_value(module, inner, state, hint)
+            }
             ExprKind::Unary { op, expr } => {
-                let inner = self.value(module, expr, state)?;
+                let inner = self.hinted_value(module, expr, state, hint)?;
                 match (op, inner) {
                     (UnOp::Not, ConstantValue::Bool(value)) => Ok(ConstantValue::Bool(!value)),
                     (UnOp::Neg, ConstantValue::Int(value)) => {
@@ -857,7 +879,10 @@ impl Model<'_> {
                 }
             }
             ExprKind::Binary { lhs, rhs, op } => {
-                let left = self.value(module, lhs, state)?;
+                let shifting = matches!(op, BinOp::Shl | BinOp::Shr);
+                let compared = comparison::is_comparison(op);
+                let left_hint = if compared { Hint::Operand(rhs) } else { hint };
+                let left = self.hinted_value(module, lhs, state, left_hint)?;
                 if matches!(
                     (&left, op),
                     (ConstantValue::Bool(false), BinOp::And)
@@ -865,9 +890,16 @@ impl Model<'_> {
                 ) {
                     return Ok(left);
                 }
-                let right = self.value(module, rhs, state)?;
+                let right_hint = if shifting {
+                    Hint::None
+                } else if compared || matches!(hint, Hint::None) {
+                    Hint::Operand(lhs)
+                } else {
+                    hint
+                };
+                let right = self.hinted_value(module, rhs, state, right_hint)?;
                 charge_concat(op, &left, &right, state, &span)?;
-                self.binary_value(module, [lhs, rhs], op, left, right, state)
+                self.binary_value(module, [lhs, rhs], op, [left, right], state, hint)
                     .ok_or_else(fail)
             }
             ExprKind::Path(path) => self.path_value(module, expression, path, state),
@@ -876,15 +908,17 @@ impl Model<'_> {
             }
             ExprKind::Tuple(elements) if elements.len == 0 => Ok(ConstantValue::Unit),
             ExprKind::Tuple(elements) => {
-                let elements = self.value_list(module, elements, state)?;
+                let elements =
+                    self.hinted_values(module, elements, state, |i| Hint::Element(&hint, i))?;
                 Ok(ConstantValue::Tuple(elements))
             }
             ExprKind::Array(elements) => {
-                let elements = self.value_list(module, elements, state)?;
+                let elements =
+                    self.hinted_values(module, elements, state, |i| Hint::Element(&hint, i))?;
                 Ok(ConstantValue::Array(elements))
             }
             ExprKind::Repeat { elem, count } => {
-                let element = self.value(module, elem, state)?;
+                let element = self.hinted_value(module, elem, state, Hint::Element(&hint, 0))?;
                 let count = self.int_operand(module, count, state)?;
                 let count = usize::try_from(count).map_err(|_| {
                     budget_error(&span, &state.calls, "comptime 数组长度超出宿主可表示范围")
@@ -900,7 +934,12 @@ impl Model<'_> {
                 for field in fields.as_slice(&arena.field_exprs) {
                     let name = self.name(module, field.name).to_owned();
                     let field_value = match field.value {
-                        Some(value) => self.value(module, value, state)?,
+                        Some(value) => self.hinted_value(
+                            module,
+                            value,
+                            state,
+                            Hint::Field(expression, field.name),
+                        )?,
                         None => match state.lookup(&name, &span)? {
                             Some(value) => value,
                             None => self.module_const(module, &[&name], &field.span, state)?,
@@ -952,9 +991,9 @@ impl Model<'_> {
                 else_branch,
             } => {
                 if self.condition(module, cond, state)? {
-                    self.value(module, then_block, state)
+                    self.hinted_value(module, then_block, state, hint)
                 } else if let Some(else_branch) = else_branch {
-                    self.value(module, else_branch, state)
+                    self.hinted_value(module, else_branch, state, hint)
                 } else {
                     Ok(ConstantValue::Unit)
                 }
@@ -999,10 +1038,10 @@ impl Model<'_> {
                 Ok(ConstantValue::Unit)
             }
             ExprKind::Block { stmts, tail } => {
-                state.with_scope(|state| self.block(module, stmts, tail, state))
+                state.with_scope(|state| self.block(module, stmts, tail, state, hint))
             }
             ExprKind::Match { scrutinee, arms } => {
-                self.match_value(module, expression, scrutinee, arms, state)
+                self.match_value(module, expression, scrutinee, arms, state, hint)
             }
             ExprKind::TryOp(inner) => match self.value(module, inner, state)? {
                 ConstantValue::ResultOk(value) => Ok(*value),
@@ -1014,7 +1053,9 @@ impl Model<'_> {
             ExprKind::FString { parts } => self.fstring(module, parts, state),
             ExprKind::Return(value) => {
                 let value = match value {
-                    Some(value) => self.value(module, value, state)?,
+                    Some(value) => {
+                        self.hinted_value(module, value, state, Hint::Declared(state.return_ty))?
+                    }
                     None => ConstantValue::Unit,
                 };
                 Err(EvalError::Unwind(Unwind::Return(value)))
@@ -1070,6 +1111,16 @@ impl Model<'_> {
         elements: AstRange<ExprId>,
         state: &mut EvalState,
     ) -> EvalResult<Vec<ConstantValue>> {
+        self.hinted_values(module, elements, state, |_| Hint::None)
+    }
+
+    fn hinted_values<'h>(
+        &self,
+        module: usize,
+        elements: AstRange<ExprId>,
+        state: &mut EvalState,
+        hint: impl Fn(usize) -> Hint<'h>,
+    ) -> EvalResult<Vec<ConstantValue>> {
         state.alloc(
             u64::from(elements.len).saturating_mul(64),
             &self.modules[module].file.eof_span,
@@ -1077,7 +1128,8 @@ impl Model<'_> {
         elements
             .as_slice(&self.modules[module].arena.expr_ids)
             .iter()
-            .map(|&element| self.value(module, element, state))
+            .enumerate()
+            .map(|(i, &element)| self.hinted_value(module, element, state, hint(i)))
             .collect()
     }
 
@@ -1113,6 +1165,7 @@ impl Model<'_> {
         scrutinee: ExprId,
         arms: AstRange<super::super::super::ast::MatchArm>,
         state: &mut EvalState,
+        hint: Hint<'_>,
     ) -> EvalResult<ConstantValue> {
         let arena = &self.modules[module].arena;
         let scrutinee = self.value(module, scrutinee, state)?;
@@ -1123,7 +1176,7 @@ impl Model<'_> {
             state.frames.push(Vec::new());
             match self.match_pattern(module, arm.pat, &scrutinee, state) {
                 Ok(true) => {
-                    let result = self.value(module, arm.body, state);
+                    let result = self.hinted_value(module, arm.body, state, hint);
                     state.frames.pop();
                     return result;
                 }
@@ -1406,7 +1459,7 @@ impl Model<'_> {
         };
         let result = match declared {
             Ok(ty) => self
-                .value(def.module, value, state)
+                .hinted_value(def.module, value, state, Hint::Known(&ty))
                 .map(|value| in_type(value, &ty)),
             Err(error) => Err(error.into()),
         };
@@ -1669,7 +1722,10 @@ impl Model<'_> {
         } else {
             BTreeMap::new()
         };
-        let arguments = self.value_list(module, args, state)?;
+        let arguments = self.hinted_values(module, args, state, |i| match &definition {
+            Ok(def) => Hint::Argument(*def, i),
+            Err(_) => Hint::None,
+        })?;
         if let Some(value) =
             self.embed_builtin(module, expression, &segments, &arguments, &span, state)?
         {
@@ -1940,10 +1996,19 @@ impl Model<'_> {
                 state.bind(name.clone(), value.clone());
             }
         }
+        let saved_return_ty = std::mem::replace(&mut state.return_ty, declaration.return_ty);
         let result = self
             .bind_parameters(def.module, function, arguments, span, state)
             .map_err(EvalError::from)
-            .and_then(|()| self.value(def.module, body, state));
+            .and_then(|()| {
+                self.hinted_value(
+                    def.module,
+                    body,
+                    state,
+                    Hint::Declared(declaration.return_ty),
+                )
+            });
+        state.return_ty = saved_return_ty;
         state.leave();
         match result {
             Ok(value) | Err(EvalError::Unwind(Unwind::Return(value))) => Ok(value),
@@ -2049,6 +2114,7 @@ impl Model<'_> {
         stmts: AstRange<StmtId>,
         tail: Option<ExprId>,
         state: &mut EvalState,
+        hint: Hint<'_>,
     ) -> EvalResult<ConstantValue> {
         let arena = &self.modules[module].arena;
         for &statement in stmts.as_slice(&arena.stmt_ids) {
@@ -2056,7 +2122,7 @@ impl Model<'_> {
             self.statement(module, statement, state)?;
         }
         match tail {
-            Some(tail) => self.value(module, tail, state),
+            Some(tail) => self.hinted_value(module, tail, state, hint),
             _ => Ok(ConstantValue::Unit),
         }
     }
@@ -2075,7 +2141,7 @@ impl Model<'_> {
         match arena.stmts[statement.0 as usize].kind {
             StmtKind::Let { pat, init, ty, .. } => {
                 let value = match init {
-                    Some(init) => self.value(module, init, state)?,
+                    Some(init) => self.hinted_value(module, init, state, Hint::Declared(ty))?,
                     None => self.uninitialized_array(module, ty, state)?,
                 };
                 self.bind_pattern(module, pat, &value, state)
@@ -2244,8 +2310,8 @@ pub fn evaluate(op: BinOp, a: ConstantValue, b: ConstantValue) -> Option<Constan
             BinOp::BitAnd => ConstantValue::Int(a & b),
             BinOp::BitOr => ConstantValue::Int(a | b),
             BinOp::BitXor => ConstantValue::Int(a ^ b),
-            BinOp::Shl => ConstantValue::Int(a.checked_shl(u32::try_from(b).ok()?)?),
-            BinOp::Shr => ConstantValue::Int(a.checked_shr(u32::try_from(b).ok()?)?),
+            // 移位必须有明确的整数位宽，由调用方走 shift::constant。
+            BinOp::Shl | BinOp::Shr => return None,
             _ => return None,
         },
         (ConstantValue::Bool(a), ConstantValue::Bool(b)) => match op {
