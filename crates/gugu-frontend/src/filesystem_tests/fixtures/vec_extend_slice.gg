@@ -1,0 +1,67 @@
+//! 跨两层页追加切片，已有快照保持原顺序和长度。
+use std.io.{println}
+
+#[allow(large_copy)]
+fn edges() int {
+    let source: [byte; 73] = [0; 73]
+    for i in 0..73 {
+        source[i] = byte(i)
+    }
+    let values = Vec[byte]::new()
+    let alias = values
+    values.extend_from_slice(source[1..1])
+    if !alias.is_empty() {
+        return -1
+    }
+    values.extend_from_slice(source[1..8])
+    let before = alias.iter()
+    alias.extend_from_slice(source[8..67])
+    source[66] = 0
+    if values.len() != 66 || values.pop() != Some(byte(66)) {
+        return -2
+    }
+    values.truncate(64)
+    values.extend_from_slice(source[67..73])
+    for i in 0..64 {
+        if alias.get(i) != Some(byte(i + 1)) {
+            return -3
+        }
+    }
+    for i in 0..6 {
+        if alias.get(64 + i) != Some(byte(i + 67)) {
+            return -4
+        }
+    }
+    for i in 1..8 {
+        if before.next() != Some(byte(i)) {
+            return -5
+        }
+    }
+    if before.next_back() != None {
+        return -6
+    }
+    alias.len()
+}
+
+#[allow(large_copy)]
+fn handles() int {
+    let first = 2
+    let second = 6
+    let source: [&int; 9] = [&first; 9]
+    let values = Vec[&int]::from_slice(source[..8])
+    source[8] = &second
+    values.extend_from_slice(source[8..])
+    source[8] = &first
+    second = 9
+    let before = values.iter()
+    values.clear()
+    let result = 0
+    for value in before {
+        result += *value
+    }
+    result
+}
+
+fn main() {
+    println(edges(), ":", handles())
+}
