@@ -1,0 +1,40 @@
+//! 只读取 Option、Result 的最外层分支。
+use std.io.{println}
+
+struct Entry {
+    name: string
+}
+
+fn requested(hits: &int) Option[Entry] {
+    *hits += 1
+    Some(Entry {
+        name: "茶"
+    })
+}
+
+fn main() {
+    let hits = 0
+    let some = requested(&hits)
+    let none: Option[Entry] = None
+    let nested: Option[Option[Entry]] = Some(None)
+    if some.is_none() || !some.is_some() || none.is_some() || !none.is_none() {
+        panic("option")
+    }
+    if !nested.is_some() || nested.is_none() || !requested(&hits).is_some() {
+        panic("outer")
+    }
+    let good: Result[Option[Entry], Entry] = Ok(None)
+    let bad: Result[Option[Entry], Entry] = Err(Entry {
+        name: "空"
+    })
+    if good.is_err() || !good.is_ok() || !bad.is_err() || bad.is_ok() {
+        panic("result")
+    }
+    let value = match some {
+        Some(item) => item.name, None => ""
+    }
+    let error = match bad {
+        Err(item) => item.name, Ok(_) => ""
+    }
+    println(value, ":", error, ":", hits)
+}

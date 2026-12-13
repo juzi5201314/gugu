@@ -8,4 +8,12 @@ impl[T] Option[T] {
     pub fn ok_or_else[E, F: Fn() E](self: Self, error: F) Result[T, E] {
         match self { Some(value) => Ok(value), None => Err(error()) }
     }
+
+    /// 有值时返回 true，不读取或比较 Some 中的值。
+    pub fn is_some(self: &Self) bool {
+        match *self { Some(_) => true, None => false }
+    }
+
+    /// 没有值时返回 true。
+    pub fn is_none(self: &Self) bool = !self.is_some()
 }

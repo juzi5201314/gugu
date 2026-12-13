@@ -3,4 +3,12 @@ impl[T, E] Result[T, E] {
     pub fn map_err[D, F: Fn(E) D](self: Self, convert: F) Result[T, D] {
         match self { Ok(value) => Ok(value), Err(error) => Err(convert(error)) }
     }
+
+    /// 成功时返回 true，不读取或比较 Ok 中的值。
+    pub fn is_ok(self: &Self) bool {
+        match *self { Ok(_) => true, Err(_) => false }
+    }
+
+    /// 出错时返回 true，不读取或比较 Err 中的值。
+    pub fn is_err(self: &Self) bool = !self.is_ok()
 }

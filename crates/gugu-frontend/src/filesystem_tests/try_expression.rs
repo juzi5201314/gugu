@@ -24,6 +24,16 @@ fn explicit_error_conversion_keeps_successes_and_only_calls_needed_callbacks() {
 }
 
 #[test]
+fn variant_predicates_only_inspect_the_outer_tag_and_keep_payloads_accessible() {
+    let output: Vec<_> =
+        super::printing::output(include_str!("fixtures/variant_predicates.gg"), &[])
+            .into_iter()
+            .flat_map(|(_, bytes)| bytes)
+            .collect();
+    assert_eq!(output, "茶:空:2\n".as_bytes());
+}
+
+#[test]
 fn try_expressions_wrap_success_and_preserve_failure_exits() {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",

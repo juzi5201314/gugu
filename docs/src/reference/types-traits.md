@@ -73,6 +73,10 @@ done
 
 `T` 和 `U` 可以不同，但 `Try::Error` 必须一致，错误类型不会隐式转换。如果包在 `try` 块里，`?` 失败时只退出最内层的 `try` 块；没有 `try` 块才会从当前函数或闭包返回。
 
+只想知道有没有找到分隔符，可以直接写 `line.split_once("=").is_some()`。只想判断解析是否成功，可以用 `int::parse("42", 10).is_ok()`。对应的反向判断是 `is_none()` 和 `is_err()`。这些方法只看最外层，所以对类型为 `Option[Option[int]]` 的 `Some(None)` 调用 `is_some()` 仍返回 `true`。
+
+旧代码如果用 trait 给这些类型扩展了同名方法，点调用会[优先选择固有方法](../spec/functions.md)。要保留原来的自定义判断，例如 `Look` 为 `Option[int]` 实现的 `is_some(self: &Self)`，可以明确写 `Look::is_some(&value)`。
+
 `split_once` 用 `None` 表示找不到分隔符，`int::parse` 则返回带 `ParseIntError` 的 `Result`。下面先用 `ok_or` 把缺少等号转换为字符串错误，便可以用 `?` 取得两段文本。解析数字时，`map_err` 只把错误转换成字符串，成功的整数原样返回。
 
 ```gugu
