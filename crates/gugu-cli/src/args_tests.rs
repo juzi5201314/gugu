@@ -113,6 +113,28 @@ fn fmt_help_explains_read_only_check_and_workspace_selection() {
 }
 
 #[test]
+fn doc_help_clarifies_the_index_and_selected_packages() {
+    let mut root = super::help_tree();
+    let help = root
+        .find_subcommand_mut("doc")
+        .unwrap()
+        .render_help()
+        .to_string();
+    for detail in ["target/doc/index.html", "系统浏览器", "所选包", "依赖包"] {
+        assert!(help.contains(detail), "缺少 {detail}：{help}");
+    }
+    let cli = Cli::try_parse_from(["gugu", "doc", "--workspace", "--open", "--no-deps"]).unwrap();
+    assert!(cli.global.workspace);
+    assert!(matches!(
+        cli.command,
+        Some(Command::Doc {
+            open: true,
+            no_deps: true
+        })
+    ));
+}
+
+#[test]
 fn clean_help_distinguishes_build_outputs_from_both_caches() {
     let mut root = super::help_tree();
     let clean = root.find_subcommand_mut("clean").unwrap();

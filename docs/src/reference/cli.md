@@ -12,7 +12,7 @@
 | `gugu run [target] [-- args]` | 编译并执行（宿主目标） |
 | `gugu test` / `gugu bench` | test/bench 域（宿主目标） |
 | `gugu fmt [--check] [--all]` | 默认写回当前包；`--check` 只检查，`--all` 选择整个工作区 |
-| `gugu doc [--open] [--no-deps]` | 生成 HTML API 文档到 `target/doc/` |
+| `gugu doc [--open] [--no-deps]` | 默认入口是 `target/doc/index.html`。`--open` 在浏览器打开总览，`--no-deps` 只生成所选包的文档 |
 | `gugu clean` | 默认删除构建目录；`--cache` 清理编译缓存，`--registry` 清理 registry 依赖缓存，`--all` 同时处理三者 |
 | `gugu add` / `remove` / `update` / `tree` / `vendor` | 依赖管理 |
 | `gugu package` / `publish` / `yank` / `login` | 发布流 |

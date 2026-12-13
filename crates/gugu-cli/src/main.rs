@@ -266,10 +266,12 @@ pub(crate) enum Command {
         #[arg(long)]
         all: bool,
     },
-    /// 生成 API 文档。
+    /// 生成 API 文档，默认入口为 target/doc/index.html。
     Doc {
+        /// 生成后用系统浏览器打开文档总览。
         #[arg(long)]
         open: bool,
+        /// 只为所选包生成文档，不额外生成依赖包页面。
         #[arg(long)]
         no_deps: bool,
     },

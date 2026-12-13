@@ -2,7 +2,7 @@
 //!
 //! 每个 package 编译 lib target 得到 `DocWorld`，渲染为 `target/doc/<pkg>/` 下的
 //! HTML：模块页列出公共项签名与文档，项链接到带行锚点的源码页。`--no-deps`
-//! 只生成当前 package；默认同时生成锁图中依赖 package 的文档。
+//! 只生成所选 package；默认同时生成锁图中依赖 package 的文档。
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -138,27 +138,30 @@ pub(crate) fn run(options: &GlobalArgs, open: bool, no_deps: bool) -> i32 {
         emit_cli_error(format, &error);
         return 2;
     }
-    match format {
-        OutputFormat::Json | OutputFormat::JsonDiagnosticShort => {
-            emit_event(
-                "doc-generated",
-                json!({
-                    "dir": doc_root.display().to_string(),
-                    "packages": written.iter().map(|(name, _)| name).collect::<Vec<_>>(),
-                }),
-            );
-        }
-        OutputFormat::Text => {
-            if !options.quiet {
-                println!("doc generated: {}", index.display());
-            }
-        }
+    if let Some(payload) = generated_payload(format, &doc_root, &written) {
+        emit_event("doc-generated", payload);
+    } else if format == OutputFormat::Text && !options.quiet {
+        println!("doc generated: {}", index.display());
     }
     if open && !open_browser(&index) {
         emit_cli_error(format, &format!("无法在浏览器打开 `{}`", index.display()));
         return 1;
     }
     0
+}
+
+fn generated_payload(
+    format: OutputFormat,
+    doc_root: &Path,
+    written: &[(String, PathBuf)],
+) -> Option<serde_json::Value> {
+    match format {
+        OutputFormat::Json => Some(json!({
+            "dir": doc_root.display().to_string(),
+            "packages": written.iter().map(|(name, _)| name).collect::<Vec<_>>(),
+        })),
+        OutputFormat::Text | OutputFormat::JsonDiagnosticShort => None,
+    }
 }
 
 /// 文档只生成公开 API：lib target 优先，没有 lib 时退回默认构建目标。
@@ -604,6 +607,22 @@ fn open_browser(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_full_json_reports_the_generated_package_list() {
+        let dir = Path::new("manual");
+        let written = [
+            ("core".into(), dir.join("core")),
+            ("app".into(), dir.join("app")),
+        ];
+        assert_eq!(
+            generated_payload(OutputFormat::Json, dir, &written),
+            Some(json!({ "dir": "manual", "packages": ["core", "app"] }))
+        );
+        for format in [OutputFormat::Text, OutputFormat::JsonDiagnosticShort] {
+            assert_eq!(generated_payload(format, dir, &written), None);
+        }
+    }
 
     #[test]
     fn source_navigation_returns_to_the_module_and_package_above_src() {

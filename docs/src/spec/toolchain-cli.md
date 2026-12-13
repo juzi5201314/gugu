@@ -142,7 +142,11 @@ runtime 契约签名的记录目录不计入 executable mono/GIR/LIR body 数量
 
 在源码页点顶部的模块名可返回对应 API 页，点包名可返回包目录。每个包目录的“所有包”链接都指向本次生成的文档总览。链接使用相对路径，工作区成员和 `deps/` 下的依赖包都可离线浏览。
 
-文档始终由锁定的真实源码编译得到，不读取 `target/` 或缓存中此前生成的文档副本。默认同时生成锁图中非 workspace 成员的依赖 package 文档（写入 `deps/`）：依赖输入与 build/check 走同一条校验路径（缓存、vendor、本地 path），并按锁图记录的特性编译依赖的 lib target；`--no-deps` 只生成当前 package。`--open` 生成后在系统浏览器中打开 index。
+文档始终由锁定的真实源码编译得到，不读取 `target/` 或缓存中此前生成的文档副本。默认同时生成锁图中非 workspace 成员的依赖 package 文档（写入 `deps/`）：依赖输入与 build/check 走同一条校验路径（缓存、vendor、本地 path），并按锁图记录的特性编译依赖的 lib target。
+
+`--no-deps` 只为所选包生成文档，不额外生成依赖包页面。例如 `gugu doc -p core --no-deps` 只生成 `core` 的文档，`gugu doc --workspace --no-deps` 则保留所有选中的工作区成员。`--open` 在生成后用系统浏览器打开文档总览。
+
+总览写入成功后，`--format json` 额外输出一条 `doc-generated` 事件。`payload.dir` 是文档目录，`payload.packages` 按总览顺序列出本次生成的包。`--quiet` 不省略这条 JSON 结果；`json-diagnostic-short` 只保留诊断，不输出 `doc-generated`。
 
 文档编译照常输出诊断（含 `missing_docs` lint，见[格式化与代码风格](format-style.md)）；诊断含错误时退出码非 0，不写出文档。生成模块（`__gugu_` 前缀）不视为对外 API，不参与 `missing_docs`。
 
@@ -299,6 +303,7 @@ NDJSON，每行一个 JSON 对象。信封：
 - `bench-result`：bench 测量
 - `package-resolve`：依赖解析结果
 - `fmt-diff` / `fmt-result`：格式化检查与结果
+- `doc-generated`：API 文档目录和包列表
 - `package-tree`：依赖树结果
 - `publish-result`：package 发布结果
 - `yank-result`：版本撤回结果
