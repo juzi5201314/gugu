@@ -1,4 +1,26 @@
 use std.test.{Bencher}
+use std.path.{OsString}
+
+fn argument(value: string) OsString {
+    match OsString::from_string(value) {
+        Ok(arg) => arg,
+        Err(_) => panic("无效的基准参数"),
+    }
+}
+
+#[used]
+fn benchmark_args(mode: int) Vec[OsString] {
+    let args = Vec[OsString]::new()
+    args.push(argument("bench"))
+    if mode != 0 && mode != 4 { args.push(argument("--list")) }
+    if mode >= 2 { args.push(argument("--exact")) }
+    if mode == 2 {
+        args.push(argument("bench.measured"))
+    } else if mode != 0 {
+        args.push(argument("measured"))
+    }
+    args
+}
 
 #[bench]
 fn measured(b: &Bencher) {

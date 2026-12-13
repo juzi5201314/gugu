@@ -136,6 +136,8 @@ benchmark 构建在 `cfg(bench)` 为真时收集所选 target 的 `#[bench]` 函
 fn name(b: &std.test.Bencher)
 ```
 
+内建 benchmark 运行器和测试运行器共用名称筛选：默认匹配身份子串，`--exact` 要求完整身份。`--list` 按收集顺序输出匹配的 `<身份>: bench`，不创建测量协程，也不执行预热。非列出模式下没有匹配项时输出 `bench result: ok. 0 measured; 0 failed`，成功退出。筛选不改变编译范围，`harness = false` 的入口仍自行处理实参。
+
 benchmark 不能同时标记 `test`、`should_panic` 或 `ignore`，不能是 generic、unsafe、extern 或闭包。每个 benchmark 有独立 panic 边界；panic、未处理的子协程 panic、未执行测量或执行多个顶层测量都会使该 benchmark 失败。
 
 最低 API 为：

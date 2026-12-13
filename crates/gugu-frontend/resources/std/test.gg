@@ -368,11 +368,19 @@ pub fn __run_bench(
     spawn: fn(uint) Join[&BenchSample],
     name: fn(uint) string,
 ) uint {
+    let args = __args()
     let failures: uint = uint(0)
-    let i = 0
-    while uint(i) < count {
+    let matched = false
+    for i in 0..int(count) {
         let id = uint(i)
         let nm = name(id)
+        if !args.accepts(nm) { continue }
+        if args.list {
+            write_str(1, nm)
+            write_str(1, ": bench\n")
+            continue
+        }
+        matched = true
         let group = subtree_group_new()
         subtree_group_attach(group)
         let join = spawn(id)
@@ -398,8 +406,9 @@ pub fn __run_bench(
             }
             failures = failures + 1
         }
-        i = i + 1
-        ()
+    }
+    if !args.list && !matched {
+        write_str(1, "bench result: ok. 0 measured; 0 failed\n")
     }
     failures
 }

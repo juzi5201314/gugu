@@ -1,18 +1,16 @@
 use super::{
     CompileRequest, Compiler, TargetName,
     harness::{Harness, put, word},
+    printing::{capture, captured_stdout},
 };
-use crate::{
-    lir::body::{CallTarget, RuntimeCall},
-    runtime::RuntimeMachineOp,
-};
+use crate::lir::body::{CallTarget, RuntimeCall};
 
 const SAMPLE: u64 = 512;
 const GROUP: u64 = 640;
 const PANIC: u64 = 768;
 const CASE_STATE: u64 = 896;
+const ARG_MODE: u64 = 960;
 
-#[expect(clippy::ptr_arg, reason = "签名需与 call_hook 一致")]
 fn scheduler(
     h: &mut Harness<'_>,
     call: &CallTarget,
@@ -21,6 +19,12 @@ fn scheduler(
 ) -> Option<Vec<u64>> {
     match call {
         CallTarget::Instance(key) => match h.names.get(key).copied() {
+            Some(("std/env.gg", "args")) => Some(h.invoke(
+                "bench.gg",
+                "benchmark_args",
+                &[word(memory, ARG_MODE)],
+                memory,
+            )),
             Some(("std/runtime/scheduler.gg", "subtree_group_new")) => Some(vec![GROUP]),
             Some(("std/runtime/scheduler.gg", "subtree_group_attach")) => Some(vec![]),
             Some(("std/runtime/scheduler.gg", "subtree_group_pending")) => Some(vec![0]),
@@ -29,7 +33,10 @@ fn scheduler(
             }
             _ => None,
         },
-        CallTarget::Runtime(RuntimeCall::Spawn) => Some(vec![1]),
+        CallTarget::Runtime(RuntimeCall::Spawn) => {
+            assert_eq!(word(memory, ARG_MODE), 0, "列出或未匹配时不应运行基准");
+            Some(vec![1])
+        }
         CallTarget::Runtime(RuntimeCall::JoinWait) => {
             put(memory, args[1], SAMPLE);
             Some(vec![if word(memory, CASE_STATE) == 0 { 1 } else { 2 }])
@@ -37,21 +44,6 @@ fn scheduler(
         CallTarget::Runtime(RuntimeCall::JoinPanic) => Some(vec![word(memory, CASE_STATE)]),
         _ => None,
     }
-}
-
-#[expect(clippy::ptr_arg, reason = "签名需与 machine_hook 一致")]
-fn report(
-    h: &mut Harness<'_>,
-    op: RuntimeMachineOp,
-    args: &[u64],
-    memory: &mut Vec<u8>,
-) -> Vec<u64> {
-    assert_eq!(op, RuntimeMachineOp::ReportWrite);
-    assert_eq!(args[0], 1);
-    let bytes = &memory[args[1] as usize..(args[1] + args[2]) as usize];
-    h.calls
-        .push((0, bytes.iter().map(|byte| u64::from(*byte)).collect()));
-    vec![args[2]]
 }
 
 #[test]
@@ -87,7 +79,7 @@ fn benchmark_samples_use_direct_results_and_preserve_reports() {
         put(&mut memory, SAMPLE + index as u64 * 8, value);
     }
     h.call_hook = Some(scheduler);
-    h.machine_hook = Some(report);
+    h.machine_hook = Some(capture);
     put(&mut memory, PANIC, PANIC + 16);
     put(&mut memory, PANIC + 8, 4);
     memory[(PANIC + 16) as usize..(PANIC + 20) as usize].copy_from_slice(b"boom");
@@ -116,11 +108,20 @@ fn benchmark_samples_use_direct_results_and_preserve_reports() {
         put(&mut memory, CASE_STATE + 8, descendants);
         let result = h.invoke("__gugu_harness.gg", "main", &[], &mut memory);
         assert_eq!(result, [failed, failed]);
-        let bytes: Vec<u8> = h
-            .calls
-            .iter()
-            .flat_map(|(_, bytes)| bytes.iter().map(|byte| u8::try_from(*byte).unwrap()))
-            .collect();
-        assert_eq!(String::from_utf8(bytes).unwrap(), expected);
+        assert_eq!(captured_stdout(&h), expected);
+    }
+    for (mode, expected) in [
+        (1, "bench.measured: bench\n"),
+        (2, "bench.measured: bench\n"),
+        (3, ""),
+        (4, "bench result: ok. 0 measured; 0 failed\n"),
+    ] {
+        h.reset_for_next_call(&mut memory);
+        put(&mut memory, ARG_MODE, mode);
+        assert_eq!(
+            h.invoke("__gugu_harness.gg", "main", &[], &mut memory),
+            [0, 0]
+        );
+        assert_eq!(captured_stdout(&h), expected, "mode {mode}");
     }
 }

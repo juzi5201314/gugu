@@ -88,8 +88,11 @@ gugu test --workspace     # 整个工作区
 gugu test --lib           # 只运行库中的测试
 gugu test -p owner/name   # 指定包
 gugu bench                # 运行基准
+gugu bench -- --list      # 内建运行器只列出基准，不预热或测量
 gugu bench --test basic   # 只运行 tests/basic.gg 里的基准，不运行其中的测试
 ```
+
+`--list` 和 `--exact` 由内建运行器处理。若目标设置了 `harness = false`，传 `--list` 也会运行它的 `main`，具体行为由该入口决定。
 
 `test` 和 `bench` 只能在宿主目标上执行。包与目标的选择规则见[包、依赖与构建模型](../spec/packages-builds.md)。
 

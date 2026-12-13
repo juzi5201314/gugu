@@ -260,7 +260,7 @@ pub(crate) enum Command {
     },
     /// 运行基准，可用 --lib、--test <name>、--bench <name> 或 --all-targets。
     Bench {
-        /// 运行器实参。以 `-` 开头的实参须放在 `--` 之后。
+        /// 内建运行器用 `-- --list` 只列出，`-- --exact lib.measured` 按完整身份筛选。
         args: Vec<OsString>,
     },
     /// 默认格式化当前包；-p 选择成员，--all 或 --workspace 选择全部成员。

@@ -138,6 +138,8 @@ runtime 契约签名的记录目录不计入 executable mono/GIR/LIR body 数量
 
 ### `gugu bench`
 
+使用内建运行器时，`gugu bench -- --list` 只列出基准，不运行测量。默认按名称子串筛选，也可用 `gugu bench --lib -- --exact lib.measured` 按完整身份选择。`--list` 与筛选可一起使用。对 `harness = false` 的目标，工具仍会运行自定义入口并原样传递这些参数。
+
 `--test <name>` 只选择该 test target，在 bench 域收集它的 `#[bench]`，不执行该文件的 `#[test]`，也不编译无关的测试目标。名称不存在或所需 feature 未启用时按用法错误拒绝。
 
 编译并运行 benchmark。默认在 bench 域下收集 lib、test 与 bench target 的 `#[bench]`；`--bench <name>` 选择单个 bench target，`--lib` 只编译并运行库内 benchmark，`--all-targets` 编译所有 target，但只执行 lib、test 与 bench 的 benchmark 产物。bench 域不运行 `#[test]` 或文档测试。`harness = false` 的 bench 保留普通 `main` 入口。
