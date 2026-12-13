@@ -409,11 +409,13 @@ read-allows = ["/usr/include/**"]
 
 ## `gugu version` 输出
 
+以下为带提交信息的示例。若构建时未提供提交哈希或日期，对应字段为 `unknown`。`host` 是编译器所在平台；`llvm` 为 `not-used`，表示编译器使用内置后端。
+
 ```text
 gugu 0.1.0 (commit 8f3c2a1 2026-08-31)
 host: x86_64-linux
 unicode: 18.0.0
-llvm: 19.1.0
+llvm: not-used
 ```
 
 `--format json` 时：
@@ -425,7 +427,7 @@ llvm: 19.1.0
   "commit-date": "2026-08-31",
   "host": "x86_64-linux",
   "unicode": "18.0.0",
-  "llvm": "19.1.0"
+  "llvm": "not-used"
 }
 ```
 

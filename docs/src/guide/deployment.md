@@ -1,16 +1,30 @@
 # 部署与发布
 
-本章把产物拿出去：双目标构建、strip、可重现性与 registry 发布。权威定义见[工具链与命令行](../spec/toolchain-cli.md)与[发布与生态](../spec/publishing-ecosystem.md)。
+本章介绍如何为目标平台构建程序、检查产物，以及把源码包发布到 registry。命令和发布规则见[工具链与命令行](../spec/toolchain-cli.md)与[发布与生态](../spec/publishing-ecosystem.md)。
 
 ## 产物
 
+`gugu --version` 中的 `host:` 表示编译器所在的平台。`--target` 选择这次构建的目标平台；没有通过命令行、环境变量或配置文件指定目标时，默认使用宿主平台。当前登记的目标见 [ABI 与兼容性矩阵](../reference/abi-compat.md)：
+
+| 目标名 | 目标平台 | 可执行文件格式 |
+| --- | --- | --- |
+| `x86_64-linux` | Linux x64 | ELF64 |
+| `x86_64-windows` | Windows x64 | PE32+ |
+| `aarch64-linux` | Linux Arm64 | ELF64 |
+| `aarch64-macos` | macOS（Apple 芯片） | Mach-O 64 |
+
+以可执行包 `hello` 为例，在包目录里执行：
+
 ```text
-gugu build                       # target/<目标>/bin/<name>
+gugu build
 gugu build --target x86_64-windows
-gugu build --strip               # 最终镜像 strip：ELF 节表重写 / PE debug 目录清零
+gugu build --target aarch64-linux
+gugu build --target x86_64-linux --strip
 ```
 
-物化布局固定为 `target/<target>/{bin,lib,tests,benches,examples}`，构建日志在 `build-logs/` JSONL。生产镜像是自包含的 ELF/PE，不依赖系统 LLVM、汇编器或链接器。
+在默认输出目录下，Windows 产物是 `target/x86_64-windows/bin/hello.exe`，Linux Arm64 产物是 `target/aarch64-linux/bin/hello`。最后一条命令对 Linux x64 的最终镜像执行 `strip`。其他产物按种类放在同一目标的 `lib/`、`tests/`、`benches/`、`examples/` 中，构建日志在 `target/build-logs/`。
+
+交叉构建成功只说明生成了目标平台的可执行文件，不代表程序已经在该平台运行过。部署前应在目标系统上运行程序、检查动态库依赖并执行测试。编译器登记的目标也不等于已发布的工具链安装包；发布计划见[发布清单](../reference/release-manifest.md#artifacts)。
 
 ## 可重现构建
 
