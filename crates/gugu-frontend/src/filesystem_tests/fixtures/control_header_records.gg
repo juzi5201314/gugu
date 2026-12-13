@@ -1,0 +1,28 @@
+//! 控制流头部的记录构造限制只作用于最外层。
+use std.io.{println}
+
+struct Flag { value: bool }
+
+fn main() {
+    let count = 0
+    while { let f = Flag { value: count < 2 }; f.value } { count += 1 }
+    for ok in { let f = Flag { value: true }; [f.value] } {
+        if ok { count += 2 }
+    }
+    match { Flag { value: count == 4 }.value } {
+        true => println(count),
+        false => println("bad"),
+    }
+    if let Flag { value: true } = match count {
+        4 => Flag { value: true },
+        _ => Flag { value: false },
+    } { println("match") }
+    if true.match { true if Flag { value: true }.value => true, _ => false } {
+        println("guard")
+    }
+    if let Flag { value: true } = select { _ => Flag { value: true } } {
+        println("select")
+    }
+    if f"{Flag { value: true }.value}" == "true" { println("format") }
+    if { Flag { value: true }.value } && count == 4 { println("end") }
+}

@@ -64,7 +64,7 @@ impl Parser<'_> {
             TokenKind::KwLoop => self.parse_loop(),
             TokenKind::KwWhile => self.parse_while(),
             TokenKind::KwFor => self.parse_for(),
-            TokenKind::KwSelect => self.parse_select(),
+            TokenKind::KwSelect => self.with_struct(true, Self::parse_select),
             TokenKind::KwAsync => self.parse_async(),
             TokenKind::KwFn => self.parse_closure(),
             TokenKind::KwReturn => self.parse_return(),
@@ -90,7 +90,8 @@ impl Parser<'_> {
         let mark = self.start();
         self.expect(TokenKind::LBrace, "块需要 `{`");
         let outer_delimiters = std::mem::replace(&mut self.delim_depth, 0);
-        let (stmts, tail) = self.parse_block_contents(false);
+        // 内层块有明确的右花括号，不继承外层控制流头部的记录构造限制。
+        let (stmts, tail) = self.with_struct(true, |parser| parser.parse_block_contents(false));
         self.expect(TokenKind::RBrace, "块需要 `}`");
         self.delim_depth = outer_delimiters;
         self.push_expr(mark, ExprKind::Block { stmts, tail })
@@ -577,7 +578,7 @@ impl Parser<'_> {
         self.bump();
         if self.at(TokenKind::KwMatch) {
             self.bump();
-            let arms = self.parse_match_arms();
+            let arms = self.with_struct(true, Self::parse_match_arms);
             return self.wrap(
                 base,
                 ExprKind::Match {
@@ -626,7 +627,7 @@ impl Parser<'_> {
             | TokenKind::ByteString
             | TokenKind::CString
             | TokenKind::RawString => self.parse_string_lit(),
-            TokenKind::FStringStart => self.parse_fstring(),
+            TokenKind::FStringStart => self.with_struct(true, Self::parse_fstring),
             TokenKind::LBrace => self.parse_block_expr(),
             TokenKind::KwUnsafe => self.parse_unsafe(),
             TokenKind::KwComptime => self.parse_comptime(),
@@ -1186,7 +1187,7 @@ impl Parser<'_> {
         let mark = self.start();
         self.bump();
         let scrutinee = self.with_struct(false, |parser| parser.parse_expression());
-        let arms = self.parse_match_arms();
+        let arms = self.with_struct(true, Self::parse_match_arms);
         self.push_expr(mark, ExprKind::Match { scrutinee, arms })
     }
 

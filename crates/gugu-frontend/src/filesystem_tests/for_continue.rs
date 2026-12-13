@@ -135,6 +135,45 @@ fn control_headers_keep_indices_and_slices_before_the_body() {
 }
 
 #[test]
+fn nested_record_construction_does_not_consume_the_control_body() {
+    use crate::lir::body::{CallTarget, RuntimeCall};
+
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/control_header_records.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    let mut harness = Harness::new(&compiled);
+    harness.machine_hook = Some(super::printing::capture);
+    // 只有默认臂，按 select_commit 的约定立即选中它，不需要调度器。
+    harness.call_hook = Some(|_, target, args, _| match target {
+        CallTarget::Runtime(RuntimeCall::SelectCommit {
+            cases: 0,
+            has_default: true,
+        }) => {
+            assert_eq!(&args[1..], &[0, 1]);
+            Some(vec![1_000_000, 0])
+        }
+        _ => None,
+    });
+    harness.invoke("main.gg", "main", &[], &mut vec![0; 262144]);
+    let actual: Vec<_> = harness
+        .calls
+        .into_iter()
+        .flat_map(|(fd, bytes)| {
+            assert_eq!(fd, 1);
+            bytes.into_iter().map(|b| b as u8)
+        })
+        .collect();
+    assert_eq!(actual, b"4\nmatch\nguard\nselect\nformat\nend\n");
+}
+
+#[test]
 fn index_and_slice_bounds_accept_control_expressions_and_generated_source() {
     check_iteration_output(
         TargetName::X86_64Linux,
