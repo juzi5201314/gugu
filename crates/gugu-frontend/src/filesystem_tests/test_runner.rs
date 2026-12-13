@@ -164,6 +164,54 @@ fn result_details_follow_test_names_even_when_workers_finish_out_of_order() {
     );
 }
 
+#[test]
+fn should_panic_expectations_decode_literals_once_and_distinguish_empty_from_missing() {
+    let output = Compiler::shared().compile_to_lir(CompileRequest::single_file_test(
+        "expected.gg",
+        include_str!("fixtures/test_expectation_strings.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(output.is_success(), "{:?}", output.diagnostics().items());
+    let mut h = Harness::new(&output);
+    let mut memory = vec![0; 65536];
+    for (index, (flags, expected)) in [
+        (2, ""),
+        (6, ""),
+        (0, ""),
+        (6, "page \"tea\""),
+        (6, "a\\b"),
+        (6, "A\nB\tC"),
+        (6, "茶"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let index = [index as u64];
+        assert_eq!(
+            h.invoke(
+                "__gugu_harness.gg",
+                "__gugu_test_flags",
+                &index,
+                &mut memory
+            ),
+            [flags]
+        );
+        let value = h.invoke(
+            "__gugu_harness.gg",
+            "__gugu_test_expect",
+            &index,
+            &mut memory,
+        );
+        let [at, len] = value.as_slice() else {
+            panic!("期望值应为字符串")
+        };
+        assert_eq!(
+            &memory[*at as usize..(*at + *len) as usize],
+            expected.as_bytes()
+        );
+    }
+}
+
 pub(super) fn check_argument_errors(
     harness: &mut Harness<'_>,
     memory: &mut Vec<u8>,

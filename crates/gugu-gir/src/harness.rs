@@ -19,6 +19,7 @@ use gugu_sema::{
     cfg::CfgContext,
     docs::{CodeFence, active_fields, active_variants, doc_line},
     modules::{parse_module, parse_module_in_expansion},
+    token::TokenKind,
 };
 
 /// 生成的 runner 模块逻辑文件名（模块路径即去掉扩展名）。
@@ -33,7 +34,7 @@ struct Case {
     name: String,
     identity: String,
     flags: u64,
-    expect: String,
+    expected_literal: Option<String>,
     returns_result: bool,
 }
 
@@ -260,7 +261,7 @@ fn collect_module(
             continue;
         }
         if marks.test.is_some()
-            && let Some((flags, expect, returns_result)) =
+            && let Some((flags, expected_literal, returns_result)) =
                 validate_test(module, declaration, &marks, source, &name, diagnostics)
         {
             cases.push(Case {
@@ -268,7 +269,7 @@ fn collect_module(
                 name: name.clone(),
                 identity: identity.clone(),
                 flags,
-                expect,
+                expected_literal,
                 returns_result,
             });
         }
@@ -280,7 +281,7 @@ fn collect_module(
                 name,
                 identity,
                 flags: 0,
-                expect: String::new(),
+                expected_literal: None,
                 returns_result: false,
             });
         }
@@ -320,13 +321,13 @@ fn marks(module: &ParsedModule, source: &str, attributes: AstRange<Attribute>) -
             "ignore" => marks.ignore = true,
             "naked" => marks.naked = true,
             "should_panic" => {
-                let eq = body.iter().find_map(|token| {
-                    let text = token.text(source);
-                    text.strip_prefix('"')
-                        .and_then(|rest| rest.strip_suffix('"'))
-                        .map(str::to_owned)
-                });
-                marks.should_panic = Some(eq);
+                // 属性校验已限定 eq 载荷为一个字符串记号。连同引号保留原拼写，
+                // 在生成的期望表中按普通字符串解码一次，避免对反斜杠二次转义。
+                let literal = body
+                    .iter()
+                    .find(|token| token.kind == TokenKind::String)
+                    .map(|token| token.text(source).to_owned());
+                marks.should_panic = Some(literal);
             }
             _ => {}
         }
@@ -335,7 +336,7 @@ fn marks(module: &ParsedModule, source: &str, attributes: AstRange<Attribute>) -
 }
 
 /// `#[test]` 签名校验：无参、无泛型、非 unsafe/naked/extern，返回 `()` 或 `Result[_, E]`。
-/// 返回（flags, expect, returns_result）。
+/// 返回（flags, expected_literal, returns_result）。
 fn validate_test(
     module: &ParsedModule,
     declaration: &FnDecl,
@@ -343,7 +344,7 @@ fn validate_test(
     source: &str,
     name: &str,
     diagnostics: &mut Vec<Diagnostic>,
-) -> Option<(u64, String, bool)> {
+) -> Option<(u64, Option<String>, bool)> {
     if name.is_empty() {
         diagnostics.push(invalid("测试函数必须有名字", &declaration.span));
         return None;
@@ -394,15 +395,15 @@ fn validate_test(
     if marks.ignore {
         flags |= FLAG_IGNORE;
     }
-    let mut expect = String::new();
+    let mut expected_literal = None;
     if let Some(eq) = &marks.should_panic {
         flags |= FLAG_SHOULD_PANIC;
         if let Some(eq) = eq {
             flags |= FLAG_EXPECT;
-            expect = eq.clone();
+            expected_literal = Some(eq.clone());
         }
     }
-    Some((flags, expect, returns_result))
+    Some((flags, expected_literal, returns_result))
 }
 
 /// `#[bench]` 签名校验：恰好 `fn name(b: &std.test.Bencher)`，无 test/should_panic/ignore。
@@ -641,7 +642,7 @@ fn build_doctest(
         name: name.to_owned(),
         identity: format!("doctest:{}:{}:{}", owner.path, doctest.line, doctest.index),
         flags: 0,
-        expect: String::new(),
+        expected_literal: None,
         returns_result,
     };
     Ok((module, case))
@@ -750,7 +751,7 @@ fn manifest_source(cases: &[Case], benches: &[Case], test: bool) -> String {
     emit_table(
         &mut out,
         "__gugu_test_name",
-        cases.iter().map(|case| case.identity.clone()),
+        cases.iter().map(|case| gugu_string(&case.identity)),
     );
     emit_table(
         &mut out,
@@ -760,7 +761,11 @@ fn manifest_source(cases: &[Case], benches: &[Case], test: bool) -> String {
     emit_table(
         &mut out,
         "__gugu_test_expect",
-        cases.iter().map(|case| gugu_string(&case.expect)),
+        cases.iter().map(|case| {
+            case.expected_literal
+                .clone()
+                .unwrap_or_else(|| "\"\"".to_owned())
+        }),
     );
     out.push_str(&format!(
         "pub fn __gugu_bench_count() uint = {}\n",
@@ -778,7 +783,7 @@ fn manifest_source(cases: &[Case], benches: &[Case], test: bool) -> String {
     emit_table(
         &mut out,
         "__gugu_bench_name",
-        benches.iter().map(|case| case.identity.clone()),
+        benches.iter().map(|case| gugu_string(&case.identity)),
     );
     out.push_str("fn main() Result[(), uint] {\n    let failed = ");
     out.push_str(if test {
@@ -792,7 +797,6 @@ fn manifest_source(cases: &[Case], benches: &[Case], test: bool) -> String {
 
 /// `pub fn name(index: uint) string/uint { match ... }` 查表。
 fn emit_table(out: &mut String, name: &str, values: impl Iterator<Item = String>) {
-    let values: Vec<String> = values.collect();
     let ty = if name.contains("flags") {
         "uint"
     } else {
@@ -802,12 +806,8 @@ fn emit_table(out: &mut String, name: &str, values: impl Iterator<Item = String>
     out.push_str(&format!(
         "pub fn {name}(index: uint) {ty} {{\n    match index {{\n"
     ));
-    for (index, value) in values.iter().enumerate() {
-        let value = if ty == "string" && !value.starts_with('"') {
-            gugu_string(value)
-        } else {
-            value.clone()
-        };
+    // 调用方传入已编码的完整字面量，无需根据首字符猜测是否已转义。
+    for (index, value) in values.enumerate() {
         out.push_str(&format!("        {index} => {value},\n"));
     }
     out.push_str(&format!("        _ => {fallback},\n    }}\n}}\n"));

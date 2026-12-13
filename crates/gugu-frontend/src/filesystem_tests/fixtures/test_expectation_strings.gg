@@ -1,0 +1,34 @@
+//! 测试消息使用普通字符串转义。
+/// 测试期望值。
+#[test]
+#[should_panic(eq = "page \"tea\"")]
+fn quoted() { panic("page \"tea\"") }
+
+/// 测试期望值。
+#[test]
+#[should_panic(eq = "a\\b")]
+fn slash() { panic("a\\b") }
+
+/// 测试期望值。
+#[test]
+#[should_panic(eq = "A\nB\tC")]
+fn spaced() { panic("A\nB\tC") }
+
+/// 测试期望值。
+#[test]
+#[should_panic(eq = "\u{8336}")]
+fn unicode() { panic("茶") }
+
+/// 测试期望值。
+#[test]
+#[should_panic(eq = "")]
+fn empty() { panic("") }
+
+/// 不指定消息。
+#[test]
+#[should_panic]
+fn any() { panic("any") }
+
+/// 无预期。
+#[test]
+fn ordinary() {}

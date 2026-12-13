@@ -134,7 +134,7 @@ fn inc(i: int) int = i + 1
 
 测试顶层返回后，运行器等待该测试创建的所有仍存活后代协程；这些后代只归属于创建它们的测试，即使 Join 已丢弃。后代全部结束后才确定该测试结果。共享全局/static 仍可使不同测试发生数据竞争，运行器不通过串行化掩盖该程序错误。
 
-`#[should_panic]` 只匹配测试顶层协程逃出的 panic；被 `std.panic.catch` 或 `Join.wait()` 处理的 panic不算。`eq` 只比较 `Panic.message` 的 UTF-8 内容，不比较位置。`#[ignore]` 与 `#[should_panic]` 可以同时出现，显式执行 ignored 测试时仍检查 panic 条件。
+`#[should_panic]` 只匹配测试顶层协程逃出的 panic；被 `std.panic.catch` 或 `Join.wait()` 处理的 panic不算。`eq` 只比较 `Panic.message` 的 UTF-8 内容，不比较位置。`eq` 中的转义与普通字符串相同，只解码一次；写 `eq = ""` 只匹配空消息，省略 `eq` 才匹配任意消息。`#[ignore]` 与 `#[should_panic]` 可以同时出现，显式执行 ignored 测试时仍检查 panic 条件。
 
 失败报告至少包含测试身份、失败类别、主源位置和可用的 `Panic`/`Print` 内容。测试进程最终退出码：所有实际执行的测试成功为 0，只要一个失败或运行器自身初始化失败即非 0；忽略和零匹配不算失败。
 
