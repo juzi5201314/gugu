@@ -61,6 +61,8 @@
 
 创建新 package 或 workspace。`--lib` 创建 lib package，`--bin` 创建 bin package（默认），`--workspace` 创建 workspace 根（`members = ["*"]` 且 `exclude = ["target", "vendor", ".*"]`）。默认排除构建目录、依赖副本和根下以点开头的目录，避免把 `.git`、`.gugu` 等当作成员。该排除项只写入新清单，不改变已有工作区的 glob 规则。生成的 `gugu.toml` 只含必要字段。`init` 不覆盖已存在的 `src/main.gg`/`src/lib.gg` 入口；骨架文件一律不覆盖已有路径。
 
+创建普通包前，`new` 和 `init` 会检查从目录名推导出的包名。`std` 是保留名称；例如 `gugu new STD` 会在创建目录或写入文件前以退出码 `2` 拒绝。纯工作区不推导包名，因此 `gugu new --workspace std` 仍可使用。
+
 在 `new` 和 `init` 子命令中，`--bin` 是选择包类型的开关，不接收目标名。`gugu new --bin hello` 与 `gugu new hello --bin` 都在 `hello` 目录创建可执行包，`gugu init --bin` 使用当前目录。`build` 等命令仍支持用 `--bin <name>` 选择目标。
 
 `new --workspace` 和 `init --workspace` 只写工作区清单，不从根目录名推导包名，也不生成 `src/` 入口。根目录名不必是合法的包名；各成员包仍按包名规则检查。`--workspace` 不能和 `--lib`、`--bin` 同时指定；冲突时命令以退出码 `2` 拒绝，且不会创建目录或写文件。

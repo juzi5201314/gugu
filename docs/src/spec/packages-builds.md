@@ -77,7 +77,7 @@ required-features = ["cli"]
 
 `package.name` 是当前 package 的短名；`package.owner` 与短名组成 registry 规范名 `owner/name`。发布到 registry 时二者都必须存在；只供本地 path 使用且 `publish = false` 的 package 可以省略 owner。`package.version` 使用 SemVer 2.0.0；本地未写时为 `0.0.0`，发布时必须显式填写。
 
-owner 和短名分别只能含小写 ASCII 字母、数字和 `-`，长度为 1–64，不能以 `-` 开头或结尾。registry 在自身范围内保证 `owner/name` 唯一。依赖别名必须是合法 Gugu 标识符；未显式写别名时，规范包名最后一段把 `-` 换成 `_` 得到默认别名，冲突时必须显式改名。
+owner 和短名分别只能含小写 ASCII 字母、数字和 `-`，长度为 1–64，不能以 `-` 开头或结尾。`std` 保留给标准库，不能用作 package 短名或依赖别名。registry 在自身范围内保证 `owner/name` 唯一。依赖别名必须是合法 Gugu 标识符；未显式写别名时，规范包名最后一段把 `-` 换成 `_` 得到默认别名，冲突时必须显式改名。
 
 `authors`、`description`、`license`、`repository`、`homepage`、`documentation`、`readme`、`keywords`、`categories` 和 `[metadata.<tool>]` 是发布元数据，不影响编译缓存，除非 build.gg 显式读取并登记相应清单输入。`publish = false` 禁止发布。
 

@@ -157,9 +157,12 @@ fn scaffold_package_name(dir: &Path, options: &GlobalArgs) -> Result<Option<Stri
     if matches!(options.bin, Some(Some(_))) {
         return Err("`new` 和 `init` 的 `--bin` 不接收目标名".to_owned());
     }
-    package_name_from(dir)
-        .map(Some)
-        .ok_or_else(|| format!("无法从目录名推导合法 package 名：`{}`", dir.display()))
+    let name = package_name_from(dir)
+        .ok_or_else(|| format!("无法从目录名推导合法 package 名：`{}`", dir.display()))?;
+    if name == "std" {
+        return Err("package 名 `std` 是保留名称，请使用其他目录名".to_owned());
+    }
+    Ok(Some(name))
 }
 
 /// 生成 package 骨架（`--bin`/`--lib`/`--workspace`）。
@@ -953,27 +956,37 @@ mod tests {
     }
 
     #[test]
-    fn scaffold_writes_bin_manifest() {
-        let dir = std::env::temp_dir().join(format!("gugu-scaffold-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let options = GlobalArgs {
-            lib: false,
-            workspace: false,
+    fn reserved_scaffold_name_is_rejected_before_writing() {
+        let temp = tempfile::tempdir().unwrap();
+        for name in ["std", "STD", "._Std-."] {
+            let path = temp.path().join(name);
+            let message = scaffold(&path, &GlobalArgs::default()).unwrap_err();
+            assert!(message.contains("`std`"));
+            assert!(!path.exists());
+        }
+        let dir = temp.path().join("std");
+        fs::create_dir(&dir).unwrap();
+        let lib = GlobalArgs {
+            lib: true,
             ..GlobalArgs::default()
         };
-        let written = scaffold(&dir, &options).unwrap();
+        assert!(scaffold(&dir, &lib).is_err());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+        let workspace = GlobalArgs {
+            workspace: true,
+            ..GlobalArgs::default()
+        };
+        assert_eq!(scaffold(&dir, &workspace).unwrap(), [dir.join("gugu.toml")]);
+    }
+
+    #[test]
+    fn scaffold_writes_bin_manifest() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("My-App");
+        let written = scaffold(&dir, &GlobalArgs::default()).unwrap();
         let manifest = fs::read_to_string(dir.join("gugu.toml")).unwrap();
         assert!(manifest.contains("[package]"));
-        assert!(
-            manifest.contains(
-                &dir.file_name()
-                    .unwrap()
-                    .to_string_lossy()
-                    .to_string()
-                    .to_lowercase()
-            )
-        );
+        assert!(manifest.contains("name = \"my-app\""));
         assert!(written.iter().any(|path| path.ends_with("main.gg")));
         let entry = fs::read_to_string(dir.join("src/main.gg")).unwrap();
         assert_eq!(entry, "fn main() {}\n");
@@ -981,6 +994,5 @@ mod tests {
             gugu_compiler::format_source("src/main.gg", &entry).unwrap(),
             entry
         );
-        let _ = fs::remove_dir_all(&dir);
     }
 }
