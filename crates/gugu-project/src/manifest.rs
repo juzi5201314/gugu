@@ -305,7 +305,8 @@ pub(crate) fn build_package(manifest: &Path) -> Result<Package, ProjectError> {
             .unwrap_or_else(|| "0.0.0".to_owned()),
         declared_features,
         targets,
-    ))
+    )
+    .with_readme(package.readme.clone()))
 }
 
 pub(crate) fn validate_package_identity(

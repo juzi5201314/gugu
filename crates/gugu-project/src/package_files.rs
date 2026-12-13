@@ -63,16 +63,27 @@ impl PackageFiles {
             .get_mut("gugu.toml")
             .ok_or_else(|| invalid_error(root, "归档中缺少 gugu.toml"))?;
         crate::dependencies::normalize_archive_manifest(workspace.root(), package, manifest)?;
+        let invalid = |message| crate::ProjectError::InvalidManifest {
+            path: package.manifest().to_owned(),
+            message,
+        };
+        if let Some(path) = package.readme()
+            && (crate::dependencies::has_windows_drive_prefix(path) || !files.contains_key(path))
+        {
+            return Err(invalid(format!(
+                "[package].readme `{path}` 未进入当前包归档，请指定包内的普通文件"
+            )));
+        }
         for target in package.targets() {
             let entry = target.entry();
             let path = entry
                 .strip_prefix(root)
                 .ok()
                 .and_then(Path::to_str)
-                .ok_or_else(|| invalid_error(entry, "target 入口必须位于包目录内"))?
+                .ok_or_else(|| invalid("target 入口必须位于包目录内".to_owned()))?
                 .replace(std::path::MAIN_SEPARATOR, "/");
             if !files.contains_key(&path) {
-                return Err(invalid_error(entry, "target 入口未进入当前包归档").into());
+                return Err(invalid(format!("target 入口 `{path}` 未进入当前包归档")));
             }
         }
         Ok(Self::new(files)?)

@@ -134,6 +134,7 @@ pub struct Package {
     owner: Option<String>,
     name: String,
     version: String,
+    readme: Option<String>,
     declared_features: Vec<String>,
     targets: Vec<Target>,
 }
@@ -155,6 +156,7 @@ impl Package {
             owner,
             name,
             version,
+            readme: None,
             declared_features,
             targets,
         }
@@ -183,6 +185,18 @@ impl Package {
     /// 返回 package 版本；未填写时为 `0.0.0`。
     pub fn version(&self) -> &str {
         &self.version
+    }
+
+    pub(crate) fn with_readme(mut self, readme: Option<String>) -> Self {
+        self.readme = readme;
+        self
+    }
+
+    /// 清单显式声明的包内说明文件，按当前包根解析。
+    pub fn readme(&self) -> Option<&str> {
+        self.readme
+            .as_deref()
+            .map(|path| path.trim_start_matches("./"))
     }
 
     /// 返回规范 package 身份；没有 owner 时只有短名。

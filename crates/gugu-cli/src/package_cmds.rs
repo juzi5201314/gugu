@@ -307,7 +307,7 @@ pub(crate) fn collect_archive_files(
         {
             return false;
         }
-        if is_protected(path) {
+        if package.readme() == Some(path) || is_protected(path) {
             return true;
         }
         if !include.is_empty() && !include.iter().any(|p| glob_match(p, path)) {

@@ -222,7 +222,9 @@ runtime 契约签名的记录目录不计入 executable mono/GIR/LIR body 数量
 
 生成发布归档、文件清单和 package checksum，见[发布与生态](publishing-ecosystem.md)。不改变 registry 状态。一次只能打包一个 package；默认选中多个成员时，用 `-p` 选定唯一 package。归档写到 `<target-dir>/package/<name>-<version>.tar.gz`。无论从 workspace 根还是成员目录执行，默认的 `<target-dir>` 都是 workspace 根下的 `target/`，可通过 `--target-dir`、`GUGU_TARGET_DIR` 或配置覆盖。
 
-归档内容遵守清单 `include`/`exclude`；默认排除 `target/`、`vendor/`、VCS 元数据、`gugu.lock`、编辑器临时文件、系统文件与常见凭据文件；默认排除始终生效，`include`/`exclude` 均不能恢复这些文件。`gugu.toml`、`build.gg` 与选中 target 的源码属于受保护集合：无论 `include`/`exclude` 如何配置都进入归档，保证归档可独立解析。
+归档内容遵守清单 `include`/`exclude`；默认排除 `target/`、`vendor/`、VCS 元数据、`gugu.lock`、编辑器临时文件、系统文件与常见凭据文件；默认排除始终生效，`include`/`exclude` 均不能恢复这些文件。`gugu.toml`、`build.gg`、显式声明的 `package.readme` 与选中 target 的源码属于受保护集合：无论 `include`/`exclude` 如何配置都进入归档，保证归档可独立解析。
+
+若声明的 `readme` 或 target 入口无法进入归档，`package --list`、`package` 和 `publish --dry-run` 都在写入归档或锁文件前报告清单错误。
 
 `gugu package --list` 和实际归档都跳过嵌套的版本控制目录。例如 `docs/.svn/entries` 不会进入包，`docs/.svn-guide/index.md` 则照常应用 `include`/`exclude`。
 

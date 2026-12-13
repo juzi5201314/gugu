@@ -203,6 +203,87 @@ fn archive_skips_version_control_directories_without_hiding_ignore_files() {
 }
 
 #[test]
+fn archive_protects_only_the_exact_declared_readme_including_inherited_paths() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let member = root.join("core");
+    fs::create_dir_all(member.join("src")).unwrap();
+    fs::create_dir_all(member.join("docs")).unwrap();
+    fs::write(member.join("src/lib.gg"), "").unwrap();
+    fs::write(member.join("docs/说明.md"), "member").unwrap();
+    fs::write(member.join("docs/draft.md"), "draft").unwrap();
+    fs::write(
+        root.join("gugu.toml"),
+        r#"
+[workspace]
+members = ["core"]
+[workspace.package]
+readme = "./docs/说明.md"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        member.join("gugu.toml"),
+        r#"
+[package]
+name = "core"
+readme.workspace = true
+include = ["src/**"]
+exclude = ["docs"]
+"#,
+    )
+    .unwrap();
+    let project = Project::discover(&member).unwrap();
+    let package = project.current_package().unwrap();
+    let files = collect_archive_files(&project, package, &GlobalArgs::default()).unwrap();
+    assert_eq!(files.files()["docs/说明.md"].as_slice(), b"member");
+    assert!(!files.files().contains_key("docs/draft.md"));
+    let options = GlobalArgs {
+        target_dir: Some(member.join("docs")),
+        ..GlobalArgs::default()
+    };
+    let error = collect_archive_files(&project, package, &options).unwrap_err();
+    assert!(error.contains("readme"), "{error}");
+}
+
+#[test]
+fn declared_readme_must_be_a_file_in_the_selected_archive() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::create_dir_all(root.join("docs")).unwrap();
+    fs::write(root.join("src/lib.gg"), "").unwrap();
+    fs::write(root.join("docs/gugu.toml"), "[package]\nname = \"docs\"\n").unwrap();
+    fs::write(root.join("docs/README.md"), "child").unwrap();
+    fs::write(root.join("gugu.lock"), "unchanged").unwrap();
+    for path in [
+        "missing.md",
+        "src",
+        "../README.md",
+        "gugu.lock",
+        "docs/README.md",
+    ] {
+        fs::write(
+            root.join("gugu.toml"),
+            format!("[package]\nname = \"app\"\nreadme = \"{path}\"\n"),
+        )
+        .unwrap();
+        let project = Project::discover(root).unwrap();
+        let package = project.current_package().unwrap();
+        let error = collect_archive_files(&project, package, &GlobalArgs::default()).unwrap_err();
+        assert!(
+            error.contains("gugu.toml") && error.contains("readme") && error.contains(path),
+            "{error}"
+        );
+        assert!(!root.join("target").exists());
+    }
+    assert_eq!(
+        fs::read_to_string(root.join("gugu.lock")).unwrap(),
+        "unchanged"
+    );
+}
+
+#[test]
 fn member_archive_uses_the_workspace_target_directory() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();

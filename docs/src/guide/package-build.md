@@ -77,6 +77,8 @@ license = "MIT"
 
 工作区根如果也是一个包，`gugu package -p <根包名> --list` 只预览根包本身，不会把子包一起装进去。实际打包时，归档里的 `gugu.toml` 不再要求工作区成员目录存在；从 `workspace.dependencies` 继承的依赖会写成独立条目。源清单保持不变。
 
+如果包的说明文件不在默认位置，在 `[package]` 中设置 `readme = "docs/说明.md"`。即使只用 `include = ["src/**"]`，`gugu package --list` 仍应列出这份说明，但不会因此把 `docs/` 下的草稿一起收进来。
+
 ## build.gg 与权限门
 
 包可以提供 `build.gg` 构建脚本生成源码模块（`emit_module` 的产物进编译闭包）。权限门默认关闭：构建脚本可直接读写宿主文件系统，需显式传 `--permission` 启用检查，再按 `--*-allows` 预授权：
