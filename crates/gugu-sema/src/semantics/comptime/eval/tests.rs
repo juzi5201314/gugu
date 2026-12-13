@@ -189,6 +189,26 @@ fn a_panic_in_a_reached_match_guard_is_not_a_mismatch() {
 }
 
 #[test]
+fn binary32_literals_round_before_operations_even_without_a_checked_body() {
+    for source in [
+        "fn f() f32 = 16777216.0 + 1.0 - 16777216.0\nconst VALUE = f()",
+        "fn f(v: f32) f32 = v - 16777216.0\nconst VALUE = f(16777217.0)",
+        "fn f() f32 { let v: [f32; 2] = [16777217.0, 16777216.0]; v[0] - v[1] }\nconst VALUE = f()",
+    ] {
+        assert_eq!(
+            evaluate_last_constant(source).unwrap(),
+            ConstantValue::Float32(0),
+            "{source}"
+        );
+    }
+    let wide = "fn f() f64 = 16777216.0 + 1.0 - 16777216.0\nconst VALUE = f()";
+    assert_eq!(
+        evaluate_last_constant(wide).unwrap(),
+        ConstantValue::Float(1f64.to_bits())
+    );
+}
+
+#[test]
 fn inferred_constant_types_combine_arms_and_keep_comparison_results_boolean() {
     for (expression, expected) in [
         ("if true { u128(-1) } else { 0 }", ConstantValue::Int(-1)),

@@ -825,15 +825,21 @@ impl Model<'_> {
         state.step(&span)?;
         let fail = || self.fail(module, expression, "需要可求值的编译期表达式");
         let checked = match arena.exprs[expression.0 as usize].kind {
-            ExprKind::Binary { .. } | ExprKind::Unary { .. } => {
-                self.constant_types.get(module, expression)
-            }
+            ExprKind::Literal(LitKind::Float { .. })
+            | ExprKind::Binary { .. }
+            | ExprKind::Unary { .. } => self.constant_types.get(module, expression),
             _ => None,
         };
         let hint = checked.as_ref().map_or(hint, Hint::Known);
         match arena.exprs[expression.0 as usize].kind {
             ExprKind::Literal(lit) => {
                 let value = self.literal_value(module, lit).ok_or_else(fail)?;
+                // 先把操作数舍入到目标精度，再逐步进行浮点运算，不能等到整条表达式返回。
+                if matches!(value, ConstantValue::Float(_))
+                    && let Some(ty @ Ty::Float(32)) = hint.resolve(self, module, state)
+                {
+                    return Ok(in_type(value, &ty));
+                }
                 // 存储位型为负说明幅值至少是 2^127。正字面量处在有符号上下文时
                 // 交由类型检查器指出越界，避免后续运算把它误当成已求出的负数。
                 if matches!(&value, ConstantValue::Int(v) if *v < 0)

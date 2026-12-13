@@ -1,0 +1,50 @@
+//! binary32 的舍入发生在每一步，而不是等到整个常量写回时。
+use std.io.{println}
+
+fn direct() f32 = 16777216.0 + 1.0 - 16777216.0
+
+fn via_local() f32 {
+    let value = 16777217.0 - 16777216.0
+    let narrow: f32 = value
+    narrow
+}
+
+fn selected() f32 {
+    let pair: [f32; 2] = [16777216.0 + 1.0, 16777216.0]
+    pair[0] - pair[1]
+}
+
+fn projected() f32 = [[16777217.0 - 16777216.0], [f32(1.0)]][0][0]
+
+fn wide() f64 = 16777216.0 + 1.0 - 16777216.0
+
+fn score() int {
+    let bits = 0
+    if direct() == 0.0 {
+        bits += 1
+    }
+    if via_local() == 0.0 {
+        bits += 2
+    }
+    if selected() == 0.0 {
+        bits += 4
+    }
+    if wide() == 1.0 {
+        bits += 8
+    }
+    if (16777216.0 + 1.0 - 16777216.0) == f32(0.0) {
+        bits += 16
+    }
+    bits
+}
+
+const EARLY: int = score()
+const SIZE: int = int(projected()) + 1
+const ROW: [int; SIZE] = [7; SIZE]
+
+fn main() {
+    let later = comptime {
+        score()
+    }
+    println(EARLY, ":", later, ":", score(), ":", SIZE, ":", ROW.len())
+}

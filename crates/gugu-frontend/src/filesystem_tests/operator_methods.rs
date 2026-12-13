@@ -57,6 +57,14 @@ fn constant_branch_widths_agree_across_early_late_and_runtime_evaluation() {
 }
 
 #[test]
+fn constant_f32_rounds_each_step_in_shapes_and_value_initializers() {
+    check_order(
+        include_str!("fixtures/constant_float_rounding.gg"),
+        b"31:31:31:1:1\n",
+    );
+}
+
+#[test]
 fn inferred_constant_groups_are_available_to_following_declarations() {
     check_order(
         include_str!("fixtures/constant_inferred_groups.gg"),

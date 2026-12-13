@@ -8,7 +8,7 @@ use crate::semantics::{
     },
     model::ArrayLength,
 };
-use crate::{Diagnostic, DiagnosticCode};
+use crate::{Diagnostic, DiagnosticCode, Span, ast::LitKind};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, HashMap, HashSet},
@@ -24,19 +24,54 @@ enum Request {
 struct Pending {
     visiting: HashMap<Request, Vec<DefRef>>,
     complete: HashSet<Request>,
-    widths: BTreeMap<(usize, u32), Width>,
+    widths: BTreeMap<(usize, u32), NumericWidth>,
+    inference_sites: HashMap<usize, Vec<Span>>,
+}
+
+impl Pending {
+    // 局部绑定的后续用法和聚合中的浮点字面量都可能依赖周围约束。
+    // 每个模块只索引一次，不能为每个长度请求反复扫描整份 AST。
+    fn needs_context(&mut self, module: usize, arena: &crate::ast::AstArena, span: &Span) -> bool {
+        let sites = self.inference_sites.entry(module).or_insert_with(|| {
+            let bindings = arena
+                .stmts
+                .iter()
+                .filter(|stmt| matches!(stmt.kind, StmtKind::Let { ty: None, .. }))
+                .map(|stmt| stmt.span.clone());
+            let literals = arena
+                .exprs
+                .iter()
+                .filter(|expr| matches!(expr.kind, ExprKind::Literal(LitKind::Float { .. })))
+                .map(|expr| expr.span.clone());
+            let mut sites: Vec<_> = bindings.chain(literals).collect();
+            sites.sort_unstable_by_key(Span::start);
+            sites
+        });
+        let first = sites.partition_point(|site| site.start() < span.start());
+        sites[first..]
+            .iter()
+            .take_while(|site| site.start() <= span.end())
+            .any(|site| span.contains(site))
+    }
 }
 
 #[derive(Default)]
 pub(in crate::semantics) struct ConstantTypes {
     forming: Option<(TargetName, RefCell<Pending>)>,
-    resolved: Vec<Vec<Option<Width>>>,
+    resolved: Vec<Vec<Option<NumericWidth>>>,
     shapes: RefCell<BTreeMap<(usize, u32), i128>>,
 }
 
-fn width(ty: &Ty) -> Option<Width> {
+#[derive(Clone, Copy)]
+enum NumericWidth {
+    Integer(Width),
+    Float(u16),
+}
+
+fn width(ty: &Ty) -> Option<NumericWidth> {
     match *ty {
-        Ty::Int { signed, bits } => Some(Width { signed, bits }),
+        Ty::Int { signed, bits } => Some(NumericWidth::Integer(Width { signed, bits })),
+        Ty::Float(bits) => Some(NumericWidth::Float(bits)),
         _ => None,
     }
 }
@@ -72,7 +107,7 @@ impl ConstantTypes {
     }
 
     pub(in crate::semantics) fn get(&self, module: usize, id: ExprId) -> Option<Ty> {
-        let Width { signed, bits } = match &self.forming {
+        let width = match &self.forming {
             Some((_, requests)) => *requests.borrow().widths.get(&(module, id.0))?,
             None => self
                 .resolved
@@ -81,7 +116,10 @@ impl ConstantTypes {
                 .copied()
                 .flatten()?,
         };
-        Some(Ty::Int { signed, bits })
+        Some(match width {
+            NumericWidth::Integer(Width { signed, bits }) => Ty::Int { signed, bits },
+            NumericWidth::Float(bits) => Ty::Float(bits),
+        })
     }
 
     pub(in crate::semantics) fn shape(&self, module: usize, expr: ExprId) -> Option<i128> {
@@ -115,8 +153,12 @@ impl ConstantTypes {
                 if let Some(width) = width {
                     hash.update(&(module as u64).to_le_bytes());
                     hash.update(&(index as u64).to_le_bytes());
-                    hash.update(&[u8::from(width.signed)]);
-                    hash.update(&width.bits.to_le_bytes());
+                    let (kind, bits) = match *width {
+                        NumericWidth::Integer(Width { signed, bits }) => (u8::from(signed), bits),
+                        NumericWidth::Float(bits) => (2, bits),
+                    };
+                    hash.update(&[kind]);
+                    hash.update(&bits.to_le_bytes());
                 }
             }
         }
@@ -212,11 +254,8 @@ impl Model<'_> {
             if pending.complete.contains(&request) {
                 return Ok(());
             }
-            // 没有待推断的绑定时，已有签名和表达式提示就足够。不为一个常量路径
-            // 顺带要求调用的整个签名就绪（签名中的数组长度可能正引用本常量）。
-            if !self.modules[module].arena.stmts.iter().any(|stmt| {
-                matches!(stmt.kind, StmtKind::Let { ty: None, .. }) && span.contains(&stmt.span)
-            }) {
+            // 已有签名和表达式提示足够时，不为一个常量路径顺带要求整个调用签名就绪。
+            if !pending.needs_context(module, &self.modules[module].arena, span) {
                 pending.complete.insert(request);
                 return Ok(());
             }
