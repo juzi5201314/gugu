@@ -794,7 +794,7 @@ pub(crate) fn run_yank(package_name: &str, version: &str, undo: bool, options: &
 }
 
 /// `gugu update --precise <v>`：把 `-p` 指定 package 的 registry 候选
-/// 收窄到精确版本后重解析，写入新锁。
+/// 收窄到精确版本后重解析；在可写模式下保存新锁。
 pub(crate) fn run_update_precise(version: &str, options: &GlobalArgs) -> i32 {
     let format = format_of(options);
     let Some(package_name) = options.package.as_deref() else {
@@ -814,13 +814,9 @@ pub(crate) fn run_update_precise(version: &str, options: &GlobalArgs) -> i32 {
         Err(code) => return code,
     };
     let path = project.lock_path();
-    let existing = if path.exists() {
-        match LockGraph::read(&path) {
-            Ok(graph) => Some(graph),
-            Err(error) => return fail(format, 1, error.to_string()),
-        }
-    } else {
-        None
+    let existing = match crate::lock_scope::read_existing(&path, options.locked) {
+        Ok(existing) => existing,
+        Err(message) => return fail(format, 1, message),
     };
     let (lock_candidates, git_candidates) = existing
         .as_ref()
@@ -837,13 +833,20 @@ pub(crate) fn run_update_precise(version: &str, options: &GlobalArgs) -> i32 {
     };
     let request =
         fetch.resolution_request(target, session.aliases(), lock_candidates, git_candidates);
-    let graph = match resolution::precise_graph(&project, options, package_name, version, request) {
-        Ok(graph) => graph,
+    let resolution = match resolution::precise_graph(
+        &project,
+        options,
+        package_name,
+        version,
+        request,
+        existing.as_ref(),
+    ) {
+        Ok(resolution) => resolution,
         Err(message) => return fail(format, 1, message),
     };
-    match graph.write(&path) {
+    match resolution.persist(&path, options) {
         Ok(()) => 0,
-        Err(error) => fail(format, 1, error.to_string()),
+        Err(message) => fail(format, 1, message),
     }
 }
 

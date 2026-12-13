@@ -95,7 +95,7 @@ CLI 的 build/check、run/test/bench、doc 与 build task 把 `resolve_project_l
 
 `lock_scope::resolve` 先按所选根解析。非刷新命令选择部分成员时，如果所得图与现有锁不同，只有在锁覆盖所选图、且用同一份候选索引对全工作区重算后规范编码完全一致时才保留整份锁。额外检查不重新抓取索引，也不把未选成员的根 feature 或依赖输入带入本次命令。
 
-`RegistryFetch::resolution_request` 为普通解析和精确更新合并锁候选与已刷新的索引记录，仅替换 registry 身份和包名都相符的旧候选。精确更新再按版本过滤目标 registry 包，并复用 `lock_scope::resolve_roots` 设置每个成员的 feature；只有目标 registry 包确实进入结果时才写锁。
+`RegistryFetch::resolution_request` 为普通解析和精确更新合并锁候选与已刷新的索引记录，仅替换 registry 身份和包名都相符的旧候选。精确更新再按版本过滤目标 registry 包，并复用 `lock_scope::resolve` 设置每个成员的 feature 并检查锁一致性；目标 registry 包必须确实进入结果。普通和精确更新共用 `read_existing` 与 `Resolution::persist`，只读模式不得创建、改写或重新排版锁文件。
 
 本节不负责 registry 协议、发布签名或 patch 远程输入；这些能力由[发布与生态](../spec/publishing-ecosystem.md)规定。下载、缓存、checksum 与 vendor 见下一节。
 

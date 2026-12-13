@@ -1000,20 +1000,8 @@ pub(crate) fn resolve_project_lock(
     refresh: bool,
 ) -> Result<(LockGraph, Vec<DependencyInput>), ()> {
     let path = project.lock_path();
-    let existing = if path.exists() {
-        Some(LockGraph::read(&path).map_err(|error| {
-            emit_cli_error(format, &error.to_string());
-        })?)
-    } else {
-        if options.locked {
-            emit_cli_error(
-                format,
-                &format!("--locked 要求锁文件存在：`{}`", path.display()),
-            );
-            return Err(());
-        }
-        None
-    };
+    let existing = lock_scope::read_existing(&path, options.locked)
+        .map_err(|message| emit_cli_error(format, &message))?;
     let (registry_packages, git_packages) = existing
         .as_ref()
         .map(candidates_from_lock)
@@ -1031,10 +1019,7 @@ pub(crate) fn resolve_project_lock(
         })?;
     let request =
         fetch.resolution_request(target, session.aliases(), registry_packages, git_packages);
-    let lock_scope::Resolution {
-        graph,
-        keep_workspace_lock,
-    } = lock_scope::resolve(
+    let resolution = lock_scope::resolve(
         project,
         packages,
         options,
@@ -1053,7 +1038,7 @@ pub(crate) fn resolve_project_lock(
     // 缺失的 registry 归档按锁 checksum 下载入库；--deny-yanked 在此生效。
     registry_cmds::ensure_registry_inputs(
         &session,
-        &graph,
+        &resolution.graph,
         &cache,
         &fetch.yanked,
         options.offline,
@@ -1062,7 +1047,7 @@ pub(crate) fn resolve_project_lock(
     )
     .map_err(|_| ())?;
     let inputs = prepare_dependency_inputs(
-        &graph,
+        &resolution.graph,
         &cache,
         project.workspace().root(),
         &project.workspace().root().join("vendor"),
@@ -1071,12 +1056,10 @@ pub(crate) fn resolve_project_lock(
     .map_err(|error| {
         emit_cli_error(format, &error.to_string());
     })?;
-    if !options.locked && !keep_workspace_lock {
-        graph.write(&path).map_err(|error| {
-            emit_cli_error(format, &error.to_string());
-        })?;
-    }
-    Ok((graph, inputs))
+    resolution
+        .persist(&path, options)
+        .map_err(|message| emit_cli_error(format, &message))?;
+    Ok((resolution.graph, inputs))
 }
 
 fn run_project_compile(options: &GlobalArgs, target: TargetName, check_only: bool) -> i32 {

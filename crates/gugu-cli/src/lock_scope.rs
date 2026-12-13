@@ -1,13 +1,38 @@
 //! 保留有效的工作区锁，同时只把所选根的解析结果交给当前命令。
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::Path};
 
 use gugu_compiler::{LockGraph, Package, Project, ResolveOptions};
 
 use crate::{GlobalArgs, enabled_features};
 
+pub(super) fn read_existing(path: &Path, locked: bool) -> Result<Option<LockGraph>, String> {
+    if path
+        .try_exists()
+        .map_err(|error| format!("读取 `{}` 失败：{error}", path.display()))?
+    {
+        return LockGraph::read(path)
+            .map(Some)
+            .map_err(|error| error.to_string());
+    }
+    if locked {
+        return Err(format!("--locked 要求锁文件存在：`{}`", path.display()));
+    }
+    Ok(None)
+}
+
+#[derive(Debug)]
 pub(super) struct Resolution {
     pub(super) graph: LockGraph,
-    pub(super) keep_workspace_lock: bool,
+    keep_workspace_lock: bool,
+}
+
+impl Resolution {
+    pub(super) fn persist(&self, path: &Path, options: &GlobalArgs) -> Result<(), String> {
+        if !options.locked && !self.keep_workspace_lock {
+            self.graph.write(path).map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
 }
 
 pub(super) fn resolve(
@@ -134,6 +159,36 @@ mod tests {
             .unwrap();
         let lock = LockGraph::from_toml(&all.to_toml().unwrap()).unwrap();
         (dir, project, lock)
+    }
+
+    #[test]
+    fn readonly_refresh_requires_a_current_lock_and_preserves_its_original_text() {
+        let (_dir, project, lock) = fixture();
+        let path = project.lock_path();
+        let options = GlobalArgs {
+            locked: true,
+            ..GlobalArgs::default()
+        };
+        assert!(read_existing(&path, true).unwrap_err().contains("--locked"));
+        assert!(read_existing(&path, false).unwrap().is_none());
+        let source = format!("# 手工注释\n{}", lock.to_toml().unwrap());
+        fs::write(&path, &source).unwrap();
+        let existing = read_existing(&path, true).unwrap();
+        let refresh = |roots: &[&Package]| {
+            resolve(
+                &project,
+                roots,
+                &options,
+                ResolveOptions::default(),
+                existing.as_ref(),
+                true,
+            )
+        };
+        let full = project.select_packages(None, true).unwrap();
+        refresh(&full).unwrap().persist(&path, &options).unwrap();
+        let app = project.select_packages(Some("app"), false).unwrap();
+        assert!(refresh(&app).unwrap_err().contains("--locked"));
+        assert_eq!(fs::read_to_string(path).unwrap(), source);
     }
 
     #[test]

@@ -43,7 +43,8 @@ pub(super) fn precise_graph(
     package_name: &str,
     version: &str,
     mut request: ResolveOptions,
-) -> Result<LockGraph, String> {
+    existing: Option<&LockGraph>,
+) -> Result<lock_scope::Resolution, String> {
     if options.offline
         && !request
             .registry_packages
@@ -63,13 +64,14 @@ pub(super) fn precise_graph(
         return Err(format!("registry 中没有 `{package_name}@{version}` 候选"));
     }
     // -p 在此指定依赖，工作区成员仍全部作为根，feature 选择与普通解析保持一致。
-    let graph = lock_scope::resolve_roots(project, project.packages(), options, request)?;
-    let selected = graph.packages.iter().find(|package| {
+    let roots = project.packages().iter().collect::<Vec<_>>();
+    let resolution = lock_scope::resolve(project, &roots, options, request, existing, true)?;
+    let selected = resolution.graph.packages.iter().find(|package| {
         package.id.name() == package_name
             && matches!(package.id.source(), PackageSource::Registry { .. })
     });
     match selected {
-        Some(package) if package.id.version().to_string() == version => Ok(graph),
+        Some(package) if package.id.version().to_string() == version => Ok(resolution),
         Some(package) => Err(format!(
             "解析结果 `{package_name}@{}` 与 --precise {version} 不一致",
             package.id.version()
@@ -143,8 +145,16 @@ core = { package = "acme/core", registry = "team", version = "1.2", default-feat
         assert_eq!(request.registry_packages.len(), 3);
         assert!(request.registry_packages.contains(&candidate(OTHER, 6)));
         assert!(!request.registry_packages.contains(&candidate(TEAM, 7)));
-        let graph =
-            precise_graph(&project, &options, "acme/core", "1.8.0", request.clone()).unwrap();
+        let graph = precise_graph(
+            &project,
+            &options,
+            "acme/core",
+            "1.8.0",
+            request.clone(),
+            None,
+        )
+        .unwrap()
+        .graph;
         let root = graph
             .packages
             .iter()
@@ -152,7 +162,44 @@ core = { package = "acme/core", registry = "team", version = "1.2", default-feat
             .unwrap();
         assert_eq!(root.features[&DependencyDomain::Normal], ["simd"]);
         assert_eq!(root.dependencies[0].package, candidate(TEAM, 8).id);
-        assert!(precise_graph(&project, &options, "acme/core", "1.6.0", request).is_err());
+        assert!(precise_graph(&project, &options, "acme/core", "1.6.0", request, None).is_err());
+    }
+
+    #[test]
+    fn readonly_precise_update_rejects_different_versions_before_persisting() {
+        let (_dir, project) = project(
+            "[package]\nname = \"app\"\n[dependencies]\ncore = { package = \"acme/core\", registry = \"team\", version = \"1\" }\n",
+        );
+        let initial = precise_graph(
+            &project,
+            &GlobalArgs::default(),
+            "acme/core",
+            "1.8.0",
+            request(),
+            None,
+        )
+        .unwrap();
+        let path = project.lock_path();
+        let source = format!("# 保留\n{}", initial.graph.to_toml().unwrap());
+        fs::write(&path, &source).unwrap();
+        let options = GlobalArgs {
+            locked: true,
+            ..GlobalArgs::default()
+        };
+        let existing = lock_scope::read_existing(&path, true).unwrap();
+        let update = |version| {
+            precise_graph(
+                &project,
+                &options,
+                "acme/core",
+                version,
+                request(),
+                existing.as_ref(),
+            )
+        };
+        update("1.8.0").unwrap().persist(&path, &options).unwrap();
+        assert!(update("1.9.0").unwrap_err().contains("--locked"));
+        assert_eq!(fs::read_to_string(path).unwrap(), source);
     }
 
     #[test]
@@ -204,6 +251,7 @@ core = { package = "acme/core", registry = "team", version = "2", optional = tru
             "acme/core",
             "1.8.0",
             request(),
+            None,
         )
         .unwrap_err();
         assert!(

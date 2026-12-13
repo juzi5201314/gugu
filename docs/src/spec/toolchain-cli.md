@@ -192,6 +192,8 @@ runtime 契约签名的记录目录不计入 executable mono/GIR/LIR body 数量
 
 `update --precise` 中的 `-p` 指定 registry 依赖，解析根仍是全工作区。精确更新使用与普通解析相同的 registry 别名、目标与 feature 选择；同名同版本的 path 或 Git 包不能代替目标 registry 包。离线时可从锁中选择已有候选，不能选择的版本不会改写原锁。
 
+`update` 和 `update --precise` 都遵守 `--locked`、`--frozen` 和非空 `GUGU_LOCKED`。只读时要求锁文件已存在且重新解析的图与原锁一致；需要新增、删除或改变锁记录时失败。即使一致也不重写文件，保留原有注释和排版。单独的 `--offline` 只禁用网络，不禁止在本地更新锁。
+
 执行型收集选择（`test`/`bench` 默认全量、`--all-targets`、`--lib`）在 workspace 中允许成员没有对应 target，该成员被跳过；显式或单 target 选择（`run`、`--test <name>`、`--bench <name>`）始终要求匹配：所需 feature 未启用、名称缺失或无任何匹配 target 时按用法错误拒绝，退出码 `2`。
 
 收集选择结束后，若整个所选 package 集没有可执行 target，命令以退出码 `0` 输出一次零用例摘要：test 为 `test result: ok. 0 passed; 0 failed; 0 ignored`，bench 为 `bench result: ok. 0 measured; 0 failed`。`--quiet` 保留摘要；JSON 分别发布成功且计数为零的 `test-result` 或 `bench-result` 事件，`json-diagnostic-short` 不发布成功摘要。

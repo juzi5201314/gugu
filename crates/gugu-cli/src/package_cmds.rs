@@ -106,11 +106,8 @@ pub(crate) fn run_update(precise: Option<&str>, options: &GlobalArgs) -> i32 {
         Ok(target) => target,
         Err(code) => return code,
     };
-    // update 允许改写锁文件：屏蔽 --locked 的只读检查。
-    let mut relaxed = options.clone();
-    relaxed.locked = false;
-    // update 重新抓取索引：锁覆盖不阻止看到新版本候选。
-    match load_project(&relaxed, target, true) {
+    // 刷新候选不代表允许写锁；保留用户的 --locked、--frozen 与环境配置。
+    match load_project(options, target, true) {
         Ok(_) => 0,
         Err(code) => code,
     }
