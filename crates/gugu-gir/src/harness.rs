@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use gugu_base::{
     diagnostics::{Diagnostic, DiagnosticCode},
     source::{
-        ExpansionId, ExpansionInput, SourceFileId, SourceMap, SourceSlot, SourceSnapshot, Span,
+        ExpansionInput, SourceFileId, SourceMap, SourceSlot, SourceSnapshot, Span,
         target_owns_module,
     },
 };
@@ -17,7 +17,7 @@ use gugu_sema::{
         VariantKind, Visibility,
     },
     cfg::CfgContext,
-    docs::{CodeFence, active_fields, active_variants, doc_line},
+    docs::{CodeFence, active_fields, active_variants, attribute_doc_line},
     modules::{parse_module, parse_module_in_expansion},
     token::TokenKind,
 };
@@ -82,7 +82,7 @@ pub fn apply(
         collect_module(
             module,
             index,
-            source.content(),
+            source_map,
             &mut cases,
             &mut benches,
             &mut doctests,
@@ -136,7 +136,7 @@ fn push_doctest(
     })?;
     let expansion = source_map
         .register_expansion(ExpansionInput {
-            parent: ExpansionId::ROOT,
+            parent: doctest.fence.expansion(),
             macro_call: doctest.fence.clone(),
             macro_definition: doctest.fence.clone(),
             generated_source: file,
@@ -196,7 +196,7 @@ fn push_generated(
 fn collect_module(
     module: &mut ParsedModule,
     module_index: usize,
-    source: &str,
+    sources: &SourceMap,
     cases: &mut Vec<Case>,
     benches: &mut Vec<Case>,
     doctests: &mut Vec<Doctest>,
@@ -208,7 +208,7 @@ fn collect_module(
     collect_doctests(
         module,
         module_index,
-        source,
+        sources,
         module.file.inner_attributes,
         &mut doc_index,
         doctests,
@@ -222,13 +222,13 @@ fn collect_module(
             collect_doctests(
                 module,
                 module_index,
-                source,
+                sources,
                 attributes,
                 &mut doc_index,
                 doctests,
             );
         });
-        let marks = marks(module, source, item.attributes);
+        let marks = marks(module, sources, item.attributes);
         if marks.test.is_none() && marks.bench.is_none() {
             continue;
         }
@@ -262,7 +262,7 @@ fn collect_module(
         }
         if marks.test.is_some()
             && let Some((flags, expected_literal, returns_result)) =
-                validate_test(module, declaration, &marks, source, &name, diagnostics)
+                validate_test(module, declaration, &marks, &name, diagnostics)
         {
             cases.push(Case {
                 module: module.path.clone(),
@@ -274,7 +274,7 @@ fn collect_module(
             });
         }
         if marks.bench.is_some()
-            && validate_bench(module, declaration, &marks, source, diagnostics).is_some()
+            && validate_bench(module, declaration, &marks, diagnostics).is_some()
         {
             benches.push(Case {
                 module: module.path.clone(),
@@ -298,7 +298,7 @@ struct Marks {
 }
 
 /// 读 item 上的 harness 相关属性名；`should_panic` 带 eq 载荷。
-fn marks(module: &ParsedModule, source: &str, attributes: AstRange<Attribute>) -> Marks {
+fn marks(module: &ParsedModule, sources: &SourceMap, attributes: AstRange<Attribute>) -> Marks {
     let mut marks = Marks::default();
     for attribute in attributes.as_slice(&module.arena.attrs) {
         let (open, close) = match attribute.kind {
@@ -312,6 +312,10 @@ fn marks(module: &ParsedModule, source: &str, attributes: AstRange<Attribute>) -
             } => (token_open as usize + 1, token_close as usize),
             AttrKind::Doc { .. } | AttrKind::InnerDoc { .. } => continue,
         };
+        let source = sources
+            .snapshot(attribute.span.file())
+            .expect("测试属性源码快照")
+            .content();
         let body = &module.tokens.tokens[open..close];
         let Some(first) = body.first() else { continue };
         let name = first.text(source);
@@ -341,7 +345,6 @@ fn validate_test(
     module: &ParsedModule,
     declaration: &FnDecl,
     marks: &Marks,
-    source: &str,
     name: &str,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Option<(u64, Option<String>, bool)> {
@@ -376,7 +379,7 @@ fn validate_test(
                         .segments
                         .as_slice(&module.arena.segments)
                         .last()
-                        .map(|segment| span_text(source, &segment.span));
+                        .map(|segment| module.tokens.intern.get_str(segment.name));
                     if last == Some("Result") {
                         true
                     } else {
@@ -411,7 +414,6 @@ fn validate_bench(
     module: &ParsedModule,
     declaration: &FnDecl,
     marks: &Marks,
-    source: &str,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Option<()> {
     if declaration.generics.len != 0
@@ -433,7 +435,7 @@ fn validate_bench(
         ));
         return None;
     }
-    if matches!(declaration.return_ty, Some(ty) if !unit_ty(module, source, ty)) {
+    if matches!(declaration.return_ty, Some(ty) if !unit_ty(module, ty)) {
         diagnostics.push(invalid("#[bench] 函数不能带返回值", &declaration.span));
         return None;
     }
@@ -457,7 +459,9 @@ fn validate_bench(
                         .segments
                         .as_slice(&module.arena.segments)
                         .last()
-                        .is_some_and(|segment| span_text(source, &segment.span) == "Bencher"),
+                        .is_some_and(|segment| {
+                            module.tokens.intern.get_str(segment.name) == "Bencher"
+                        }),
                     _ => false,
                 },
                 _ => false,
@@ -473,7 +477,7 @@ fn validate_bench(
     Some(())
 }
 
-fn unit_ty(module: &ParsedModule, _source: &str, ty: TyId) -> bool {
+fn unit_ty(module: &ParsedModule, ty: TyId) -> bool {
     matches!(
         module.arena.tys[ty.0 as usize].kind,
         TyKind::Tuple(range) if range.len == 0
@@ -496,12 +500,6 @@ fn invalid(message: &str, span: &Span) -> Diagnostic {
         message.to_owned(),
         Some(span.clone()),
     )
-}
-
-fn span_text<'a>(source: &'a str, span: &Span) -> &'a str {
-    source
-        .get(span.start() as usize..span.end() as usize)
-        .unwrap_or_default()
 }
 
 /// 成员与所属项共用文件内序号，先访问声明本身，再按源码顺序访问启用的成员。
@@ -548,7 +546,7 @@ fn visit_item_docs(module: &ParsedModule, item: &Item, mut visit: impl FnMut(Ast
 fn collect_doctests(
     module: &ParsedModule,
     module_index: usize,
-    source: &str,
+    sources: &SourceMap,
     attributes: AstRange<Attribute>,
     doc_index: &mut u32,
     doctests: &mut Vec<Doctest>,
@@ -556,8 +554,7 @@ fn collect_doctests(
     let mut lines = attributes
         .as_slice(&module.arena.attrs)
         .iter()
-        .filter(|attr| matches!(attr.kind, AttrKind::Doc { .. } | AttrKind::InnerDoc { .. }))
-        .map(|attr| (doc_line(span_text(source, &attr.span)), &attr.span));
+        .filter_map(|attr| Some((attribute_doc_line(sources, attr)?, &attr.span)));
     while let Some((line, span)) = lines.next() {
         let Some((fence, info)) = CodeFence::open(line) else {
             continue;
@@ -625,8 +622,7 @@ fn build_doctest(
         let Some((_, _, result)) = validate_test(
             &module,
             &module.arena.fns[function.0 as usize],
-            &marks(&module, &source, attributes),
-            &source,
+            &marks(&module, source_map, attributes),
             "main",
             &mut diagnostics,
         ) else {

@@ -161,6 +161,48 @@ fn doctest_member_collection_preserves_source_order_and_skips_disabled_members()
 }
 
 #[test]
+fn generated_cases_use_their_own_attributes_signature_and_docs() {
+    let compiler = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS);
+    let tests = compiler.compile_sema_for_test(CompileRequest::single_file_test(
+        "main.gg",
+        include_str!("../fixtures/harness_generated.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(tests.is_success(), "{:?}", tests.diagnostics().items());
+    let manifest = generated(&tests, "__gugu_harness");
+    assert_eq!(
+        names_table(&manifest),
+        [
+            "doctest:main:2:0",
+            "main.generated",
+            "main.matched",
+            "main.ordinary",
+            "main.skipped",
+        ]
+    );
+    assert!(manifest.contains("match __gugu_t_1()"));
+    assert!(manifest.contains(r#"2 => "茶\n水","#));
+    assert!(manifest.contains("4 => uint(1),"));
+    assert!(generated(&tests, "__gugu_doctest_0").contains("twice(2)"));
+    let sources = tests.source_map();
+    let doctest = sources.file_id("__gugu_doctest_0").unwrap();
+    let expansion = sources
+        .expansions()
+        .iter()
+        .find(|record| record.generated_source() == doctest)
+        .unwrap();
+    assert_eq!(expansion.parent(), expansion.macro_call().expansion());
+    assert_eq!(expansion.macro_call().line(), 2);
+    let bench = compiler.compile_sema_for_test(CompileRequest::single_file_bench(
+        "main.gg",
+        include_str!("../fixtures/harness_generated_bench.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(bench.is_success(), "{:?}", bench.diagnostics().items());
+    assert!(generated(&bench, "__gugu_harness").contains(r#"0 => "main.generated","#));
+}
+
+#[test]
 fn bench_domain_collects_benches() {
     let output = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS).compile_full_for_test(
         CompileRequest::single_file_bench(

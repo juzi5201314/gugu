@@ -1,0 +1,27 @@
+//! 宏生成的用例按展开后的属性与文档行收集。
+comptime source {
+    std.syntax.parse_items(raw"""/// 示例。
+/// ```gugu
+/// if twice(2) != 4 { panic("wrong") }
+/// ```
+pub fn twice(n: int) int = n + n
+
+/// 生成的结果。
+#[test]
+fn generated() Result[(), int] = Ok(())
+
+/// 预期消息。
+#[test]
+#[should_panic(eq = "茶\n水")]
+fn matched() { panic("茶\n水") }
+
+/// 忽略的测试。
+#[test]
+#[ignore]
+fn skipped() {}
+""")
+}
+
+/// 手写的测试。
+#[test]
+fn ordinary() {}

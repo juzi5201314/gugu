@@ -59,23 +59,10 @@ pub fn doc_text(
 ) -> Option<String> {
     let mut text = String::new();
     for attribute in attributes.as_slice(arena_attrs) {
-        if !matches!(
-            attribute.kind,
-            AttrKind::Doc { .. } | AttrKind::InnerDoc { .. }
-        ) {
-            continue;
+        if let Some(line) = attribute_doc_line(source_map, attribute) {
+            text.push_str(line);
+            text.push('\n');
         }
-        // 宏生成的项带生成快照 span：按 span.file 取源，禁止用宿主源切片。
-        let Some(source) = source_map
-            .snapshot(attribute.span.file())
-            .map(|snapshot| snapshot.content())
-        else {
-            continue;
-        };
-        text.push_str(doc_line(
-            &source[attribute.span.start() as usize..attribute.span.end() as usize],
-        ));
-        text.push('\n');
     }
     let text = text.trim_end().to_owned();
     if text.trim().is_empty() {
@@ -83,6 +70,21 @@ pub fn doc_text(
     } else {
         Some(text)
     }
+}
+
+/// 展开的注释使用自己的快照；API 文档和测试清单均不能用宿主文件解释其偏移。
+pub fn attribute_doc_line<'a>(source_map: &'a SourceMap, attribute: &Attribute) -> Option<&'a str> {
+    if !matches!(
+        attribute.kind,
+        AttrKind::Doc { .. } | AttrKind::InnerDoc { .. }
+    ) {
+        return None;
+    }
+    let span = &attribute.span;
+    let source = source_map.snapshot(span.file())?.content();
+    Some(doc_line(
+        source.get(span.start() as usize..span.end() as usize)?,
+    ))
 }
 
 /// `///`/`//!` 注释行去掉前缀后的正文。

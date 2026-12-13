@@ -1,0 +1,11 @@
+//! 宏生成的基准签名。
+use std.test.{Bencher, black_box}
+
+comptime source {
+    std.syntax.parse_items(raw"""/// 求和。
+#[bench]
+fn generated(b: &Bencher) {
+    b.iter(fn() { _ = black_box(1 + 1) })
+}
+""")
+}
