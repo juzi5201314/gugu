@@ -2,6 +2,25 @@
 
 本章从一个空目录开始，创建并运行一个 Gugu 程序，再用测试验证循环的取值范围。语言规则见[语言规范](../spec/overview.md)。
 
+## 准备命令行
+
+先在终端运行 `gugu --version`。如果能看到版本号和 `host:` 开头的宿主目标，就可以直接新建包。
+
+如果还没有 `gugu` 命令，可以从源码构建。先准备 Git、最新稳定版 Rust（含 Cargo）和本机的 C 编译、链接工具。已有源码时，只需在仓库根目录执行最后一条命令。
+
+```text
+git clone https://github.com/juzi5201314/gugu.git
+cd gugu
+cargo build --locked -p gugu-cli --bin gugu
+```
+
+默认产物是仓库里的 `target/debug/gugu`（Windows 下为 `gugu.exe`）。在仓库根目录把它所在的目录加到当前终端的搜索路径，切换到示例目录后也能直接运行 `gugu`：
+
+- Bash 或 Zsh：`export PATH="$PWD/target/debug:$PATH"`
+- PowerShell：`$env:Path = "$PWD\target\debug;$env:Path"`
+
+如果自定义了 Cargo 的构建目录，把上面的 `target` 换成实际目录。再次运行 `gugu --version` 确认命令可用，然后在同一终端切换到准备存放示例的空目录。
+
 ## 新建包
 
 ```text
