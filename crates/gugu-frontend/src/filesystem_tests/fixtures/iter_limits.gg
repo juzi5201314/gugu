@@ -1,0 +1,99 @@
+//! 跳过与限量的惰性迭代器。
+struct Counter { n: int, limit: int }
+impl Iter for Counter {
+    type Item = int
+    fn next(self: &Self) Option[int] {
+        self.n += 1
+        if self.n > self.limit { panic("取了多余的元素") }
+        Some(self.n)
+    }
+}
+
+fn lazy() int {
+    let calls = 0
+    let source = Counter { n: 0, limit: 4 }
+    let mapped = source.map(fn(n: int) int { calls += 1; n })
+    let page = mapped.skip(2).take(2)
+    if calls != 0 { return -1 }
+    if page.next() != Some(3) || calls != 3 { return -2 }
+    if page.next() != Some(4) || calls != 4 { return -3 }
+    if page.next() != None || page.next() != None { return -4 }
+    calls
+}
+
+fn limits() int {
+    let source = Counter { n: 0, limit: 0 }
+    if source.skip(5).take(0).next() != None { return -1 }
+    let data = Vec[int]::new()
+    if data.iter().skip(1).next() != None { return -2 }
+    data.push(5)
+    if data.iter().skip(3).next() != None { return -3 }
+    let items = data.iter().skip(0).take(3).collect()
+    if items.len() != 1 { return -4 }
+    items[0]
+}
+
+fn snapshot() int {
+    let data = Vec[int]::new()
+    for n in 1..6 { data.push(n) }
+    let iter = data.iter()
+    _ = iter.next()
+    let page = iter.skip(1).take(2)
+    _ = data.set(2, 99)
+    let result = 0
+    for value in page { result = result * 10 + value }
+    if iter.next() != Some(2) || page.next() != Some(3) { return -1 }
+    result
+}
+
+fn composed() int {
+    let source = Counter { n: 0, limit: 6 }
+    let even = source.filter(fn(n: int) bool = n % 2 == 0)
+    even.skip(1).take(2).fold(0, fn(total: int, n: int) int = total * 10 + n)
+}
+
+fn nested() int {
+    let data = Vec[Option[int]]::new()
+    data.push(Some(7))
+    data.push(None)
+    data.push(Some(9))
+    let page = data.iter().skip(1).take(1)
+    match page.next() {
+        Some(None) => if page.next() == None { 1 } else { -1 },
+        _ => -2,
+    }
+}
+
+struct Pausing { n: int }
+impl Iter for Pausing {
+    type Item = int
+    fn next(self: &Self) Option[int] {
+        self.n += 1
+        if self.n == 2 || self.n == 4 { return None }
+        if self.n > 6 { panic("越过 take 上限") }
+        Some(self.n)
+    }
+}
+
+fn pauses() int {
+    // 前两次 next 在跳过途中、跳过完成后各遇到一次 None，均不计入元素数。
+    let page = Pausing { n: 0 }.skip(2).take(2)
+    if page.next() != None || page.next() != None { return -1 }
+    if page.next() != Some(5) || page.next() != Some(6) { return -2 }
+    if page.next() != None { return -3 }
+    56
+}
+
+#[used]
+fn negative_skip() { _ = Vec[int]::new().iter().skip(-1) }
+#[used]
+fn negative_take() { _ = Vec[int]::new().iter().take(-1) }
+
+fn main() {
+    _ = lazy()
+    _ = limits()
+    _ = snapshot()
+    _ = composed()
+    _ = nested()
+    _ = pauses()
+}

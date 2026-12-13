@@ -24,10 +24,18 @@ fn walk() int {
 
 pub struct Map[I, F, U] { source: I, transform: F }
 pub struct Filter[I, F] { source: I, predicate: F }
+/// 跳过指定数量的元素后，按原顺序产生后续元素。
+pub struct Skip[I] { source: I, remaining: int }
+/// 产生指定数量的元素后，不再读取上游。
+pub struct Take[I] { source: I, remaining: int }
 
 pub trait IterExt[T] {
     fn map[U, F: Fn(T) U](self: Self, transform: F) Map[Self, F, U]
     fn filter[F: Fn(T) bool](self: Self, predicate: F) Filter[Self, F]
+    /// 首次读取时跳过前 n 个元素；n 为负数时立即 panic。
+    fn skip(self: Self, n: int) Skip[Self]
+    /// 至多读取 n 个元素；n 为负数时立即 panic。
+    fn take(self: Self, n: int) Take[Self]
     fn any[F: Fn(T) bool](self: Self, predicate: F) bool
     fn all[F: Fn(T) bool](self: Self, predicate: F) bool
     fn find[F: Fn(T) bool](self: Self, predicate: F) Option[T]
@@ -41,6 +49,14 @@ impl[I: Iter] IterExt[I::Item] for I {
     }
     fn filter[F: Fn(I::Item) bool](self: Self, predicate: F) Filter[I, F] {
         Filter[I, F] { source: self, predicate }
+    }
+    fn skip(self: Self, n: int) Skip[I] {
+        if n < 0 { panic("negative skip count") }
+        Skip[I] { source: self, remaining: n }
+    }
+    fn take(self: Self, n: int) Take[I] {
+        if n < 0 { panic("negative take count") }
+        Take[I] { source: self, remaining: n }
     }
     fn any[F: Fn(I::Item) bool](self: Self, predicate: F) bool {
         while let Some(value) = self.next() {
@@ -99,5 +115,36 @@ impl[I: Iter, F: Fn(I::Item) bool] Iter for Filter[I, F] {
 impl[I: Iter, F: Fn(I::Item) bool] IntoIter for Filter[I, F] {
     type Item = I::Item
     type Iter = Filter[I, F]
+    fn into_iter(self: Self) Self = self
+}
+
+impl[I: Iter] Iter for Skip[I] {
+    type Item = I::Item
+    fn next(self: &Self) Option[I::Item] {
+        while self.remaining > 0 {
+            if let None = self.source.next() { return None }
+            self.remaining -= 1
+        }
+        self.source.next()
+    }
+}
+impl[I: Iter] IntoIter for Skip[I] {
+    type Item = I::Item
+    type Iter = Skip[I]
+    fn into_iter(self: Self) Self = self
+}
+
+impl[I: Iter] Iter for Take[I] {
+    type Item = I::Item
+    fn next(self: &Self) Option[I::Item] {
+        if self.remaining == 0 { return None }
+        let value = self.source.next()
+        if let Some(_) = value { self.remaining -= 1 }
+        value
+    }
+}
+impl[I: Iter] IntoIter for Take[I] {
+    type Item = I::Item
+    type Iter = Take[I]
     fn into_iter(self: Self) Self = self
 }

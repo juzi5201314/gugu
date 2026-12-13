@@ -14,6 +14,7 @@ fn iterator_adapters_are_lazy_generic_and_preserve_snapshots() {
             ("empty", 7),
             ("custom", 123),
         ],
+        &[],
     );
 }
 
@@ -27,10 +28,30 @@ fn iterator_predicates_short_circuit_and_preserve_the_value_cursor() {
             ("composed", 40),
             ("nested", 1),
         ],
+        &[],
     );
 }
 
-fn check_iterator_cases(source: &str, cases: &[(&str, u64)]) {
+#[test]
+fn iterator_limits_stay_lazy_and_never_pull_past_the_requested_page() {
+    check_iterator_cases(
+        include_str!("fixtures/iter_limits.gg"),
+        &[
+            ("lazy", 4),
+            ("limits", 5),
+            ("snapshot", 34),
+            ("composed", 46),
+            ("nested", 1),
+            ("pauses", 56),
+        ],
+        &[
+            ("negative_skip", "negative skip count"),
+            ("negative_take", "negative take count"),
+        ],
+    );
+}
+
+fn check_iterator_cases(source: &str, cases: &[(&str, u64)], panics: &[(&str, &str)]) {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",
         source,
@@ -50,6 +71,16 @@ fn check_iterator_cases(source: &str, cases: &[(&str, u64)]) {
             [expected],
             "{entry}"
         );
+    }
+    for &(entry, expected) in panics {
+        harness.reset_for_next_call(&mut memory);
+        let error = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            harness.invoke("main.gg", entry, &[], &mut memory);
+        }))
+        .expect_err("负数必须在创建适配器时 panic");
+        let message = error.downcast_ref::<String>().expect("运行时 panic 诊断");
+        assert!(message.contains("Runtime(Panic)"), "{entry}: {message}");
+        assert!(message.contains(expected), "{entry}: {message}");
     }
 }
 
