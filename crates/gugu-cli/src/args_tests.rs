@@ -113,6 +113,21 @@ fn fmt_help_explains_read_only_check_and_workspace_selection() {
 }
 
 #[test]
+fn package_list_is_opt_in_and_keeps_the_package_selector() {
+    let normal = Cli::try_parse_from(["gugu", "package"]).unwrap();
+    assert!(matches!(
+        normal.command,
+        Some(Command::Package { list: false })
+    ));
+    let preview = Cli::try_parse_from(["gugu", "package", "--list", "-p", "core"]).unwrap();
+    assert!(matches!(
+        preview.command,
+        Some(Command::Package { list: true })
+    ));
+    assert_eq!(preview.global.package.as_deref(), Some("core"));
+}
+
+#[test]
 fn doc_help_clarifies_the_index_and_selected_packages() {
     let mut root = super::help_tree();
     let help = root

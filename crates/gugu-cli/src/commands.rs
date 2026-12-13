@@ -65,7 +65,7 @@ pub(crate) fn dispatch(command: &Command, options: &GlobalArgs) -> i32 {
             invert,
         } => crate::package_cmds::run_tree(*depth, *duplicates, invert.as_deref(), options),
         Command::Vendor => crate::package_cmds::run_vendor(options),
-        Command::Package => crate::package_cmds::run_package(options),
+        Command::Package { list } => crate::package_cmds::run_package(*list, options),
         Command::Publish {
             dry_run,
             registry,

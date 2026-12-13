@@ -346,7 +346,11 @@ pub(crate) enum Command {
     /// 生成 vendor 目录。
     Vendor,
     /// 生成 package 发布归档。
-    Package,
+    Package {
+        /// 只列出将打包的文件，不写入归档。
+        #[arg(long)]
+        list: bool,
+    },
     /// 发布 package。
     Publish {
         #[arg(long)]

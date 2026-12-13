@@ -153,7 +153,7 @@ pub(crate) fn run_vendor(options: &GlobalArgs) -> i32 {
 // package / login
 // ---------------------------------------------------------------------------
 
-pub(crate) fn run_package(options: &GlobalArgs) -> i32 {
+pub(crate) fn run_package(list: bool, options: &GlobalArgs) -> i32 {
     let format = format_of(options);
     let (_project, packages) = match discover(options) {
         Ok(value) => value,
@@ -166,47 +166,58 @@ pub(crate) fn run_package(options: &GlobalArgs) -> i32 {
             "gugu package 需要唯一 package；workspace 请用 -p 指定",
         );
     }
-    let package = &packages[0];
-    let collected = match gugu_compiler::PackageFiles::from_directory(package.root()) {
-        Ok(files) => files,
-        Err(error) => return fail(format, 1, error.to_string()),
-    };
-    let files = match filter_archive_files(package, &collected) {
-        Ok(files) => files,
+    match package_report(&packages[0], list, options) {
+        Ok(Some(report)) => println!("{report}"),
+        Ok(None) => {}
         Err(message) => return fail(format, 1, message),
-    };
+    }
+    0
+}
+
+fn package_report(
+    package: &gugu_compiler::Package,
+    list: bool,
+    options: &GlobalArgs,
+) -> Result<Option<String>, String> {
+    let format = format_of(options);
+    let collected = gugu_compiler::PackageFiles::from_directory(package.root())
+        .map_err(|error| error.to_string())?;
+    let files = filter_archive_files(package, &collected)?;
+    if list {
+        let paths: Vec<_> = files.files().keys().map(String::as_str).collect();
+        return Ok(match format {
+            OutputFormat::Text => Some(paths.join("\n")),
+            OutputFormat::Json => Some(
+                json!({
+                    "reason": "package-list",
+                    "payload": { "files": paths },
+                })
+                .to_string(),
+            ),
+            OutputFormat::JsonDiagnosticShort => None,
+        });
+    }
     let checksum = files.checksum();
     let out_dir = options
         .target_dir
         .clone()
         .unwrap_or_else(|| package.root().join("target"))
         .join("package");
-    if let Err(error) = fs::create_dir_all(&out_dir) {
-        return fail(
-            format,
-            1,
-            format!("创建 `{}` 失败：{error}", out_dir.display()),
-        );
-    }
+    fs::create_dir_all(&out_dir)
+        .map_err(|error| format!("创建 `{}` 失败：{error}", out_dir.display()))?;
     let file_name = format!("{}-{}.tar.gz", package.name(), package.version());
     let output = out_dir.join(&file_name);
-    match write_archive(&files, &output) {
-        Ok(()) => {}
-        Err(message) => return fail(format, 1, message),
-    }
-    if format == OutputFormat::Text {
-        println!("packaged {} (sha256 {checksum})", output.display());
-    } else {
-        println!(
-            "{}",
+    write_archive(&files, &output)?;
+    Ok(match format {
+        OutputFormat::Text => Some(format!("packaged {} (sha256 {checksum})", output.display())),
+        OutputFormat::Json => Some(
             json!({
-                "kind": "package",
-                "path": output.display().to_string(),
-                "sha256": checksum,
+                "kind": "package", "path": output.display().to_string(), "sha256": checksum,
             })
-        );
-    }
-    0
+            .to_string(),
+        ),
+        OutputFormat::JsonDiagnosticShort => None,
+    })
 }
 
 /// 归档内容规则（publishing-ecosystem 规范）：默认排除产物/凭据/锁文件；
@@ -836,6 +847,56 @@ mod tests {
                 ("core", Some("~1.2"))
             );
         }
+    }
+
+    #[test]
+    fn package_list_matches_archive_contents_without_writing_the_archive() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir(root.join("src")).unwrap();
+        fs::create_dir(root.join("docs")).unwrap();
+        fs::write(
+            root.join("gugu.toml"),
+            "[package]\nname = \"core\"\nversion = \"0.1.0\"\ninclude = [\"docs/**\"]\nexclude = [\"docs/draft.md\"]\n",
+        ).unwrap();
+        for path in ["src/lib.gg", "docs/说明.md", "docs/draft.md", "notes.txt"] {
+            fs::write(root.join(path), "").unwrap();
+        }
+        let project = Project::discover(root).unwrap();
+        let package = project.current_package().unwrap();
+        let report = |list, format| {
+            package_report(
+                package,
+                list,
+                &GlobalArgs {
+                    format: Some(format),
+                    quiet: true,
+                    ..GlobalArgs::default()
+                },
+            )
+            .unwrap()
+        };
+        let expected = ["docs/说明.md", "gugu.toml", "src/lib.gg"];
+        assert_eq!(
+            report(true, OutputFormat::Text).unwrap(),
+            expected.join("\n")
+        );
+        let json = report(true, OutputFormat::Json).unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&json).unwrap(),
+            json!({"reason": "package-list", "payload": { "files": expected }})
+        );
+        assert!(report(true, OutputFormat::JsonDiagnosticShort).is_none());
+        assert!(!root.join("target").exists());
+        assert!(report(false, OutputFormat::JsonDiagnosticShort).is_none());
+        let file = fs::File::open(root.join("target/package/core-0.1.0.tar.gz")).unwrap();
+        let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(file));
+        let names = archive
+            .entries()
+            .unwrap()
+            .map(|entry| entry.unwrap().path_bytes().into_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(names, expected.map(str::as_bytes));
     }
 
     #[test]

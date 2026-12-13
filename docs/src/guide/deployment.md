@@ -27,14 +27,16 @@ gugu cache verify                # 校验全局 action cache 完整性
 
 ```text
 gugu login <registry>            # token 写入本地凭据（0600）
-gugu package                     # 生成归档并校验
-gugu package --list              # 只列归档内容
+gugu package --list              # 预览文件列表，不写归档
+gugu package                     # 生成归档并计算校验和
 gugu publish --dry-run           # 走完整校验不上传
 gugu publish                     # 上传归档 + 签名
 gugu yank owner/name             # 撤回已发布版本
 ```
 
-归档遵守清单的 `include`/`exclude`，并默认排除凭据、临时文件与锁文件；校验覆盖依赖闭包与 checksum。签名要求、策略字段与 deny-yanked 语义见[发布与生态](../spec/publishing-ecosystem.md)。
+在工作区里用 `gugu package -p core --list` 查看 `core` 会打包哪些文件。列表中的路径相对于包根目录。要在脚本里读取列表，加上 `--format json`，读取 `payload.files`。确认内容后，去掉 `--list` 再生成归档。
+
+归档遵守清单的 `include`/`exclude`，并默认排除凭据、临时文件与锁文件。签名要求、策略字段与 deny-yanked 语义见[发布与生态](../spec/publishing-ecosystem.md)。
 
 ## 运行时旋钮
 
