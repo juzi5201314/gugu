@@ -131,6 +131,15 @@ fn vec_clone_visits_the_original_snapshot_once_and_detaches_nested_values() {
 }
 
 #[test]
+fn collection_iterators_enter_for_at_the_current_snapshot_position() {
+    check_iterator_cases(
+        include_str!("fixtures/collection_cursor_for.gg"),
+        &[("sequence", 152), ("hashed", 72), ("ordered", 2323)],
+        &[],
+    );
+}
+
+#[test]
 fn vec_iter_for_preserves_order_cursor_and_snapshot_on_x64() {
     check_vec_iter_for_preserves_order_cursor_and_snapshot(TargetName::X86_64Linux);
 }

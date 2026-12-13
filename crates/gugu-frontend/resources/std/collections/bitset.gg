@@ -61,6 +61,11 @@ impl Iter for BitSetIter {
         }
     }
 }
+impl IntoIter for BitSetIter {
+    type Item = int
+    type Iter = BitSetIter
+    fn into_iter(self: Self) BitSetIter = self
+}
 impl IntoIter for BitSet {
     type Item = int
     type Iter = BitSetIter

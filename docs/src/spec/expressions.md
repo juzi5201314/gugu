@@ -122,7 +122,7 @@ while let Some(x) = it.next() { ... }
 - `for x in xs` 展开为：`let it = xs.into_iter()`，然后反复 `it.next()`，见 [接口 · IntoIter](traits.md)。
   - `[T; N]` 与 `&[T]`：`Item = T`，每次**拷贝**元素。
   - `Range`（`0..n`）：`Item = int`。`n` 是表达式，常用 `xs.len()`（方法，不是字段）。`[T; N]` 与 `&[T]` 的 `len` 是语言固有方法，返回 `int`。
-  - `VecIter[T]`：实现自身到自身的 `IntoIter`，`Item = T`。`for x in v.iter()` 与先保存再遍历使用同一协议；从当前游标位置遍历创建时快照。按值传入会复制游标，循环不推进原迭代器的游标。
+  - `VecIter[T]`：实现自身到自身的 `IntoIter`，`Item = T`。`for x in v.iter()` 与先保存再遍历使用同一协议；从当前游标位置遍历创建时快照。按值传入会复制游标，循环不推进原迭代器的游标。`Deque`、`BitSet`、Map、Set 的[快照迭代器](standard-library.md#collections-and-hash)也可直接进入 `for`，保留相同的游标复制语义。
   - `string`：不实现 `IntoIter`。用 `s.chars()` 或标准库字节迭代。
   - 其它类型必须实现 `IntoIter`。
   - 要避免大结构体拷贝：遍历下标，或让 `Item = &T`。

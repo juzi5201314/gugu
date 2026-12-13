@@ -232,6 +232,11 @@ impl[K, V] Iter for HashMapIter[K, V] {
         }
     }
 }
+impl[K, V] IntoIter for HashMapIter[K, V] {
+    type Item = (K, V)
+    type Iter = HashMapIter[K, V]
+    fn into_iter(self: Self) HashMapIter[K, V] = self
+}
 impl[K: Eq + Hash + StableHash, V] IntoIter for HashMap[K, V] {
     type Item = (K, V)
     type Iter = HashMapIter[K, V]

@@ -62,6 +62,11 @@ impl[T] Iter for DequeIter[T] {
         match self.front.next_back() { Some(value) => Some(value), None => self.back.next() }
     }
 }
+impl[T] IntoIter for DequeIter[T] {
+    type Item = T
+    type Iter = DequeIter[T]
+    fn into_iter(self: Self) DequeIter[T] = self
+}
 impl[T] IntoIter for Deque[T] {
     type Item = T
     type Iter = DequeIter[T]

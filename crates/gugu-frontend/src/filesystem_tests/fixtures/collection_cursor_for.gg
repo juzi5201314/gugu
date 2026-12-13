@@ -1,0 +1,67 @@
+//! 集合的快照迭代器也可以直接进入 for，起点是当前游标。
+use std.collections.{Deque, BitSet, HashMap, HashSet, BTreeMap, BTreeSet}
+use std.io.{println}
+
+fn sequence() int {
+    let queue = Deque[int]::new()
+    queue.push_front(1)
+    queue.push_back(2)
+    queue.push_back(3)
+    let rest = queue.iter()
+    if rest.next() != Some(1) { return -1 }
+    _ = queue.pop_back()
+    queue.push_front(9)
+    let code = 0
+    for x in rest { code = code * 10 + x }
+    if code != 23 || rest.next() != Some(2) { return -2 }
+    let bits = BitSet::new()
+    for i in [1, 64, 65] { _ = bits.insert(i) }
+    let saved = bits.iter()
+    if saved.next() != Some(1) { return -3 }
+    bits.clear()
+    for x in saved { code += x }
+    for _ in bits.iter() { return -4 }
+    code
+}
+
+fn hashed() int {
+    let table = HashMap[int, int]::new()
+    let keys = HashSet[int]::new()
+    for i in 1..4 {
+        _ = table.insert(i, i * 10)
+        _ = keys.insert(i)
+    }
+    let rows = table.iter()
+    let first = match rows.next() { Some(pair) => pair, None => return -1 }
+    let items = keys.iter()
+    for i in 1..4 { _ = table.insert(i, 900) }
+    _ = keys.insert(7)
+    let sum = first.0 + first.1
+    for row in rows { sum += row.0 + row.1 }
+    if sum != 66 { return -2 }
+    for value in items { sum += value }
+    sum
+}
+
+fn ordered() int {
+    let table = BTreeMap[int, int]::new()
+    let keys = BTreeSet[int]::new()
+    for i in [3, 1, 2] {
+        _ = table.insert(i, i * 10)
+        _ = keys.insert(i)
+    }
+    let rows = table.iter()
+    let items = keys.iter()
+    if rows.next() != Some((1, 10)) || items.next() != Some(1) { return -1 }
+    _ = table.insert(2, 800)
+    _ = keys.insert(4)
+    let code = 0
+    for row in rows {
+        if row.1 != row.0 * 10 { return -2 }
+        code = code * 10 + row.0
+    }
+    for value in items { code = code * 10 + value }
+    code
+}
+
+fn main() { println(sequence(), ":", hashed(), ":", ordered()) }

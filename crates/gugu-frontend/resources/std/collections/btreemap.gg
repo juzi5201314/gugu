@@ -187,6 +187,11 @@ impl[K, V] Iter for BTreeMapIter[K, V] {
         Some((frame.node.key, frame.node.value))
     }
 }
+impl[K, V] IntoIter for BTreeMapIter[K, V] {
+    type Item = (K, V)
+    type Iter = BTreeMapIter[K, V]
+    fn into_iter(self: Self) BTreeMapIter[K, V] = self
+}
 impl[K: Ord + StableOrd, V] IntoIter for BTreeMap[K, V] {
     type Item = (K, V)
     type Iter = BTreeMapIter[K, V]
