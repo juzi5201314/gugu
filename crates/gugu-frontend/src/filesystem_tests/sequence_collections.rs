@@ -290,6 +290,15 @@ fn nominal_const_trait_impls_match_and_reject_crossing_patterns() {
 }
 
 #[test]
+fn bitset_snapshot_keeps_order_across_missing_words_and_high_bits() {
+    check_iterator_cases(
+        include_str!("fixtures/bitset_scan.gg"),
+        &[("sparse", 7), ("shortened", 8)],
+        &[],
+    );
+}
+
+#[test]
 fn sequence_collections_share_identity_and_preserve_snapshots() {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",

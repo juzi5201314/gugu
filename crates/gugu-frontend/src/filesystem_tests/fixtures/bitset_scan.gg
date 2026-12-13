@@ -1,0 +1,65 @@
+//! 稀疏字、最高位和重复修改不能漏位或改变已有的快照。
+use std.collections.{BitSet}
+use std.io.{println}
+
+fn sparse() int {
+    let set = BitSet::new()
+    for n in [1023, 0, 64, 65, 63, 511, 512] {
+        if !set.insert(n) || set.insert(n) {
+            return -1
+        }
+    }
+    if set.len() != 7 || set.contains(-1) || set.remove(-1) {
+        return -2
+    }
+    let cursor = set.iter()
+    if cursor.next() != Some(0) {
+        return -3
+    }
+    let alias = set
+    if !alias.remove(64) || set.remove(64) || set.contains(64) {
+        return -4
+    }
+    alias.clear()
+    if !set.is_empty() || !set.insert(99) {
+        return -5
+    }
+    for n in [63, 64, 65, 511, 512, 1023] {
+        if cursor.next() != Some(n) {
+            return -6
+        }
+    }
+    if cursor.next() != None || cursor.next() != None {
+        return -7
+    }
+    let current = set.iter()
+    if current.next() != Some(99) || current.next() != None {
+        return -8
+    }
+    7
+}
+
+fn shortened() int {
+    let set = BitSet::new()
+    for n in [129, 128, 127, 64, 63, 62, 1, 0, 767] {
+        _ = set.insert(n)
+    }
+    if !set.remove(767) {
+        return -1
+    }
+    let saved = set.iter()
+    set.clear()
+    for n in [0, 1, 62, 63, 64, 127, 128, 129] {
+        if saved.next() != Some(n) {
+            return -2
+        }
+    }
+    if saved.next() != None {
+        return -3
+    }
+    8
+}
+
+fn main() {
+    println(sparse(), ":", shortened())
+}
