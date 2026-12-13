@@ -163,11 +163,13 @@ fn compare_prerelease(left: &[String], right: &[String]) -> Ordering {
 }
 
 fn compare_identifier(left: &str, right: &str) -> Ordering {
-    match (left.parse::<u64>(), right.parse::<u64>()) {
-        (Ok(left), Ok(right)) => left.cmp(&right),
-        (Ok(_), Err(_)) => Ordering::Less,
-        (Err(_), Ok(_)) => Ordering::Greater,
-        (Err(_), Err(_)) => left.cmp(right),
+    let numeric = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
+    match (numeric(left), numeric(right)) {
+        // 解析时已拒绝前导零；先比位数再比字节，无需把标识符转换为定宽整数。
+        (true, true) => left.len().cmp(&right.len()).then_with(|| left.cmp(right)),
+        (true, false) => Ordering::Less,
+        (false, true) => Ordering::Greater,
+        (false, false) => left.cmp(right),
     }
 }
 

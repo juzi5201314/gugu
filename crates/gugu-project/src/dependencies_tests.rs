@@ -48,6 +48,33 @@ fn semver_supports_caret_wildcards_relational_and_prerelease() {
 }
 
 #[test]
+fn prerelease_numbers_compare_numerically_beyond_machine_width() {
+    let versions = [
+        "1.2.3-rc.9",
+        "1.2.3-rc.10",
+        "1.2.3-rc.18446744073709551615",
+        "1.2.3-rc.18446744073709551616",
+        "1.2.3-rc.99999999999999999999",
+        "1.2.3-rc.100000000000000000000",
+        "1.2.3-rc.100000000000000000000.1",
+        "1.2.3-rc.-",
+        "1.2.3-rc.0a",
+        "1.2.3-rc.10a",
+        "1.2.3-rc.2a",
+        "1.2.3",
+    ]
+    .map(|text| Version::parse(text).unwrap());
+    for pair in versions.windows(2) {
+        let (lower, upper) = (&pair[0], &pair[1]);
+        assert!(lower < upper, "{lower} should precede {upper}");
+        let req = VersionReq::parse(&format!(">{lower}")).unwrap();
+        assert!(req.matches(upper));
+        assert!(!req.matches(lower));
+    }
+    assert!(Version::parse("1.2.3-rc.0100000000000000000000").is_err());
+}
+
+#[test]
 fn bare_versions_use_caret_bounds_and_keep_exact_pins_distinct() {
     for (bare, allowed, rejected) in [
         ("1.2.3", "1.9.0", "2.0.0"),
