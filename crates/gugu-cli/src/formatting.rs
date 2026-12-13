@@ -3,13 +3,35 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use gugu_compiler::{Diagnostic, FormatError, Project, format_source};
+use gugu_compiler::{Diagnostic, FormatError, Package, Project, format_source};
 use serde_json::{Value, json};
 
 use crate::{
     GlobalArgs,
     output::{OutputFormat, emit_cli_error, emit_diagnostic, should_color},
 };
+
+fn select_packages<'a>(
+    project: &'a Project,
+    all: bool,
+    options: &GlobalArgs,
+) -> Result<Vec<&'a Package>, String> {
+    let all = all || options.workspace;
+    if all && options.package.is_some() {
+        return Err("gugu fmt 的 `-p` 不能与 `--all` 或 `--workspace` 同用".to_owned());
+    }
+    if all || options.package.is_some() {
+        return project
+            .select_packages(options.package.as_deref(), all)
+            .map_err(|error| error.to_string());
+    }
+    project
+        .current_package()
+        .map(|package| vec![package])
+        .ok_or_else(|| {
+            "当前目录没有 package，请使用 `gugu fmt -p <package>` 或 `gugu fmt --all`".to_owned()
+        })
+}
 
 pub(crate) fn run(check: bool, all: bool, options: &GlobalArgs) -> i32 {
     let format = options.format.unwrap_or_default();
@@ -21,15 +43,11 @@ pub(crate) fn run(check: bool, all: bool, options: &GlobalArgs) -> i32 {
             return 2;
         }
     };
-    let packages = if all {
-        project.packages().iter().collect::<Vec<_>>()
-    } else {
-        match project.current_package() {
-            Some(package) => vec![package],
-            None => {
-                emit_cli_error(format, "当前目录没有 package，请使用 `gugu fmt --all`");
-                return 2;
-            }
+    let packages = match select_packages(&project, all, options) {
+        Ok(packages) => packages,
+        Err(message) => {
+            emit_cli_error(format, &message);
+            return 2;
         }
     };
     let mut changed = false;
@@ -235,6 +253,46 @@ mod tests {
             write(name, "fn main() {}\n");
         }
         root
+    }
+
+    #[test]
+    fn formatter_respects_package_and_workspace_selectors_before_scanning() {
+        let dir = formatter_workspace();
+        let project = Project::discover(dir.path()).unwrap();
+        let selected = |package: Option<&str>, all, workspace| {
+            let options = GlobalArgs {
+                package: package.map(str::to_owned),
+                workspace,
+                ..GlobalArgs::default()
+            };
+            select_packages(&project, all, &options)
+                .map(|packages| packages.into_iter().map(Package::name).collect::<Vec<_>>())
+        };
+        assert_eq!(selected(None, false, false).unwrap(), ["app"]);
+        assert_eq!(selected(Some("util"), false, false).unwrap(), ["util"]);
+        assert_eq!(selected(None, true, false).unwrap(), ["app", "util"]);
+        assert_eq!(selected(None, false, true).unwrap(), ["app", "util"]);
+        assert!(selected(Some("old"), false, false).is_err());
+        assert!(selected(Some("util"), true, false).is_err());
+        assert!(selected(Some("util"), false, true).is_err());
+    }
+
+    #[test]
+    fn formatter_requires_an_explicit_selection_at_a_virtual_root() {
+        let dir = formatter_workspace();
+        fs::write(
+            dir.path().join("gugu.toml"),
+            "[workspace]\nmembers = [\"packages/util\"]\ndefault-members = [\"packages/util\"]\n",
+        )
+        .unwrap();
+        let project = Project::discover(dir.path()).unwrap();
+        let mut options = GlobalArgs::default();
+        assert!(select_packages(&project, false, &options).is_err());
+        options.package = Some("util".to_owned());
+        assert_eq!(
+            select_packages(&project, false, &options).unwrap()[0].name(),
+            "util"
+        );
     }
 
     #[test]

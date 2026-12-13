@@ -136,7 +136,7 @@ runtime 契约签名的记录目录不计入 executable mono/GIR/LIR body 数量
 
 ### `gugu fmt`
 
-格式化源码并写回规范排版，具体规则见[格式化与代码风格](format-style.md)。`--check` 只检查不写入，存在差异时退出码为 `1`；`--all` 格式化整个 workspace。该命令不执行 `build.gg`、不下载依赖，也不改写 `vendor/`、`target/` 或清单。
+格式化源码并写回规范排版，具体规则见[格式化与代码风格](format-style.md)。`--check` 只检查不写入，存在差异时退出码为 `1`；默认处理当前包，`-p <package>` 选择单个成员，`--all` 和 `--workspace` 都选择整个工作区；单包选择与整工作区选择不能同时指定。该命令不执行 `build.gg`、不下载依赖，也不改写 `vendor/`、`target/` 或清单。
 
 ### `gugu doc`
 

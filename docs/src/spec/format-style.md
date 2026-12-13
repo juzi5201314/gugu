@@ -18,7 +18,9 @@
 
 ### 文件选择
 
-无路径选择器时，`gugu fmt` 格式化当前 package 的源码文件和 package 根的 `build.gg`。它不读取或改写 `target/`、全局缓存、`vendor/`、VCS 数据和发布归档中的临时副本。`--all` 格式化当前 workspace 所有成员的相同文件集合；workspace 成员顺序按规范化相对路径排序。
+未选择包时，`gugu fmt` 格式化当前 package 的源码文件和 package 根的 `build.gg`。它不读取或改写 `target/`、全局缓存、`vendor/`、VCS 数据和发布归档中的临时副本。`--all` 或 `--workspace` 格式化当前 workspace 所有成员的相同文件集合；workspace 成员顺序按规范化相对路径排序。
+
+`gugu fmt -p <package>` 只处理指定成员，可按短名或 `owner/name` 选择，不要求当前目录本身是 package。指定成员与 `--all` 或 `--workspace` 冲突；包不存在或短名不唯一时也报用法错误，退出码为 `2`，不改写任何源码。无根包的工作区根必须显式选择成员或整个工作区。以上选择对写回和 `--check` 同样生效。
 
 遇到另有 `gugu.toml` 的子目录时，当前 package 的扫描在此停止。若根 package 的 `packages/util/` 是 workspace 成员，根目录下的 `gugu fmt` 不会格式化它；`gugu fmt --all` 则把它作为独立成员处理一次。被 `workspace.exclude` 排除的包和未列入成员的嵌套包在两种模式下都不会随父包处理。`--check` 采用相同的文件选择规则，不重复报告成员文件。需要处理多个成员时请显式使用 `--all`，入选文件的排版及诊断位置规则不变。
 

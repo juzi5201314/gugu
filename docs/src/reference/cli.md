@@ -11,7 +11,7 @@
 | `gugu check` | 只检查，不物化 |
 | `gugu run [target] [-- args]` | 编译并执行（宿主目标） |
 | `gugu test` / `gugu bench` | test/bench 域（宿主目标） |
-| `gugu fmt [--check] [--all]` | 默认写回当前包；`--check` 只检查，`--all` 选择整个工作区 |
+| `gugu fmt [--check] [-p <package>]` | 默认写回当前包；`--check` 只检查，`-p` 选择一个成员，`--all` 与 `--workspace` 选择整个工作区 |
 | `gugu doc [--open] [--no-deps]` | 默认入口是 `target/doc/index.html`。`--open` 在浏览器打开总览，`--no-deps` 只生成所选包的文档 |
 | `gugu clean` | 默认删除构建目录；`--cache` 清理编译缓存，`--registry` 清理 registry 依赖缓存，`--all` 同时处理三者 |
 | `gugu add` / `remove` / `update` / `tree` / `vendor` | 依赖管理 |
@@ -31,6 +31,8 @@
 ## 格式化源码 {#formatting}
 
 `gugu fmt` 写回当前包中需要调整的源码。只想先看哪些文件会变，用 `gugu fmt --check`。在没有根包的工作区根目录，使用 `gugu fmt --all --check` 检查所有成员；确认后运行 `gugu fmt --all` 写回。
+
+只想整理工作区里的 `util`？用 `gugu fmt -p util --check` 确认差异，再运行 `gugu fmt -p util`。同名成员请用 `-p owner/util` 区分。
 
 - `gugu fmt --check` 通过时退出码为 `0`。存在格式差异时退出码为 `1`，文本输出标出每个文件的首处差异，例如 `src/main.gg:7:14`。行、列从 1 开始，列按 Unicode 标量计。
 - 读取或解析失败也会返回非零退出码。先看报错再决定是否写回：语法错误需要修改源码，非法 UTF-8 报告的是从 0 开始的字节偏移。详见[格式化与代码风格](../spec/format-style.md)。

@@ -257,7 +257,7 @@ pub(crate) enum Command {
     /// 编译并运行 bench target。
     #[command(trailing_var_arg = true)]
     Bench { args: Vec<OsString> },
-    /// 格式化并写回当前包的源码。
+    /// 默认格式化当前包；-p 选择成员，--all 或 --workspace 选择全部成员。
     Fmt {
         /// 只检查，不写回；发现格式差异时退出码为 1。
         #[arg(long)]
