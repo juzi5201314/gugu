@@ -326,18 +326,27 @@ fn glob_components(pattern: &[&str], path: &[&str]) -> bool {
 }
 
 fn glob_component(pattern: &str, name: &str) -> bool {
-    fn inner(pattern: &[u8], name: &[u8]) -> bool {
-        match pattern.first() {
-            None => name.is_empty(),
-            Some(b'*') => {
-                inner(&pattern[1..], name) || (!name.is_empty() && inner(pattern, &name[1..]))
+    let mut pattern = pattern.chars();
+    let mut name = name.chars().peekable();
+    let mut star = None;
+    while let Some(&ch) = name.peek() {
+        match pattern.next() {
+            Some('*') => star = Some((pattern.clone(), name.clone())),
+            Some(token) if token == '?' || token == ch => {
+                name.next();
             }
-            Some(&c) => {
-                !name.is_empty() && (c == b'?' || c == name[0]) && inner(&pattern[1..], &name[1..])
+            _ => {
+                // 最近的 * 多接收一个完整字符，再尝试匹配星号后的模式。
+                let Some((suffix, start)) = &mut star else {
+                    return false;
+                };
+                start.next();
+                name = start.clone();
+                pattern = suffix.clone();
             }
         }
     }
-    inner(pattern.as_bytes(), name.as_bytes())
+    pattern.all(|token| token == '*')
 }
 
 /// 规范归档字节流：普通文件 0644、mtime 0、无 owner/group。
@@ -895,6 +904,22 @@ mod tests {
             .map(|entry| entry.unwrap().path_bytes().into_owned())
             .collect::<Vec<_>>();
         assert_eq!(names, expected.map(str::as_bytes));
+    }
+
+    #[test]
+    fn archive_globs_count_unicode_scalars_within_each_component() {
+        for name in ["a", "é", "文", "🙂"] {
+            assert!(glob_match("docs/?.md", &format!("docs/{name}.md")));
+        }
+        assert!(!glob_match("docs/?.md", "docs/说明.md"));
+        assert!(!glob_match("docs/?.md", "docs/e\u{301}.md"));
+        assert!(glob_match("docs/??.md", "docs/e\u{301}.md"));
+        assert!(!glob_match("docs/?.md", "docs/zh/文.md"));
+        assert!(glob_match("docs/**/?.md", "docs/zh/文.md"));
+        assert!(glob_match("*文?.md", "文读文🚀.md"));
+        assert!(!glob_match("*文?.md", "文读文🚀例.md"));
+        assert!(glob_match("?*书*", "🦀书"));
+        assert!(!glob_match("???", "文"));
     }
 
     #[test]
