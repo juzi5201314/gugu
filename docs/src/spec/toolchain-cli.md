@@ -208,6 +208,8 @@ runtime 契约签名的记录目录不计入 executable mono/GIR/LIR body 数量
 
 `update` 和 `update --precise` 都遵守 `--locked`、`--frozen` 和非空 `GUGU_LOCKED`。只读时要求锁文件已存在且重新解析的图与原锁一致；需要新增、删除或改变锁记录时失败。即使一致也不重写文件，保留原有注释和排版。单独的 `--offline` 只禁用网络，不禁止在本地更新锁。
 
+成功后，`--format json` 按解析图顺序为每个选中的 registry 包输出一条 `package-resolve`，没有 registry 包时不输出。只报告实际解析结果，不列出未选中的候选。普通更新和精确更新都保留该结果，即使使用 `--quiet`；文本和 `json-diagnostic-short` 不输出这些事件。字段与输入来源见[发布与生态](publishing-ecosystem.md)。
+
 ### `gugu tree`
 
 正向依赖树只以本次选中的包为根，按锁图顺序展示。`-p <package>` 指定单包，`--workspace` 选择全部成员；未指定时，从成员目录启动选当前包，从工作区根启动依次使用 `default-members`、根包或全部成员。本地路径依赖仍作为子节点显示，只有同时被选中时才另列为根。

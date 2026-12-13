@@ -382,6 +382,10 @@ Gugu 的默认生态策略固定以下边界：
 
 发布和撤回成功分别产生 `publish-result` 与 `yank-result`；依赖解析事件 `package-resolve` 至少包含 package ID、source、version、checksum、yanked 状态和是否来自 cache/vendor。所有事件都不得输出凭据、私钥和宿主绝对路径。
 
+`gugu update --format json` 的 `package-resolve` 包含 `package_id`、`name`、`version`、`source`、`checksum`、`yanked` 与 `input`。其中 `source` 使用锁文件中的 `registry+<index>` 身份，无法验证为规范身份的旧字段以 `registry+<redacted>` 代替；`yanked` 有索引记录时为布尔值，没有本次查询结果时为 `null`，不能把离线状态误报为未撤回。
+
+`input` 表示本次更新如何获得包内容：`cache` 命中已有缓存，`download` 本次下载，`vendor` 从工作区副本读取。`update --precise` 只解析元数据和锁文件，不读取依赖包内容，故报告 `metadata`，即使指定了 `--vendor` 也不声称验证过副本。
+
 ## 设计参考
 
 本章的协议分层、归档发布、撤回和供应链边界参考以下官方资料；这些资料用于解释设计取舍，不覆盖 Gugu 已固定的 package ID、SHA-256、锁文件和离线语义：

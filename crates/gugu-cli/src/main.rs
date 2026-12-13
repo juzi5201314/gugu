@@ -1056,7 +1056,7 @@ pub(crate) fn resolve_project_lock(
         vendor: options.vendor,
     };
     // 缺失的 registry 归档按锁 checksum 下载入库；--deny-yanked 在此生效。
-    registry_cmds::ensure_registry_inputs(
+    let downloaded = registry_cmds::ensure_registry_inputs(
         &session,
         &resolution.graph,
         &cache,
@@ -1079,6 +1079,9 @@ pub(crate) fn resolve_project_lock(
     resolution
         .persist(&path, options)
         .map_err(|message| emit_cli_error(format, &message))?;
+    if refresh {
+        fetch.emit_resolved(&resolution.graph, options, Some(&downloaded));
+    }
     Ok((resolution.graph, inputs))
 }
 

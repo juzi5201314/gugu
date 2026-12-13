@@ -24,7 +24,8 @@ CLI 的 `materialize` 层负责落盘文件的执行权限。单文件输出在 
 | `clean`、`cache` | `cache.rs` 的 `run_clean`、`run_cache` |
 | `new`、`init`、`run`、`test`、`bench` | `commands.rs`；执行命令先由 `commands/selection.rs` 检查选择器，`test` 和 `bench` 共用 `run_test_or_bench` |
 | `add`、`remove` | `package_cmds.rs` 共用清单读取和写回入口；`package_cmds/remove.rs` 只访问指定的已有依赖表 |
-| `update`、`vendor`、`package`、`login`、`explain` | `package_cmds.rs`；`update --precise` 转交 `registry_cmds.rs` 的 `run_update_precise` |
+| `update` | `package_cmds.rs`；`--precise` 转交 `registry_cmds.rs`。两者共用 `registry_cmds/resolution.rs` 的候选合并、`lock_scope.rs` 的锁检查与 `registry_cmds/report.rs` 的解析事件 |
+| `vendor`、`package`、`login`、`explain` | `package_cmds.rs` |
 | `tree` | `package_cmds/tree.rs` 的 `run_tree`，文本和 JSON 共用一份正向或反向依赖图 |
 | `publish`、`yank` | `registry_cmds.rs` 的 `run_publish`、`run_yank` |
 

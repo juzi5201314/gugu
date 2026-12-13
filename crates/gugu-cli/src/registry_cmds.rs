@@ -15,8 +15,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use gugu_compiler::{
-    DependencyCache, DependencySource, DependencySpec, LockGraph, Package, PackageMetadata,
-    PackageSource, Project, candidates_from_lock,
+    DependencyCache, DependencySource, DependencySpec, LockGraph, Package, PackageId,
+    PackageMetadata, PackageSource, Project, candidates_from_lock,
 };
 use gugu_registry::{
     Client, IndexRecord, RegistryError, RegistryErrorKind, UreqTransport,
@@ -845,12 +845,15 @@ pub(crate) fn run_update_precise(version: &str, options: &GlobalArgs) -> i32 {
         Err(message) => return fail(format, 1, message),
     };
     match resolution.persist(&path, options) {
-        Ok(()) => 0,
+        Ok(()) => {
+            fetch.emit_resolved(&resolution.graph, options, None);
+            0
+        }
         Err(message) => fail(format, 1, message),
     }
 }
 
-/// 解析后保证 registry package 已入库：缺失时按锁 checksum 下载。
+/// 解析后保证 registry package 已入库，返回本次下载而非命中缓存的包。
 pub(crate) fn ensure_registry_inputs(
     session: &RegistrySession,
     graph: &LockGraph,
@@ -859,7 +862,8 @@ pub(crate) fn ensure_registry_inputs(
     offline: bool,
     vendor: bool,
     format: OutputFormat,
-) -> Result<(), i32> {
+) -> Result<BTreeSet<PackageId>, i32> {
+    let mut downloaded = BTreeSet::new();
     for package in &graph.packages {
         let PackageSource::Registry { registry } = package.id.source() else {
             continue;
@@ -919,6 +923,7 @@ pub(crate) fn ensure_registry_inputs(
                 format,
             )
             .map_err(|error| registry_fail(format, error))?;
+        downloaded.insert(package.id.clone());
     }
-    Ok(())
+    Ok(downloaded)
 }
