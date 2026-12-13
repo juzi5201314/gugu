@@ -1,6 +1,29 @@
 use super::{CompileRequest, Compiler, TargetName, harness::Harness};
 
 #[test]
+fn explicit_error_conversion_keeps_successes_and_only_calls_needed_callbacks() {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/explicit_error.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    let mut harness = Harness::new(&compiled);
+    let mut memory = vec![0; 65536];
+    for (entry, expected) in [("convert", 80), ("callbacks", 111), ("nested", 5)] {
+        assert_eq!(
+            harness.invoke("main.gg", entry, &[], &mut memory),
+            [expected],
+            "{entry}"
+        );
+    }
+}
+
+#[test]
 fn try_expressions_wrap_success_and_preserve_failure_exits() {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",

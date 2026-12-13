@@ -1,11 +1,11 @@
-fn take(value: Option[int]) int {
-    match value {
-        Some(n) => n
-        None => 0
+impl[T] Option[T] {
+    /// 将 Some(value) 转成 Ok(value)，None 转成携带给定错误的 Err。
+    pub fn ok_or[E](self: Self, error: E) Result[T, E] {
+        match self { Some(value) => Ok(value), None => Err(error) }
     }
-}
 
-fn step(value: Option[int]) Option[int] {
-    let n = value?
-    Some(n + 1)
+    /// 只在 None 时构造错误。
+    pub fn ok_or_else[E, F: Fn() E](self: Self, error: F) Result[T, E] {
+        match self { Some(value) => Ok(value), None => Err(error()) }
+    }
 }

@@ -73,6 +73,42 @@ done
 
 `T` 和 `U` 可以不同，但 `Try::Error` 必须一致，错误类型不会隐式转换。如果包在 `try` 块里，`?` 失败时只退出最内层的 `try` 块；没有 `try` 块才会从当前函数或闭包返回。
 
+`split_once` 用 `None` 表示找不到分隔符，`int::parse` 则返回带 `ParseIntError` 的 `Result`。下面先用 `ok_or` 把缺少等号转换为字符串错误，便可以用 `?` 取得两段文本。解析数字时，`map_err` 只把错误转换成字符串，成功的整数原样返回。
+
+```gugu
+//! 把缺少等号和计数解析失败统一为可显示的错误信息。
+use std.io.{println}
+use std.math.{ParseIntError}
+
+fn read_count(line: string) Result[int, string] {
+    let (key, value) = line.split_once("=").ok_or("缺少等号")?
+    if key.trim() != "count" { return Err("未知字段") }
+    int::parse(value.trim(), 10).map_err(fn(error: ParseIntError) string = error.message())
+}
+
+fn show(line: string) {
+    match read_count(line) {
+        Ok(n) => println(n),
+        Err(message) => println(message),
+    }
+}
+
+fn main() {
+    show("count = 42")
+    show("count 42")
+    show("count = 茶")
+}
+```
+
+<!-- docs-example: output -->
+```text
+42
+缺少等号
+整数包含无效数字
+```
+
+如果只想在缺少等号时拼接原文，可以换成 `ok_or_else(fn() string = f"缺少等号：{line}")`。有匹配时不会调用闭包。
+
 ## 布局属性
 
 `#[repr(C)]` C 布局、`#[repr(packed)]` 去填充、`#[repr(transparent)]` 单字段透明、`#[repr(u8)]`（或其它整数 repr）枚举定判别值并关 niche 压缩。size/align 语义见[类型系统](../spec/types.md)。

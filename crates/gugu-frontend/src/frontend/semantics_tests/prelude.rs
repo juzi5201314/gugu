@@ -11,6 +11,45 @@ fn source_prelude_implicit_and_explicit_use_resolve() {
 }
 
 #[test]
+fn option_and_result_conversions_require_explicit_calls() {
+    use crate::DiagnosticCode::{InvalidDeclaration, InvalidExpression};
+    for (source, expected) in [
+        (
+            "impl Option[int] { fn extra(self) int = 0 }",
+            InvalidDeclaration,
+        ),
+        (
+            "impl Result[int, string] { fn extra(self) int = 0 }",
+            InvalidDeclaration,
+        ),
+        (
+            "fn missing(value: Option[int]) Result[int, string] = Ok(value?)",
+            InvalidExpression,
+        ),
+        (
+            "fn wrong(value: Result[int, int]) Result[int, string] = Ok(value?)",
+            InvalidExpression,
+        ),
+    ] {
+        let compilation =
+            crate::Compiler::shared().compile_sema_for_test(crate::CompileRequest::single_file(
+                "main.gg",
+                format!("{source}\nfn main() {{}}"),
+                crate::TargetName::X86_64Linux,
+            ));
+        assert!(
+            compilation
+                .diagnostics()
+                .items()
+                .iter()
+                .any(|error| error.code() == expected),
+            "{source}: {:?}",
+            compilation.diagnostics().items()
+        );
+    }
+}
+
+#[test]
 fn qualified_std_paths_resolve_types_functions_and_reexports() {
     assert!(accepts(
         "fn bench(b: &std.test.Bencher) { b.iter(fn() {}) }\n\

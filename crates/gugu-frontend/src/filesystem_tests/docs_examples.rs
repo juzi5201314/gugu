@@ -223,9 +223,11 @@ doc_example_groups! {
     guide_values_handles {
         "guide/values-handles.md": 1..=4;
     }
-    reference_cheatsheet_and_traits {
+    reference_cheatsheet {
         "reference/syntax-cheatsheet.md": 1..=3;
-        "reference/types-traits.md": 1..=1;
+    }
+    reference_types_and_traits {
+        "reference/types-traits.md": 1..=2;
     }
     spec_comptime_1 {
         "spec/comptime.md": 1..=3;

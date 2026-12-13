@@ -1204,6 +1204,8 @@ impl<'a> Model<'a> {
             Ty::Named(i, _) => Some(self.nominal[*i].definition.module),
             Ty::String => self.std_text_module,
             Ty::Int { .. } | Ty::Float(_) => self.std_math_module,
+            Ty::Option(_) => self.builtin_module_path_index.get("std.option").copied(),
+            Ty::Result(..) => self.builtin_module_path_index.get("std.result").copied(),
             _ => None,
         }
     }

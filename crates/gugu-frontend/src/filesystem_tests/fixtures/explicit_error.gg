@@ -1,0 +1,46 @@
+//! Option 和 Result 之间的显式转换不改变 ? 的相同错误类型要求。
+use std.io.{println}
+
+fn load_port(raw: Option[int]) Result[int, string] {
+    let port = raw.ok_or(404).map_err(fn(code: int) string {
+        if code == 404 { "missing" } else { "unknown" }
+    })?
+    if port < 1 { return Err("invalid") }
+    Ok(port)
+}
+
+fn convert() int {
+    if load_port(Some(80)) != Ok(80) { return -1 }
+    if load_port(None) != Err("missing") { return -2 }
+    if load_port(Some(0)) != Err("invalid") { return -3 }
+    80
+}
+
+fn eager(hits: &int) int { *hits += 100; 404 }
+
+fn callbacks() int {
+    let hits = 0
+    let missing: Option[string] = None
+    let ready = Some("茶")
+    if ready.ok_or(eager(&hits)) != Ok("茶") { return -2 }
+    let ok = ready.ok_or_else(fn() int { panic("unexpected None") })
+    let a = ok.map_err(fn(code: int) string { _ = code; panic("unexpected Err") })
+    let err = missing.ok_or_else(fn() int { hits += 1; 41 })
+    let b = err.map_err(fn(code: int) int { hits += 10; code + 1 })
+    if a != Ok("茶") || b != Err(42) { return -1 }
+    hits
+}
+
+fn nested() int {
+    let data: Option[Option[int]] = Some(None)
+    let result = data.ok_or((3, 5))
+    if result != Ok(None) { return -1 }
+    let missing: Option[int] = None
+    let message = "old"
+    let snapshot = missing.ok_or(message)
+    message.clear()
+    if snapshot != Err("old") { return -2 }
+    5
+}
+
+fn main() { println(convert(), ":", callbacks(), ":", nested()) }
