@@ -25,6 +25,7 @@ mod lir_tests;
 mod materialize;
 #[cfg(all(test, feature = "slow-tests"))]
 mod numbering_tests;
+mod project_sources;
 mod raw_model;
 mod runtime;
 #[cfg(test)]
@@ -103,6 +104,7 @@ use std::{
 
 use backend::BackendPlan;
 use frontend::{SourceInput, cfg::CfgContext};
+use project_sources::ProjectSources;
 use runtime::{RawPlanePolicyV1, RuntimeRawContractV1};
 
 /// 一次 bootstrap 编译请求。
@@ -332,9 +334,7 @@ impl CompileRequest {
         Self {
             target,
             input: CompileInput::Project {
-                package_root: package.root().to_path_buf(),
-                source_root: package_target.source_root().to_path_buf(),
-                entry: package_target.entry().to_path_buf(),
+                sources: Box::new(ProjectSources::new(package, package_target)),
                 package_identity: package_identity.into(),
                 require_main,
                 declared_features: package.declared_features().to_vec(),
@@ -431,9 +431,7 @@ enum CompileInput {
         require_main: bool,
     },
     Project {
-        package_root: PathBuf,
-        source_root: PathBuf,
-        entry: PathBuf,
+        sources: Box<ProjectSources>,
         package_identity: String,
         require_main: bool,
         declared_features: Vec<String>,
@@ -1859,9 +1857,7 @@ fn load_input(input: CompileInput, target: TargetName) -> Result<LoadedInput, Lo
             )
         }
         CompileInput::Project {
-            package_root,
-            source_root,
-            entry,
+            sources,
             package_identity,
             require_main,
             declared_features,
@@ -1877,9 +1873,7 @@ fn load_input(input: CompileInput, target: TargetName) -> Result<LoadedInput, Lo
             generated_modules,
             build_task,
         } => load_project_sources(
-            &package_root,
-            &source_root,
-            &entry,
+            &sources,
             package_identity,
             require_main,
             {
@@ -1942,9 +1936,7 @@ fn loaded_single(
     reason = "源码加载需要 package 布局、cfg 与外部 package 上下文"
 )]
 fn load_project_sources(
-    package_root: &Path,
-    source_root: &Path,
-    entry: &Path,
+    sources: &ProjectSources,
     package_identity: String,
     require_main: bool,
     cfg: CfgContext,
@@ -1954,12 +1946,10 @@ fn load_project_sources(
     dependencies: Option<(LockGraph, Vec<DependencyInput>)>,
     dependency_domain: DependencyDomain,
 ) -> Result<LoadedInput, LoadInputError> {
-    let mut paths = Vec::new();
-    collect_source_paths(source_root, &mut paths)?;
-    if build_task {
-        // build task 闭包只含入口 build.gg 与 build 依赖，不收集其他 target 源码。
-        paths.retain(|path| path == entry);
-    }
+    let package_root = sources.package_root.as_path();
+    let source_root = sources.source_root.as_path();
+    let entry = sources.entry.as_path();
+    let paths = sources.paths(build_task)?;
     // 输入根即 package 根：每个源文件的逻辑父目录映射回物理父目录。
     let embed_root = package_root
         .canonicalize()
@@ -2060,43 +2050,6 @@ fn generated_logical_path(source_root: &str, name: &str) -> Result<String, Strin
     } else {
         format!("{source_root}/{relative}")
     })
-}
-
-fn collect_source_paths(directory: &Path, paths: &mut Vec<PathBuf>) -> Result<(), LoadInputError> {
-    let mut entries = fs::read_dir(directory)
-        .map_err(|error| LoadInputError::Read {
-            path: directory.to_path_buf(),
-            error,
-        })?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| LoadInputError::Read {
-            path: directory.to_path_buf(),
-            error,
-        })?;
-    entries.sort_by_key(|entry| entry.file_name());
-    for entry in entries {
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if name.starts_with('.') || name == "target" {
-            continue;
-        }
-        let kind = entry.file_type().map_err(|error| LoadInputError::Read {
-            path: entry.path(),
-            error,
-        })?;
-        if kind.is_symlink() {
-            return Err(LoadInputError::SourceStructure {
-                path: entry.path(),
-                message: "target 源码树不允许符号链接".to_owned(),
-            });
-        }
-        if kind.is_dir() {
-            collect_source_paths(&entry.path(), paths)?;
-        } else if kind.is_file() && entry.path().extension().is_some_and(|ext| ext == "gg") {
-            paths.push(entry.path());
-        }
-    }
-    Ok(())
 }
 
 fn read_project_snapshot(path: &Path, logical: &str) -> Result<SourceSnapshot, LoadInputError> {
@@ -4773,9 +4726,12 @@ mod tests {
             std::collections::BTreeMap::new(),
         );
         let loaded = super::load_project_sources(
-            root,
-            &src,
-            &src.join("lib.gg"),
+            &super::ProjectSources {
+                package_root: root.to_path_buf(),
+                source_root: src.clone(),
+                entry: src.join("lib.gg"),
+                excluded: BTreeSet::new(),
+            },
             "demo".to_owned(),
             false,
             cfg,

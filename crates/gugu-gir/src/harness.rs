@@ -48,15 +48,7 @@ fn owns_test_module(entry: &str, path: &str) -> bool {
     if path == entry {
         return true;
     }
-    let entry = std::path::Path::new(entry);
-    let directory = if entry
-        .file_name()
-        .is_some_and(|name| name == "main.gg" || name == "mod.gg")
-    {
-        entry.parent().expect("入口有父目录").to_path_buf()
-    } else {
-        entry.with_extension("")
-    };
+    let directory = gugu_base::source::target_module_directory(std::path::Path::new(entry));
     std::path::Path::new(path).starts_with(directory)
 }
 

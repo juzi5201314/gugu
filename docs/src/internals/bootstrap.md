@@ -22,7 +22,7 @@ CLI 的 `materialize` 层负责落盘文件的执行权限。单文件输出在 
 | `build`、`check` | `main.rs` 的 `run_compile`，由 `check_only` 区分 |
 | `fmt`、`doc` | 分别由 `formatting.rs` 和 `doc.rs` 的 `run` 处理 |
 | `clean`、`cache` | `cache.rs` 的 `run_clean`、`run_cache` |
-| `new`、`init`、`run`、`test`、`bench` | `commands.rs`，其中 `test` 和 `bench` 共用 `run_test_or_bench` |
+| `new`、`init`、`run`、`test`、`bench` | `commands.rs`；执行命令先由 `commands/selection.rs` 检查选择器，`test` 和 `bench` 共用 `run_test_or_bench` |
 | `add`、`remove` | `package_cmds.rs` 共用清单读取和写回入口；`package_cmds/remove.rs` 只访问指定的已有依赖表 |
 | `update`、`vendor`、`package`、`login`、`explain` | `package_cmds.rs`；`update --precise` 转交 `registry_cmds.rs` 的 `run_update_precise` |
 | `tree` | `package_cmds/tree.rs` 的 `run_tree`，文本和 JSON 共用一份正向或反向依赖图 |
@@ -55,6 +55,8 @@ artifact schema 7、prebuilt schema 10 增加展开后解析表与内建单态�
 项目输入由 frontend 的 `project_logical_path` 在 package 根下形成逻辑路径：先拒绝不能无损转换为 UTF-8 的相对路径，再将宿主目录分隔符转换为 `/`，最后交给 `normalize_logical_path` 校验。源码快照直接复用该逻辑路径，入口与源码根也经过同一边界；转换不使用编译目标平台，也不放宽快照对非法逻辑路径的拒绝规则。
 
 `Project::discover` 统一规范化 package 根和发现的 target 路径；直接构造 `Target` 的调用方及测试也必须使用同一规范化根。依赖回归从 `package.root()` 派生入口与源码根，避免把 macOS 临时目录别名或 Windows 短路径与已规范化 package 根混用。
+
+`CompileRequest::project_target` 记录同包其它入口和专属子目录。`load_project_sources` 先检查源码树结构，再从快照列表剔除这些路径，避免解析未选中入口；库入口、当前入口（含别名）和共享模块保留。源码筛选与 harness 收集共用 `target_module_directory` 计算入口所属目录。
 
 `source` 模块落地源码快照与 Span 系统：`load-sources` 把每个输入固化为不可变 `SourceSnapshot`——UTF-8 校验、BOM 拒绝、`u32` 长度上限、BLAKE3-256 内容摘要与规范行首表。逻辑路径按词法归一：解析 `.` 与 `..`、统一为正斜杠分隔符、拒绝绝对路径、反斜杠与越界回溯，保证相同输入在不同操作系统、工作目录与换行环境下产生相同 span。Span 端点必须落在 UTF-8 字符边界，行首表的列号按 Unicode 标量而非字节数计算；Span 携带所属源码表的 `SourceTableId`，跨表的 span 在宏展开注册时被拒绝。`SourceTableId` 由源码表内容派生（快照逻辑路径与内容摘要），同一份源码表在任何会话、任何编译顺序下都得到同一编号，身份在建表时定死，不随后续追加的生成快照或展开记录改变——否则同一个编译里更早形成的 span 会被判成外来 span。这个编号只是会话内的跨表标记：它不进规范编码，物化表、query 缓存与诊断因此都能被另一会话逐字节重建；反序列化得到的 span 没有表身份，跨表校验按「未知」放过，其余位置校验照旧。
 

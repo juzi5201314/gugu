@@ -4,6 +4,10 @@
 //! 权限门与物化路径；退出码遵循规范：0 成功、1 目标操作失败、
 //! 2 用法错误、101 内部错误。
 
+mod selection;
+
+use selection::{RunSelector, SuiteSelection};
+
 use std::{
     collections::BTreeSet,
     env,
@@ -14,7 +18,7 @@ use std::{
 };
 
 use gugu_compiler::{
-    Compiler, DependencyInput, EMBEDDED_ARTIFACTS, LockGraph, Package, Project, Target, TargetKind,
+    Compiler, DependencyInput, EMBEDDED_ARTIFACTS, LockGraph, Package, Project, TargetKind,
     TargetName, TargetSelection,
 };
 use serde_json::json;
@@ -468,54 +472,12 @@ fn compile_and_exec(
     exit_code
 }
 
-fn default_run_name(package: &Package) -> Option<String> {
-    let text = fs::read_to_string(package.manifest()).ok()?;
-    let value: toml::Value = toml::from_str(&text).ok()?;
-    value
-        .get("package")?
-        .get("default-run")?
-        .as_str()
-        .map(str::to_owned)
-}
-
-/// 解析 run 的 bin：显式参数 > `--bin` > default-run > 唯一 bin。
-fn resolve_run_name(
-    package: &Package,
-    positional: Option<&str>,
-    options: &GlobalArgs,
-) -> Result<String, String> {
-    if let Some(name) = positional {
-        return Ok(name.to_owned());
-    }
-    if let Some(Some(name)) = &options.bin {
-        return Ok(name.clone());
-    }
-    let bins: Vec<&Target> = package
-        .targets()
-        .iter()
-        .filter(|target| target.kind() == TargetKind::Bin)
-        .collect();
-    if let Some(name) = default_run_name(package) {
-        if bins.iter().any(|target| target.name() == name) {
-            return Ok(name);
-        }
-        return Err(format!("default-run `{name}` 不是已发现的 bin target"));
-    }
-    match bins.len() {
-        1 => Ok(bins[0].name().to_owned()),
-        0 => Err(format!(
-            "package `{}` 没有 bin target",
-            package.package_name()
-        )),
-        _ => Err(format!(
-            "package `{}` 有多个 bin target，请用 `gugu run <name>` 指定",
-            package.package_name()
-        )),
-    }
-}
-
 fn run_run(positional: Option<&str>, args: &[OsString], options: &GlobalArgs) -> i32 {
     let format = format_of(options);
+    let requested = match RunSelector::parse(positional, options) {
+        Ok(requested) => requested,
+        Err(message) => return fail(format, 2, message),
+    };
     let target = match parse_target_or_exit(options) {
         Ok(target) => target,
         Err(code) => return code,
@@ -534,7 +496,7 @@ fn run_run(positional: Option<&str>, args: &[OsString], options: &GlobalArgs) ->
             "gugu run 需要唯一 package；workspace 请用 -p 指定",
         );
     }
-    let (selection, kind) = match run_target_selection(&packages[0], positional, options) {
+    let (selection, kind) = match requested.resolve(&packages[0]) {
         Ok(selected) => selected,
         Err(message) => return fail(format, 2, message),
     };
@@ -551,25 +513,11 @@ fn run_run(positional: Option<&str>, args: &[OsString], options: &GlobalArgs) ->
     )
 }
 
-fn run_target_selection(
-    package: &Package,
-    positional: Option<&str>,
-    options: &GlobalArgs,
-) -> Result<(TargetSelection, TargetKind), String> {
-    if let Some(example) = options.example.as_deref() {
-        if positional.is_some() {
-            return Err("gugu run 的位置 target 与 --example 不能同时使用".to_owned());
-        }
-        return Ok((
-            TargetSelection::Example(Some(example.to_owned())),
-            TargetKind::Example,
-        ));
-    }
-    let name = resolve_run_name(package, positional, options)?;
-    Ok((TargetSelection::Bin(Some(name)), TargetKind::Bin))
-}
-
 fn run_test_or_bench(test: bool, args: &[OsString], options: &GlobalArgs) -> i32 {
+    let suite = match SuiteSelection::parse(test, options) {
+        Ok(suite) => suite,
+        Err(message) => return fail(format_of(options), 2, message),
+    };
     let target = match parse_target_or_exit(options) {
         Ok(target) => target,
         Err(code) => return code,
@@ -581,49 +529,14 @@ fn run_test_or_bench(test: bool, args: &[OsString], options: &GlobalArgs) -> i32
         Ok(value) => value,
         Err(code) => return code,
     };
-    let (selection, domain, kinds) = if test {
-        if options.lib {
-            (TargetSelection::Lib, RunDomain::Test, vec![TargetKind::Lib])
-        } else if options.all_targets {
-            (
-                TargetSelection::All,
-                RunDomain::Test,
-                vec![TargetKind::Lib, TargetKind::Test],
-            )
-        } else {
-            (
-                TargetSelection::Test(options.test.clone()),
-                RunDomain::Test,
-                vec![TargetKind::Lib, TargetKind::Test],
-            )
-        }
-    } else if options.lib {
-        (
-            TargetSelection::Lib,
-            RunDomain::Bench,
-            vec![TargetKind::Lib],
-        )
-    } else if options.all_targets {
-        (
-            TargetSelection::All,
-            RunDomain::Bench,
-            vec![TargetKind::Lib, TargetKind::Test, TargetKind::Bench],
-        )
-    } else {
-        (
-            TargetSelection::Bench(options.bench.clone()),
-            RunDomain::Bench,
-            vec![TargetKind::Lib, TargetKind::Test, TargetKind::Bench],
-        )
-    };
     compile_and_exec(
         &context,
         &packages,
         options,
         target,
-        &selection,
-        domain,
-        &kinds,
+        &suite.targets,
+        suite.domain,
+        suite.kinds,
         args,
         |report| println!("{report}"),
     )
@@ -632,6 +545,7 @@ fn run_test_or_bench(test: bool, args: &[OsString], options: &GlobalArgs) -> i32
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gugu_compiler::Target;
 
     #[test]
     fn execution_result_preserves_the_first_failure_including_windows_exceptions() {
@@ -687,14 +601,16 @@ mod tests {
             ..GlobalArgs::default()
         };
         assert_eq!(
-            run_target_selection(&package, None, &options),
+            RunSelector::parse(None, &options)
+                .unwrap()
+                .resolve(&package),
             Ok((
                 TargetSelection::Example(Some("demo".to_owned())),
                 TargetKind::Example
             ))
         );
         assert!(
-            run_target_selection(&package, Some("bin"), &options)
+            RunSelector::parse(Some("bin"), &options)
                 .unwrap_err()
                 .contains("不能同时使用")
         );

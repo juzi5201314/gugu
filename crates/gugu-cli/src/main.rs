@@ -245,7 +245,7 @@ pub(crate) enum Command {
     Build { file: Option<PathBuf> },
     /// 执行编译检查但不准备镜像计划。
     Check { file: Option<PathBuf> },
-    /// 编译并运行 bin target。
+    /// 编译并运行 bin target；--example <name> 运行指定示例。
     Run {
         #[arg(value_name = "target")]
         target_name: Option<String>,
@@ -253,10 +253,10 @@ pub(crate) enum Command {
         #[arg(last = true)]
         args: Vec<OsString>,
     },
-    /// 编译并运行 test target。
+    /// 运行测试，可用 --lib、--test <name> 或 --all-targets。
     #[command(trailing_var_arg = true)]
     Test { args: Vec<OsString> },
-    /// 编译并运行 bench target。
+    /// 运行基准，可用 --lib、--test <name>、--bench <name> 或 --all-targets。
     #[command(trailing_var_arg = true)]
     Bench { args: Vec<OsString> },
     /// 默认格式化当前包；-p 选择成员，--all 或 --workspace 选择全部成员。

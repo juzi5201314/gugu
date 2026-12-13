@@ -126,11 +126,15 @@ runtime 契约签名的记录目录不计入 executable mono/GIR/LIR body 数量
 
 编译并运行 bin target；`--example <name>` 改为编译并运行指定 example target。无 target 时按 `default-run` 或唯一 bin 选择；多个 bin 且无 `default-run` 是错误。位置 target 与 `--example` 不能同时使用。程序实参必须放在 `--` 后：`gugu run -- a1 a2` 向默认 target 传递两个实参，`gugu run app -- a1 a2` 显式选择 `app`。分隔符之后的值全部原样传给程序，包括形如工具链选项的值与非 UTF-8 OS 字符串，不再用于 target 选择或工具链选项解析。可执行镜像只能在宿主目标上运行：`--target` 不是宿主目标时按用法错误拒绝，退出码 `2`。进程透传子镜像的退出码。
 
+执行命令不会忽略不支持的目标选择器再运行默认程序。`run` 只接受 bin（位置参数或 `--bin`）和 `--example`，不接受 `--lib`、`--test`、`--bench` 或 `--all-targets`。`test`、`bench` 都不接受 `--bin` 或 `--example`；`test` 也不接受 `--bench`。这些组合在解析项目依赖、写锁或编译前以退出码 `2` 拒绝。此检查不适用于 `--` 后的程序实参。
+
 ### `gugu test`
 
 编译并运行测试。默认在 test 域下收集 lib 与全部 test target；`--test <name>` 只运行该 test target；`--lib` 只编译并运行库内测试。`cfg(test)` 生效，默认生成测试 harness 入口，库源码不要求 `main`；`harness = false` 的 test target 使用其普通 `main`。`--all-targets` 编译所有 target，但只执行 lib 与 test 的测试产物。`-- <args>` 传给测试 harness 或自定义测试入口。可执行镜像只能在宿主目标上运行，`--target` 非宿主时按用法错误拒绝。
 
 ### `gugu bench`
+
+`--test <name>` 只选择该 test target，在 bench 域收集它的 `#[bench]`，不执行该文件的 `#[test]`，也不编译无关的测试目标。名称不存在或所需 feature 未启用时按用法错误拒绝。
 
 编译并运行 benchmark。默认在 bench 域下收集 lib、test 与 bench target 的 `#[bench]`；`--bench <name>` 选择单个 bench target，`--lib` 只编译并运行库内 benchmark，`--all-targets` 编译所有 target，但只执行 lib、test 与 bench 的 benchmark 产物。bench 域不运行 `#[test]` 或文档测试。`harness = false` 的 bench 保留普通 `main` 入口。
 

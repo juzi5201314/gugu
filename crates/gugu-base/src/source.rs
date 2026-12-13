@@ -882,6 +882,18 @@ impl fmt::Display for SourceMapError {
 
 impl std::error::Error for SourceMapError {}
 
+/// target 入口对应的模块目录。文件入口 `a.gg` 对应 `a/`，目录入口使用父目录。
+pub fn target_module_directory(entry: &Path) -> PathBuf {
+    if entry
+        .file_name()
+        .is_some_and(|name| name == "main.gg" || name == "mod.gg")
+    {
+        entry.parent().expect("入口有父目录").to_path_buf()
+    } else {
+        entry.with_extension("")
+    }
+}
+
 /// 把 package-relative 路径规范化为 `/` 分隔、不含 `.` 与 `..` 的逻辑路径。
 pub fn normalize_logical_path(path: &Path) -> Result<String, SourceError> {
     let original = path.to_string_lossy().into_owned();

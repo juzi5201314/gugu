@@ -133,6 +133,8 @@ workspace 共享根目录的 `gugu.lock` 和 `target/`。在根执行命令时�
 
 自动发现的 target 入口先按宿主目录分隔符转换为 `/` 分隔的 package 相对路径，再执行入口校验；显式清单中的 `path` 必须直接使用 `/`，在 Windows 宿主上也不能写反斜杠。
 
+编译本地 package 的每个 target 时，先从源码根排除其它可执行 target 的入口与专属子目录。文件入口 `tests/a.gg` 对应 `tests/a/`，目录入口 `tests/a/main.gg` 对应其所在目录；源码根本身不算专属目录。当前入口、同根的库入口和共享模块仍然可用。例如 `src/main.gg` 与 `src/bin/tool.gg` 都能使用 `src/lib.gg` 和 `src/util.gg`，但单独编译其中一个 bin 不要求另一个入口也能通过语法检查。清单、路径与模块冲突仍在发现整个 package 时检查。
+
 `[lib]` 最多一个，默认名是 package 短名把 `-` 换成 `_`。`artifacts = ["gugu"]` 表示它作为其它 Gugu package 的普通依赖入口；还可以包含 `staticlib`、`cdylib`，把该 lib 中的 `pub extern "C"` 导出写成平台静态库或共享库。`staticlib` / `cdylib` 只稳定 C ABI，不形成可在运行时加载新 Gugu 类型的动态库。
 
 `[[bin]]`、`[[test]]`、`[[bench]]`、`[[example]]` 至少接受 `name`、`path`、`required-features`。Test 与 bench target 默认 `harness = true`，分别收集 `#[test]` 与 `#[bench]`；可以显式写 `harness = false`，此时它是必须提供 main 的普通测试或 benchmark 可执行程序，仍保留对应的 cfg 与依赖解析域。Example 是普通可执行入口，只有显式选择或相应工具命令才运行。`required-features` 列出的 feature 没有全部启用时，该 target 不进入默认选择（lib+bin 或 all-targets）；显式按名选择时也失败，必须先用 `--features`/`--all-features` 启用。请求未在当前 package 声明的 feature 属于命令行错误（退出码 2）。
