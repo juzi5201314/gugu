@@ -138,6 +138,8 @@ runtime 契约签名的记录目录不计入 executable mono/GIR/LIR body 数量
 
 内建测试运行器支持 `--exact`。如 `gugu test --test basic -- --exact basic.advances` 只运行该完整身份，不会连带匹配 `basic.advances_twice`。可先用 `--list` 查看名称，也可同时传 `--exact` 和 `--list` 验证选择。运行器选项必须放在 `--` 之后，不改变编译范围。
 
+`gugu test -- --skip slow` 和 `gugu bench -- --skip slow` 会排除完整名称包含 `slow` 的用例。可多次指定 `--skip`；与 `--exact` 合用时，每个排除词也是完整名称。`--list` 可预览筛选结果。只有内建运行器解析这些参数，`harness = false` 的目标仍然收到原始实参。
+
 ### `gugu bench`
 
 使用内建运行器时，`gugu bench -- --list` 只列出基准，不运行测量。默认按名称子串筛选，也可用 `gugu bench --lib -- --exact lib.measured` 按完整身份选择。`--list` 与筛选可一起使用。对 `harness = false` 的目标，工具仍会运行自定义入口并原样传递这些参数。

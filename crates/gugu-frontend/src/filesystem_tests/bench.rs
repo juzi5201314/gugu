@@ -115,6 +115,9 @@ fn benchmark_samples_use_direct_results_and_preserve_reports() {
         (2, "bench.measured: bench\n"),
         (3, ""),
         (4, "bench result: ok. 0 measured; 0 failed\n"),
+        (5, ""),
+        (6, "bench result: ok. 0 measured; 0 failed\n"),
+        (7, "bench.measured: bench\n"),
     ] {
         h.reset_for_next_call(&mut memory);
         put(&mut memory, ARG_MODE, mode);

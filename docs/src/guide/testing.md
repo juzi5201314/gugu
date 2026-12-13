@@ -78,6 +78,8 @@ gugu test --test basic -- --include-ignored
 
 只想运行 `advances`，又不想把 `advances_twice` 算进来时，从 `--list` 复制完整名称，运行 `gugu test --test basic -- --exact basic.advances`。省略 `basic.` 会匹配不到。加上 `--list` 可只预览精确匹配，不执行测试。
 
+要从一组用例里去掉几个，用 `gugu test -q --test basic -- advances --skip twice --list` 预览。这里会列出 `basic.advances`，排除 `basic.advances_twice`。去掉 `--list` 就能执行余下的用例。可以重复使用 `--skip`，也可以写成 `--skip=twice`。
+
 若看到 `0 passed; 0 failed`，先用 `--list` 检查名称。没有匹配项也会成功退出。若列表为空，检查独立测试是否放在 `tests/` 下。库内测试可以写在 `src/lib.gg` 中；默认不收集 `src/main.gg` 里的测试。
 
 ## 选择包和目标

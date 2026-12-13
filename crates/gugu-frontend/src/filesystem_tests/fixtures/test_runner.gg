@@ -12,6 +12,22 @@ fn argument(value: string) OsString {
 fn runner_args(mode: int) Vec[OsString] {
     let args = Vec[OsString]::new()
     args.push(argument("basic"))
+    if mode >= 7 {
+        if mode != 10 { args.push(argument("--list")) }
+        if mode == 8 || mode == 10 { args.push(argument("advances")) }
+        args.push(argument("--skip"))
+        if mode == 11 { return args }
+        if mode == 9 {
+            args.push(argument("basic.advances"))
+            args.push(argument("--exact"))
+        } else if mode == 10 {
+            args.push(argument("advances"))
+        } else {
+            args.push(argument("twice"))
+            if mode == 7 { args.push(argument("--skip=other")) }
+        }
+        return args
+    }
     if mode < 5 { args.push(argument("--list")) }
     if mode != 0 && mode != 4 { args.push(argument("--exact")) }
     if mode == 2 || mode == 5 {

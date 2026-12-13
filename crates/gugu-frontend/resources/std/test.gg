@@ -200,41 +200,59 @@ fn write_uint(fd: uint, value: uint) {
     unsafe { _ = std.runtime.report_write(fd, std.ptr.addr_of(buffer[cursor]), uint(20 - cursor)) }
 }
 
-struct HarnessArgs { filter: string, list: bool, ignored: bool, exact: bool }
+struct HarnessArgs { filter: string, excluded: Vec[string], list: bool, ignored: bool, exact: bool }
 
 impl HarnessArgs {
+    fn matches(self: &Self, name: string, pattern: string) bool {
+        if self.exact { name == pattern } else { name.contains(pattern) }
+    }
+
     fn accepts(self: &Self, name: string) bool {
-        if self.filter.is_empty() { return true }
-        if self.exact { name == self.filter } else { name.contains(self.filter) }
+        if !self.filter.is_empty() && !self.matches(name, self.filter) { return false }
+        for pattern in self.excluded.iter() {
+            if self.matches(name, pattern) { return false }
+        }
+        true
     }
 }
 
-fn __args() HarnessArgs {
+fn __args() Option[HarnessArgs] {
     let argv = env.args()
-    let args = HarnessArgs { filter: "", list: false, ignored: false, exact: false }
+    let args = HarnessArgs { filter: "", excluded: Vec[string]::new(), list: false, ignored: false, exact: false }
     let i = 1
     while i < argv.len() {
-        match argv.get(i) {
-            Some(arg) => {
-                let text = arg.to_string_lossy()
-                if text == "--ignored" || text == "--include-ignored" {
-                    args.ignored = true
-                } else if text == "--list" {
-                    args.list = true
-                } else if text == "--exact" {
-                    args.exact = true
-                } else if !text.starts_with("--") && args.filter.is_empty() {
-                    args.filter = text
-                } else {
-                    ()
-                }
-                ()
-            },
-            None => (),
+        let arg = argv.get(i)?
+        let text = arg.to_string_lossy()
+        i += 1
+        if text == "--skip" {
+            let next = argv.get(i)?
+            let pattern = next.to_string_lossy()
+            if pattern.is_empty() || pattern.starts_with("--") { return None }
+            args.excluded.push(pattern)
+            i += 1
+            continue
         }
-        i = i + 1
+        if let Some(pattern) = text.strip_prefix("--skip=") {
+            if pattern.is_empty() { return None }
+            args.excluded.push(pattern)
+            continue
+        }
+        if text == "--ignored" || text == "--include-ignored" {
+            args.ignored = true
+        } else if text == "--list" {
+            args.list = true
+        } else if text == "--exact" {
+            args.exact = true
+        } else if !text.starts_with("--") && args.filter.is_empty() {
+            args.filter = text
+        }
     }
-    args
+    Some(args)
+}
+
+fn invalid_skip() uint {
+    write_str(2, "error: --skip requires a non-empty filter\n")
+    1
 }
 
 fn report_case(name: string, verdict: string) {
@@ -264,7 +282,7 @@ pub fn __run_tests(
     flags: fn(uint) uint,
     expect: fn(uint) string,
 ) uint {
-    let args = __args()
+    let args = match __args() { Some(args) => args, None => return invalid_skip() }
     let cases = Vec[TestCase]::new()
     for i in 0..int(count) {
         let id = uint(i)
@@ -368,7 +386,7 @@ pub fn __run_bench(
     spawn: fn(uint) Join[&BenchSample],
     name: fn(uint) string,
 ) uint {
-    let args = __args()
+    let args = match __args() { Some(args) => args, None => return invalid_skip() }
     let failures: uint = uint(0)
     let matched = false
     for i in 0..int(count) {
