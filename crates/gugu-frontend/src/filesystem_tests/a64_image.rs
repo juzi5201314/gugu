@@ -47,6 +47,10 @@ fn aarch64_targets_emit_distinct_macho_and_elf_images() {
     let macos_plan = macos.image_plan().expect("可执行编译必须有镜像计划");
     assert_eq!(&macos_plan.macos_image()[..4], &[0xcf, 0xfa, 0xed, 0xfe]);
     assert_eq!(macos_plan.macos_image(), macos_program.image.as_slice());
+    assert!(matches!(
+        crate::strip_image(TargetName::Aarch64Macos, macos_plan.macos_image()),
+        Err(message) if message.contains("Mach-O")
+    ));
 
     let linux_program = linux
         .a64_program()
@@ -68,6 +72,10 @@ fn aarch64_targets_emit_distinct_macho_and_elf_images() {
     );
     let linux_plan = linux.image_plan().expect("可执行编译必须有镜像计划");
     assert_eq!(&linux_plan.linux_image()[..4], &[0x7f, 0x45, 0x4c, 0x46]);
+    let stripped = crate::strip_image(TargetName::Aarch64Linux, linux_plan.linux_image())
+        .expect("AArch64 Linux 应使用 ELF64 后处理");
+    assert_eq!(stripped.removed_sections, 0);
+    assert!(stripped.bytes == linux_plan.linux_image());
     assert_eq!(
         linux_plan.linux_interpreter(),
         "/lib/ld-linux-aarch64.so.1",
@@ -97,6 +105,9 @@ fn aarch64_runtime_program_assembles() {
         "普通输出和文件 I/O 不依赖 libc"
     );
     let image = &program.image;
+    let stripped = crate::strip_image(TargetName::Aarch64Linux, image)
+        .expect("静态 AArch64 Linux 镜像也能完成后处理");
+    assert!(stripped.bytes.as_slice() == image.as_slice());
     assert_eq!(u16::from_le_bytes(image[16..18].try_into().unwrap()), 3);
     let phoff = u64::from_le_bytes(image[32..40].try_into().unwrap()) as usize;
     let phsize = u16::from_le_bytes(image[54..56].try_into().unwrap()) as usize;

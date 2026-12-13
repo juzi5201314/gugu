@@ -7,7 +7,7 @@
 //!
 //! 处理的是最终 ELF/PE 字节，不做重新解析、类型检查、单态化或 codegen。
 
-use crate::target::TargetName;
+use crate::target::{ObjectFormat, TargetName};
 
 /// strip 结果。
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -31,13 +31,10 @@ const KEEP: &[&str] = &[
 
 /// 对最终镜像字节执行 strip。
 pub fn strip_image(target: TargetName, bytes: &[u8]) -> Result<StripResult, String> {
-    match target {
-        TargetName::X86_64Linux => strip_elf(bytes),
-        TargetName::X86_64Windows => strip_pe(bytes),
-        TargetName::X86_64Macos => Err("Mach-O strip is not supported".into()),
-        TargetName::Aarch64Linux | TargetName::Aarch64Macos => {
-            unreachable!("aarch64 目标不进入 x64 strip")
-        }
+    match target.descriptor().object_format {
+        ObjectFormat::Elf64 => strip_elf(bytes),
+        ObjectFormat::Pe32Plus => strip_pe(bytes),
+        ObjectFormat::MachO64 => Err("Mach-O strip is not supported".into()),
     }
 }
 

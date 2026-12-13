@@ -431,6 +431,8 @@ fragment relocation 封闭为：
 
 ### 内部 AArch64 Linux ELF64
 
+`strip_image` 使用目标描述的 `object_format` 分派。AArch64 和 x86-64 的 Linux 产物都进入 ELF64 后处理；没有可删节表项时返回原字节内容，不另行生成机器码。
+
 整程序入口在 A64 装配前完成 `NativeLink.with_standard_library` 的 leaf 默认导入登记。`program::assemble` 按可达 LIR 中的 `ResolverSymbol`、`EnvironmentSymbol`、`ProcessWorker`、`ProcessCall` 与 catalog 的 foreign dispatcher 绑定确定 Linux 系统库需求，再合并内建与用户导入。`definitions::linux_import_definitions` 为 Function 建立调用桩和有文件内容的 GOT 槽，Data 只建立 GOT 槽（包括 `environ`）；`program::linux_image` 从同一份 `World.imports` 生成动态绑定记录，不能重新枚举内建目录而漏掉用户符号。没有导入时使用 `link_entry`，有导入时才使用 `link_entry_dynamic`；解释器由 `NativeLink` 传入，镜像计划记录实际选中的解释器。进程内镜像测试逐项核对动态符号、GLOB_DAT 的目标槽与 DT_NEEDED，并核对静态镜像没有 PT_INTERP/PT_DYNAMIC 且启动指针保留 RELATIVE 自重定位。
 
 `a64_linux_resolver_image <output> [<interpreter> <libc>]` 将可选输入直接传入 `DynamicLink` 和所有 libc 导入；缺省仍为 musl，glibc 验证使用 `/lib/ld-linux-aarch64.so.1 libc.so.6`。外部 QEMU runner 以 `AARCH64_RUNNER_LIBC=musl/glibc` 选择 initramfs 的运行库；glibc 模式装入 Debian arm64 libc6 包的 loader、libc、NSS/files/DNS 与 libresolv，并设置 `hosts: files dns`。此手工验证不改变静态 writer 默认值，也不进入默认测试套件。
