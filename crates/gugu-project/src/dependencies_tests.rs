@@ -14,6 +14,41 @@ fn registry_candidate(name: &str, version: &str) -> PackageMetadata {
 }
 
 #[test]
+fn wildcard_requirements_enforce_component_count_and_complete_suffixes() {
+    for text in [
+        "1.2.3.*",
+        "1.2.3.x-rc",
+        "1.2.3.4",
+        "1.*.2",
+        "1..x",
+        "*.1",
+        "x+meta",
+        "1.2+meta",
+        "1.*+meta",
+        "1.2.*-rc",
+        "*, >1",
+        ">=1, X",
+        ">=*",
+    ] {
+        assert!(VersionReq::parse(text).is_err(), "{text}");
+    }
+    for (short, long) in [
+        ("1.*", "1.x.*"),
+        ("1.*", "1.X.X"),
+        ("1.2.*", "1.2.x"),
+        ("*", "X"),
+    ] {
+        assert_eq!(
+            VersionReq::parse(short).unwrap(),
+            VersionReq::parse(long).unwrap()
+        );
+    }
+    let req = VersionReq::parse("1.*, >=1.2.3-rc+build.2").unwrap();
+    assert!(req.matches(&Version::new(1, 2, 3)));
+    assert!(!req.matches(&Version::new(1, 2, 2)));
+}
+
+#[test]
 fn semver_supports_caret_wildcards_relational_and_prerelease() {
     let version = |value| Version::parse(value).expect("valid version");
 

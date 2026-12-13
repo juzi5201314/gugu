@@ -1,7 +1,11 @@
 use std::{cmp::Ordering, collections::BTreeSet, fmt};
 
-/// `parse_partial_version` 结果：数值段、预发布、build 与通配标记。
-type PartialVersion<'src> = (Vec<u64>, Option<&'src str>, Option<&'src str>, bool);
+/// 缺省分量用零补齐，同时保留原始精度和显式通配标记。
+struct PartialVersion {
+    version: Version,
+    precision: usize,
+    wildcard: bool,
+}
 
 /// SemVer 2.0.0 版本。
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -204,6 +208,9 @@ impl VersionReq {
             if part.is_empty() {
                 return Err("版本约束不能包含空交集项".to_owned());
             }
+            if part != input && (part == "*" || part.eq_ignore_ascii_case("x")) {
+                return Err("单独的版本通配符不能与其它约束求交集".to_owned());
+            }
             for comparator in parse_comparator(part)? {
                 if let Some(version) = comparator_version(&comparator)
                     && version.is_prerelease()
@@ -289,19 +296,17 @@ fn parse_comparator(input: &str) -> Result<Vec<Comparator>, String> {
             Err(format!("版本约束 `{input}` 不能对通配符使用 `{operator}`"))
         };
     }
-    let (components, pre, build, wildcard) = parse_partial_version(value)?;
-    if components.is_empty() {
-        return Ok(vec![Comparator::Any]);
-    }
-    let precision = components.len();
+    let PartialVersion {
+        version,
+        precision,
+        wildcard,
+    } = parse_partial_version(value)?;
     if wildcard || (operator == "=" && precision < 3) {
-        let lower = version_from_components(&components, None, None);
-        return Ok(prefix_bounds(lower, precision.min(2)));
+        return Ok(prefix_bounds(version, precision));
     }
-    let version = version_from_components(&components, pre, build);
     if matches!(operator, "" | "^") {
         // 裸版本始终等价于 caret，包括显式写出 patch 的版本。全零时保留写出的精度。
-        let width = components
+        let width = [version.major, version.minor, version.patch]
             .iter()
             .position(|&part| part != 0)
             .map_or(precision, |index| index + 1);
@@ -338,44 +343,45 @@ fn prefix_bounds(lower: Version, width: usize) -> Vec<Comparator> {
     bounds
 }
 
-fn parse_partial_version(input: &str) -> Result<PartialVersion<'_>, String> {
+fn parse_partial_version(input: &str) -> Result<PartialVersion, String> {
     let (without_build, build) = input
         .split_once('+')
         .map_or((input, None), |(value, build)| (value, Some(build)));
     let (without_pre, pre) = without_build
         .split_once('-')
         .map_or((without_build, None), |(value, pre)| (value, Some(pre)));
-    let raw_components = without_pre.split('.').collect::<Vec<_>>();
-    let mut components = Vec::new();
+    let mut numbers = [0; 3];
+    let mut precision = 0;
     let mut wildcard = false;
-    for (index, component) in raw_components.iter().enumerate() {
-        if *component == "*" || component.eq_ignore_ascii_case("x") {
-            if index + 1 != raw_components.len() {
-                return Err(format!("非法版本约束 `{input}`"));
-            }
-            wildcard = true;
-            break;
-        }
-        if component.is_empty() {
+    for (index, component) in without_pre.split('.').enumerate() {
+        if index >= numbers.len() || component.is_empty() {
             return Err(format!("非法版本约束 `{input}`"));
         }
-        components.push(parse_number(Some(component), "版本")?);
+        if component == "*" || component.eq_ignore_ascii_case("x") {
+            if index == 0 {
+                return Err(format!("单独的版本通配符不能带分量或后缀 `{input}`"));
+            }
+            wildcard = true;
+        } else if wildcard {
+            return Err(format!("通配符后不能再写数字版本分量 `{input}`"));
+        } else {
+            numbers[index] = parse_number(Some(component), "版本")?;
+            precision += 1;
+        }
     }
-    if components.len() > 3 || (pre.is_some() && components.len() != 3) {
-        return Err(format!("非法版本约束 `{input}`"));
+    if precision != 3 && (pre.is_some() || build.is_some()) {
+        return Err(format!("预发布和构建标识需要完整三段版本 `{input}`"));
     }
-    parse_identifiers(pre, true)?;
-    parse_identifiers(build, false)?;
-    Ok((components, pre, build, wildcard))
-}
-
-fn version_from_components(components: &[u64], pre: Option<&str>, build: Option<&str>) -> Version {
-    let mut version = Version::new(
-        components.first().copied().unwrap_or(0),
-        components.get(1).copied().unwrap_or(0),
-        components.get(2).copied().unwrap_or(0),
-    );
-    version.pre = parse_identifiers(pre, true).expect("partial version 已验证预发布标识");
-    version.build = parse_identifiers(build, false).expect("partial version 已验证 build 标识");
-    version
+    let [major, minor, patch] = numbers;
+    Ok(PartialVersion {
+        version: Version {
+            major,
+            minor,
+            patch,
+            pre: parse_identifiers(pre, true)?,
+            build: parse_identifiers(build, false)?,
+        },
+        precision,
+        wildcard,
+    })
 }
