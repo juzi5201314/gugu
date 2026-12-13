@@ -12,6 +12,7 @@ mod atomic;
 mod borrow;
 mod calls;
 mod captures;
+pub(super) mod constant_types;
 mod construct;
 mod conversion;
 mod defer;
@@ -71,7 +72,6 @@ struct TryState {
 }
 struct Checker<'m, 'a> {
     model: &'m Model<'a>,
-    early: &'m super::comptime::EarlyConstTable,
     module: usize,
     target: TargetName,
     slots: Vec<Slot>,
@@ -126,9 +126,8 @@ struct Checker<'m, 'a> {
 }
 
 pub(super) fn check(
-    model: &Model<'_>,
+    model: &mut Model<'_>,
     sources: &crate::SourceMap,
-    early: &super::comptime::EarlyConstTable,
     installed: Option<&crate::sema_prefix::SemaPrefix>,
     target: TargetName,
 ) -> Result<super::output::CheckedSemantics, Vec<Diagnostic>> {
@@ -158,25 +157,8 @@ pub(super) fn check(
             if !parsed.configured.item_active(ItemId(index as u32)) {
                 continue;
             }
-            let mut checker = Checker::new(model, early, module, target);
-            match item.kind {
-                ItemKind::Function(id) => {
-                    checker.function(id, None);
-                }
-                ItemKind::Const {
-                    ty,
-                    value: Some(value),
-                } => {
-                    let expected = ty.map(|ty| checker.form(ty));
-                    checker.expression(value, expected.as_ref());
-                }
-                ItemKind::Static { ty, value } => {
-                    let expected = checker.form(ty);
-                    checker.expression(value, Some(&expected));
-                }
-                ItemKind::GlobalAsm { template } => checker.global_asm(template),
-                _ => {}
-            }
+            let mut checker = Checker::new(model, module, target);
+            checker.check_item(&item.kind);
             checker.finish_inference();
             checker.finish_hidden(&mut hidden_types);
             if checker.vars.iter().any(Option::is_none) {
@@ -280,7 +262,7 @@ pub(super) fn check(
             bodies.into()
         };
         let output = super::output::CheckedSemantics {
-            early_constants: early.clone(),
+            early_constants: Default::default(),
             bodies,
             initialization,
             input_fingerprint: [0; 32],
@@ -291,36 +273,41 @@ pub(super) fn check(
         output.verify(model, sources).map_err(|error| vec![error])?;
         Ok(output)
     } else {
-        Err(errors)
+        model.constant_types.finish(&bodies);
+        let diagnostics = super::comptime::call_diagnostics(model, &bodies);
+        Err(if diagnostics.is_empty() {
+            errors
+        } else {
+            diagnostics
+        })
     }
 }
 
 impl<'m, 'a> Checker<'m, 'a> {
-    /// 优先消费 EarlyConstTable 中已求值的整数常量。
-    pub(super) fn early_int(&self, expression: ExprId) -> Option<i128> {
-        let span = &self.arena().exprs[expression.0 as usize].span;
-        let params = self.model.parameters_at(self.module, span);
-        if self
-            .model
-            .has_const_parameter(self.module, expression, &params)
-        {
-            return None;
-        }
-        match self.early.expression_value(self.module, expression.0) {
-            Some(super::comptime::eval::ConstantValue::Int(value)) => Some(*value),
-            _ => None,
+    fn check_item(&mut self, kind: &ItemKind) {
+        match *kind {
+            ItemKind::Function(id) => {
+                self.function(id, None);
+            }
+            ItemKind::Const {
+                ty,
+                value: Some(value),
+            } => {
+                let expected = ty.map(|ty| self.form(ty));
+                self.expression(value, expected.as_ref());
+            }
+            ItemKind::Static { ty, value } => {
+                let expected = self.form(ty);
+                self.expression(value, Some(&expected));
+            }
+            ItemKind::GlobalAsm { template } => self.global_asm(template),
+            _ => {}
         }
     }
 
-    fn new(
-        model: &'m Model<'a>,
-        early: &'m super::comptime::EarlyConstTable,
-        module: usize,
-        target: TargetName,
-    ) -> Self {
+    fn new(model: &'m Model<'a>, module: usize, target: TargetName) -> Self {
         Self {
             model,
-            early,
             module,
             target,
             slots: Vec::new(),
@@ -787,7 +774,7 @@ impl<'m, 'a> Checker<'m, 'a> {
         } else {
             self.resolve(ty)
         };
-        match patterns::check(self.model, self.early, self.module, pat, &ty) {
+        match patterns::check(self.model, self.module, pat, &ty) {
             Ok(result) => {
                 if refutable.is_some_and(|required| required == result.irrefutable) {
                     self.error(

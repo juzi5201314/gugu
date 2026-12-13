@@ -64,6 +64,7 @@ pub struct Model<'a> {
     names: &'a NameResolution,
     // comptime 求值资源边界；由 compiler profile 固定，测试可注入更小的边界。
     pub(super) eval_profile: super::comptime::eval::EvalProfile,
+    pub(super) constant_types: super::checker::constant_types::ConstantTypes,
     /// `embed_file` 的编译输入根；内存源码等无文件系统边界的输入为 `None`。
     pub embed: Option<super::comptime::embed::EmbedHost>,
     // 模块/FnDecl 编号稠密；匿名闭包没有具名 ItemId，不参与函数地址的初始化依赖。
@@ -233,6 +234,15 @@ impl<'a> Model<'a> {
         names: &'a NameResolution,
         runtime_paths: &std::collections::BTreeSet<String>,
     ) -> Result<Self, Vec<Diagnostic>> {
+        Self::with_target(modules, names, runtime_paths, None)
+    }
+
+    pub(super) fn with_target(
+        modules: &'a [ParsedModule],
+        names: &'a NameResolution,
+        runtime_paths: &std::collections::BTreeSet<String>,
+        target: Option<crate::TargetName>,
+    ) -> Result<Self, Vec<Diagnostic>> {
         let name_fingerprint = semantic_name_fingerprint(names, modules);
         let mut local_items_by_name = Vec::with_capacity(modules.len());
         let mut imports_by_alias = (0..modules.len())
@@ -294,6 +304,7 @@ impl<'a> Model<'a> {
             std_math_module: builtin_module_path_index.get("std.math").copied(),
             names,
             eval_profile: super::comptime::eval::EvalProfile::default(),
+            constant_types: Default::default(),
             traits: super::traits::Traits::default(),
             opaques: super::opaque::Opaques::default(),
             foreign: super::foreign::Foreign::default(),
@@ -425,6 +436,10 @@ impl<'a> Model<'a> {
             }
         }
         model.collect_traits().map_err(|error| vec![error])?;
+        // 名义类型的字段也能请求数组长度，早于普通函数体的检查。
+        if let Some(target) = target {
+            model.constant_types.begin(target);
+        }
         model
             .validate_opaque_bounds()
             .map_err(|error| vec![error])?;

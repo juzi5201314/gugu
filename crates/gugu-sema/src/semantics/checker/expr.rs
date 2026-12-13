@@ -117,22 +117,11 @@ impl Checker<'_, '_> {
                         _ => None,
                     },
                 );
-                let length = match self.early_int(count) {
-                    Some(value) => u64::try_from(value)
-                        .map(super::super::model::ArrayLength::Known)
-                        .map_err(|_| {
-                            Diagnostic::error(
-                                DiagnosticCode::InvalidType,
-                                "重复次数必须非负",
-                                Some(expr.span.clone()),
-                            )
-                        }),
-                    None => self.model.array_length(
-                        self.module,
-                        count,
-                        &self.model.parameters_at(self.module, &expr.span),
-                    ),
-                };
+                let length = self.model.array_length(
+                    self.module,
+                    count,
+                    &self.model.parameters_at(self.module, &expr.span),
+                );
                 match length {
                     Ok(n) => Ty::Array(Box::new(ty), n),
                     Err(e) => {
@@ -384,16 +373,7 @@ impl Checker<'_, '_> {
                 self.unsafe_depth -= 1;
                 ty
             }
-            ExprKind::Comptime(body) => {
-                let ty = self.expression(body, expected);
-                if !matches!(ty, Ty::Error) && !self.model.depends_on_late(self.module, body) {
-                    // `comptime` 块强制“现在求值”；不可求值是编译错误，不推迟到运行时。
-                    if let Err(error) = self.model.constant_value(self.module, body, &ty) {
-                        self.errors.push(error);
-                    }
-                }
-                ty
-            }
+            ExprKind::Comptime(body) => self.expression(body, expected),
             ExprKind::Async(body) => self.launch(id, body, expected),
             ExprKind::FString { parts } => {
                 self.formatted_parts(parts);
@@ -425,9 +405,7 @@ impl Checker<'_, '_> {
                                 "chan 构造需要一个缓冲长度",
                                 expr.span.clone(),
                             );
-                        } else if let Some(capacity) = self
-                            .early_int(args[0])
-                            .or_else(|| self.model.constant_int(self.module, args[0]).ok())
+                        } else if let Ok(capacity) = self.model.constant_int(self.module, args[0])
                             && capacity < 0
                         {
                             self.error(

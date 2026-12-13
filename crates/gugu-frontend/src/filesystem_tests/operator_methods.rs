@@ -25,6 +25,14 @@ fn named_fields_keep_source_evaluation_order_and_declaration_slots() {
 }
 
 #[test]
+fn inferred_local_integer_widths_agree_in_shapes_and_all_evaluation_phases() {
+    check_order(
+        include_str!("fixtures/constant_inferred_locals.gg"),
+        b"7:7:7:1:1:1:1:1:1\n",
+    );
+}
+
+#[test]
 fn constant_branch_widths_agree_across_early_late_and_runtime_evaluation() {
     check_order(
         include_str!("fixtures/constant_branch_width.gg"),

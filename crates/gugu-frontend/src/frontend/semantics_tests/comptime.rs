@@ -20,6 +20,76 @@ fn diagnostics_of(source: &str) -> Vec<DiagnosticCode> {
 }
 
 #[test]
+fn inferred_local_widths_survive_early_query_reuse_and_changed_constraints() {
+    use comptime::eval::ConstantValue;
+    let queries = QueryEngine::new();
+    for (ty, expected) in [("byte", 1), ("int", 256), ("byte", 1)] {
+        let source = format!(
+            "fn get() {ty} {{ let n = 1 << 8; let copy = n; copy }}\n\
+             const N: int = int(get())\n\
+             fn main() {{ let a: [int; N] = [0; N]; _ = a }}"
+        );
+        for _ in 0..2 {
+            let output =
+                frontend(&[("main.gg", &source)], &queries).expect("类型形成与值级求值一致");
+            let table = &output.semantics.early_constants;
+            let module = output
+                .modules
+                .iter()
+                .position(|module| !module.builtin)
+                .unwrap();
+            let values: Vec<_> = table
+                .constants
+                .iter()
+                .filter(|c| c.key.module as usize == module)
+                .map(|c| &c.value)
+                .collect();
+            assert_eq!(values, [&ConstantValue::Int(expected); 3], "{source}");
+            assert!(table.verify().is_ok());
+        }
+    }
+}
+
+#[test]
+fn restored_checked_semantics_validate_the_embedded_early_table() {
+    let queries = QueryEngine::new();
+    let input = [("main.gg", "const N: int = 1\nfn main() { _ = [0; N] }")];
+    let cold = frontend(&input, &queries).expect("首次求值");
+    let (warm, sources) = super::frontend_with_sources(&input, &queries).expect("恢复语义表");
+    assert_eq!(
+        cold.semantics.early_constants,
+        warm.semantics.early_constants
+    );
+    let paths = crate::testing::resources()
+        .runtime_paths()
+        .map(str::to_owned)
+        .collect();
+    let model = Model::new(&warm.modules, &warm.names, &paths).unwrap();
+    warm.semantics
+        .verify(&model, &sources)
+        .expect("正常缓存的语义表必须通过相同模型的验证");
+    let mut duplicate = warm.semantics.clone();
+    let entries = &mut duplicate.early_constants.constants;
+    let last = entries[entries.len() - 1].clone();
+    entries.push(last);
+    assert!(duplicate.verify(&model, &sources).is_err());
+}
+
+#[test]
+fn checked_integers_reject_overflow_after_a_later_constraint() {
+    for source in [
+        "fn small() byte { let n = 255 + 1; n }\nconst OUT: byte = small()\nfn main() { _ = OUT }",
+        "fn main() { let value: byte = comptime { let n = 255 + 1; n }; _ = value }",
+    ] {
+        assert_eq!(
+            diagnostics_of(source),
+            [DiagnosticCode::ComptimePanic],
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn early_const_query_evaluates_items_and_repeat_counts() {
     let queries = QueryEngine::new();
     let source = "const N: int = 4 * 2\nconst LABEL: string = \"gu\" + \"gu\"\n\

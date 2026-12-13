@@ -27,9 +27,11 @@ impl Hint<'_> {
             Self::None => None,
             Self::Known(ty) => Some(ty.clone()),
             Self::Declared(ty) => model.form_with_context(module, ty?, &mut stack).ok(),
-            Self::Operand(id) => model
-                .constant_type_scoped(module, id, &mut stack, &mut Vec::new(), true)
-                .ok(),
+            Self::Operand(id) => model.constant_types.get(module, id).or_else(|| {
+                model
+                    .constant_type_scoped(module, id, &mut stack, &mut Vec::new(), true)
+                    .ok()
+            }),
             Self::Peer(id) if untyped(model, module, id) => None,
             Self::Peer(id) => Self::Operand(id).resolve(model, module, state),
             Self::Group(..) | Self::Element(..) => self.evidence(model, module, state)?.concrete(),

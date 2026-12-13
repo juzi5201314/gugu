@@ -1,0 +1,54 @@
+//! 局部整数的位宽可以由后面的返回值、别名和模式约束。
+use std.io.{println}
+
+// 类型形成可以先请求长度，且不能依赖函数的声明次序。
+struct Buffer { data: [byte; int(small())] }
+const LENGTH: int = int(small())
+const EARLY: int = score()
+const LATE: int = score() + type_id_count() - type_id_count()
+
+fn wide() u128 {
+    let n = 1 << 70
+    let copy = n
+    copy
+}
+
+fn small() byte {
+    let n = 1 << 8
+    let alias: byte = n
+    alias
+}
+
+fn choose() i16 {
+    let (n, _) = (1 << 19, 7)
+    n
+}
+
+fn score() int {
+    let total = 0
+    if wide() == 1180591620717411303424 { total += 1 }
+    if small() == 1 { total += 2 }
+    if choose() == 8 { total += 4 }
+    total
+}
+
+// 形参的数组长度可以引用当前正在计算的常量，前提是求值并不依赖它。
+const COUNT: int = count::[1]([0])
+fn count[comptime N: int](items: [int; COUNT]) int {
+    let n = 1 << 8
+    let b: byte = n
+    int(b) * N * items.len()
+}
+
+fn build(comptime width: int) [int; width] {
+    _ = width
+    [7; width]
+}
+
+fn main() {
+    let values: [int; LENGTH] = [7; int(small())]
+    let buffer = Buffer { data: [7; 1] }
+    let nested = [0; if true { let n = 1 << 8; let b: byte = n; int(b) } else { 2 }]
+    let dep: [int; 1] = build({ let n = 1 << 8; let b: byte = n; int(b) })
+    println(EARLY, ":", LATE, ":", score(), ":", LENGTH, ":", values.len(), ":", buffer.data.len(), ":", nested.len(), ":", COUNT, ":", dep.len())
+}

@@ -12,16 +12,40 @@ struct StoredDiagnostic {
     location: Option<(String, u32, u32, u32)>,
 }
 
-pub(super) fn check(
-    model: &Model<'_>,
+fn check_values(
+    model: &mut Model<'_>,
     sources: &SourceMap,
     cfg: &super::super::cfg::CfgContext,
     queries: &QueryEngine,
-    early: &super::comptime::EarlyConstTable,
-    early_dependency: &crate::query::DependencyFingerprint,
     installed: Option<&crate::sema_prefix::SemaPrefix>,
 ) -> Result<(CheckedSemantics, crate::query::DependencyFingerprint), Vec<Diagnostic>> {
-    let mut hash = blake3::Hasher::new_derive_key("gugu-type-check-input-v1");
+    // 检查器按需请求数组长度等形状，不先求用户初始化器，也不回读计算中的 TypeCheck。
+    let mut output = checker::check(model, sources, installed, cfg.target())?;
+    model.constant_types.finish(&output.bodies);
+    let (mut early, dependency) =
+        super::comptime::evaluate(model, &output, sources, cfg, queries, installed)?;
+    if let Some(prefix) = installed {
+        let mut constants = prefix.early_constants().constants.clone();
+        constants.extend(early.constants.suffix_mut().drain(..));
+        early.constants = constants;
+        early.verify().map_err(|error| vec![error])?;
+    }
+    output.early_constants = early;
+    Ok((output, dependency))
+}
+
+pub(super) fn check(
+    model: &mut Model<'_>,
+    sources: &SourceMap,
+    cfg: &super::super::cfg::CfgContext,
+    queries: &QueryEngine,
+    installed: Option<&crate::sema_prefix::SemaPrefix>,
+) -> Result<(CheckedSemantics, crate::query::DependencyFingerprint), Vec<Diagnostic>> {
+    // 动态嵌入路径属于输入，必须在构造包含它们的查询键之前完成实际读取。
+    let prechecked = model
+        .reads_embedded_files()
+        .then(|| check_values(model, sources, cfg, queries, installed));
+    let mut hash = blake3::Hasher::new_derive_key("gugu-type-check-input-v2");
     let configuration = format!("{cfg:?}");
     hash.update(configuration.as_bytes());
     for source in sources.snapshots() {
@@ -58,12 +82,12 @@ pub(super) fn check(
             ),
             model.name_fingerprint(),
         );
-        context.record_dependency(
-            early_dependency.key().clone(),
-            early_dependency.fingerprint(),
-        );
-        match checker::check(model, sources, early, installed, cfg.target()) {
-            Ok(mut output) => {
+        match prechecked.unwrap_or_else(|| check_values(model, sources, cfg, queries, installed)) {
+            Ok((mut output, early_dependency)) => {
+                context.record_dependency(
+                    early_dependency.key().clone(),
+                    early_dependency.fingerprint(),
+                );
                 output.input_fingerprint = input_fingerprint;
                 let payload = installed
                     .and_then(|prefix| prefix.encode_checked(&output))
@@ -91,6 +115,8 @@ pub(super) fn check(
                         )]
                     })?;
                     output.verify(model, sources).map_err(|error| vec![error])?;
+                    model.constant_types.finish(&output.bodies);
+                    model.constant_types.restore_shapes(&output.early_constants);
                     output
                 }
             };

@@ -8,7 +8,7 @@ use super::{
 use crate::{Diagnostic, DiagnosticCode};
 use gugu_base::SharedTable;
 
-pub const SCHEMA_VERSION: u32 = 44;
+pub const SCHEMA_VERSION: u32 = 45;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CheckedSemantics {
@@ -310,6 +310,8 @@ pub enum CheckKind {
 
 impl CheckedSemantics {
     pub fn verify(&self, model: &Model<'_>, sources: &crate::SourceMap) -> Result<(), Diagnostic> {
+        // 热路径直接恢复 TypeCheck，不能依赖另一次 EarlyConst 查询替它验证表。
+        self.early_constants.verify()?;
         if self.foreign_definitions != model.foreign.definitions
             || self.linkage != model.foreign.linkage
         {

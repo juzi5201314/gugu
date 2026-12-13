@@ -765,6 +765,10 @@ impl Model<'_> {
                 ),
             ));
         }
+        // 作用域里尚未求值的局部名只是遮蔽信息，不能阻止实参块自己的局部类型收敛。
+        if ty == &Ty::int() && bindings.values().all(Option::is_none) {
+            self.require_constant_expression(module, expression, const_stack)?;
+        }
         let mut state = EvalState::new(Domain::EARLY_CONST, self.eval_profile());
         state.embed = self.embed.as_ref();
         state.const_stack.extend_from_slice(const_stack);
@@ -851,6 +855,13 @@ impl Model<'_> {
         let span = arena.exprs[expression.0 as usize].span.clone();
         state.step(&span)?;
         let fail = || self.fail(module, expression, "需要可求值的编译期表达式");
+        let checked = match arena.exprs[expression.0 as usize].kind {
+            ExprKind::Binary { .. } | ExprKind::Unary { .. } => {
+                self.constant_types.get(module, expression)
+            }
+            _ => None,
+        };
+        let hint = checked.as_ref().map_or(hint, Hint::Known);
         match arena.exprs[expression.0 as usize].kind {
             ExprKind::Literal(lit) => {
                 let value = self.literal_value(module, lit).ok_or_else(fail)?;
@@ -1518,6 +1529,7 @@ impl Model<'_> {
             )
             .into());
         };
+        self.require_constant_item(def, &state.const_stack)?;
         state.enter("<常量初始化>", &span)?;
         state.const_stack.push(def);
         let declared = match declared {
@@ -2056,6 +2068,7 @@ impl Model<'_> {
             }
             FnBody::Eq(body) | FnBody::Block(body) => body,
         };
+        self.require_constant_item(def, &state.const_stack)?;
         state.enter(&name, span)?;
         *state.const_arguments.last_mut().expect("函数帧已进入") = generics.clone();
         for (name, value) in generics {

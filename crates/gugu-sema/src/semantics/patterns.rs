@@ -24,21 +24,18 @@ enum P {
 }
 struct C<'m, 'a> {
     model: &'m Model<'a>,
-    early: &'m super::comptime::EarlyConstTable,
     module: usize,
     bindings: BTreeMap<Symbol, Binding>,
     errors: Vec<Diagnostic>,
 }
 pub fn check(
     model: &Model<'_>,
-    early: &super::comptime::EarlyConstTable,
     module: usize,
     pat: PatId,
     ty: &Ty,
 ) -> Result<CheckedPattern, Vec<Diagnostic>> {
     let mut c = C {
         model,
-        early,
         module,
         bindings: BTreeMap::new(),
         errors: Vec::new(),
@@ -57,7 +54,6 @@ pub fn check(
 }
 pub fn exhaustive(
     model: &Model<'_>,
-    early: &super::comptime::EarlyConstTable,
     module: usize,
     ty: &Ty,
     arms: &[(PatId, bool)],
@@ -67,7 +63,6 @@ pub fn exhaustive(
     for &(pat, guarded) in arms {
         let mut c = C {
             model,
-            early,
             module,
             bindings: BTreeMap::new(),
             errors: Vec::new(),
@@ -85,12 +80,15 @@ pub fn exhaustive(
     }
 }
 impl C<'_, '_> {
-    /// 优先消费 EarlyConstTable 中已求值的整数常量。
     fn evaluated_int(&self, expression: ExprId) -> Option<i128> {
-        match self.early.expression_value(self.module, expression.0) {
-            Some(super::comptime::eval::ConstantValue::Int(value)) => Some(*value),
-            _ => self.model.constant_int(self.module, expression).ok(),
+        if let Some(value) = self.model.constant_types.shape(self.module, expression) {
+            return Some(value);
         }
+        let value = self.model.constant_int(self.module, expression).ok()?;
+        self.model
+            .constant_types
+            .remember(self.module, expression, value);
+        Some(value)
     }
     fn error(&mut self, message: &str, span: &Span) {
         self.errors.push(Diagnostic::error(

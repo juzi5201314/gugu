@@ -1,4 +1,4 @@
-use crate::semantics::{Model, comptime::EarlyConstTable};
+use crate::semantics::Model;
 use crate::{Diagnostic, DiagnosticCode};
 
 fn check(source: &str) -> Vec<Diagnostic> {
@@ -16,16 +16,10 @@ fn check(source: &str) -> Vec<Diagnostic> {
     )
     .unwrap();
     let paths = Default::default();
-    let model = Model::new(&modules, &names, &paths).unwrap();
-    super::super::check(
-        &model,
-        &sources,
-        &EarlyConstTable::default(),
-        None,
-        cfg.target(),
-    )
-    .err()
-    .unwrap_or_default()
+    let mut model = Model::new(&modules, &names, &paths).unwrap();
+    super::super::check(&mut model, &sources, None, cfg.target())
+        .err()
+        .unwrap_or_default()
 }
 
 #[test]

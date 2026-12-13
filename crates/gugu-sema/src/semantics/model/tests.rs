@@ -14,11 +14,11 @@ fn diagnostics(source: &str) -> Vec<Diagnostic> {
     )
     .unwrap();
     let paths = Default::default();
-    let model = match Model::new(&modules, &names, &paths) {
+    let mut model = match Model::new(&modules, &names, &paths) {
         Ok(model) => model,
         Err(errors) => return errors,
     };
-    super::super::checker::check(&model, &sources, &Default::default(), None, cfg.target())
+    super::super::checker::check(&mut model, &sources, None, cfg.target())
         .err()
         .unwrap_or_default()
 }

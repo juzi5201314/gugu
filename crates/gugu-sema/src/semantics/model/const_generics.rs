@@ -313,6 +313,9 @@ impl Model<'_> {
                 return Ok(value.clone());
             }
         }
+        if let Some(length) = self.pending_parameter_length(module, inner) {
+            return Ok(length);
+        }
         if self.has_const_parameter(module, expression, params) {
             return Err(Diagnostic::error(
                 DiagnosticCode::InvalidType,
@@ -320,8 +323,15 @@ impl Model<'_> {
                 Some(arena.exprs[expression.0 as usize].span.clone()),
             ));
         }
-        u64::try_from(self.constant_int_with_context(module, expression, stack)?)
-            .map(ArrayLength::Known)
+        let value = match self.constant_types.shape(module, expression) {
+            Some(value) => value,
+            None => self.constant_int_with_context(module, expression, stack)?,
+        };
+        u64::try_from(value)
+            .map(|length| {
+                self.constant_types.remember(module, expression, value);
+                ArrayLength::Known(length)
+            })
             .map_err(|_| {
                 self.error_at(
                     &arena.exprs[expression.0 as usize].span,

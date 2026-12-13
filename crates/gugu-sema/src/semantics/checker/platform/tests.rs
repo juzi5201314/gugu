@@ -1,6 +1,4 @@
-use crate::semantics::{
-    CheckedSemantics, Model, comptime::EarlyConstTable, model::PlatformIntrinsic,
-};
+use crate::semantics::{CheckedSemantics, Model, model::PlatformIntrinsic};
 use crate::{Diagnostic, DiagnosticCode};
 
 fn check(source: &str) -> Result<CheckedSemantics, Vec<Diagnostic>> {
@@ -15,14 +13,8 @@ fn check(source: &str) -> Result<CheckedSemantics, Vec<Diagnostic>> {
     let names =
         crate::names::analyze_with_prefix("tests/platform", &Default::default(), &modules, None)?;
     let paths = Default::default();
-    let model = Model::new(&modules, &names, &paths)?;
-    super::super::check(
-        &model,
-        &sources,
-        &EarlyConstTable::default(),
-        None,
-        cfg.target(),
-    )
+    let mut model = Model::new(&modules, &names, &paths)?;
+    super::super::check(&mut model, &sources, None, cfg.target())
 }
 
 #[test]

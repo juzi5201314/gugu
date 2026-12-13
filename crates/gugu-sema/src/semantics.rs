@@ -28,7 +28,7 @@ use super::{ParsedModule, names::NameResolution};
 use crate::Diagnostic;
 /// 语义层派生冻结出的产物：GIR 层以它为输入继续派生。
 ///
-/// 字段顺序即管线顺序：早期常量 → 类型检查 → 布局 → HIR → 身份。`model` 借用模块表与名称
+/// 管线顺序：按需形成类型 → 检查表达式 → 求值早期常量 → 布局 → HIR → 身份。`model` 借用模块表与名称
 /// 解析，单态化上下文需要它；`dependency`/`lower_dependency` 是下游分析的 query 依赖。
 pub struct SemaWorld<'a> {
     pub lints: Vec<Diagnostic>,
@@ -60,25 +60,11 @@ pub fn check<'a>(
     prefix: Option<&super::sema_prefix::SemaPrefix>,
     embed: Option<comptime::embed::EmbedHost>,
 ) -> Result<SemaWorld<'a>, Vec<Diagnostic>> {
-    let mut model = model::Model::new(modules, names, runtime_paths)?;
+    let mut model = model::Model::with_target(modules, names, runtime_paths, Some(cfg.target()))?;
     model.embed = embed;
-    let (mut early, early_dependency) = comptime::evaluate(&model, sources, cfg, queries, prefix)?;
-    if let Some(prefix) = prefix {
-        // 内建定义的早期常量直取物化表；用户定义现算后按定义序追加。
-        let mut constants = prefix.early_constants().constants.clone();
-        constants.extend(early.constants.suffix_mut().drain(..));
-        early.constants = constants;
-    }
+    let (checked, dependency) = query::check(&mut model, sources, cfg, queries, prefix)?;
+    let early = checked.early_constants.clone();
     let registry_identity = early.registry_identity();
-    let (checked, dependency) = query::check(
-        &model,
-        sources,
-        cfg,
-        queries,
-        &early,
-        &early_dependency,
-        prefix,
-    )?;
     let layouts =
         super::types::form_and_layout_with_prefix(&model, &checked, cfg.target(), prefix)?;
     let (hir, identities, lower_dependency) = hir::lower(
