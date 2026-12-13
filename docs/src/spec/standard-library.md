@@ -236,6 +236,8 @@ string 不支持单整数 `s[i]`，避免把 byte、Unicode scalar 和用户可�
 
 `normalize` 按 [UAX #15](https://www.unicode.org/reports/tr15/) 返回指定形式的 string，不修改接收者。形式来自 `std.text.NormalizationForm`：`NFD` 做规范分解和规范排序，`NFC` 在此基础上重组；`NFKD` 和 `NFKC` 改用兼容分解，后者同样重组。兼容分解可能抹去原有的格式区分。当前随附的规范化数据为 Unicode 17.0.0。
 
+规范化只读取当前切片的内容，不会与范围之外的字符组合。规范排序在相同规范组合类的标量之间保持原有先后；对结果再次应用同一规范化形式，字节序列不变。
+
 `+` 返回新 string；`+=` 修改左侧 string，并可以复用其 unique backing。string 字面量可以直接引用 sealed 只读镜像数据；第一次修改时分离。
 
 COW 值语义的用法：

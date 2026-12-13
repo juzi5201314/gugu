@@ -1,3 +1,4 @@
+use std.text.normalization_tables as normalization
 use std.text.unicode_tables as tables
 
 fn bytes(value: string) &[byte] = unsafe { std.runtime.string_bytes(value) }
@@ -283,4 +284,242 @@ fn line_end(text: string, start: int) int {
         }
     }
     cursor
+}
+
+const HANGUL_BASE: uint = 0xAC00
+const L_BASE: uint = 0x1100
+const V_BASE: uint = 0x1161
+const T_BASE: uint = 0x11A7
+const L_COUNT: uint = 19
+const V_COUNT: uint = 21
+const T_COUNT: uint = 28
+const LV_STRIDE: uint = V_COUNT * T_COUNT
+const HANGUL_COUNT: uint = L_COUNT * LV_STRIDE
+
+pub fn normalize_scalars(text: string, compatible: bool, compose: bool) string {
+    let capacity = if text.len() < 16 { 16 } else { text.len() }
+    let buffer = ScalarBuffer { data: unsafe { std.text.alloc_bytes(capacity) }, length: 0 }
+    decompose_text(&buffer, text, compatible)
+    reorder(&buffer)
+    if compose { recompose(&buffer) }
+    encode(&buffer)
+}
+
+// 托管 scratch：每个槽保存 24-bit scalar 和一个 combining class。
+struct ScalarBuffer { data: &[byte], length: int }
+
+impl ScalarBuffer {
+    fn scalar(self: &Self, index: int) uint = read24(self.data, index * 4)
+    fn class(self: &Self, index: int) byte = self.data[index * 4 + 3]
+    fn put(self: &Self, index: int, scalar: uint, class: byte) {
+        let at = index * 4
+        self.data[at] = byte(scalar & 255)
+        self.data[at + 1] = byte((scalar >> 8) & 255)
+        self.data[at + 2] = byte(scalar >> 16)
+        self.data[at + 3] = class
+    }
+    fn reserve(self: &Self, additional: int) {
+        let capacity = self.data.len()
+        if additional > capacity / 4 - self.length {
+            if self.data.len() > 9223372036854775807 / 2 { panic("normalization size overflow") }
+            let needed = (self.length + additional) * 4
+            let size = if needed > capacity * 2 { needed } else { capacity * 2 }
+            let next = unsafe { std.text.alloc_bytes(size) }
+            for index in 0..(self.length * 4) { next[index] = self.data[index] }
+            self.data = next
+        }
+    }
+    fn push(self: &Self, scalar: uint, class: byte) {
+        self.put(self.length, scalar, class)
+        self.length = self.length + 1
+    }
+}
+
+fn read24(data: &[byte], at: int) uint =
+    uint(data[at]) | (uint(data[at + 1]) << 8) | (uint(data[at + 2]) << 16)
+
+fn find_scalar(table: &[byte], width: int, scalar: uint) int {
+    let lo = 0
+    let hi = table.len() / width
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        let at = mid * width
+        let key = read21(table, at)
+        if key == scalar { return at }
+        if key < scalar { lo = mid + 1 } else { hi = mid };
+    }
+    -1
+}
+
+fn combining_class(classes: &[byte], scalar: uint) byte {
+    if scalar < 128 { return 0 }
+    let at = find_scalar(classes, 5, scalar)
+    if at < 0 { 0 } else { classes[at + 3] | (classes[at + 4] << 7) }
+}
+
+fn decompose_text(buffer: &ScalarBuffer, text: string, compatible: bool) {
+    let chars = text.chars()
+    while let Some(scalar) = chars.next() { decompose(buffer, uint(scalar), compatible) }
+}
+
+fn decompose(buffer: &ScalarBuffer, scalar: uint, compatible: bool) {
+    if scalar < 128 {
+        buffer.reserve(1)
+        buffer.push(scalar, 0)
+        return
+    }
+    if scalar >= HANGUL_BASE && scalar < HANGUL_BASE + HANGUL_COUNT {
+        let s = scalar - HANGUL_BASE
+        let t = s % T_COUNT
+        buffer.reserve(if t == 0 { 2 } else { 3 })
+        buffer.push(L_BASE + s / LV_STRIDE, 0)
+        buffer.push(V_BASE + (s % LV_STRIDE) / T_COUNT, 0)
+        if t != 0 { buffer.push(T_BASE + t, 0) }
+        return
+    }
+    let (start, count) = decomposition(scalar, compatible)
+    buffer.reserve(count)
+    let classes = bytes(normalization.combining_classes())
+    if start < 0 {
+        buffer.push(scalar, combining_class(classes, scalar))
+        return
+    }
+    let payload = bytes(normalization.decomposed_scalars())
+    for part in start..(start + count) {
+        let value = read21(payload, part * 3)
+        buffer.push(value, combining_class(classes, value))
+    }
+}
+
+fn decomposition(scalar: uint, compatible: bool) (int, int) {
+    let index = bytes(
+        if compatible { normalization.compatibility_index() } else { normalization.canonical_index() }
+    )
+    let at = find_scalar(index, 7, scalar)
+    if at < 0 { (-1, 1) } else {
+        (int(read21(index, at + 3)), int(index[at + 6]))
+    }
+}
+
+fn reorder(buffer: &ScalarBuffer) {
+    let start = 0
+    while start < buffer.length {
+        if buffer.class(start) == 0 {
+            start = start + 1
+        } else {
+            let end = start + 1
+            let ordered = true
+            while end < buffer.length && buffer.class(end) != 0 {
+                if buffer.class(end - 1) > buffer.class(end) { ordered = false }
+                end = end + 1
+            }
+            if !ordered { reorder_marks(buffer, start, end) }
+            start = end
+        };
+    }
+}
+
+// 稳定归并排序：同类标量保留顺序，长 combining run 也不会退化成平方复杂度。
+fn reorder_marks(buffer: &ScalarBuffer, start: int, end: int) {
+    let count = end - start
+    let original = buffer.data[(start * 4)..(end * 4)]
+    let source = original
+    let destination = unsafe { std.text.alloc_bytes(count * 4) }
+    let in_place = true
+    let width = 1
+    while width < count {
+        let first = 0
+        while first < count {
+            let mid = min_index(first + width, count)
+            let last = min_index(mid + width, count)
+            merge_marks(source, destination, first, mid, last)
+            first = last
+        }
+        let previous = source
+        source = destination
+        destination = previous
+        in_place = !in_place
+        width = width * 2
+    }
+    if !in_place {
+        for i in 0..source.len() { original[i] = source[i] }
+    }
+}
+
+fn min_index(left: int, right: int) int = if left < right { left } else { right }
+
+fn merge_marks(source: &[byte], destination: &[byte], first: int, mid: int, last: int) {
+    let left = first
+    let right = mid
+    for i in first..last {
+        let at = if right == last || (left < mid && source[left * 4 + 3] <= source[right * 4 + 3]) {
+            let at = left
+            left = left + 1
+            at
+        } else {
+            let at = right
+            right = right + 1
+            at
+        }
+        for lane in 0..4 { destination[i * 4 + lane] = source[at * 4 + lane] }
+    }
+}
+
+fn compose_pair(pairs: &[byte], left: uint, right: uint) uint {
+    if left >= L_BASE && left < L_BASE + L_COUNT && right >= V_BASE && right < V_BASE + V_COUNT {
+        return HANGUL_BASE + (left - L_BASE) * LV_STRIDE + (right - V_BASE) * T_COUNT
+    }
+    if left >= HANGUL_BASE && left < HANGUL_BASE + HANGUL_COUNT &&
+        (left - HANGUL_BASE) % T_COUNT == 0 && right > T_BASE && right < T_BASE + T_COUNT {
+        return left + right - T_BASE
+    }
+    if right < 128 { return 0 }
+    let lo = 0
+    let hi = pairs.len() / 9
+    let key = (left << 21) | right
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        let at = mid * 9
+        let found = (read21(pairs, at) << 21) | read21(pairs, at + 3)
+        if found == key { return read21(pairs, at + 6) }
+        if found < key { lo = mid + 1 } else { hi = mid };
+    }
+    0
+}
+
+fn recompose(buffer: &ScalarBuffer) {
+    let pairs = bytes(normalization.composition_pairs())
+    let count = 0
+    let starter = -1
+    let previous: byte = 0
+    for index in 0..buffer.length {
+        let scalar = buffer.scalar(index)
+        let class = buffer.class(index)
+        let combined = if starter >= 0 && (previous == 0 || previous < class) {
+            compose_pair(pairs, buffer.scalar(starter), scalar)
+        } else { uint(0) }
+        if combined != 0 {
+            buffer.put(starter, combined, 0)
+        } else {
+            if class == 0 { starter = count }
+            buffer.put(count, scalar, class)
+            count = count + 1
+            previous = class
+        };
+    }
+    buffer.length = count
+}
+
+fn encode(buffer: &ScalarBuffer) string {
+    let length = 0
+    for i in 0..buffer.length { length = length + utf8_scalar_width(buffer.scalar(i)) }
+    let data = unsafe { std.text.alloc_bytes(length) }
+    let at = 0
+    for i in 0..buffer.length {
+        let code = buffer.scalar(i)
+        let width = utf8_scalar_width(code)
+        write_utf8_scalar(data, at, code, width)
+        at = at + width
+    }
+    unsafe { std.runtime.string_from_utf8_unchecked(data) }
 }

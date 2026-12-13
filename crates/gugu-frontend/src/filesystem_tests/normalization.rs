@@ -80,7 +80,7 @@ fn direct_string_normalization_preserves_values() {
             bytes
         })
         .collect();
-    assert_eq!(output, b"6\ntrue\n7\ntrue\ntrue\n");
+    assert_eq!(output, b"6\ntrue\n7\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\n");
 }
 
 #[test]

@@ -1,3 +1,4 @@
+//! 验证当前视图的 Unicode 规范化、稳定排序和重组。
 use std.io.{println}
 use std.text.{NormalizationForm}
 
@@ -10,4 +11,12 @@ fn main() {
     println(decomposed.len())
     println(decomposed.normalize(NormalizationForm.NFC) == source)
     println(source == "héllo")
+    let text = "x\u{301}\u{323}\u{300}y"
+    let marks = text[1..7]
+    text.clear()
+    let ordered = marks.normalize(NormalizationForm.NFD)
+    println(ordered == "\u{323}\u{301}\u{300}")
+    println(ordered.normalize(NormalizationForm.NFD) == ordered)
+    println("\u{1100}\u{1161}\u{11a8}".normalize(NormalizationForm.NFC) == "각")
+    println("ﬁ".normalize(NormalizationForm.NFKD) == "fi")
 }
