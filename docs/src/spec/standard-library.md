@@ -83,6 +83,8 @@ trait Error {
 
 `std.io.Error` 的 `Print` 输出与其 `message()` 相同，便于 `main` 的错误返回和显式日志使用同一错误描述。
 
+`text.EncodingError`、`path.UnicodeError`、`ffi.NulError` 与 `ffi.InvalidCString` 的 `Print` 也写出 `message()`。`Debug` 保留类型名和存在的 `offset` 字段；`io.Error` 的 `Debug` 写出 `io.Error::` 与变体名，`Other` 还包含 `code` 和 `source`。嵌套在 `Option`、`Result` 等聚合值中时同样保留这些信息。例如 `Err(EncodingError { offset: 3 })` 不应缩成 `Err()`。这些输出用于诊断，不是序列化格式。
+
 `?` 仍按[表达式与语句](expressions.md)要求传播相同错误类型；跨领域转换必须显式构造、`map` 或由调用者声明的转换完成，标准库不提供隐式错误装箱。
 
 ## comptime capability registry {#comptime-capability-registry}

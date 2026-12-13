@@ -1,0 +1,25 @@
+//! 常用错误的文本和调试格式都必须保留可用的错误信息。
+use std.io as io
+use std.io.{println}
+use std.text.{EncodingError}
+use std.path.{UnicodeError}
+use std.ffi.{NulError, InvalidCString}
+
+fn main() {
+    let encoding = EncodingError { offset: 3 }
+    let unicode = UnicodeError { offset: 12 }
+    let nul = NulError { offset: 0 }
+    let pointer = InvalidCString {}
+    let failure = io.Error::NotFound
+    let unknown = io.from_native_error(uint(4242))
+    let wrapped = io.Error::InvalidData.with_source(failure)
+    println(encoding, "|", f"{encoding:?}")
+    println(unicode, "|", f"{unicode:?}")
+    println(nul, "|", f"{nul:?}")
+    println(pointer, "|", f"{pointer:?}")
+    println(failure, "|", f"{failure:?}")
+    println(f"{unknown:?}|{wrapped:?}")
+    let result: Result[(), EncodingError] = Err(encoding)
+    println(result, "|", Some(failure))
+    println(f"{encoding:#?}")
+}

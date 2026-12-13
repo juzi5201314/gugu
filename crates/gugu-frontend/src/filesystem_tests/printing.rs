@@ -354,6 +354,28 @@ fn aggregate_printing_and_debug_formatting() {
 }
 
 #[test]
+fn standard_errors_keep_their_details_in_plain_and_nested_output() {
+    let actual = output(include_str!("fixtures/error_printing.gg"), &[]);
+    let expected = [
+        "invalid unicode|EncodingError { offset: 3 }\n",
+        "invalid unicode|UnicodeError { offset: 12 }\n",
+        "interior nul byte|NulError { offset: 0 }\n",
+        "invalid c string pointer|InvalidCString\n",
+        "NotFound|io.Error::NotFound\n",
+        "io.Error::Other { code: 4242, source: None }|io.Error::Other { code: 4, source: Some(io.Error::NotFound) }\n",
+        "Err(EncodingError { offset: 3 })|Some(io.Error::NotFound)\n",
+        "EncodingError {\n    offset: 3,\n}\n",
+    ];
+    assert_eq!(
+        actual,
+        expected
+            .into_iter()
+            .map(|text| (1, text.as_bytes().to_vec()))
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
 fn reference_printing_forwards_to_the_referent() {
     assert_eq!(
         output(include_str!("fixtures/reference_printing.gg"), &[]),

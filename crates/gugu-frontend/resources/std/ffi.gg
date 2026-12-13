@@ -43,11 +43,13 @@ impl Error for NulError {
 }
 
 impl Print for NulError {
-    fn print(self: &Self, out: &Formatter) {}
+    fn print(self: &Self, out: &Formatter) { out.write_str(self.message()) }
 }
 
 impl Debug for NulError {
-    fn debug(self: &Self, out: &Formatter) {}
+    fn debug(self: &Self, out: &Formatter) {
+        out.debug_struct("NulError").field("offset", &self.offset).finish()
+    }
 }
 
 // `from_ptr` 的拒绝只有空指针一种：外部内存的可读性与终止 NUL 属于 unsafe 契约。
@@ -59,11 +61,13 @@ impl Error for InvalidCString {
 }
 
 impl Print for InvalidCString {
-    fn print(self: &Self, out: &Formatter) {}
+    fn print(self: &Self, out: &Formatter) { out.write_str(self.message()) }
 }
 
 impl Debug for InvalidCString {
-    fn debug(self: &Self, out: &Formatter) {}
+    fn debug(self: &Self, out: &Formatter) {
+        out.write_str("InvalidCString")
+    }
 }
 
 // backing 恒含末尾 NUL；复制保持 GC 可搬迁，因此 as_ptr 的指针只在本值 pin

@@ -135,7 +135,17 @@ impl Print for Error {
 }
 
 impl Debug for Error {
-    fn debug(self: &Self, out: &Formatter) {}
+    fn debug(self: &Self, out: &Formatter) {
+        match *self {
+            Error::Other { code, source } => {
+                out.debug_struct("io.Error::Other").field("code", &code).field("source", &source).finish()
+            },
+            _ => {
+                out.write_str("io.Error::")
+                out.write_str(self.message())
+            },
+        }
+    }
 }
 
 fn error_code(value: &Error) int {

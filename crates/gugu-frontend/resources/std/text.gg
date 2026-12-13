@@ -144,11 +144,13 @@ impl Error for EncodingError {
 }
 
 impl Print for EncodingError {
-    fn print(self: &Self, out: &Formatter) {}
+    fn print(self: &Self, out: &Formatter) { out.write_str(self.message()) }
 }
 
 impl Debug for EncodingError {
-    fn debug(self: &Self, out: &Formatter) {}
+    fn debug(self: &Self, out: &Formatter) {
+        out.debug_struct("EncodingError").field("offset", &self.offset).finish()
+    }
 }
 
 // 标准库内部写入新 backing 的唯一入口；返回值由现有 GC 分配管线管理。

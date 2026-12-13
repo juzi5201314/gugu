@@ -16,11 +16,13 @@ impl Error for UnicodeError {
 }
 
 impl Print for UnicodeError {
-    fn print(self: &Self, out: &Formatter) {}
+    fn print(self: &Self, out: &Formatter) { out.write_str(self.message()) }
 }
 
 impl Debug for UnicodeError {
-    fn debug(self: &Self, out: &Formatter) {}
+    fn debug(self: &Self, out: &Formatter) {
+        out.debug_struct("UnicodeError").field("offset", &self.offset).finish()
+    }
 }
 
 fn has_nul(value: Bytes) bool {
