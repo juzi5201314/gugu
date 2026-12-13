@@ -82,6 +82,14 @@ impl Version {
     fn prerelease_base(&self) -> (u64, u64, u64) {
         (self.major, self.minor, self.patch)
     }
+
+    // 优先级相同的规范版本只可能在 build 后缀上不同。保留分隔符的字节顺序：
+    // 例如 +a- 排在 +a.b 前面，不能直接比较分段后的字符串列表。
+    fn build_suffix(&self) -> impl Iterator<Item = u8> {
+        self.build.iter().enumerate().flat_map(|(index, part)| {
+            std::iter::once(if index == 0 { b'+' } else { b'.' }).chain(part.bytes())
+        })
+    }
 }
 
 impl fmt::Display for Version {
@@ -100,7 +108,7 @@ impl fmt::Display for Version {
 impl Ord for Version {
     fn cmp(&self, other: &Self) -> Ordering {
         self.precedence_cmp(other)
-            .then_with(|| self.to_string().cmp(&other.to_string()))
+            .then_with(|| self.build_suffix().cmp(other.build_suffix()))
     }
 }
 

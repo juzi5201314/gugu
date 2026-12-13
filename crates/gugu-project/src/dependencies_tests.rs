@@ -83,6 +83,31 @@ fn semver_supports_caret_wildcards_relational_and_prerelease() {
 }
 
 #[test]
+fn metadata_keeps_canonical_key_order_but_does_not_change_requirement_matching() {
+    for core in ["1.2.3", "1.2.3-rc.1"] {
+        let versions = [
+            "",
+            "+000",
+            "+A",
+            "+a",
+            "+a-",
+            "+a.b",
+            "+a0",
+            "+alpha.10",
+            "+alpha.2",
+        ]
+        .map(|suffix| Version::parse(&format!("{core}{suffix}")).unwrap());
+        for left in &versions {
+            let req = VersionReq::parse(&format!("={left}")).unwrap();
+            for right in &versions {
+                assert_eq!(left.cmp(right), left.to_string().cmp(&right.to_string()));
+                assert!(req.matches(right));
+            }
+        }
+    }
+}
+
+#[test]
 fn prerelease_numbers_compare_numerically_beyond_machine_width() {
     let versions = [
         "1.2.3-rc.9",
