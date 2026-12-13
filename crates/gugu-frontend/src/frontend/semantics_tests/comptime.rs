@@ -60,14 +60,7 @@ fn restored_checked_semantics_validate_the_embedded_early_table() {
         cold.semantics.early_constants,
         warm.semantics.early_constants
     );
-    let paths = crate::testing::resources()
-        .runtime_paths()
-        .map(str::to_owned)
-        .collect();
-    let model = Model::new(&warm.modules, &warm.names, &paths).unwrap();
-    warm.semantics
-        .verify(&model, &sources)
-        .expect("正常缓存的语义表必须通过相同模型的验证");
+    let model = super::verified_model(&warm, &sources);
     let mut duplicate = warm.semantics.clone();
     let entries = &mut duplicate.early_constants.constants;
     let last = entries[entries.len() - 1].clone();

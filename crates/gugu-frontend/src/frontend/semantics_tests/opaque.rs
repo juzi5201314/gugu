@@ -148,19 +148,14 @@ fn type_id_is_distinct_from_integer_and_rejects_never() {
 
 #[test]
 fn any_plans_preserve_exact_payload_across_cached_queries() {
-    use crate::frontend::semantics::model::{Model, Ty};
+    use crate::frontend::semantics::model::Ty;
     use crate::frontend::semantics::output::ReflectionKind;
     let source = "trait Value { fn value(self) int }\nstruct Point {}\nimpl Value for Point { fn value(self) int = 1 }\nfn main() { let object: dyn Value = Point {}\n let erased: dyn Any = object\n let same: dyn Any = erased\n let restored: Option[&dyn Value] = same.downcast()\n let point: Option[Point] = same.downcast_copy()\n _ = restored\n _ = point }";
     let queries = crate::QueryEngine::new();
     let cold = frontend(&[("main.gg", source)], &queries).unwrap();
     let (warm, sources) = super::frontend_with_sources(&[("main.gg", source)], &queries).unwrap();
     assert_eq!(cold.semantics, warm.semantics);
-    let model = Model::new(
-        &warm.modules,
-        &warm.names,
-        &std::collections::BTreeSet::new(),
-    )
-    .unwrap();
+    let model = super::verified_model(&warm, &sources);
     // 用擦除链的形状定位 main 体：`adjustments.len() == 2` 不唯一，
     // 真正的判别是「具体值先擦到 dyn Value、再从 dyn Value 擦到 dyn Any」
     // 这一对相邻且首尾相接的调整。

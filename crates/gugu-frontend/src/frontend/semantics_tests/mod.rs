@@ -590,6 +590,26 @@ pub(super) fn frontend_with_sources(
     Ok((output, sources))
 }
 
+/// 用与测试前端相同的 runtime 来源重建模型。先证明原始表能通过，
+/// 再让反例只改变目标字段，避免把无关的模型差异误当成验证器生效。
+#[cfg(feature = "slow-tests")]
+fn verified_model<'a>(
+    output: &'a super::FrontendOutput,
+    sources: &crate::SourceMap,
+) -> super::semantics::model::Model<'a> {
+    let paths = crate::testing::resources()
+        .runtime_paths()
+        .map(str::to_owned)
+        .collect();
+    let model =
+        super::semantics::model::Model::new(&output.modules, &output.names, &paths).unwrap();
+    output
+        .semantics
+        .verify(&model, sources)
+        .expect("未修改的热缓存语义表必须先通过验证");
+    model
+}
+
 /// 输出里指定模块路径对应的下标。
 ///
 /// 内建模块占据模块表前缀，用户模块因此不再固定落在下标 0；测试要定位自己的模块必须按路径查。

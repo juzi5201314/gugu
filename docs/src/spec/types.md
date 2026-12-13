@@ -407,6 +407,9 @@ impl dyn Any {
 
 恢复接口类型同样只做精确类型匹配：若容器保存的就是 `dyn Print`，可以取回 `dyn Print`；不能把保存的 `Point` 或另一个接口对象临时转换成 `dyn Print`。要接口对象，应在放入容器前显式按 `dyn Print` 擦除。
 
+例如，先把 `Point` 转为 `dyn Print` 再存入 `dyn Any`，此时 `downcast::[dyn Print]()` 成功，
+而 `downcast_copy::[Point]()` 返回 `None`。缓存恢复也不能跳过中间那次接口擦除。
+
 ```gugu
 use std.any.{Any}
 
