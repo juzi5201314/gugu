@@ -24,9 +24,9 @@ mod tests;
 use clap::{ArgAction, Args, CommandFactory, Parser, Subcommand, error::ErrorKind};
 use gugu_compiler::{
     CachePolicy, CompileRequest, Compiler, DependencyCache, DependencyDomain, DependencyInput,
-    EMBEDDED_ARTIFACTS, LockGraph, OptimizationGoal, Package, PackageSource, Project,
-    ResolveOptions, TargetKind, TargetName, TargetSelection, candidates_from_lock,
-    default_cache_root, prepare_dependency_inputs,
+    EMBEDDED_ARTIFACTS, LockGraph, OptimizationGoal, Package, PackageSource, Project, TargetKind,
+    TargetName, TargetSelection, candidates_from_lock, default_cache_root,
+    prepare_dependency_inputs,
 };
 use serde_json::json;
 use std::{
@@ -1020,7 +1020,7 @@ pub(crate) fn resolve_project_lock(
         }
         None
     };
-    let (mut registry_packages, git_packages) = existing
+    let (registry_packages, git_packages) = existing
         .as_ref()
         .map(candidates_from_lock)
         .unwrap_or_default();
@@ -1030,32 +1030,13 @@ pub(crate) fn resolve_project_lock(
     let specs = project.dependency_specs().map_err(|error| {
         emit_cli_error(format, &error.to_string());
     })?;
-    let fetch = session
+    let mut fetch = session
         .gather_candidates(&specs, &registry_packages, options.offline, refresh)
         .map_err(|error| {
             emit_cli_error(format, &error.to_string());
         })?;
-    // refresh 抓取的索引记录覆盖同键锁候选，避免同 ID 两份元数据冲突。
-    registry_packages.retain(|metadata| {
-        !matches!(
-            metadata.id.source(),
-            PackageSource::Registry { registry }
-                if fetch
-                    .refreshed
-                    .contains(&(registry.clone(), metadata.id.name().to_owned()))
-        )
-    });
-    registry_packages.extend(fetch.candidates);
-    let host = TargetName::host().unwrap_or(target);
-    let request = ResolveOptions {
-        target: target.to_string(),
-        host: host.to_string(),
-        registry_aliases: session.aliases(),
-        registry_packages,
-        git_packages,
-        default_registry: fetch.default_identity.clone(),
-        ..ResolveOptions::default()
-    };
+    let request =
+        fetch.resolution_request(target, session.aliases(), registry_packages, git_packages);
     let lock_scope::Resolution {
         graph,
         keep_workspace_lock,

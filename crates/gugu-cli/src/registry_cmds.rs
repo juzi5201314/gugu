@@ -3,6 +3,7 @@
 //! 发布签名与 yank；所有网络访问经 `gugu_registry::Client`（HTTPS/loopback）。
 
 mod report;
+mod resolution;
 use report::Report;
 
 #[cfg(test)]
@@ -29,7 +30,7 @@ use crate::commands::{discover, fail, format_of, parse_target_or_exit};
 use crate::config::{ConfigValues, load_config};
 use crate::output::{OutputFormat, emit_cli_error, emit_event};
 use crate::package_cmds::archive_bytes;
-use crate::{Command, GlobalArgs, TargetName};
+use crate::{Command, GlobalArgs};
 
 const TOKEN_ENV: &str = "GUGU_REGISTRY_TOKEN";
 
@@ -830,7 +831,7 @@ pub(crate) fn run_update_precise(version: &str, options: &GlobalArgs) -> i32 {
     } else {
         None
     };
-    let (mut lock_candidates, git_candidates) = existing
+    let (lock_candidates, git_candidates) = existing
         .as_ref()
         .map(candidates_from_lock)
         .unwrap_or_default();
@@ -838,78 +839,17 @@ pub(crate) fn run_update_precise(version: &str, options: &GlobalArgs) -> i32 {
         Ok(specs) => specs,
         Err(error) => return fail(format, 1, error.to_string()),
     };
-    let fetch = match session.gather_candidates(&specs, &lock_candidates, options.offline, true) {
+    let mut fetch = match session.gather_candidates(&specs, &lock_candidates, options.offline, true)
+    {
         Ok(fetch) => fetch,
         Err(error) => return registry_fail(format, error),
     };
-    let mut registry_candidates = fetch.candidates;
-    // refresh 抓取的索引记录覆盖同键锁候选，避免同 ID 两份元数据冲突。
-    lock_candidates.retain(|metadata| {
-        !matches!(
-            metadata.id.source(),
-            PackageSource::Registry { registry }
-                if fetch
-                    .refreshed
-                    .contains(&(registry.clone(), metadata.id.name().to_owned()))
-        )
-    });
-    // 锁定目标 package 到精确版本：其他版本候选全部移除。
-    registry_candidates.retain(|metadata| {
-        metadata.id.name() != package_name || metadata.id.version().to_string() == version
-    });
-    lock_candidates.retain(|metadata| {
-        metadata.id.name() != package_name || metadata.id.version().to_string() == version
-    });
-    let available = registry_candidates
-        .iter()
-        .chain(lock_candidates.iter())
-        .any(|metadata| metadata.id.name() == package_name);
-    if !available {
-        return fail(
-            format,
-            1,
-            format!("registry 中没有 `{package_name}@{version}` 候选"),
-        );
-    }
-    registry_candidates.extend(lock_candidates);
-    let roots: Vec<String> = project
-        .packages()
-        .iter()
-        .map(|package| package.package_name())
-        .collect();
-    let host = TargetName::host().unwrap_or(target);
-    let graph = match project.resolve_dependencies(gugu_compiler::ResolveOptions {
-        target: target.to_string(),
-        host: host.to_string(),
-        roots,
-        registry_packages: registry_candidates,
-        git_packages: git_candidates,
-        default_registry: fetch.default_identity.clone(),
-        ..Default::default()
-    }) {
+    let request =
+        fetch.resolution_request(target, session.aliases(), lock_candidates, git_candidates);
+    let graph = match resolution::precise_graph(&project, options, package_name, version, request) {
         Ok(graph) => graph,
-        Err(error) => return fail(format, 1, error.to_string()),
+        Err(message) => return fail(format, 1, message),
     };
-    let resolved = graph
-        .packages
-        .iter()
-        .find(|package| package.id.name() == package_name);
-    match resolved {
-        Some(package) if package.id.version().to_string() == version => {}
-        Some(package) => {
-            return fail(
-                format,
-                1,
-                format!(
-                    "解析结果 `{package_name}@{}` 与 --precise {version} 不一致",
-                    package.id.version()
-                ),
-            );
-        }
-        None => {
-            return fail(format, 1, format!("`{package_name}` 不在解析图中"));
-        }
-    }
     match graph.write(&path) {
         Ok(()) => 0,
         Err(error) => fail(format, 1, error.to_string()),

@@ -190,6 +190,8 @@ runtime 契约签名的记录目录不计入 executable mono/GIR/LIR body 数量
 
 更新锁文件：按当前清单重新抓取 registry 索引候选（不受锁覆盖限制）、重新解析并写回 `gugu.lock`。`-p <owner/name>` 把解析根收窄到指定 package。`--precise <version>` 必须和 `-p` 同用：把指定 package 的 registry 与锁候选收窄到精确版本后重新解析；候选不存在、解析结果不是该版本或清单约束不允许时按错误拒绝。
 
+`update --precise` 中的 `-p` 指定 registry 依赖，解析根仍是全工作区。精确更新使用与普通解析相同的 registry 别名、目标与 feature 选择；同名同版本的 path 或 Git 包不能代替目标 registry 包。离线时可从锁中选择已有候选，不能选择的版本不会改写原锁。
+
 执行型收集选择（`test`/`bench` 默认全量、`--all-targets`、`--lib`）在 workspace 中允许成员没有对应 target，该成员被跳过；显式或单 target 选择（`run`、`--test <name>`、`--bench <name>`）始终要求匹配：所需 feature 未启用、名称缺失或无任何匹配 target 时按用法错误拒绝，退出码 `2`。
 
 收集选择结束后，若整个所选 package 集没有可执行 target，命令以退出码 `0` 输出一次零用例摘要：test 为 `test result: ok. 0 passed; 0 failed; 0 ignored`，bench 为 `bench result: ok. 0 measured; 0 failed`。`--quiet` 保留摘要；JSON 分别发布成功且计数为零的 `test-result` 或 `bench-result` 事件，`json-diagnostic-short` 不发布成功摘要。

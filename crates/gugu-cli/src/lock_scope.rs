@@ -44,7 +44,7 @@ pub(super) fn resolve(
     })
 }
 
-fn resolve_roots<'a>(
+pub(super) fn resolve_roots<'a>(
     project: &Project,
     roots: impl IntoIterator<Item = &'a Package>,
     options: &GlobalArgs,
