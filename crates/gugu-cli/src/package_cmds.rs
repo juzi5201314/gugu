@@ -2,6 +2,8 @@
 //!
 //! 与 `commands.rs` 共享项目装载与退出码约定。
 
+#[cfg(test)]
+mod archive_tests;
 mod tree;
 pub(crate) use tree::run_tree;
 
@@ -256,9 +258,15 @@ pub(crate) fn filter_archive_files(
         }
     }
     let is_protected = |path: &str| {
-        protected
-            .iter()
-            .any(|guard| Path::new(path) == guard || Path::new(path).starts_with(guard))
+        let path = Path::new(path);
+        protected.iter().any(|guard| {
+            // build.gg 的源码根是包根；空的相对路径不能作为所有文件的保护前缀。
+            if guard.as_os_str().is_empty() {
+                path.extension().is_some_and(|ext| ext == "gg")
+            } else {
+                path.starts_with(guard)
+            }
+        })
     };
     let filtered: std::collections::BTreeMap<String, Vec<u8>> = files
         .files()
@@ -855,101 +863,6 @@ mod tests {
                 ("core", Some("~1.2"))
             );
         }
-    }
-
-    #[test]
-    fn member_archive_uses_the_workspace_target_directory() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path();
-        let member = root.join("core");
-        fs::create_dir_all(member.join("src")).unwrap();
-        let workspace = "[workspace]\nmembers = [\"core\"]\n";
-        fs::write(root.join("gugu.toml"), workspace).unwrap();
-        fs::write(member.join("gugu.toml"), "[package]\nname = \"core\"\n").unwrap();
-        fs::write(member.join("src/lib.gg"), "").unwrap();
-        let project = Project::discover(&member).unwrap();
-        let package = project.current_package().unwrap();
-        package_report(&project, package, false, &GlobalArgs::default()).unwrap();
-        assert!(root.join("target/package/core-0.0.0.tar.gz").is_file());
-        assert!(!member.join("target").exists());
-    }
-
-    #[test]
-    fn package_list_matches_archive_contents_without_writing_the_archive() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path();
-        fs::create_dir(root.join("src")).unwrap();
-        fs::create_dir(root.join("docs")).unwrap();
-        fs::write(
-            root.join("gugu.toml"),
-            "[package]\nname = \"core\"\nversion = \"0.1.0\"\ninclude = [\"docs/**\"]\nexclude = [\"docs/draft.md\"]\n",
-        ).unwrap();
-        for path in ["src/lib.gg", "docs/说明.md", "docs/draft.md", "notes.txt"] {
-            fs::write(root.join(path), "").unwrap();
-        }
-        let project = Project::discover(root).unwrap();
-        let package = project.current_package().unwrap();
-        let report = |list, format| {
-            package_report(
-                &project,
-                package,
-                list,
-                &GlobalArgs {
-                    format: Some(format),
-                    quiet: true,
-                    ..GlobalArgs::default()
-                },
-            )
-            .unwrap()
-        };
-        let expected = ["docs/说明.md", "gugu.toml", "src/lib.gg"];
-        assert_eq!(
-            report(true, OutputFormat::Text).unwrap(),
-            expected.join("\n")
-        );
-        let json = report(true, OutputFormat::Json).unwrap();
-        assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&json).unwrap(),
-            json!({"reason": "package-list", "payload": { "files": expected }})
-        );
-        assert!(report(true, OutputFormat::JsonDiagnosticShort).is_none());
-        assert!(!root.join("target").exists());
-        assert!(report(false, OutputFormat::JsonDiagnosticShort).is_none());
-        let file = fs::File::open(root.join("target/package/core-0.1.0.tar.gz")).unwrap();
-        let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(file));
-        let names = archive
-            .entries()
-            .unwrap()
-            .map(|entry| entry.unwrap().path_bytes().into_owned())
-            .collect::<Vec<_>>();
-        assert_eq!(names, expected.map(str::as_bytes));
-    }
-
-    #[test]
-    fn archive_globs_count_unicode_scalars_within_each_component() {
-        for name in ["a", "é", "文", "🙂"] {
-            assert!(glob_match("docs/?.md", &format!("docs/{name}.md")));
-        }
-        assert!(!glob_match("docs/?.md", "docs/说明.md"));
-        assert!(!glob_match("docs/?.md", "docs/e\u{301}.md"));
-        assert!(glob_match("docs/??.md", "docs/e\u{301}.md"));
-        assert!(!glob_match("docs/?.md", "docs/zh/文.md"));
-        assert!(glob_match("docs/**/?.md", "docs/zh/文.md"));
-        assert!(glob_match("*文?.md", "文读文🚀.md"));
-        assert!(!glob_match("*文?.md", "文读文🚀例.md"));
-        assert!(glob_match("?*书*", "🦀书"));
-        assert!(!glob_match("???", "文"));
-    }
-
-    #[test]
-    fn glob_match_prefix_and_star() {
-        assert!(glob_match("docs", "docs/guide.md"));
-        assert!(glob_match("*.pem", "cert.pem"));
-        assert!(glob_match("**/*.pem", "keys/a/cert.pem"));
-        assert!(glob_match("src/*.gg", "src/lib.gg"));
-        assert!(!glob_match("*.pem", "keys/cert.pem"));
-        assert!(!glob_match("a*c", "ax"));
-        assert!(glob_match("a*c", "axxxc"));
     }
 
     #[test]

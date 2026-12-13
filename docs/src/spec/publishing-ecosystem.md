@@ -164,6 +164,8 @@ registry、index、download 和 API 的外部 URL 必须使用 HTTPS。工具可
 
 `gugu package` 生成一个自足的 package 归档。默认包含 `gugu.toml`、选中 target 源码、`build.gg`、清单声明资源、README、许可证和发布所需的文档；默认排除 `target/`、`vendor/`、VCS 元数据、`gugu.lock`、编辑器临时文件、系统文件、未声明生成物和凭据。`include` 替换普通候选集合，`exclude` 随后删减集合，但不能删掉清单、选中 target、build task 或声明资源。
 
+当 target 的源码根是包根（例如存在 `build.gg`）时，保护入口和该源码根下的 `.gg` 源码，而不是将包内所有文件都视作源码。`notes.txt`、`docs/draft.md` 等普通文件仍按 `include` 和 `exclude` 筛选。预览、生成归档和发布使用同一套筛选规则。
+
 `include` 和 `exclude` 的模式从包根目录开始，用 `/` 分隔路径段。段内 `?` 匹配恰好一个 Unicode 标量值，`*` 匹配零个或多个标量值，二者均不跨越 `/`。单独一段 `**` 匹配零层或多层目录。模式匹配目录时也匹配其子树。例如 `docs/?.md` 匹配 `docs/文.md`，不匹配 `docs/说明.md` 或 `docs/zh/文.md`。
 
 归档路径是以 `/` 分隔的非绝对 UTF-8 相对路径，不能含空字节、`.`、`..`、反斜杠、重复分隔符或符号链接跳转。归档只包含普通文件；设备文件、FIFO、socket、目录硬链接和符号链接必须在打包时报告错误。路径按 UTF-8 字节序排序，文件内容按原始字节保留。
