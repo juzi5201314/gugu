@@ -1,5 +1,5 @@
 //! 类型形成时只求当前请求的约束；值级求值复用完整检查结果，不重复推断局部绑定。
-use super::{Checker, DefRef, ExprId, ExprKind, Model, StmtKind, TargetName, Ty};
+use super::{Checker, DefRef, ExprId, ExprKind, ItemKind, Model, StmtKind, TargetName, Ty};
 use crate::semantics::{
     CheckedBody,
     comptime::{
@@ -23,6 +23,8 @@ enum Request {
 #[derive(Default)]
 struct Pending {
     visiting: HashMap<Request, Vec<DefRef>>,
+    initializers: HashMap<(usize, u32), DefRef>,
+    inferred: BTreeMap<(usize, u32), Ty>,
     complete: HashSet<Request>,
     widths: BTreeMap<(usize, u32), NumericWidth>,
     inference_sites: HashMap<usize, Vec<Span>>,
@@ -59,6 +61,7 @@ impl Pending {
 pub(in crate::semantics) struct ConstantTypes {
     forming: Option<(TargetName, RefCell<Pending>)>,
     resolved: Vec<Vec<Option<NumericWidth>>>,
+    inferred: BTreeMap<(usize, u32), Ty>,
     shapes: RefCell<BTreeMap<(usize, u32), i128>>,
 }
 
@@ -77,8 +80,28 @@ fn width(ty: &Ty) -> Option<NumericWidth> {
 }
 
 impl ConstantTypes {
-    pub(in crate::semantics) fn begin(&mut self, target: TargetName) {
-        self.forming = Some((target, RefCell::default()));
+    pub(in crate::semantics) fn begin(
+        &mut self,
+        target: TargetName,
+        modules: &[crate::ParsedModule],
+    ) {
+        // 只索引正在编译的模块常量，不把关联项或未启用的初始化器当成独立声明。
+        let mut pending = Pending::default();
+        for (module, parsed) in modules.iter().enumerate() {
+            for &item in parsed.file.items.as_slice(&parsed.arena.item_ids) {
+                if parsed.configured.item_active(item)
+                    && let ItemKind::Const {
+                        ty: None,
+                        value: Some(value),
+                    } = parsed.arena.items[item.0 as usize].kind
+                {
+                    pending
+                        .initializers
+                        .insert((module, value.0), DefRef { module, item });
+                }
+            }
+        }
+        self.forming = Some((target, RefCell::new(pending)));
     }
 
     // 现算和恢复缓存都只从已检查的表达式表建立同一份按 AST 编号索引的位宽。
@@ -86,12 +109,23 @@ impl ConstantTypes {
         &mut self,
         bodies: impl IntoIterator<Item = &'a CheckedBody>,
     ) {
-        if self.forming.take().is_none() {
+        let Some((_, requests)) = self.forming.take() else {
             return;
-        }
+        };
+        // 丢弃临时请求得到的类型；现算和缓存命中都以最终 CheckedBody 为准。
+        let roots: HashMap<_, _> = requests
+            .into_inner()
+            .initializers
+            .into_iter()
+            .map(|((_, expr), def)| (def, expr))
+            .collect();
         for body in bodies {
             let module = body.definition.module;
+            let root = roots.get(&body.definition).copied();
             for (id, ty) in &body.expressions {
+                if root == Some(id.0) {
+                    self.inferred.insert((module, id.0), ty.clone());
+                }
                 let Some(width) = width(ty) else { continue };
                 if self.resolved.len() <= module {
                     self.resolved.resize_with(module + 1, Vec::new);
@@ -148,6 +182,7 @@ impl ConstantTypes {
     }
 
     pub(in crate::semantics) fn hash(&self, hash: &mut blake3::Hasher) {
+        hash.update(&crate::canonical::to_vec(&self.inferred).expect("已推断的常量类型可编码"));
         for (module, row) in self.resolved.iter().enumerate() {
             for (index, width) in row.iter().enumerate() {
                 if let Some(width) = width {
@@ -166,6 +201,31 @@ impl ConstantTypes {
 }
 
 impl Model<'_> {
+    // 只读初始化表达式收敛后的结果，不能把函数声明中的 T 或 n 直接当成调用结果。
+    pub(in crate::semantics) fn inferred_constant_type(
+        &self,
+        module: usize,
+        expr: ExprId,
+        inputs: &[DefRef],
+    ) -> Result<Option<Ty>, Diagnostic> {
+        let key = (module, expr.0);
+        let Some((_, requests)) = &self.constant_types.forming else {
+            return Ok(self.constant_types.inferred.get(&key).cloned());
+        };
+        let Some(def) = requests.borrow().initializers.get(&key).copied() else {
+            return Ok(None);
+        };
+        if let Err(error) = self.require_constant_item(def, inputs) {
+            // 普通值路径只预查成功的类型；失败时沿用语法恢复，让声明自身报告约束错误。
+            // 形成长度和嵌套请求则必须保留失败，不能发布未完成的推断。
+            if inputs.is_empty() && requests.borrow().visiting.is_empty() {
+                return Ok(None);
+            }
+            return Err(error);
+        }
+        Ok(requests.borrow().inferred.get(&key).cloned())
+    }
+
     pub(in crate::semantics) fn require_constant_item(
         &self,
         def: DefRef,
@@ -255,7 +315,12 @@ impl Model<'_> {
                 return Ok(());
             }
             // 已有签名和表达式提示足够时，不为一个常量路径顺带要求整个调用签名就绪。
-            if !pending.needs_context(module, &self.modules[module].arena, span) {
+            let arena = &self.modules[module].arena;
+            let infer_initializer = matches!(request, Request::Item(def)
+                if matches!(arena.items[def.item.0 as usize].kind,
+                    ItemKind::Const { ty: None, value: Some(value) }
+                        if pending.initializers.contains_key(&(module, value.0))));
+            if !infer_initializer && !pending.needs_context(module, arena, span) {
                 pending.complete.insert(request);
                 return Ok(());
             }
@@ -292,8 +357,14 @@ impl Model<'_> {
             ));
         }
         for (id, ty) in checker.expressions {
+            let key = (module, id.0);
             if let Some(width) = width(&ty) {
-                pending.widths.insert((module, id.0), width);
+                pending.widths.insert(key, width);
+            }
+            if let Request::Item(def) = request
+                && pending.initializers.get(&key) == Some(&def)
+            {
+                pending.inferred.entry(key).or_insert(ty);
             }
         }
         pending.complete.insert(request);

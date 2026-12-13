@@ -438,7 +438,7 @@ impl<'a> Model<'a> {
         model.collect_traits().map_err(|error| vec![error])?;
         // 名义类型的字段也能请求数组长度，早于普通函数体的检查。
         if let Some(target) = target {
-            model.constant_types.begin(target);
+            model.constant_types.begin(target, modules);
         }
         model
             .validate_opaque_bounds()

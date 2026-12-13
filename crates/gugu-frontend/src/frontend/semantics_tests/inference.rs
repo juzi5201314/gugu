@@ -58,6 +58,43 @@ fn constant_local_paths_reject_unknown_fields_and_invalid_length_queries() {
 }
 
 #[test]
+fn inferred_constant_calls_distinguish_forward_references_and_shape_conflicts() {
+    fn check(source: &str, expected: Option<crate::DiagnosticCode>) {
+        let errors = frontend(&[("main.gg", source)], &QueryEngine::new())
+            .err()
+            .unwrap_or_default();
+        assert_eq!(
+            errors.iter().map(|error| error.code()).collect::<Vec<_>>(),
+            expected.as_slice(),
+            "{source}: {errors:?}"
+        );
+    }
+
+    for (argument, valid) in [("3", true), ("X", false)] {
+        let source = format!(
+            "fn id[T](x: T) T = x\n\
+             const X = comptime {{ id(Y) }}\nconst Y = comptime {{ id({argument}) }}\n\
+             fn main() {{ _ = X }}"
+        );
+        check(
+            &source,
+            (!valid).then_some(crate::DiagnosticCode::InvalidDeclaration),
+        );
+    }
+    for (length, valid) in [(2, true), (3, false)] {
+        let source = format!(
+            "fn make[comptime n: int]() [int; n] = [7; n]\n\
+             const X = comptime {{ if true {{ make::[2]() }} else {{ make::[{length}]() }} }}\n\
+             fn main() {{ _ = X }}"
+        );
+        check(
+            &source,
+            (!valid).then_some(crate::DiagnosticCode::InvalidExpression),
+        );
+    }
+}
+
+#[test]
 fn inferred_comptime_blocks_reject_cycles_and_inconsistent_branches() {
     for source in [
         "const X = comptime { X }\nfn main() {}",

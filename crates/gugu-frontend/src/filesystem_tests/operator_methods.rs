@@ -65,6 +65,14 @@ fn constant_f32_rounds_each_step_in_shapes_and_value_initializers() {
 }
 
 #[test]
+fn inferred_constants_use_instantiated_calls_and_block_constraints() {
+    check_order(
+        include_str!("fixtures/constant_inferred_calls.gg"),
+        b"3:3:255:9:true\n170141183460469231731687303715884105727:0:2361183241434822606848:3\n",
+    );
+}
+
+#[test]
 fn inferred_constant_groups_preserve_binary32_and_default_to_binary64() {
     check_order(
         include_str!("fixtures/constant_inferred_floats.gg"),

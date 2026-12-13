@@ -424,6 +424,9 @@ impl Model<'_> {
         expr: ExprId,
         stack: &mut Vec<DefRef>,
     ) -> Result<Ty, Diagnostic> {
+        if let Some(ty) = self.inferred_constant_type(module, expr, stack)? {
+            return Ok(ty);
+        }
         self.constant_type_scoped(module, expr, stack, &mut Vec::new(), false)
     }
 

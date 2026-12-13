@@ -20,6 +20,34 @@ fn diagnostics_of(source: &str) -> Vec<DiagnosticCode> {
 }
 
 #[test]
+fn imported_constant_calls_survive_length_requests_and_query_reuse() {
+    use comptime::eval::ConstantValue;
+    let queries = QueryEngine::new();
+    let main =
+        "use table.{SIZE, VALUES}\nfn main() { let values: [int; SIZE] = VALUES; _ = values }";
+    for n in [2, 4, 2] {
+        let source = format!(
+            "fn id[T](x: T) T = x\n\
+             fn fill[comptime n: int]() [int; n] = [7; n]\n\
+             pub const SIZE = id({n})\n\
+             pub const VALUES = fill::[SIZE]()"
+        );
+        let input = [("main.gg", main), ("table.gg", source.as_str())];
+        let expected = ConstantValue::Array(vec![ConstantValue::Int(7); n]);
+        for _ in 0..2 {
+            let output = frontend(&input, &queries).expect("保留调用点的具体类型");
+            let table = &output.semantics.early_constants;
+            assert!(
+                table
+                    .constants
+                    .iter()
+                    .any(|c| !output.modules[c.key.module as usize].builtin && c.value == expected)
+            );
+        }
+    }
+}
+
+#[test]
 fn inferred_local_widths_survive_early_query_reuse_and_changed_constraints() {
     use comptime::eval::ConstantValue;
     let queries = QueryEngine::new();

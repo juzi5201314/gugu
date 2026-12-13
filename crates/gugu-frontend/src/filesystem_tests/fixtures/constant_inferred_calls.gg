@@ -1,0 +1,32 @@
+//! 未标注的常量使用调用点的具体类型和块内局部变量收敛后的类型。
+use std.io.{println}
+
+fn identity[T](value: T) T = value
+fn fill[T, comptime n: int](value: T)[T; n] = [value; n]
+fn width() int = SIZE
+
+const SIZE = identity(3)
+const BYTES = fill::[byte, SIZE](255)
+const WIDTH = BYTES.len()
+const HIGH = identity::[u128](u128(-1)) / 2
+const PAIR = identity((byte(9), true))
+const FLOAT = {
+    let n = 16777217.0
+    n - f32(16777216.0)
+}
+const SHIFTED = {
+    let n = 1 << 70
+    let wide: u128 = n
+    n + wide
+}
+const FIRST = {
+    let list = [1, 2]
+    let typed: [byte; 2] = list
+    list[0] + typed[1]
+}
+
+fn main() {
+    let lengths: [int; WIDTH] = [1; SIZE]
+    println(width(), ":", lengths.len(), ":", BYTES[2], ":", PAIR.0, ":", PAIR.1)
+    println(HIGH, ":", int(FLOAT), ":", SHIFTED, ":", FIRST)
+}
