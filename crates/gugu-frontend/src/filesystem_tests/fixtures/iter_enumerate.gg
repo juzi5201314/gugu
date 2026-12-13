@@ -1,0 +1,75 @@
+//! 顺序编号从当前迭代器位置开始，只计算实际产出的值。
+use std.io.{println}
+
+struct Pausing { reads: int }
+impl Iter for Pausing {
+    type Item = int
+    fn next(self: &Self) Option[int] {
+        self.reads += 1
+        if self.reads == 2 { return None }
+        if self.reads > 3 { panic("多读了上游") }
+        Some(self.reads * 10)
+    }
+}
+
+fn pauses() int {
+    let stream = Pausing { reads: 0 }.enumerate()
+    if stream.next() != Some((0, 10)) { return -1 }
+    if stream.next() != None { return -2 }
+    if stream.next() != Some((1, 30)) { return -3 }
+    30
+}
+
+fn snapshots() int {
+    let words = Vec[string]::new()
+    words.push("skip")
+    words.push("茶")
+    words.push("🍵")
+    let iter = words.iter()
+    _ = iter.next()
+    let pairs = iter.enumerate()
+    _ = words.set(1, "changed")
+    let total = 0
+    for (i, word) in pairs { total = total * 10 + i + word.len() }
+    if iter.next() != Some("茶") || pairs.next() != Some((0, "茶")) { return -1 }
+    total
+}
+
+fn order() int {
+    let values = Vec[int]::new()
+    for n in 2..5 { values.push(n) }
+    let local = values.iter().skip(1).enumerate().collect()
+    let original = values.iter().enumerate().skip(1).collect()
+    if local.len() != 2 || original.len() != 2 { return -1 }
+    if local[0] != (0, 3) || original[0] != (1, 3) { return -2 }
+    if local[1] != (1, 4) || original[1] != (2, 4) { return -3 }
+    14
+}
+
+fn nested() int {
+    let values = Vec[Option[int]]::new()
+    if values.iter().enumerate().next() != None { return -1 }
+    values.push(None)
+    values.push(Some(4))
+    let stream = values.iter().enumerate()
+    match stream.next() {
+        Some((0, None)) => match stream.next() {
+            Some((1, Some(n))) => n,
+            _ => -2,
+        },
+        _ => -3,
+    }
+}
+
+fn lazy() int {
+    let calls = 0
+    let upstream = Pausing { reads: 0 }.map(fn(n: int) int { calls += 1; n })
+    let page = upstream.enumerate().take(1)
+    if calls != 0 { return -1 }
+    if page.next() != Some((0, 10)) || page.next() != None { return -2 }
+    calls
+}
+
+fn main() {
+    println(pauses(), ":", snapshots(), ":", order(), ":", nested(), ":", lazy())
+}

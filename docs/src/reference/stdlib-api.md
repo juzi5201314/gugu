@@ -38,6 +38,8 @@
 
 只需要某一段时，`values.iter().skip(1).take(1)` 跳过 2、只产生 3，不读取 4。要收集结果可接 `.collect()`，也可以直接用 `for` 遍历。`skip(0)` 不跳过元素，`take(0)` 连上游的第一个元素也不会读取。
 
+用 `for (i, value) in values.iter().enumerate()` 同时取序号和值。编号取决于调用位置：`values.iter().skip(1).enumerate()` 从 `(0, 3)` 开始，`values.iter().enumerate().skip(1)` 则从 `(1, 3)` 开始。
+
 ## 字符串：字节、字符与切片
 
 `string` 用 UTF-8 存储文本，不能用 `s[i]` 取单个字符。以 `let s = "A茶🍵"` 为例，`A` 占 1 个字节，`茶` 占 3 个，`🍵` 占 4 个。下标从 0 开始：

@@ -24,6 +24,8 @@ fn walk() int {
 
 pub struct Map[I, F, U] { source: I, transform: F }
 pub struct Filter[I, F] { source: I, predicate: F }
+/// 按上游产生的元素顺序，从零开始编号。
+pub struct Enumerate[I] { source: I, index: int }
 /// 跳过指定数量的元素后，按原顺序产生后续元素。
 pub struct Skip[I] { source: I, remaining: int }
 /// 产生指定数量的元素后，不再读取上游。
@@ -32,6 +34,8 @@ pub struct Take[I] { source: I, remaining: int }
 pub trait IterExt[T] {
     fn map[U, F: Fn(T) U](self: Self, transform: F) Map[Self, F, U]
     fn filter[F: Fn(T) bool](self: Self, predicate: F) Filter[Self, F]
+    /// 惰性产生 (序号, 元素)，只在上游产生元素时递增序号。
+    fn enumerate(self: Self) Enumerate[Self]
     /// 首次读取时跳过前 n 个元素；n 为负数时立即 panic。
     fn skip(self: Self, n: int) Skip[Self]
     /// 至多读取 n 个元素；n 为负数时立即 panic。
@@ -50,6 +54,7 @@ impl[I: Iter] IterExt[I::Item] for I {
     fn filter[F: Fn(I::Item) bool](self: Self, predicate: F) Filter[I, F] {
         Filter[I, F] { source: self, predicate }
     }
+    fn enumerate(self: Self) Enumerate[I] = Enumerate[I] { source: self, index: 0 }
     fn skip(self: Self, n: int) Skip[I] {
         if n < 0 { panic("negative skip count") }
         Skip[I] { source: self, remaining: n }
@@ -115,6 +120,21 @@ impl[I: Iter, F: Fn(I::Item) bool] Iter for Filter[I, F] {
 impl[I: Iter, F: Fn(I::Item) bool] IntoIter for Filter[I, F] {
     type Item = I::Item
     type Iter = Filter[I, F]
+    fn into_iter(self: Self) Self = self
+}
+
+impl[I: Iter] Iter for Enumerate[I] {
+    type Item = (int, I::Item)
+    fn next(self: &Self) Option[(int, I::Item)] {
+        let value = self.source.next()?
+        let index = self.index
+        self.index += 1
+        Some((index, value))
+    }
+}
+impl[I: Iter] IntoIter for Enumerate[I] {
+    type Item = (int, I::Item)
+    type Iter = Enumerate[I]
     fn into_iter(self: Self) Self = self
 }
 

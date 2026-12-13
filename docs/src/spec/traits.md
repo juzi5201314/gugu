@@ -85,6 +85,7 @@ trait Iter {
 `std.iter.IterExt[T]` 为所有 `Iter::Item = T` 的迭代器提供以下方法，用户自定义迭代器也自动获得这些方法。适配和消费从当前游标开始，按值传入迭代器，不改变原迭代器的值游标；底层共享状态仍遵守该迭代器自身的语义。
 
 - `map(fn(T) U)` 与 `filter(fn(T) bool)` 返回同时实现 `Iter` 和 `IntoIter` 的惰性适配器；创建时不调用回调，不提前遍历。
+- `enumerate()` 返回同时实现 `Iter` 和 `IntoIter` 的惰性适配器，按顺序产生 `(int, T)`。在当前游标处从 0 开始编号，每次 `next()` 最多读取一个上游结果。只对实际产生的元素递增编号；若上游返回 `None` 后又恢复，编号接续上一个元素。
 - `skip(n)` 惰性跳过前 `n` 个元素，`take(n)` 惰性产生至多 `n` 个元素。两者同时实现 `Iter` 和 `IntoIter`，按实际取到的元素计数，创建时不读取上游。上游返回 `None` 时，本次 `next()` 立即返回 `None`；`take` 达到上限后不再读取上游。`n` 是非负 `int`，负数在创建适配器时 panic。
 - `any(fn(T) bool)` 在首个匹配处返回 `true`，遍历结束仍未匹配则返回 `false`。`all(fn(T) bool)` 在首个不匹配处返回 `false`，否则返回 `true`。
 - `find(fn(T) bool)` 返回 `Option[T]`：首个匹配元素的 `Some(value)`，或没有匹配时的 `None`。若元素本身是 `None`，匹配时返回 `Some(None)`。

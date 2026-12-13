@@ -34,6 +34,21 @@ fn iterator_predicates_short_circuit_and_preserve_the_value_cursor() {
 }
 
 #[test]
+fn enumerate_numbers_only_yielded_values_starting_at_the_current_cursor() {
+    check_iterator_cases(
+        include_str!("fixtures/iter_enumerate.gg"),
+        &[
+            ("pauses", 30),
+            ("snapshots", 35),
+            ("order", 14),
+            ("nested", 4),
+            ("lazy", 1),
+        ],
+        &[],
+    );
+}
+
+#[test]
 fn iterator_limits_stay_lazy_and_never_pull_past_the_requested_page() {
     check_iterator_cases(
         include_str!("fixtures/iter_limits.gg"),
