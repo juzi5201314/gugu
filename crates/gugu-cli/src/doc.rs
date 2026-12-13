@@ -12,7 +12,8 @@ use gugu_compiler::docs::{DocItem, DocModule, DocWorld};
 use gugu_compiler::{
     CachePolicy, Compilation, CompileRequest, Compiler, DependencyCache, DependencyDomain,
     EMBEDDED_ARTIFACTS, LockGraph, Package, PackageFiles, PackageSource, Project, Target,
-    TargetName, TargetSelection, default_cache_root, prepare_dependency_inputs,
+    TargetArtifact, TargetName, TargetSelection, TargetView, default_cache_root,
+    prepare_dependency_inputs,
 };
 use serde_json::json;
 
@@ -61,14 +62,12 @@ pub(crate) fn run(options: &GlobalArgs, open: bool, no_deps: bool) -> i32 {
             Err(()) => return 2,
         };
     let workspace_root = project.workspace().root().to_path_buf();
-    let doc_root = options
+    let target_dir = options
         .target_dir
         .clone()
-        .unwrap_or_else(|| workspace_root.join("target"))
-        .join("doc");
+        .unwrap_or_else(|| workspace_root.join("target"));
     let compiler = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS);
-    let mut written: Vec<(String, PathBuf)> = Vec::new();
-    let mut exit_code = 0;
+    let mut output = DocOutput::default();
     let member_roots: BTreeSet<PathBuf> = packages
         .iter()
         .map(|package| package.root().to_path_buf())
@@ -102,42 +101,33 @@ pub(crate) fn run(options: &GlobalArgs, open: bool, no_deps: bool) -> i32 {
         )]
         let compilation = compiler.compile(request);
         print_compilation(&compilation, true, options, target);
-        exit_code = exit_code.max(compilation.exit_code());
-        let Some(docs) = compilation.docs() else {
-            continue;
-        };
         let name = package.package_name();
         let relative = PathBuf::from(sanitize(&name));
-        match render_package(&doc_root, &relative, docs, &compilation, &name) {
-            Ok(dir) => written.push((name, dir)),
-            Err(error) => {
-                emit_cli_error(format, &error);
-                return 2;
-            }
+        if let Err(error) = output.collect(name, relative, &compilation) {
+            emit_cli_error(format, &error);
+            return 2;
         }
     }
-    if !no_deps {
-        match render_dependencies(
+    if !no_deps
+        && render_dependencies(
             &lock,
             &workspace_root,
             &member_roots,
-            &doc_root,
+            &mut output,
             &compiler,
             options,
             target,
-        ) {
-            Ok(mut deps) => written.append(&mut deps),
-            Err(()) => return 2,
-        }
-    }
-    if exit_code != 0 {
-        return exit_code;
-    }
-    let index = doc_root.join("index.html");
-    if let Err(error) = write_index(&index, &written) {
-        emit_cli_error(format, &error);
+        )
+        .is_err()
+    {
         return 2;
     }
+    let written = match output.publish(&target_dir, format) {
+        Ok(written) => written,
+        Err(code) => return code,
+    };
+    let doc_root = target_dir.join("doc");
+    let index = doc_root.join("index.html");
     if let Some(payload) = generated_payload(format, &doc_root, &written) {
         emit_event("doc-generated", payload);
     } else if format == OutputFormat::Text && !options.quiet {
@@ -184,11 +174,11 @@ fn render_dependencies(
     lock: &LockGraph,
     workspace_root: &Path,
     member_roots: &BTreeSet<PathBuf>,
-    doc_root: &Path,
+    output: &mut DocOutput,
     compiler: &Compiler,
     options: &GlobalArgs,
     target: TargetName,
-) -> Result<Vec<(String, PathBuf)>, ()> {
+) -> Result<(), ()> {
     let format = options.format.unwrap_or_default();
     let cache = DependencyCache::new(options.cache_dir.clone().unwrap_or_else(default_cache_root));
     // 与 build/check 同一条依赖输入路径：离线、locked 与 --vendor 在此统一处理，
@@ -223,7 +213,6 @@ fn render_dependencies(
         .unwrap_or_default();
     let dep_src_root =
         std::env::temp_dir().join(format!("gugu-doc-src-{}-{nonce:x}", std::process::id()));
-    let mut written = Vec::new();
     // 失败也要清理临时依赖源码：把 return Err(()) 改为 dep_error + break。
     let mut dep_error = false;
     for locked in &lock.packages {
@@ -309,25 +298,19 @@ fn render_dependencies(
             dep_error = true;
             break;
         }
-        let Some(docs) = compilation.docs() else {
-            continue;
-        };
         let name = locked.id.to_string();
         let relative = Path::new("deps").join(sanitize(&name));
-        match render_package(doc_root, &relative, docs, &compilation, &name) {
-            Ok(dir) => written.push((name, dir)),
-            Err(error) => {
-                emit_cli_error(format, &error);
-                dep_error = true;
-                break;
-            }
+        if let Err(error) = output.collect(name, relative, &compilation) {
+            emit_cli_error(format, &error);
+            dep_error = true;
+            break;
         }
     }
     let _ = fs::remove_dir_all(&dep_src_root);
     if dep_error {
         return Err(());
     }
-    Ok(written)
+    Ok(())
 }
 
 /// 把已校验的依赖文件集物化到本进程的 `gugu-doc-src-<pid>/` 供
@@ -489,6 +472,15 @@ fn module_html(module: &DocModule, package: &str) -> String {
     page(&format!("{package} — {}", module.path), &body)
 }
 
+// 包目录固定占用 index.html；在大小写不敏感的文件系统上也要避开它。
+fn module_page(path: &str) -> String {
+    if path.eq_ignore_ascii_case("index") {
+        format!("mod-{path}.html")
+    } else {
+        format!("{path}.html")
+    }
+}
+
 fn index_html(package: &str, world: &DocWorld, relative: &Path) -> String {
     let root = "../".repeat(relative.components().count());
     let mut body = format!(
@@ -497,8 +489,8 @@ fn index_html(package: &str, world: &DocWorld, relative: &Path) -> String {
     );
     for module in &world.modules {
         body.push_str(&format!(
-            "<tr><td><a href=\"{}.html\"><code>{}</code></a></td><td>{}</td></tr>",
-            esc(&module.path),
+            "<tr><td><a href=\"{}\"><code>{}</code></a></td><td>{}</td></tr>",
+            esc(&module_page(&module.path)),
             esc(&module.path),
             esc(module.docs.lines().next().unwrap_or("")),
         ));
@@ -509,9 +501,9 @@ fn index_html(package: &str, world: &DocWorld, relative: &Path) -> String {
 
 fn source_html(module: &DocModule, package: &str, source: &str) -> String {
     let mut body = format!(
-        "<nav><a href=\"../index.html\">{}</a> › <a href=\"../{}.html\">{}</a> › 源码</nav><div class=\"src\">",
+        "<nav><a href=\"../index.html\">{}</a> › <a href=\"../{}\">{}</a> › 源码</nav><div class=\"src\">",
         esc(package),
-        esc(&module.path),
+        esc(&module_page(&module.path)),
         esc(&module.path)
     );
     for (index, line) in source.lines().enumerate() {
@@ -525,50 +517,82 @@ fn source_html(module: &DocModule, package: &str, source: &str) -> String {
     page(&format!("{package} — {} 源码", module.path), &body)
 }
 
-fn render_package(
-    doc_root: &Path,
-    relative: &Path,
-    world: &DocWorld,
-    compilation: &Compilation,
-    package: &str,
-) -> Result<PathBuf, String> {
-    let dir = doc_root.join(relative);
-    fs::create_dir_all(&dir).map_err(|error| format!("创建 `{}` 失败：{error}", dir.display()))?;
-    let src_dir = dir.join("src");
-    fs::create_dir_all(&src_dir)
-        .map_err(|error| format!("创建 `{}` 失败：{error}", src_dir.display()))?;
-    for module in &world.modules {
-        fs::write(
-            dir.join(format!("{}.html", module.path)),
-            module_html(module, package),
-        )
-        .map_err(|error| format!("写模块页 `{}` 失败：{error}", module.path))?;
-        let source = compilation
-            .source_map()
-            .snapshots()
-            .iter()
-            .find(|snapshot| snapshot.logical_path() == module.source_path)
-            .map(|snapshot| snapshot.content().to_owned())
-            .unwrap_or_default();
-        fs::write(
-            src_dir.join(format!("{}.html", module.path)),
-            source_html(module, package, &source),
-        )
-        .map_err(|error| format!("写源码页 `{}` 失败：{error}", module.path))?;
-    }
-    fs::write(dir.join("index.html"), index_html(package, world, relative))
-        .map_err(|error| format!("写 index 失败：{error}"))?;
-    Ok(dir)
+/// 编译按包进行，只保留页面而不保留每个包的完整编译结果。
+/// 即便后面的包编译失败，之前成功的包也不能提前覆盖已有文档。
+#[derive(Default)]
+struct DocOutput {
+    packages: Vec<(String, PathBuf)>,
+    pages: Vec<TargetArtifact>,
+    exit_code: i32,
 }
 
-/// doc 根 index：列出本次生成的 package 文档。
-fn write_index(path: &Path, written: &[(String, PathBuf)]) -> Result<(), String> {
+impl DocOutput {
+    fn add_page(&mut self, path: PathBuf, html: String) -> Result<(), String> {
+        let page = TargetArtifact::new(path, html).map_err(|error| error.to_string())?;
+        self.pages.push(page);
+        Ok(())
+    }
+
+    fn collect(
+        &mut self,
+        name: String,
+        relative: PathBuf,
+        compilation: &Compilation,
+    ) -> Result<(), String> {
+        self.exit_code = self.exit_code.max(compilation.exit_code());
+        if self.exit_code != 0 {
+            return Ok(());
+        }
+        let Some(world) = compilation.docs() else {
+            return Ok(());
+        };
+        for module in &world.modules {
+            self.add_page(
+                relative.join(module_page(&module.path)),
+                module_html(module, &name),
+            )?;
+            let source = compilation
+                .source_map()
+                .snapshots()
+                .iter()
+                .find(|snapshot| snapshot.logical_path() == module.source_path)
+                .map(|snapshot| snapshot.content())
+                .unwrap_or_default();
+            self.add_page(
+                relative.join("src").join(format!("{}.html", module.path)),
+                source_html(module, &name, source),
+            )?;
+        }
+        self.add_page(
+            relative.join("index.html"),
+            index_html(&name, world, &relative),
+        )?;
+        self.packages.push((name, relative));
+        Ok(())
+    }
+
+    fn publish(
+        mut self,
+        target_dir: &Path,
+        format: OutputFormat,
+    ) -> Result<Vec<(String, PathBuf)>, i32> {
+        if self.exit_code != 0 {
+            return Err(self.exit_code);
+        }
+        self.add_page("index.html".into(), overview_html(&self.packages))
+            .map_err(|error| crate::commands::fail(format, 2, error))?;
+        TargetView::new(target_dir)
+            .materialize("doc", &self.pages)
+            .map_err(|error| crate::commands::fail(format, 2, error))?;
+        Ok(self.packages)
+    }
+}
+
+/// 包路径相对于文档根目录，与 --target-dir 的取值无关。
+fn overview_html(packages: &[(String, PathBuf)]) -> String {
     let mut body = String::from("<h1>Gugu API 文档</h1><table>");
-    for (name, dir) in written {
-        let relative = dir
-            .strip_prefix(path.parent().unwrap_or(dir))
-            .unwrap_or(dir)
-            .join("index.html");
+    for (name, dir) in packages {
+        let relative = dir.join("index.html");
         body.push_str(&format!(
             "<tr><td><a href=\"{}\"><code>{}</code></a></td></tr>",
             esc(&relative.display().to_string().replace('\\', "/")),
@@ -576,10 +600,7 @@ fn write_index(path: &Path, written: &[(String, PathBuf)]) -> Result<(), String>
         ));
     }
     body.push_str("</table>");
-    fs::create_dir_all(path.parent().unwrap_or(path))
-        .map_err(|error| format!("创建 doc 目录失败：{error}"))?;
-    fs::write(path, page("Gugu API 文档", &body))
-        .map_err(|error| format!("写 `{}` 失败：{error}", path.display()))
+    page("Gugu API 文档", &body)
 }
 
 #[cfg(target_os = "macos")]
@@ -607,6 +628,89 @@ fn open_browser(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_package_keeps_previous_pages_and_creates_no_new_ones() {
+        let compiler = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS);
+        let compile = |source| {
+            compiler.compile_sema_for_test(CompileRequest::single_file(
+                "main.gg",
+                source,
+                TargetName::X86_64Linux,
+            ))
+        };
+        let valid = compile("//! App.\nfn main() {}\n");
+        assert!(valid.is_success());
+        let invalid = compile("fn main() { missing() }\n");
+        assert_eq!(invalid.exit_code(), 1);
+
+        let target = tempfile::tempdir().unwrap();
+        let root = target.path().join("doc");
+        let format = OutputFormat::JsonDiagnosticShort;
+        let partial = || {
+            let mut output = DocOutput::default();
+            output.collect("app".into(), "app".into(), &valid).unwrap();
+            output
+        };
+        let mut fresh = partial();
+        fresh
+            .collect("other".into(), "other".into(), &invalid)
+            .unwrap();
+        assert_eq!(fresh.publish(target.path(), format), Err(1));
+        assert!(!root.exists());
+
+        let mut retry = partial();
+        fs::create_dir_all(root.join("app")).unwrap();
+        fs::write(root.join("index.html"), "旧总览").unwrap();
+        fs::write(root.join("app/main.html"), "旧页面").unwrap();
+        retry
+            .collect("dep".into(), "deps/dep".into(), &invalid)
+            .unwrap();
+        assert_eq!(retry.publish(target.path(), format), Err(1));
+        assert_eq!(
+            fs::read_to_string(root.join("index.html")).unwrap(),
+            "旧总览"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("app/main.html")).unwrap(),
+            "旧页面"
+        );
+        assert!(!root.join("app/src").exists());
+    }
+
+    #[test]
+    fn warnings_allow_publication_and_index_modules_keep_their_own_page() {
+        let compiler = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS);
+        let compilation = compiler.compile_sema_for_test(CompileRequest::single_file(
+            "index.gg",
+            "pub fn answer() int = 42\nfn main() {}\n",
+            TargetName::X86_64Linux,
+        ));
+        assert!(compilation.is_success());
+        assert!(
+            !compilation.diagnostics().items().is_empty(),
+            "应有缺少文档警告"
+        );
+        let target = tempfile::tempdir().unwrap();
+        let root = target.path().join("doc");
+        let mut output = DocOutput::default();
+        output
+            .collect("app".into(), "app".into(), &compilation)
+            .unwrap();
+        output.publish(target.path(), OutputFormat::Json).unwrap();
+        assert_eq!(module_page("Index"), "mod-Index.html");
+        for (path, text) in [
+            ("index.html", "app/index.html"),
+            ("app/index.html", r#"href="mod-index.html""#),
+            ("app/mod-index.html", r#"href="src/index.html#L1""#),
+            ("app/src/index.html", r#"href="../mod-index.html""#),
+        ] {
+            assert!(
+                fs::read_to_string(root.join(path)).unwrap().contains(text),
+                "{path}"
+            );
+        }
+    }
 
     #[test]
     fn only_full_json_reports_the_generated_package_list() {
