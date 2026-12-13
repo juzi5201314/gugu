@@ -57,6 +57,15 @@ fn explain_lint(name: &str) -> Option<&'static str> {
 
 pub(crate) fn run_explain(code: &str, options: &GlobalArgs) -> i32 {
     let format = format_of(options);
+    match explain_report(code, format) {
+        Ok(Some(result)) => println!("{result}"),
+        Ok(None) => {}
+        Err(message) => return fail(format, 2, message),
+    }
+    0
+}
+
+fn explain_report(code: &str, format: OutputFormat) -> Result<Option<String>, String> {
     let (code, name, description) = if let Some(registered) = explain_code(code) {
         (
             registered.to_string(),
@@ -66,32 +75,21 @@ pub(crate) fn run_explain(code: &str, options: &GlobalArgs) -> i32 {
     } else {
         let normalized = code.trim().to_ascii_lowercase();
         let Some(description) = explain_lint(&normalized) else {
-            return fail(format, 2, format!("未登记的诊断码或 lint 名：`{code}`"));
+            return Err(format!("未登记的诊断码或 lint 名：`{code}`"));
         };
         (normalized.clone(), normalized, description)
     };
-    match format {
-        OutputFormat::Text => {
-            if code == name {
-                println!("{code}");
-            } else {
-                println!("{code} {name}");
-            }
-            println!("{description}");
-        }
-        _ => {
-            println!(
-                "{}",
-                json!({
-                    "kind": "explain",
-                    "code": code,
-                    "name": name,
-                    "description": description,
-                })
-            );
-        }
-    }
-    0
+    Ok(match format {
+        OutputFormat::Text if code == name => Some(format!("{code}\n{description}")),
+        OutputFormat::Text => Some(format!("{code} {name}\n{description}")),
+        OutputFormat::Json => Some(
+            json!({
+                "kind": "explain", "code": code, "name": name, "description": description,
+            })
+            .to_string(),
+        ),
+        OutputFormat::JsonDiagnosticShort => None,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -908,6 +906,24 @@ mod tests {
         assert!(!glob_match("*.pem", "keys/cert.pem"));
         assert!(!glob_match("a*c", "ax"));
         assert!(glob_match("a*c", "axxxc"));
+    }
+
+    #[test]
+    fn explanation_results_are_not_diagnostics() {
+        for (query, heading) in [("e0063", "E0063 MissingDocs"), ("LONG_LINE", "long_line")] {
+            let text = explain_report(query, OutputFormat::Text).unwrap().unwrap();
+            let (title, description) = text.split_once('\n').unwrap();
+            assert_eq!(title, heading);
+            let json = explain_report(query, OutputFormat::Json).unwrap().unwrap();
+            let result: serde_json::Value = serde_json::from_str(&json).unwrap();
+            assert_eq!(result["kind"], "explain");
+            assert_eq!(result["description"], description);
+            assert_eq!(
+                explain_report(query, OutputFormat::JsonDiagnosticShort),
+                Ok(None)
+            );
+        }
+        assert!(explain_report("E9999", OutputFormat::JsonDiagnosticShort).is_err());
     }
 
     #[test]

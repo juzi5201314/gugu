@@ -237,11 +237,13 @@ runtime 契约签名的记录目录不计入 executable mono/GIR/LIR body 数量
 - `gugu cache verify`：校验缓存完整性
 - `gugu cache dir`：打印缓存目录路径
 
+`gugu cache dir` 返回实际使用的编译缓存目录，而不是 `--cache-dir` 指定的上层目录。文本模式打印路径；`--format json` 输出一条 `cache-dir` 事件，`payload.dir` 是同一路径。`--quiet` 保留查询结果，`json-diagnostic-short` 不输出成功结果。
+
 ### `gugu explain <code>`
 
 解释诊断码或 lint 名。每个已登记诊断码和 lint 都必须提供非空的触发条件与修复建议；编译器内部不变量错误应指引用户报告最小复现。查询不区分大小写，lint 名 `large_copy`、`unused_must_use`、`missing_docs` 分别解析到 `E0056`、`E0061`、`E0063`；其余已登记 lint 使用原名称作为 `code` 和 `name`。
 
-文本输出包含诊断码、登记名称和说明；JSON 输出为含 `kind: "explain"`、`code`、`name`、`description` 的单个对象，说明与文本输出一致。未知诊断码或 lint 名以退出码 `2` 失败。
+文本输出包含诊断码、登记名称和说明；`--format json` 输出为含 `kind: "explain"`、`code`、`name`、`description` 的单个对象，说明与文本输出一致。`json-diagnostic-short` 不输出成功查询结果。未知诊断码或 lint 名以退出码 `2` 失败，两种 JSON 格式都输出 `cli-error`。
 
 ### `gugu version`
 
@@ -306,6 +308,7 @@ NDJSON，每行一个 JSON 对象。信封：
 - `package-resolve`：依赖解析结果
 - `fmt-diff` / `fmt-result`：格式化检查与结果
 - `doc-generated`：API 文档目录和包列表
+- `cache-dir`：编译缓存目录
 - `package-tree`：依赖树结果
 - `package-list`：归档文件列表
 - `publish-result`：package 发布结果

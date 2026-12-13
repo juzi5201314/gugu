@@ -72,7 +72,9 @@ pub(crate) fn run_cache(options: &crate::GlobalArgs, command: &CacheCommand) -> 
     let store = ActionStore::new(cache_root(options));
     match command {
         CacheCommand::Dir => {
-            println!("{}", store.root().display());
+            if let Some(result) = cache_dir_report(store.root(), format) {
+                println!("{result}");
+            }
             0
         }
         CacheCommand::Clean => match store.clean() {
@@ -108,6 +110,19 @@ pub(crate) fn run_cache(options: &crate::GlobalArgs, command: &CacheCommand) -> 
             }
             Err(error) => report(format, &error),
         },
+    }
+}
+
+fn cache_dir_report(root: &Path, format: OutputFormat) -> Option<String> {
+    match format {
+        OutputFormat::Text => Some(root.display().to_string()),
+        OutputFormat::Json => Some(
+            serde_json::json!({
+                "reason": "cache-dir", "payload": { "dir": root.display().to_string() },
+            })
+            .to_string(),
+        ),
+        OutputFormat::JsonDiagnosticShort => None,
     }
 }
 
@@ -186,4 +201,23 @@ pub(crate) fn cache_root(options: &crate::GlobalArgs) -> PathBuf {
         .cache_dir
         .clone()
         .unwrap_or_else(gugu_compiler::default_cache_root)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cache_dir_reports_the_effective_store_path_only_in_full_formats() {
+        let store = ActionStore::new(Path::new("缓存 目录"));
+        let path = store.root();
+        let text = cache_dir_report(path, OutputFormat::Text).unwrap();
+        assert_eq!(text, path.display().to_string());
+        let event = cache_dir_report(path, OutputFormat::Json).unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&event).unwrap(),
+            serde_json::json!({"reason":"cache-dir","payload":{"dir":text}})
+        );
+        assert!(cache_dir_report(path, OutputFormat::JsonDiagnosticShort).is_none());
+    }
 }

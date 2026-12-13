@@ -41,4 +41,6 @@
 
 `gugu --format json new hello` 和 `gugu --format json init` 成功时都输出一条 `scaffold` 事件，`payload.result` 为 `"ok"`。只想收集错误时，改用 `--format json-diagnostic-short`，成功时没有输出。
 
+要在脚本里定位编译缓存，用 `gugu cache dir --format json` 读取 `cache-dir` 事件的 `payload.dir`。要查诊断说明，用 `gugu explain missing_docs --format json` 读取返回对象的 `code` 和 `description`。两种查询在短诊断模式下成功时都不输出结果。
+
 `--format json-diagnostic-short` 只输出诊断，每条一行，可能有多条。编译诊断 `compiler-diagnostic` 包含 `code`、`severity`、`file`、`line`、`column`、`message` 等字段；没有源码范围的 `cli-error` 使用 `message` 和 `suggestion`。格式差异不是诊断：`gugu --format json-diagnostic-short fmt --check` 可能没有任何输出却返回 `1`。脚本应检查退出码；如果还需要文件列表，改用 `--format json`。完整协议见[工具链与命令行](../spec/toolchain-cli.md)。
