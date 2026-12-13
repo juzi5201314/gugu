@@ -657,7 +657,7 @@ fn gugu_string(text: &str) -> String {
 /// `__gugu_harness` 模块：use 别名 + per-case 包装 + 调度表 + `fn main`。
 fn manifest_source(cases: &[Case], benches: &[Case], test: bool) -> String {
     let mut out = String::from(
-        "//! 测试/bench harness 入口（生成）。\n#![allow(missing_docs)]\nuse std.test.{__run_tests, __run_bench, __synthetic_panic, __bench_run, __report_test_err, BenchSample}\n",
+        "//! 测试/bench harness 入口（生成）。\n#![allow(missing_docs)]\nuse std.test.{__run_tests, __run_bench, __bench_run, BenchSample}\n",
     );
     for (index, case) in cases.iter().enumerate() {
         out.push_str(&format!(
@@ -674,11 +674,11 @@ fn manifest_source(cases: &[Case], benches: &[Case], test: bool) -> String {
     for (index, case) in cases.iter().enumerate() {
         if case.returns_result {
             out.push_str(&format!(
-                "fn __gugu_wrap_{index}() Result[(), Panic] {{\n    match __gugu_t_{index}() {{\n        Ok(()) => Ok(()),\n        Err(e) => {{\n            __report_test_err(f\"{{e}}\")\n            Err(__synthetic_panic())\n        }},\n    }}\n}}\n"
+                "fn __gugu_wrap_{index}() Option[&string] {{\n    match __gugu_t_{index}() {{\n        Ok(()) => None,\n        Err(e) => {{\n            let detail = f\"{{e}}\"\n            Some(&detail)\n        }},\n    }}\n}}\n"
             ));
         } else {
             out.push_str(&format!(
-                "fn __gugu_wrap_{index}() Result[(), Panic] {{\n    __gugu_t_{index}()\n    Ok(())\n}}\n"
+                "fn __gugu_wrap_{index}() Option[&string] {{\n    __gugu_t_{index}()\n    None\n}}\n"
             ));
         }
     }
@@ -692,14 +692,16 @@ fn manifest_source(cases: &[Case], benches: &[Case], test: bool) -> String {
         cases.len()
     ));
     out.push_str(
-        "pub fn __gugu_test_spawn(index: uint) Join[Result[(), Panic]] {\n    match index {\n",
+        "pub fn __gugu_test_spawn(index: uint) Join[Option[&string]] {\n    match index {\n",
     );
     for index in 0..cases.len() {
         out.push_str(&format!(
             "        {index} => async {{ __gugu_wrap_{index}() }},\n"
         ));
     }
-    out.push_str("        _ => async { Err(__synthetic_panic()) },\n    }\n}\n");
+    out.push_str(
+        "        _ => async { let detail = \"invalid test index\"; Some(&detail) },\n    }\n}\n",
+    );
     emit_table(
         &mut out,
         "__gugu_test_name",

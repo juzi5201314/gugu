@@ -34,17 +34,6 @@ pub fn assert_ne[T: Eq + Print](left: T, right: T) {
 /// 优化屏障：当前编译期不做跨调用常折叠/内联，普通函数调用已是不透明边界。
 pub fn black_box[T](value: T) T = value
 
-/// 适配器返回「测试返回 Err」时占位用的 Panic 句柄；runner 只区分 Ok/Err，不读其记录。
-pub fn __synthetic_panic() Panic = unsafe { std.mem.transmute[uint, Panic](uint(0)) }
-
-/// `Result` 返回测试的失败详情：由 wrap adapter 在测试协程内提前写出 Err 的 Print 内容，
-/// runner 在 join 后只补 `test <identity> ... FAILED` 与汇总。
-pub fn __report_test_err(text: string) {
-    write_str(1, "    returned Err: ")
-    write_str(1, text)
-    write_str(1, "\n")
-}
-
 pub struct Bencher {
     bytes: uint,
     iters: uint,
@@ -288,14 +277,21 @@ fn panic_message(message: string) {
     write_str(1, "\n")
 }
 
-enum TestCase { Ignored(uint), Running(uint, uint, Join[Result[(), Panic]]) }
+fn report_test_err(text: string) {
+    write_str(1, "    returned Err: ")
+    write_str(1, text)
+    write_str(1, "\n")
+}
+
+// 成功没有详情；只有 Err 需要托管字符串。空字符串也必须保留 Some。
+enum TestCase { Ignored(uint), Running(uint, uint, Join[Option[&string]]) }
 /// 测试 runner：并行 spawn 选中用例，按收集顺序 join 判定并报告。返回失败数。
 ///
 /// 每个测试协程挂独立 subtree 组：自身 panic 由 Join 投递，分离后代的未处理 panic
 /// 计入组 panics；Join 处理过的不计。drain 等待组内仍存活的协程结束。
 pub fn __run_tests(
     count: uint,
-    spawn: fn(uint) Join[Result[(), Panic]],
+    spawn: fn(uint) Join[Option[&string]],
     name: fn(uint) string,
     flags: fn(uint) uint,
     expect: fn(uint) string,
@@ -339,19 +335,16 @@ pub fn __run_tests(
             },
             TestCase::Running(id, group, join) => {
                 let f = flags(id)
-                let returned_err = false
+                let returned_err: Option[&string] = None
                 let failure: Option[Panic] = match join.wait() {
-                    Ok(inner) => {
-                        if let Err(_) = inner { returned_err = true }
-                        None
-                    },
+                    Ok(detail) => { returned_err = detail; None },
                     Err(p) => Some(p),
                 }
                 while subtree_group_pending(group) != uint(0) { yield_now() }
                 let descendants = subtree_group_panics(group)
                 let case_ok = match failure {
                     Some(p) => (f & FLAG_SHOULD_PANIC) != 0 && ((f & FLAG_EXPECT) == 0 || p.message == expect(id)),
-                    None => !returned_err && (f & FLAG_SHOULD_PANIC) == 0,
+                    None => returned_err.is_none() && (f & FLAG_SHOULD_PANIC) == 0,
                 }
                 let ok = case_ok && descendants == uint(0)
                 let nm = name(id)
@@ -359,6 +352,7 @@ pub fn __run_tests(
                     report_case(nm, "ok")
                 } else {
                     report_case(nm, "FAILED")
+                    if let Some(detail) = returned_err { report_test_err(*detail) }
                     if let Some(p) = failure { panic_message(p.message) }
                     if descendants != uint(0) {
                         write_str(1, "    未处理的分离协程 panic: ")

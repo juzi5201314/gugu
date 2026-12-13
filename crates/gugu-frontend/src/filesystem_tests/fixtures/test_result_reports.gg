@@ -1,0 +1,18 @@
+//! 返回值详情必须随所属测试一起报告。
+use std.path.{OsString}
+
+#[used]
+fn runner_args() Vec[OsString] = Vec[OsString]::new()
+
+#[test]
+fn alpha() Result[(), string] = Err("one")
+
+#[test]
+fn beta() {}
+
+#[test]
+#[ignore]
+fn gamma() {}
+
+#[test]
+fn omega() Result[(), string] = Err("")

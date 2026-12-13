@@ -3,7 +3,7 @@ use super::{
     harness::{Harness, put, word},
     printing::{capture, captured_stdout},
 };
-use crate::lir::body::CallTarget;
+use crate::lir::body::{CallTarget, RuntimeCall};
 
 const ARG_MODE: u64 = 512;
 const USAGE: &str = "usage: <test> [FILTER] [--list] [--exact] [--skip FILTER]... [--ignored | --include-ignored] [-h | --help]\n";
@@ -80,6 +80,87 @@ fn built_in_runner_filters_by_substring_or_exact_identity() {
                 "error: unrecognized harness option `--lsit`; try --help\n",
             ),
         ],
+    );
+}
+
+const SPAWNED: u64 = 512;
+const RESULT_BYTES: u64 = 520;
+const RESULTS: u64 = 640;
+
+fn runner_scheduler(
+    h: &mut Harness<'_>,
+    call: &CallTarget,
+    args: &[u64],
+    memory: &mut Vec<u8>,
+) -> Option<Vec<u64>> {
+    match call {
+        CallTarget::Instance(key) => match h.names.get(key).copied() {
+            Some(("std/env.gg", "args")) => {
+                Some(h.invoke("reports.gg", "runner_args", &[], memory))
+            }
+            Some(("std/runtime/scheduler.gg", "subtree_group_new")) => Some(vec![1]),
+            Some(("std/runtime/scheduler.gg", "subtree_group_attach")) => Some(vec![]),
+            Some((
+                "std/runtime/scheduler.gg",
+                "subtree_group_pending" | "subtree_group_panics",
+            )) => Some(vec![0]),
+            _ => None,
+        },
+        CallTarget::Runtime(RuntimeCall::Spawn) => {
+            let id = word(memory, SPAWNED) + 1;
+            put(memory, SPAWNED, id);
+            Some(vec![id])
+        }
+        CallTarget::Runtime(RuntimeCall::JoinWait) => {
+            assert_eq!(word(memory, SPAWNED), 3);
+            let slot = RESULTS + (args[0] - 1) * 16;
+            let end = slot + word(memory, RESULT_BYTES);
+            memory.copy_within(slot as usize..end as usize, args[1] as usize);
+            Some(vec![1])
+        }
+        _ => None,
+    }
+}
+
+#[test]
+fn result_details_follow_test_names_even_when_workers_finish_out_of_order() {
+    let output = Compiler::shared().compile_to_lir(CompileRequest::single_file_test(
+        "reports.gg",
+        include_str!("fixtures/test_result_reports.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(output.is_success(), "{:?}", output.diagnostics().items());
+    let mut h = Harness::new(&output);
+    let mut memory = vec![0; 262144];
+    h.machine_hook = Some(capture);
+    // 先逆序完成三个真实包装器，再让调度器替身在 join 时按 id 交回结果。
+    for (slot, wrapper) in [
+        (2, "__gugu_wrap_3"),
+        (1, "__gugu_wrap_1"),
+        (0, "__gugu_wrap_0"),
+    ] {
+        let result = h.invoke("__gugu_harness.gg", wrapper, &[], &mut memory);
+        assert!((1..=2).contains(&result.len()), "详情应直接返回");
+        put(&mut memory, RESULT_BYTES, result.len() as u64 * 8);
+        for (index, value) in result.into_iter().enumerate() {
+            put(&mut memory, RESULTS + slot * 16 + index as u64 * 8, value);
+        }
+    }
+    assert_eq!(captured_stdout(&h), "");
+    h.call_hook = Some(runner_scheduler);
+    assert_eq!(
+        h.invoke("__gugu_harness.gg", "main", &[], &mut memory),
+        [1, 2]
+    );
+    assert_eq!(
+        captured_stdout(&h),
+        concat!(
+            "test reports.alpha ... FAILED\n    returned Err: one\n",
+            "test reports.beta ... ok\n",
+            "test reports.gamma ... ignored\n",
+            "test reports.omega ... FAILED\n    returned Err: \n",
+            "test result: FAILED. 1 passed; 2 failed; 1 ignored\n",
+        )
     );
 }
 

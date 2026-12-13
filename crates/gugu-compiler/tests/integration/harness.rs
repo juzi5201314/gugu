@@ -63,7 +63,9 @@ fn test_domain_collects_sorts_and_wires_runner() {
     // flags 位：ignore=1、should_panic=2、expect=4。
     assert!(manifest.contains("__gugu_test_flags"));
     assert!(manifest.contains("__gugu_test_expect"));
-    assert!(manifest.contains("__synthetic_panic"));
+    assert!(manifest.contains("Join[Option[&string]]"));
+    assert!(manifest.contains("Some(&detail)"));
+    assert!(!manifest.contains("__report_test_err"));
     assert!(manifest.contains("__run_tests"));
     assert!(!manifest.contains("+ __run_bench("));
 
