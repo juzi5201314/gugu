@@ -138,6 +138,8 @@ runtime 契约签名的记录目录不计入 executable mono/GIR/LIR body 数量
 
 格式化源码并写回规范排版，具体规则见[格式化与代码风格](format-style.md)。`--check` 只检查不写入，存在差异时退出码为 `1`；默认处理当前包，`-p <package>` 选择单个成员，`--all` 和 `--workspace` 都选择整个工作区；单包选择与整工作区选择不能同时指定。该命令不执行 `build.gg`、不下载依赖，也不改写 `vendor/`、`target/` 或清单。
 
+格式化时使用生效的 `--target-dir` 和 `--cache-dir`（也可由环境或配置提供）识别生成目录。例如 `gugu fmt --all --target-dir out` 不会把 `out/` 中生成的 `.gg` 当成源码。
+
 ### `gugu doc`
 
 生成 API 文档。对选中的每个 package 编译 lib target（没有 lib 时退回默认构建 target），收集公共模块、函数、类型、字段、trait、trait 方法和常量的签名与 `///`/`//!` 文档，渲染为 `<target-dir>/doc/<package>/` 下的静态 HTML：每个模块一页，列出公共项签名、文档与指向行锚点源码页的 `[source]` 链接；`<target-dir>/doc/index.html` 汇总本次生成的全部 package。

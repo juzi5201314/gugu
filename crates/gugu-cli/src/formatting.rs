@@ -50,10 +50,11 @@ pub(crate) fn run(check: bool, all: bool, options: &GlobalArgs) -> i32 {
             return 2;
         }
     };
+    let ignored = generated_directories(&project, options);
     let mut changed = false;
     for package in packages {
         let mut files = Vec::new();
-        if let Err(error) = collect_gg(package.root(), &mut files) {
+        if let Err(error) = collect_gg(package.root(), &ignored, &mut files) {
             emit_cli_error(format, &error);
             return 1;
         }
@@ -183,22 +184,38 @@ fn format_event(reason: &str, payload: Value) -> Value {
     event
 }
 
-fn collect_gg(root: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
+fn generated_directories(project: &Project, options: &GlobalArgs) -> Vec<PathBuf> {
+    let cache = crate::cache::cache_root(options);
+    [options.target_dir.as_deref(), Some(cache.as_path())]
+        .into_iter()
+        .flatten()
+        .filter_map(|path| path.canonicalize().ok())
+        .filter(|dir| {
+            // 用户可能把输出放在包根或 src 中；别把显式选择的源码入口隐藏掉。
+            !project
+                .packages()
+                .iter()
+                .flat_map(Package::targets)
+                .any(|target| target.entry().starts_with(dir))
+        })
+        .collect()
+}
+
+fn collect_gg(root: &Path, ignored: &[PathBuf], files: &mut Vec<PathBuf>) -> Result<(), String> {
     for entry in fs::read_dir(root).map_err(|error| error.to_string())? {
         let entry = entry.map_err(|error| error.to_string())?;
         let path = entry.path();
-        let name = entry.file_name();
-        if name
-            .to_str()
-            .is_some_and(|name| matches!(name, "target" | "vendor" | ".git"))
-        {
-            continue;
-        }
-        if entry
-            .file_type()
-            .map_err(|error| error.to_string())?
-            .is_dir()
-        {
+        let kind = entry.file_type().map_err(|error| error.to_string())?;
+        if kind.is_dir() {
+            let name = entry.file_name();
+            if ignored.contains(&path)
+                || name.to_str().is_some_and(|name| {
+                    matches!(name, "target" | "vendor" | ".gugu")
+                        || gugu_compiler::PackageFiles::is_vcs_directory(name)
+                })
+            {
+                continue;
+            }
             // 子包只由外层的 package 选择逻辑纳入，不能随父包递归处理。
             if path
                 .join("gugu.toml")
@@ -207,8 +224,8 @@ fn collect_gg(root: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
             {
                 continue;
             }
-            collect_gg(&path, files)?;
-        } else if path.extension().is_some_and(|extension| extension == "gg") {
+            collect_gg(&path, ignored, files)?;
+        } else if kind.is_file() && path.extension().is_some_and(|extension| extension == "gg") {
             files.push(path);
         }
     }
@@ -301,7 +318,7 @@ mod tests {
         let project = Project::discover(root.path()).unwrap();
         let sources = |dir: &Path| {
             let mut files = Vec::new();
-            collect_gg(dir, &mut files).unwrap();
+            collect_gg(dir, &[], &mut files).unwrap();
             files.sort();
             files
         };
@@ -319,6 +336,52 @@ mod tests {
             .flat_map(|package| sources(package.root()))
             .collect::<Vec<_>>();
         assert_eq!(all, expected);
+    }
+
+    #[test]
+    fn formatter_ignores_only_effective_generated_paths_and_vcs_directories() {
+        let dir = formatter_workspace();
+        let project = Project::discover(dir.path()).unwrap();
+        let root = project.workspace().root();
+        for relative in [
+            ".gugu/skip.gg",
+            "out/skip.gg",
+            "cache/skip.gg",
+            "src/.jj/skip.gg",
+            ".hg/skip.gg",
+            "docs/.svn/skip.gg",
+            "CVS/skip.gg",
+            "src/out/keep.gg",
+            "out-old/keep.gg",
+        ] {
+            let path = root.join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "").unwrap();
+        }
+        let options = GlobalArgs {
+            cache_dir: Some(root.join("cache")),
+            target_dir: Some(root.join("src/../out")),
+            ..GlobalArgs::default()
+        };
+        let mut files = Vec::new();
+        collect_gg(root, &generated_directories(&project, &options), &mut files).unwrap();
+        files.sort();
+        assert_eq!(
+            files,
+            [
+                "build.gg",
+                "out-old/keep.gg",
+                "src/main.gg",
+                "src/out/keep.gg",
+                "src/sub/helper.gg"
+            ]
+            .map(|p| root.join(p))
+        );
+        let overlap = GlobalArgs {
+            target_dir: Some(root.join("src")),
+            ..options
+        };
+        assert!(!generated_directories(&project, &overlap).contains(&root.join("src")));
     }
 
     #[test]
