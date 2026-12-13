@@ -300,6 +300,8 @@ Authorization: Bearer example-token
 
 成功返回 `200 OK` 和当前完整状态。不存在的 package/version 返回 `404`；无权限返回 `401/403`；状态已经等于请求值时仍返回幂等成功。客户端输出 `yank-result` 事件，包含 package ID、旧状态和新状态，不包含 token。
 
+上述发布与撤回结果事件不属于诊断，`--format json-diagnostic-short` 不输出它们；错误和警告仍按诊断格式输出。
+
 ## 离线、锁定与镜像
 
 ### 模式组合

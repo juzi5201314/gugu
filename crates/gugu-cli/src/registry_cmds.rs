@@ -2,6 +2,9 @@
 //! 实现 publishing-ecosystem 规范的 Protocol v1：索引候选收集、下载入库、
 //! 发布签名与 yank；所有网络访问经 `gugu_registry::Client`（HTTPS/loopback）。
 
+mod report;
+use report::Report;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
@@ -592,17 +595,14 @@ pub(crate) fn run_publish(
         None => format!("{}@{}", package.name(), package.version()),
     };
     if dry_run {
-        emit_event(
-            "publish-result",
-            json!({
-                "registry": identity,
-                "package": package_id,
-                "checksum": checksum,
-                "archive_bytes": archive.len(),
-                "dry_run": true,
-                "idempotent": false,
-            }),
-        );
+        Report::Publish {
+            package: &package_id,
+            checksum: &checksum,
+            archive_bytes: archive.len(),
+            dry_run: true,
+            idempotent: false,
+        }
+        .emit(format, &identity);
         return 0;
     }
     let token = match session.token(&name) {
@@ -630,17 +630,14 @@ pub(crate) fn run_publish(
     };
     match client.publish(&archive, &checksum, &token, signature.as_deref()) {
         Ok(outcome) => {
-            emit_event(
-                "publish-result",
-                json!({
-                    "registry": identity,
-                    "package": package_id,
-                    "checksum": outcome.cksum,
-                    "archive_bytes": archive.len(),
-                    "dry_run": false,
-                    "idempotent": outcome.idempotent,
-                }),
-            );
+            Report::Publish {
+                package: &package_id,
+                checksum: &outcome.cksum,
+                archive_bytes: archive.len(),
+                dry_run: false,
+                idempotent: outcome.idempotent,
+            }
+            .emit(format, &identity);
             0
         }
         Err(error) => registry_fail(format, error),
@@ -771,14 +768,7 @@ pub(crate) fn run_yank(package_name: &str, version: &str, undo: bool, options: &
     };
     match client.yank(package_name, version, !undo, &token) {
         Ok(outcome) => {
-            emit_event(
-                "yank-result",
-                json!({
-                    "registry": identity,
-                    "package": format!("{}@{}", outcome.name, outcome.vers),
-                    "yanked": outcome.yanked,
-                }),
-            );
+            Report::Yank(&outcome).emit(format, &identity);
             0
         }
         Err(error) => registry_fail(format, error),
