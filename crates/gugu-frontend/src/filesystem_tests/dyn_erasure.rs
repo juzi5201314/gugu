@@ -84,6 +84,14 @@ fn check_any_values(target: TargetName, source: &str) {
 }
 
 #[test]
+fn shorthand_fields_apply_callable_slice_and_dyn_adjustments() {
+    check_any_values(
+        TargetName::X86_64Linux,
+        include_str!("fixtures/shorthand_adjustments.gg"),
+    );
+}
+
+#[test]
 fn dyn_numeric_literals_default_before_erasure() {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",

@@ -155,19 +155,8 @@ impl Checker<'_, '_> {
         use super::super::output::{AdjustmentKind, TypeAdjustment};
         let source = self.resolve(actual);
         let target = self.resolve(expected);
-        if source == target || source == Ty::Never {
+        let Some(kind) = AdjustmentKind::between(&source, &target) else {
             return;
-        }
-        let kind = match &target {
-            Ty::Dyn(_) | Ty::Function(..) => AdjustmentKind::Erase,
-            Ty::Opaque(..) => AdjustmentKind::Opaque,
-            Ty::Ref(inner)
-                if matches!(&**inner, Ty::Slice(_))
-                    && matches!(source.strip_refs(), Ty::Array(..)) =>
-            {
-                AdjustmentKind::ArrayToSlice
-            }
-            _ => return,
         };
         self.adjustments.push(TypeAdjustment {
             expression,

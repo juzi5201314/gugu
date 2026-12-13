@@ -1,4 +1,5 @@
 use super::*;
+use crate::semantics::output::AdjustmentKind;
 
 struct Step {
     kind: StepKind,
@@ -385,7 +386,10 @@ impl BodyBuilder<'_, '_, '_, '_> {
                     .names
                     .get(name)
                     .ok_or_else(|| self.error("字段简写没有局部绑定"))?;
-                let id = self.reserve(&shape.ty)?;
+                let slot = self.local_sources[local.index()]
+                    .ok_or_else(|| self.error("字段简写缺少源码槽"))?;
+                let source = &self.facts.body.slots[slot];
+                let id = self.reserve(source)?;
                 self.set_expression(
                     id,
                     hir::ExprKind::Resolved(hir::Res::Local(local)),
@@ -393,6 +397,9 @@ impl BodyBuilder<'_, '_, '_, '_> {
                     &field.span,
                     hir::Effects::READ,
                 )?;
+                if let Some(kind) = AdjustmentKind::between(source, &shape.ty) {
+                    self.apply_adjustment(id, kind, &shape.ty)?;
+                }
                 id
             };
             formed.push(hir::FieldValue {

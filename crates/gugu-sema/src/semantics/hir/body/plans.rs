@@ -141,6 +141,32 @@ impl BodyBuilder<'_, '_, '_, '_> {
             .ok_or_else(|| self.error("已检查计划的操作数没有 owner-local HIR 身份"))
     }
 
+    pub(super) fn apply_adjustment(
+        &mut self,
+        expression: hir::ExprId,
+        kind: output::AdjustmentKind,
+        target: &Ty,
+    ) -> Result<(), Diagnostic> {
+        let target = self.type_id(target)?;
+        let operation = match kind {
+            output::AdjustmentKind::Erase => hir::Adjustment::Erase(target),
+            output::AdjustmentKind::Opaque => hir::Adjustment::Opaque(target),
+            output::AdjustmentKind::ArrayToSlice => hir::Adjustment::ArrayToSlice(target),
+        };
+        if !self.adjustments[expression.index()].contains(&operation) {
+            self.adjustments[expression.index()].push(operation);
+        }
+        self.output.expression_types[expression.index()] = target;
+        if kind != output::AdjustmentKind::Opaque {
+            self.expressions[expression.index()]
+                .as_mut()
+                .expect("调整表达式已形成")
+                .effects
+                .0 |= hir::Effects::ALLOCATE | hir::Effects::SAFEPOINT;
+        }
+        Ok(())
+    }
+
     pub(super) fn lower_plans(&mut self) -> Result<(), Diagnostic> {
         for check in &self.facts.body.runtime_checks {
             let Some(expression) = self.expression_map[check.expression.0 as usize] else {
@@ -185,23 +211,7 @@ impl BodyBuilder<'_, '_, '_, '_> {
             let Some(expression) = self.expression_map[adjustment.expression.0 as usize] else {
                 continue;
             };
-            let target = self.type_id(&adjustment.target)?;
-            let operation = match adjustment.kind {
-                output::AdjustmentKind::Erase => hir::Adjustment::Erase(target),
-                output::AdjustmentKind::Opaque => hir::Adjustment::Opaque(target),
-                output::AdjustmentKind::ArrayToSlice => hir::Adjustment::ArrayToSlice(target),
-            };
-            if !self.adjustments[expression.index()].contains(&operation) {
-                self.adjustments[expression.index()].push(operation);
-            }
-            self.output.expression_types[expression.index()] = target;
-            if adjustment.kind != output::AdjustmentKind::Opaque {
-                self.expressions[expression.index()]
-                    .as_mut()
-                    .expect("调整表达式已形成")
-                    .effects
-                    .0 |= hir::Effects::ALLOCATE | hir::Effects::SAFEPOINT;
-            }
+            self.apply_adjustment(expression, adjustment.kind, &adjustment.target)?;
         }
         for borrow in &self.facts.body.borrow_checks {
             let Some(expression) = self.expression_map[borrow.expression.0 as usize] else {

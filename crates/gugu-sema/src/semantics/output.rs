@@ -169,6 +169,26 @@ pub enum AdjustmentKind {
     ArrayToSlice,
 }
 
+impl AdjustmentKind {
+    /// 只分类已通过类型检查的转换，不能据此判定两个类型是否相容。
+    pub(super) fn between(source: &Ty, target: &Ty) -> Option<Self> {
+        if source == target || *source == Ty::Never {
+            return None;
+        }
+        match target {
+            Ty::Dyn(_) | Ty::Function(..) => Some(Self::Erase),
+            Ty::Opaque(..) => Some(Self::Opaque),
+            Ty::Ref(inner)
+                if matches!(&**inner, Ty::Slice(_))
+                    && matches!(source.strip_refs(), Ty::Array(..)) =>
+            {
+                Some(Self::ArrayToSlice)
+            }
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FormattingPart {
     pub part: u32,
