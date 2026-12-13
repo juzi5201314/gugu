@@ -287,6 +287,20 @@ fn malformed_struct_fields_stop_at_unconsumed_tokens() {
 }
 
 #[test]
+fn mixed_let_chains_point_at_the_conflicting_disjunction_once() {
+    let source = include_str!("fixtures/mixed_let_chains.gg");
+    let (parsed, _) = parse_with_diagnostics(source);
+    assert_eq!(parsed.diagnostics.len(), 4, "{:?}", parsed.diagnostics);
+    for (diagnostic, line) in parsed.diagnostics.iter().zip(3..=6) {
+        assert_eq!(diagnostic.code(), DiagnosticCode::ParseUnexpected);
+        assert_eq!(diagnostic.message(), "let 链只能使用 &&，不能与 || 混合");
+        let span = diagnostic.span().expect("应定位到不合法的逻辑或");
+        assert_eq!(span.line(), line);
+        assert_eq!(&source[span.start() as usize..span.end() as usize], "||");
+    }
+}
+
+#[test]
 fn control_operands_report_one_error_each_and_preserve_outer_delimiters() {
     let source = include_str!("fixtures/ungrouped_operands.gg");
     let (parsed, buffer) = parse_with_diagnostics(source);

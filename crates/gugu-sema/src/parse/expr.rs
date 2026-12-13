@@ -9,6 +9,13 @@ use super::super::intern::Symbol;
 use super::super::token::{Token, TokenKind};
 use super::{Mark, Parser, finish_extend};
 
+// 只限制当前层的二元运算；内层表达式有自己的分隔边界。
+enum ExprBoundary {
+    Full,
+    IndexBound,
+    LetInitializer,
+}
+
 enum SelectCall {
     Send { chan: ExprId, payload: ExprId },
     Recv { chan: ExprId },
@@ -28,12 +35,20 @@ const PREC_MUL: u8 = 20;
 
 impl Parser<'_> {
     pub(super) fn parse_expression(&mut self) -> ExprId {
-        let attrs = self.parse_outer_attributes();
-        self.parse_expr_with_outer_attrs(attrs, true)
+        self.parse_expr_in(ExprBoundary::Full)
     }
 
-    fn parse_expr_with_outer_attrs(&mut self, attrs: Vec<Attribute>, allow_range: bool) -> ExprId {
-        let expr = self.parse_expr_core(allow_range);
+    fn parse_expr_in(&mut self, boundary: ExprBoundary) -> ExprId {
+        let attrs = self.parse_outer_attributes();
+        self.parse_expr_with_outer_attrs(attrs, boundary)
+    }
+
+    fn parse_expr_with_outer_attrs(
+        &mut self,
+        attrs: Vec<Attribute>,
+        boundary: ExprBoundary,
+    ) -> ExprId {
+        let expr = self.parse_expr_core(boundary);
         if !attrs.is_empty() {
             let stored = self.store_attrs(attrs);
             self.arena.exprs[expr.0 as usize].attributes = stored;
@@ -41,7 +56,7 @@ impl Parser<'_> {
         expr
     }
 
-    fn parse_expr_core(&mut self, allow_range: bool) -> ExprId {
+    fn parse_expr_core(&mut self, boundary: ExprBoundary) -> ExprId {
         match self.kind() {
             TokenKind::KwIf => self.parse_if(),
             TokenKind::KwMatch => self.parse_match(),
@@ -59,14 +74,12 @@ impl Parser<'_> {
                 self.bump();
                 self.push_expr(mark, ExprKind::Continue)
             }
-            _ => self.parse_binary(0, allow_range),
+            _ => match boundary {
+                ExprBoundary::Full => self.parse_binary(0, true),
+                ExprBoundary::IndexBound => self.parse_binary(0, false),
+                ExprBoundary::LetInitializer => self.parse_binary(PREC_AND + 1, false),
+            },
         }
-    }
-
-    // 只把最外层的 `..` 留给切片；端点仍走完整的表达式入口。
-    fn parse_index_bound(&mut self) -> ExprId {
-        let attrs = self.parse_outer_attributes();
-        self.parse_expr_with_outer_attrs(attrs, false)
     }
 
     pub(super) fn parse_pattern_endpoint(&mut self) -> ExprId {
@@ -110,7 +123,7 @@ impl Parser<'_> {
                 self.eat(TokenKind::Semi);
                 continue;
             }
-            let expr = self.parse_expr_with_outer_attrs(attrs, true);
+            let expr = self.parse_expr_with_outer_attrs(attrs, ExprBoundary::Full);
             if self.is_assign_op() {
                 stmts.push(self.finish_assign(expr));
                 self.eat(TokenKind::Semi);
@@ -466,7 +479,7 @@ impl Parser<'_> {
                     format!("此处需要用圆括号包住整个 `{}` 表达式", self.text()),
                 );
                 // 按补齐括号后的边界恢复，避免把分支或后缀当成外围调用、下标的内容。
-                let expr = self.parse_expr_core(true);
+                let expr = self.parse_expr_core(ExprBoundary::Full);
                 return self.parse_postfix_suffix(expr);
             }
             _ => return self.parse_postfix(),
@@ -537,16 +550,16 @@ impl Parser<'_> {
             let end = if self.at(TokenKind::RBracket) {
                 None
             } else {
-                Some(self.parse_index_bound())
+                Some(self.parse_expr_in(ExprBoundary::IndexBound))
             };
             IndexKind::Range { start: None, end }
         } else {
-            let start = self.parse_index_bound();
+            let start = self.parse_expr_in(ExprBoundary::IndexBound);
             if self.eat(TokenKind::DotDot) {
                 let end = if self.at(TokenKind::RBracket) {
                     None
                 } else {
-                    Some(self.parse_index_bound())
+                    Some(self.parse_expr_in(ExprBoundary::IndexBound))
                 };
                 IndexKind::Range {
                     start: Some(start),
@@ -1095,38 +1108,42 @@ impl Parser<'_> {
     }
 
     fn parse_condition(&mut self) -> ExprId {
-        let start = self.cursor;
-        let mut left = self.parse_condition_and();
-        while self.eat(TokenKind::OrOr) {
-            let right = self.parse_condition_and();
-            if self.tokens[start..self.cursor]
-                .iter()
-                .any(|token| token.kind == TokenKind::KwLet)
-            {
-                self.error_here(
+        let (mut left, mut has_let) = self.parse_condition_and();
+        let mut reported = false;
+        while self.at(TokenKind::OrOr) {
+            let op = self.current();
+            self.bump();
+            let (right, right_has_let) = self.parse_condition_and();
+            if !reported && (has_let || right_has_let) {
+                self.error_span(
                     DiagnosticCode::ParseUnexpected,
                     "let 链只能使用 &&，不能与 || 混合",
+                    self.token_span(op),
                 );
+                reported = true;
             }
             left = self.make_binary(BinOp::Or, left, right);
+            has_let = right_has_let;
         }
         left
     }
 
-    fn parse_condition_and(&mut self) -> ExprId {
-        let mut left = self.parse_condition_part();
+    // 只累计当前条件层解析出的绑定。子表达式中的声明或内层条件不能泄漏到外面。
+    fn parse_condition_and(&mut self) -> (ExprId, bool) {
+        let (mut left, mut has_let) = self.parse_condition_part();
         while self.eat(TokenKind::AndAnd) {
-            let right = self.parse_condition_part();
+            let (right, right_has_let) = self.parse_condition_part();
+            has_let |= right_has_let;
             left = self.make_binary(BinOp::And, left, right);
         }
-        left
+        (left, has_let)
     }
 
-    fn parse_condition_part(&mut self) -> ExprId {
+    fn parse_condition_part(&mut self) -> (ExprId, bool) {
         if self.at(TokenKind::KwLet) {
-            self.parse_let_condition()
+            (self.parse_let_condition(), true)
         } else {
-            self.parse_binary(PREC_AND + 1, true)
+            (self.parse_binary(PREC_AND + 1, true), false)
         }
     }
 
@@ -1135,7 +1152,7 @@ impl Parser<'_> {
         self.bump();
         let pat = self.parse_pat();
         self.expect(TokenKind::Eq, "let 条件需要 `=`");
-        let init = self.parse_binary(PREC_AND + 1, false);
+        let init = self.parse_expr_in(ExprBoundary::LetInitializer);
         let stmt_id = match self.arena.alloc_node_or_error(self.file) {
             Some(id) => id,
             None => {

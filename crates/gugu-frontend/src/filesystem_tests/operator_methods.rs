@@ -177,6 +177,14 @@ fn constant_let_else_executes_the_initializer_once_and_restores_shadowed_names()
 }
 
 #[test]
+fn nested_bindings_leave_outer_short_circuit_conditions_independent() {
+    check_order(
+        include_str!("fixtures/nested_conditions.gg"),
+        b"0\nnested\n2:7:7:7:0\n3\n",
+    );
+}
+
+#[test]
 fn constant_let_chains_match_runtime_and_keep_iteration_scope() {
     check_order(
         include_str!("fixtures/constant_condition_chain.gg"),

@@ -1,0 +1,30 @@
+//! 短路表达式里的局部声明和嵌套 let 链不属于外层条件。
+use std.io.{println}
+
+fn choose(ok: bool) int {
+    if let (n, 1) = if ok { (7, 1) } else { (2, 0) } && n > 3 {
+        n
+    } else {
+        0
+    }
+}
+
+const EARLY: int = choose(true)
+const LATE: int = choose(true) + type_id_count() - type_id_count()
+
+fn keep(value: bool) bool = value
+
+fn main() {
+    let hits = 0
+    if true || { let x = 1; hits += x; false } { println(hits) }
+    if false || keep(if let Some(n) = Some(3) && n > 1 { true } else { false }) {
+        println("nested")
+    }
+    while { let k = hits; k < 1 } || hits < 2 { hits += 1 }
+    println(hits, ":", EARLY, ":", LATE, ":", choose(true), ":", choose(false))
+    let i = 0
+    while let Some(n) = match i { 0 => Some(3), _ => None } && n > 1 {
+        i += n
+    }
+    println(i)
+}

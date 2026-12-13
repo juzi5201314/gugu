@@ -80,6 +80,8 @@ fn demo(
 
 - 前缀 `match expr { ... }` 与后缀 `expr.match { ... }` 语义相同。后缀挂在优先级第 1 档（与字段、调用、`?` 同级），便于 `foo().bar().match { ... }`。`match` 是关键字，不能当字段名，故 `.match {` 无歧义。
 - let 链只允许用 `&&` 连接，禁止 `||`（否则绑定是否在作用域里取决于哪一臂）。每一段是 `let 模式 = 表达式` 或类型为 `bool` 的表达式。从左到右求值；`let` 失败或 `bool` 为 false 则整链失败。先成功的 `let` 引入的绑定在后续段以及 then 体里可见，在 `else` 里不可见。
+- 只看本层条件中直接出现的绑定。块、闭包里的局部声明以及内层 `if let` 或 `while let` 的绑定都不限制外层使用 `||`。例如 `if ready || { let n = count(); n > 0 } { … }` 合法，且 `ready` 为真时不调用 `count`。
+- 绑定初值可直接写控制流表达式，例如 `if let Some(n) = if ok { first } else { second } && n > 0 { … }`。初值外层的 `&&` 开始下一段，不进入初值。
 - `if let Ok(v) = r { }` 就是一段式 let 链。`while` / `while let` 同样走 let 链；链失败则结束循环。
 - `else if` 后面可以是新的 let 链。
 

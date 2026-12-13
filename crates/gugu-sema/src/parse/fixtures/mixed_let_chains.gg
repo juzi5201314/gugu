@@ -1,0 +1,7 @@
+//! 直接绑定不能进入逻辑或，同一条链只报告一次。
+fn main() {
+    if let Some(x) = Some(1) || false || true {}
+    if false || true && let Some(x) = Some(2) {}
+    while true && let Some(x) = Some(3) || false { break }
+    if false || false || let Some(x) = Some(4) || true {}
+}
