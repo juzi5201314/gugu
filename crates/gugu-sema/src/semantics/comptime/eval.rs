@@ -20,6 +20,7 @@ use crate::{Diagnostic, DiagnosticCode};
 mod arguments;
 mod array_init;
 mod conversion;
+mod fields;
 mod generics;
 #[cfg(test)]
 mod source_tests;
@@ -430,54 +431,7 @@ impl Model<'_> {
                 )
             }
             ExprKind::Path(path) => {
-                let arena = &self.modules[module].arena;
-                if let [segment] = arena.paths[path.0 as usize]
-                    .segments
-                    .as_slice(&arena.segments)
-                {
-                    if let Some((_, ty)) =
-                        locals.iter().rev().find(|(name, _)| *name == segment.name)
-                    {
-                        return Ok(ty.clone());
-                    }
-                    if lexical
-                        && let Some(ty) =
-                            self.lexical_constant_type(module, expr, segment.name, stack)?
-                    {
-                        return Ok(ty);
-                    }
-                }
-                let def = match self
-                    .constant_member(module, path)?
-                    .and_then(|member| member.definition)
-                {
-                    Some(def) => def,
-                    None => self
-                        .resolve(module, &self.path(module, path))
-                        .map_err(|error| {
-                            Diagnostic::error(error.code(), error.message(), Some(span.clone()))
-                        })?,
-                };
-                if stack.contains(&def) {
-                    return Err(self.error_at(span, "常量类型推断形成循环"));
-                }
-                match self.modules[def.module].arena.items
-                    [usize::try_from(def.item.0).expect("项下标")]
-                .kind
-                {
-                    ItemKind::Const { ty: Some(ty), .. } | ItemKind::Static { ty, .. } => {
-                        self.form_with_context(def.module, ty, stack)
-                    }
-                    ItemKind::Const {
-                        value: Some(value), ..
-                    } => {
-                        stack.push(def);
-                        let ty = self.constant_type_inner(def.module, value, stack);
-                        stack.pop();
-                        ty
-                    }
-                    _ => Err(self.error_at(span, "端点不是常量")),
-                }
+                self.constant_path_type(module, expr, path, stack, locals, lexical)
             }
             ExprKind::Intrinsic {
                 kind: crate::ast::IntrinsicKind::TypeId,
@@ -562,6 +516,11 @@ impl Model<'_> {
                 };
                 Ok(*element)
             }
+            ExprKind::Struct { path, .. } => self
+                .constructor(module, &self.path(module, path), None)?
+                .map(|(ty, _)| ty)
+                .filter(|ty| matches!(ty, Ty::Named(index, _) if !self.nominal[*index].is_enum && !self.is_union(ty)))
+                .ok_or_else(|| self.error_at(span, "无法形成常量类型")),
             ExprKind::Field { base, name } => {
                 let base = self.constant_type_scoped(module, base, stack, locals, lexical)?;
                 self.find_field(&base, self.name(module, name))
@@ -615,12 +574,15 @@ impl Model<'_> {
                         }
                         if segments.len() >= 2
                             && segments[segments.len() - 1] == "len"
-                            && self
+                            && (self
+                                .local_root_type(module, callee, path, stack, locals, lexical)?
+                                .is_some()
+                                || self
                                 .constant_receiver_definition(
                                     module,
                                     &segments[..segments.len() - 1],
                                 )
-                                .is_some()
+                                .is_some())
                         {
                             return Ok(Ty::int());
                         }
@@ -1463,6 +1425,12 @@ impl Model<'_> {
             return Ok(value);
         }
         self.check_capability(module, &segments, &span, state)?;
+        if segments.len() > 1
+            && self.plain_root_name(module, path).is_some()
+            && let Some(root) = state.lookup(segments[0], &span)?
+        {
+            return self.project_constant_fields(module, expression, root, &segments[1..]);
+        }
         if let Some(member) = self.constant_member(module, path)? {
             if let MemberKind::Const {
                 value: Some(value), ..
@@ -1475,8 +1443,8 @@ impl Model<'_> {
                 return self.item_const_value(def, state);
             }
         }
-        let def = self
-            .resolve(module, &segments)
+        let (def, offset) = self
+            .constant_path_root(module, path, &segments)
             .map_err(|_| self.fail(module, expression, "未解析的编译期名称"))?;
         if matches!(
             self.modules[def.module].arena.items[def.item.0 as usize].kind,
@@ -1484,7 +1452,8 @@ impl Model<'_> {
         ) {
             return Err(self.fail(module, expression, "函数值不是可物化的编译期常量"));
         }
-        self.item_const_value(def, state)
+        let root = self.item_const_value(def, state)?;
+        self.project_constant_fields(module, expression, root, &segments[offset..])
     }
 
     /// 求值前按封闭 registry 校验路径身份；未登记或执行域不符立即失败。
@@ -1532,16 +1501,9 @@ impl Model<'_> {
         let Some((def, end)) = self.constant_receiver_definition(module, segments) else {
             return Ok(None);
         };
-        let mut receiver = self.item_const_value(def, state)?;
-        for field in &segments[end..] {
-            let ConstantValue::Struct(mut fields) = receiver else {
-                return Err(self.fail(module, expression, "comptime 方法接收者缺少字段"));
-            };
-            receiver = fields
-                .remove(*field)
-                .ok_or_else(|| self.fail(module, expression, "comptime 方法接收者缺少字段"))?;
-        }
-        Ok(Some(receiver))
+        let root = self.item_const_value(def, state)?;
+        self.project_constant_fields(module, expression, root, &segments[end..])
+            .map(Some)
     }
 
     fn builtin_method_value(
@@ -1645,16 +1607,13 @@ impl Model<'_> {
         };
         let segments = self.path(module, path);
         if segments.len() >= 2 {
-            let receiver = if let Some(mut receiver) = state.lookup(segments[0], &span)? {
-                for field in &segments[1..segments.len() - 1] {
-                    let ConstantValue::Struct(mut fields) = receiver else {
-                        return Err(self.fail(module, expression, "comptime 方法接收者缺少字段"));
-                    };
-                    receiver = fields.remove(*field).ok_or_else(|| {
-                        self.fail(module, expression, "comptime 方法接收者缺少字段")
-                    })?;
-                }
-                Some(receiver)
+            let receiver = if let Some(root) = state.lookup(segments[0], &span)? {
+                Some(self.project_constant_fields(
+                    module,
+                    expression,
+                    root,
+                    &segments[1..segments.len() - 1],
+                )?)
             } else {
                 self.constant_receiver(module, expression, &segments[..segments.len() - 1], state)?
             };

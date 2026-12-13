@@ -30,6 +30,34 @@ fn inferred_constants_accept_comptime_blocks_and_lexical_bindings() {
 }
 
 #[test]
+fn local_field_access_does_not_inherit_a_shadowed_global_late_dependency() {
+    let source = include_str!("fixtures/constant_field_shadow.gg");
+    assert!(accepts(source));
+    assert!(accepts(&source.replace("_0.n", "(_0).n")));
+    assert!(!accepts(
+        "struct Stats { n: int }\nconst DATA: Stats = Stats { n: type_id_count() }\n\
+         const SIZE: int = DATA.n\nfn main() { let a: [byte; SIZE] = [0; SIZE]\n _ = a }"
+    ));
+}
+
+#[test]
+fn constant_local_paths_reject_unknown_fields_and_invalid_length_queries() {
+    for expression in [
+        "record.missing",
+        "record.x.other",
+        "record.x.len()",
+        "record.name.len(1)",
+    ] {
+        let source = format!(
+            "struct Record {{ x: int, name: string }}\n\
+             const VALUE = comptime {{ let record = Record {{ x: 1, name: \"a\" }}\n {expression} }}\n\
+             fn main() {{ _ = VALUE }}"
+        );
+        assert!(!accepts(&source), "不应接受：{expression}");
+    }
+}
+
+#[test]
 fn inferred_comptime_blocks_reject_cycles_and_inconsistent_branches() {
     for source in [
         "const X = comptime { X }\nfn main() {}",

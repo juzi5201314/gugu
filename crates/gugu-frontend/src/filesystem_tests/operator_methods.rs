@@ -25,6 +25,14 @@ fn named_fields_keep_source_evaluation_order_and_declaration_slots() {
 }
 
 #[test]
+fn constant_local_records_keep_field_values_and_infer_lengths() {
+    check_order(
+        include_str!("fixtures/constant_field_paths.gg"),
+        "24:12:43:17:4:15:61:茶\n".as_bytes(),
+    );
+}
+
+#[test]
 fn assignment_preserves_place_and_old_value_across_rhs_mutations() {
     check_order(
         include_str!("fixtures/assignment_places.gg"),

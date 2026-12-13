@@ -2,6 +2,11 @@
 use super::*;
 use crate::ast::GenericArg;
 
+enum BindingType {
+    Declared(crate::ast::TyId),
+    Inferred(ExprId),
+}
+
 impl Model<'_> {
     pub(super) fn constant_conversion_type(
         &self,
@@ -48,6 +53,38 @@ impl Model<'_> {
         name: crate::intern::Symbol,
         stack: &mut Vec<DefRef>,
     ) -> Result<Option<Ty>, Diagnostic> {
+        let Some((pat, source)) = self.lexical_constant_binding(module, expression, name)? else {
+            return Ok(None);
+        };
+        let ty = match source {
+            BindingType::Declared(ty) => self.form_with_context(module, ty, stack)?,
+            BindingType::Inferred(init) => {
+                self.constant_type_scoped(module, init, stack, &mut Vec::new(), true)?
+            }
+        };
+        self.constant_pattern_binding_type(module, pat, name, ty)
+            .map(Some)
+    }
+
+    pub(in super::super) fn shadowed_constant_path(
+        &self,
+        module: usize,
+        expression: ExprId,
+        path: crate::ast::PathId,
+    ) -> bool {
+        self.plain_root_name(module, path).is_some_and(|name| {
+            self.lexical_constant_binding(module, expression, name)
+                .is_ok_and(|binding| binding.is_some())
+        })
+    }
+
+    // 阶段分析只需知道是否存在局部绑定，不能为此重新求值或推断初始化器。
+    fn lexical_constant_binding(
+        &self,
+        module: usize,
+        expression: ExprId,
+        name: crate::intern::Symbol,
+    ) -> Result<Option<(PatId, BindingType)>, Diagnostic> {
         let arena = &self.modules[module].arena;
         let span = &arena.exprs[expression.0 as usize].span;
         let function = arena
@@ -55,7 +92,6 @@ impl Model<'_> {
             .iter()
             .filter(|function| function.span.contains(span))
             .min_by_key(|function| function.span.end() - function.span.start());
-        // 仅恢复当前词法作用域里的声明类型，不复制或重新求值局部槽。
         let mut blocks: Vec<_> = arena
             .exprs
             .iter()
@@ -90,10 +126,7 @@ impl Model<'_> {
                 _ => None,
             };
             if let Some((pat, value)) = binding {
-                let ty = self.constant_type_scoped(module, value, stack, &mut Vec::new(), true)?;
-                return self
-                    .constant_pattern_binding_type(module, pat, name, ty)
-                    .map(Some);
+                return Ok(Some((pat, BindingType::Inferred(value))));
             }
             let ExprKind::Block { stmts, .. } = block.kind else {
                 continue;
@@ -109,17 +142,13 @@ impl Model<'_> {
                     continue;
                 }
                 let ty = match (ty, init) {
-                    (Some(ty), _) => self.form_with_context(module, ty, stack)?,
-                    (None, Some(init)) => {
-                        self.constant_type_scoped(module, init, stack, &mut Vec::new(), true)?
-                    }
+                    (Some(ty), _) => BindingType::Declared(ty),
+                    (None, Some(init)) => BindingType::Inferred(init),
                     (None, None) => {
                         return Err(self.error_at(&statement.span, "常量局部绑定缺少类型或初始值"));
                     }
                 };
-                return self
-                    .constant_pattern_binding_type(module, pat, name, ty)
-                    .map(Some);
+                return Ok(Some((pat, ty)));
             }
         }
         if let Some(function) = function {
@@ -127,10 +156,7 @@ impl Model<'_> {
                 if let (Some(pat), Some(ty)) = (parameter.pat, parameter.ty)
                     && self.constant_pattern_binds(module, pat, name)
                 {
-                    let ty = self.form_with_context(module, ty, stack)?;
-                    return self
-                        .constant_pattern_binding_type(module, pat, name, ty)
-                        .map(Some);
+                    return Ok(Some((pat, BindingType::Declared(ty))));
                 }
             }
         }

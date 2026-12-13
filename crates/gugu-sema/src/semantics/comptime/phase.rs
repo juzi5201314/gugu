@@ -35,12 +35,16 @@ impl Model<'_> {
                 ..
             } => return true,
             ExprKind::Path(path) => {
-                if let Ok(def) = self.resolve(module, &self.path(module, path)) {
+                if let Ok((def, _)) =
+                    self.constant_path_root(module, path, &self.path(module, path))
+                {
                     match self.modules[def.module].arena.items[def.item.0 as usize].kind {
                         ItemKind::Const {
                             value: Some(value), ..
                         }
-                        | ItemKind::Static { value, .. } => {
+                        | ItemKind::Static { value, .. }
+                            if !self.shadowed_constant_path(module, expression, path) =>
+                        {
                             return self.late_walk(def.module, value, seen, const_stack);
                         }
                         _ => {}

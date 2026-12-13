@@ -1,0 +1,46 @@
+//! 点分字段读取与带括号的读取应有相同的类型和编译期值。
+use std.io.{println}
+
+struct Point { x: int, y: int }
+struct Caption { text: string, origin: Point }
+struct Holder[T] { value: T }
+
+const BASE: Caption = Caption { text: "茶", origin: Point { x: 6, y: 1 } }
+const MODULE: int = BASE.origin.x * 10 + BASE.origin.y
+const NAME = BASE.text
+
+const PLAIN = comptime {
+    let point = Point { x: 2, y: 4 }
+    point.x * 10 + point.y
+}
+
+const NESTED = comptime {
+    let caption: Caption = Caption { text: "茶", origin: Point { x: 8, y: 9 } }
+    caption.origin.y + caption.text.len()
+}
+
+const SHADOWED = comptime {
+    let point: Point = Point { x: 4, y: 7 }
+    let inner = {
+        let point: Point = Point { x: 8, y: 3 }
+        point.y
+    }
+    point.x * 10 + inner
+}
+
+const GENERIC = comptime {
+    let wrapped: Holder[int] = Holder { value: 17 }
+    wrapped.value
+}
+
+const LENGTH = comptime {
+    let bytes = [3, 4, 5, 6]
+    bytes.len()
+}
+
+fn read(point: Point) int = point.x + point.y
+const FROM_ARG: int = read(Point { x: 7, y: 8 })
+
+fn main() {
+    println(PLAIN, ":", NESTED, ":", SHADOWED, ":", GENERIC, ":", LENGTH, ":", FROM_ARG, ":", MODULE, ":", NAME)
+}

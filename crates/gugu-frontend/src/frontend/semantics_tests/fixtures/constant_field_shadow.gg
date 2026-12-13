@@ -1,0 +1,13 @@
+//! 局部记录遮蔽同名常量，读取局部字段不依赖全局值。
+use std.io.{println}
+struct Stats { n: int }
+// 数字标识符同时满足常量和局部绑定的命名约定。
+const _0: int = type_id_count()
+const COUNT: int = comptime {
+    let _0: Stats = Stats { n: 4 }
+    _0.n
+}
+fn main() {
+    let array: [byte; COUNT] = [0; COUNT]
+    println(array.len())
+}
