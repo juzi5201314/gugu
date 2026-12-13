@@ -1,0 +1,20 @@
+//! 字符、宽整数和嵌套值用相同的格式规则。
+use std.io.{println}
+
+fn render(c: char) string {
+    let pair = (c, "a'b")
+    let values = [('茶', 1), ('🍊', 2)]
+    let high = u128(-1)
+    let low = i128(1) << 127
+    let width = 5
+    f"{c}|{c:>width$?}|{pair}|{values:?}|{high}|{high:#x}|{low:?}|{low:#X}"
+}
+
+const LABEL = f"hello {'茶'}"
+const EARLY: string = render('茶')
+
+fn main() {
+    println(EARLY)
+    println(render('茶'))
+    println(LABEL)
+}

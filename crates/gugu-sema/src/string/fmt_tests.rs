@@ -35,6 +35,52 @@ fn integers_follow_sign_alternate_zero_and_radix_rules() {
 }
 
 #[test]
+fn integer_formatting_uses_the_source_domain() {
+    assert_eq!(
+        render("?", |out| format_integer(out, -1, false, 128)),
+        u128::MAX.to_string()
+    );
+    assert_eq!(
+        render("+", |out| format_integer(out, i128::MIN, true, 128)),
+        i128::MIN.to_string()
+    );
+    assert_eq!(
+        render("#X", |out| format_integer(out, -1, true, 128)),
+        format!("{:#X}", u128::MAX)
+    );
+    assert_eq!(
+        render("#x", |out| format_integer(out, -1, true, 8)),
+        "0xffffffffffffffff"
+    );
+    assert_eq!(
+        render("?", |out| format_integer(
+            out,
+            i128::from(u64::MAX),
+            false,
+            64
+        )),
+        u64::MAX.to_string()
+    );
+}
+
+#[test]
+fn debug_escape_respects_the_delimiter_and_language_control_set() {
+    assert_eq!(render("?", |out| format_char(out, '"')), "'\"'");
+    assert_eq!(render("?", |out| format_char(out, '\u{a0}')), "'\u{a0}'");
+    assert_eq!(
+        render("?", |out| format_str(out, "a'b\u{301}")),
+        "\"a'b\u{301}\""
+    );
+    assert_eq!(
+        render("?", |out| format_str(
+            out,
+            "\0\t\n\r\\\"\u{ad}\u{2028}\u{feff}"
+        )),
+        "\"\\0\\t\\n\\r\\\\\\\"\\u{ad}\\u{2028}\\u{feff}\""
+    );
+}
+
+#[test]
 fn floats_follow_precision_exponent_and_non_finite_rules() {
     assert_eq!(render("", |out| format_float(out, 1.5)), "1.5");
     assert_eq!(render("", |out| format_float(out, 1.0)), "1");

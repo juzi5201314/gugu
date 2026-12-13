@@ -417,7 +417,7 @@ impl Model<'_> {
             }),
             ExprKind::Literal(LitKind::Bool(_)) => Ok(Ty::Bool),
             ExprKind::Literal(LitKind::Float { .. }) => Ok(Ty::Float(64)),
-            ExprKind::Literal(LitKind::String { .. } | LitKind::RawString { .. }) => Ok(Ty::String),
+            ExprKind::Literal(LitKind::String { .. } | LitKind::RawString { .. }) | ExprKind::FString { .. } => Ok(Ty::String),
             ExprKind::Paren(inner) | ExprKind::Unary { expr: inner, .. } => {
                 self.constant_type_scoped(module, inner, stack, locals, lexical)
             }
@@ -1403,9 +1403,18 @@ impl Model<'_> {
                         return Err(self.fail(module, expr, "f-string 不能插值 ParsedSource"));
                     }
                     let text = match (spec, value) {
-                        (Some(spec), value) => self.formatted(module, expr, spec, &value, state)?,
                         (None, ConstantValue::String(text)) => text,
-                        (None, value) => display_value(&value),
+                        (None, ConstantValue::Type(_)) => "TypeId".to_owned(),
+                        (None, ConstantValue::Struct(_)) => "…".to_owned(),
+                        (spec, value) => {
+                            let resolved = match spec {
+                                Some(spec) => self.format_spec(module, expr, spec, state)?,
+                                None => crate::string::fmt::ResolvedSpec::default(),
+                            };
+                            let ty = Hint::Operand(expr).resolve(self, module, state);
+                            super::format::render(&value, ty.as_ref(), &resolved)
+                                .map_err(|message| self.fail(module, expr, message))?
+                        }
                     };
                     state.alloc(u64::try_from(text.len()).expect("插值长度可编码"), &span)?;
                     output.push_str(&text);
@@ -1417,14 +1426,13 @@ impl Model<'_> {
 
     /// 带格式码的插值：说明在编译期解析，`name$` 计数引用当前作用域的 int 绑定，
     /// 负计数是 comptime panic，标志或格式码与值不兼容是编译错误。
-    fn formatted(
+    fn format_spec(
         &self,
         module: usize,
         expr: ExprId,
         spec: crate::intern::Symbol,
-        value: &ConstantValue,
         state: &mut EvalState,
-    ) -> EvalResult<String> {
+    ) -> EvalResult<crate::string::fmt::ResolvedSpec> {
         // FormatSpec token 保留起始冒号；语法解析只消费冒号后的说明。
         let parsed = string::parse_format(&self.name(module, spec)[1..])
             .map_err(|message| self.fail(module, expr, message))?;
@@ -1452,7 +1460,7 @@ impl Model<'_> {
                 Some(span.clone()),
             )
         })?;
-        super::format::render(value, &resolved).map_err(|message| self.fail(module, expr, message))
+        Ok(resolved)
     }
 
     fn module_const(
@@ -2218,24 +2226,6 @@ fn charge_concat(
         state.alloc(left.heap_bytes().saturating_add(right.heap_bytes()), span)?;
     }
     Ok(())
-}
-
-fn display_value(value: &ConstantValue) -> String {
-    match value {
-        ConstantValue::Unit => "()".to_owned(),
-        ConstantValue::Int(value) => value.to_string(),
-        ConstantValue::Float(bits) => f64::from_bits(*bits).to_string(),
-        ConstantValue::Float32(bits) => f32::from_bits(*bits).to_string(),
-        ConstantValue::Bool(value) => value.to_string(),
-        ConstantValue::String(value) => value.clone(),
-        ConstantValue::Type(_) => "TypeId".to_owned(),
-        ConstantValue::Array(_) | ConstantValue::Tuple(_) | ConstantValue::Struct(_) => {
-            "…".to_owned()
-        }
-        ConstantValue::ParsedSource(_) => "<parsed source>".to_owned(),
-        ConstantValue::ResultOk(_) => "Ok(…)".to_owned(),
-        ConstantValue::ResultErr(_) => "Err(…)".to_owned(),
-    }
 }
 
 /// `ParseSource` query 的确定性结果。

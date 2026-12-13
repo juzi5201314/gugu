@@ -2,6 +2,17 @@ use super::{CompileRequest, Compiler, TargetName, harness::Harness};
 use gugu_sema::string::{FormatSpec, ParsedCount, fmt, parse_format};
 
 #[test]
+fn constant_interpolation_preserves_scalar_types_in_aggregates() {
+    let output: Vec<_> =
+        super::printing::output(include_str!("fixtures/constant_interpolation.gg"), &[])
+            .into_iter()
+            .flat_map(|(_, text)| text)
+            .collect();
+    let expected = "茶|  '茶'|('茶', \"a'b\")|[('茶', 1), ('🍊', 2)]|340282366920938463463374607431768211455|0xffffffffffffffffffffffffffffffff|-170141183460469231731687303715884105728|0x80000000000000000000000000000000\n";
+    assert_eq!(output, format!("{expected}{expected}hello 茶\n").as_bytes());
+}
+
+#[test]
 fn single_line_interpolation_keeps_statement_and_brace_boundaries() {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",

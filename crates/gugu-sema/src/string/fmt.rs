@@ -247,19 +247,31 @@ impl<'a> DebugBuilder<'a> {
     }
 }
 
-/// 整数按格式码写入：十进制走 Print/Debug，进制格式按 64 位补码，`#` 加前缀。
+/// int 的进制格式按 64 位补码写出。
 pub fn format_int(out: &mut Formatter, value: i64) {
-    let kind = out.spec.kind;
-    let bits = value as u64;
-    let (prefix, digits) = match kind {
-        FormatKind::Binary => ("0b", format!("{bits:b}")),
-        FormatKind::Octal => ("0o", format!("{bits:o}")),
-        FormatKind::LowerHex => ("0x", format!("{bits:x}")),
-        FormatKind::UpperHex => ("0x", format!("{bits:X}")),
-        _ => ("", value.unsigned_abs().to_string()),
+    format_integer(out, i128::from(value), true, 64);
+}
+
+/// 输入已按源整数类型规范化。窄有符号值按 std.fmt 扩展到 64 位，宽整数保留 128 位。
+pub(crate) fn format_integer(out: &mut Formatter, value: i128, signed: bool, bits: u16) {
+    let negative = signed && value < 0;
+    let raw = if bits == 128 {
+        value as u128
+    } else {
+        u128::from(value as u64)
     };
-    let non_negative = value >= 0 || !matches!(kind, FormatKind::Print | FormatKind::Debug);
-    out.pad_integral(non_negative, prefix, &digits);
+    let (prefix, digits) = match out.spec.kind {
+        FormatKind::Binary => ("0b", format!("{raw:b}")),
+        FormatKind::Octal => ("0o", format!("{raw:o}")),
+        FormatKind::LowerHex => ("0x", format!("{raw:x}")),
+        FormatKind::UpperHex => ("0x", format!("{raw:X}")),
+        _ => {
+            let magnitude = if negative { value.unsigned_abs() } else { raw };
+            out.pad_integral(!negative, "", &magnitude.to_string());
+            return;
+        }
+    };
+    out.pad_integral(true, prefix, &digits);
 }
 
 macro_rules! float_formatter {
@@ -302,11 +314,44 @@ pub fn format_bool(out: &mut Formatter, value: bool) {
     out.pad(if value { "true" } else { "false" });
 }
 
+// 与 std.fmt.escaped 同步：只转义当前引号、反斜杠和规定的控制标量，
+// 不把普通空格、组合标记或与定界符不同的引号改写成 Rust 的 Debug 表示。
+fn quoted(text: &str, quote: char) -> String {
+    let mut result = String::new();
+    result.push(quote);
+    for ch in text.chars() {
+        match ch {
+            '\0' => result.push_str("\\0"),
+            '\t' => result.push_str("\\t"),
+            '\n' => result.push_str("\\n"),
+            '\r' => result.push_str("\\r"),
+            _ if ch == quote || ch == '\\' => {
+                result.push('\\');
+                result.push(ch);
+            }
+            '\u{1}'..='\u{8}'
+            | '\u{b}'
+            | '\u{c}'
+            | '\u{e}'..='\u{1f}'
+            | '\u{7f}'..='\u{9f}'
+            | '\u{ad}'
+            | '\u{61c}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{feff}'
+            | '\u{fff9}'..='\u{fffb}' => result.extend(ch.escape_unicode()),
+            _ => result.push(ch),
+        }
+    }
+    result.push(quote);
+    result
+}
+
 /// char：Print 原样，Debug 加单引号并转义。
 pub fn format_char(out: &mut Formatter, value: char) {
     if out.spec.kind == FormatKind::Debug {
-        let escaped: String = value.escape_debug().collect();
-        out.pad(&format!("'{escaped}'"));
+        out.pad(&quoted(&value.to_string(), '\''));
     } else {
         out.pad(&value.to_string());
     }
@@ -315,8 +360,7 @@ pub fn format_char(out: &mut Formatter, value: char) {
 /// string：Print 按 precision 截断，Debug 加双引号并转义、不截断。
 pub fn format_str(out: &mut Formatter, value: &str) {
     if out.spec.kind == FormatKind::Debug {
-        let escaped: String = value.escape_debug().collect();
-        out.write_aligned(&format!("\"{escaped}\""), Alignment::Left);
+        out.write_aligned(&quoted(value, '"'), Alignment::Left);
     } else {
         out.pad(value);
     }
