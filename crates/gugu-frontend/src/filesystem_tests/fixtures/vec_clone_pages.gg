@@ -1,0 +1,49 @@
+//! clone 按创建快照时的元素顺序调用自定义方法。
+use std.io.{println}
+
+struct Item { n: int, calls: &int, shrink: fn() }
+impl Clone for Item {
+    fn clone(self: &Self) Self {
+        if *self.calls != self.n { panic("out of order") }
+        *self.calls += 1
+        if self.n == 0 { (self.shrink)() }
+        Self { n: self.n + 10, calls: self.calls, shrink: self.shrink }
+    }
+}
+
+fn order() int {
+    let items = Vec[Item]::new()
+    let calls = 0
+    let shrink = fn() { _ = items.pop(); _ = items.pop() }
+    for n in 0..10 { items.push(Item { n, calls: &calls, shrink }) }
+    let copied = items.clone()
+    if items.len() != 8 || copied.len() != 10 { return -1 }
+    for n in 0..10 {
+        if let Some(value) = copied.get(n) {
+            if value.n != n + 10 { return -2 }
+        } else { return -3 }
+    }
+    if let Some(value) = items.get(0) {
+        if value.n != 0 { return -4 }
+    } else { return -5 }
+    calls
+}
+
+fn detached() int {
+    let empty = Vec[int]::new()
+    let copy = empty.clone()
+    copy.push(42)
+    if !empty.is_empty() || copy.pop() != Some(42) { return -1 }
+    let nested = Vec[Vec[int]]::new()
+    nested.push(empty)
+    let independent = nested.clone()
+    empty.push(7)
+    if let Some(child) = independent.get(0) {
+        if !child.is_empty() { return -2 }
+        child.push(9)
+        if empty.pop() != Some(7) || child.pop() != Some(9) { return -3 }
+    } else { return -4 }
+    2
+}
+
+fn main() { println(order(), ":", detached()) }

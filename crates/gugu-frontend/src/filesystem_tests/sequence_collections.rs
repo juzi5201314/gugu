@@ -122,6 +122,15 @@ fn vec_from_slice_respects_offsets_page_boundaries_and_snapshots() {
 }
 
 #[test]
+fn vec_clone_visits_the_original_snapshot_once_and_detaches_nested_values() {
+    check_iterator_cases(
+        include_str!("fixtures/vec_clone_pages.gg"),
+        &[("order", 10), ("detached", 2)],
+        &[],
+    );
+}
+
+#[test]
 fn vec_iter_for_preserves_order_cursor_and_snapshot_on_x64() {
     check_vec_iter_for_preserves_order_cursor_and_snapshot(TargetName::X86_64Linux);
 }

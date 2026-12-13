@@ -230,9 +230,30 @@ impl[T] IntoIter for Vec[T] {
 
 impl[T: Clone] Clone for Vec[T] {
     fn clone(self: &Self) Self {
-        let result = Self::new()
-        for value in self.iter() { result.push(value.clone()) }
-        result
+        // 元素的 clone 可能通过别名修改原集合，在首次调用前保留整个快照。
+        let level = self.state.level
+        let length = self.state.length
+        let root = clone_page(self.state.root)
+        let state = VecState { root, level, length }
+        Self { state: &state }
+    }
+}
+fn clone_page[T: Clone](source: &VecPage[T]) &VecPage[T] {
+    match *source {
+        VecPage::Leaf(values) => {
+            for i in 0..8 {
+                if let Some(value) = values[i] { values[i] = Some(value.clone()) }
+            }
+            let page: VecPage[T] = VecPage::Leaf(values)
+            &page
+        },
+        VecPage::Branch(branches) => {
+            for i in 0..8 {
+                if let Some(child) = branches[i] { branches[i] = Some(clone_page(child)) }
+            }
+            let page: VecPage[T] = VecPage::Branch(branches)
+            &page
+        },
     }
 }
 impl[T: Eq] Eq for Vec[T] {
