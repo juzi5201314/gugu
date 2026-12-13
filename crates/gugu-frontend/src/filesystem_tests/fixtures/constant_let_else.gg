@@ -1,0 +1,49 @@
+//! let-else 只执行一次初始化；不匹配时先撤销部分绑定，再运行失败分支。
+use std.io.{println}
+
+fn choose(pair: (int, int)) int {
+    let x = 41
+    let (x, 2) = pair else {
+        return x
+    }
+    x + 10
+}
+
+fn once() int {
+    let seen = 0
+    let [value, .., 2] = {
+        seen += 1;
+        [7, 1]
+    } else {
+        return seen
+    }
+    value
+}
+
+fn accumulate() int {
+    let sum = 0
+    for i in 0..6 {
+        let n @ 2..5 = i else {
+            continue
+        }
+        sum += n
+    }
+    sum
+}
+
+const MATCHED: int = choose((6, 2))
+const RESTORED: int = choose((6, 4))
+const LATE: int = choose((6, 4)) + type_id_count() - type_id_count()
+const SEEN: int = once()
+const TOTAL: int = accumulate()
+const ITEM = {
+    let [1, tail @ ..] = [1, 4, 8] else {
+        panic("miss")
+    };
+    tail[1]
+}
+
+fn main() {
+    println(MATCHED, ":", choose((6, 2)), ":", RESTORED, ":", choose((6, 4)), ":", LATE)
+    println(SEEN, ":", once(), ":", TOTAL, ":", accumulate(), ":", ITEM)
+}

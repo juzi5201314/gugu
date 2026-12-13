@@ -346,6 +346,16 @@ impl<'a> EvalState<'a> {
             })
     }
 
+    // 失败只撤销本次模式追加的名字，不撤销初始化器对外层槽的写入。
+    fn try_bind(&mut self, bind: impl FnOnce(&mut Self) -> EvalResult<bool>) -> EvalResult<bool> {
+        let saved = self.frames.last().expect("模式绑定帧").len();
+        let result = bind(self);
+        if !matches!(result, Ok(true)) {
+            self.frames.last_mut().expect("模式绑定帧").truncate(saved);
+        }
+        result
+    }
+
     fn with_scope<T, E>(&mut self, run: impl FnOnce(&mut Self) -> Result<T, E>) -> Result<T, E> {
         self.frames.push(Vec::new());
         let result = run(self);
@@ -669,7 +679,25 @@ impl Model<'_> {
         let arena = &self.modules[module].arena;
         let pattern = &arena.pats[pattern.0 as usize];
         match (&pattern.kind, ty) {
-            (PatKind::Wildcard, _) => Ok(()),
+            (
+                PatKind::Wildcard
+                | PatKind::Literal(_)
+                | PatKind::NegativeLiteral(_)
+                | PatKind::Range { .. },
+                _,
+            ) => Ok(()),
+            (PatKind::At { name, pat, .. }, ty) => {
+                locals.push((*name, ty.clone()));
+                self.bind_constant_type(module, *pat, ty, locals)
+            }
+            (PatKind::Or(parts), ty) => {
+                // 类型检查保证每个备选模式引入相同的绑定。
+                let first = parts
+                    .as_slice(&arena.pat_ids)
+                    .first()
+                    .ok_or_else(|| self.error_at(&pattern.span, "常量模式缺少备选项"))?;
+                self.bind_constant_type(module, *first, ty, locals)
+            }
             (PatKind::Ident(name), ty) => {
                 locals.push((*name, ty));
                 Ok(())
@@ -1401,16 +1429,10 @@ impl Model<'_> {
                 true
             }
             PatKind::Or(patterns) => {
-                let saved = state.frames.last().expect("match 分支帧").len();
-                for pattern in patterns.as_slice(&arena.pat_ids) {
-                    if self.match_pattern(module, *pattern, value, state)? {
+                for &part in patterns.as_slice(&arena.pat_ids) {
+                    if state.try_bind(|state| self.match_pattern(module, part, value, state))? {
                         return Ok(true);
                     }
-                    state
-                        .frames
-                        .last_mut()
-                        .expect("match 分支帧")
-                        .truncate(saved);
                 }
                 false
             }
@@ -2286,11 +2308,23 @@ impl Model<'_> {
             .into()
         };
         match arena.stmts[statement.0 as usize].kind {
-            StmtKind::Let { pat, init, ty, .. } => {
+            StmtKind::Let {
+                pat,
+                init,
+                ty,
+                else_block,
+            } => {
                 let value = match init {
                     Some(init) => self.hinted_value(module, init, state, Hint::Declared(ty))?,
                     None => self.uninitialized_array(module, ty, state)?,
                 };
+                if let Some(otherwise) = else_block {
+                    if state.try_bind(|state| self.match_pattern(module, pat, &value, state))? {
+                        return Ok(());
+                    }
+                    self.value(module, otherwise, state)?;
+                    return Err(unsupported("comptime let-else 失败分支必须发散"));
+                }
                 self.bind_pattern(module, pat, &value, state)
                     .map_err(EvalError::from)
             }

@@ -161,6 +161,14 @@ fn fixed_array_patterns_agree_in_early_late_and_runtime_evaluation() {
 }
 
 #[test]
+fn constant_let_else_executes_the_initializer_once_and_restores_shadowed_names() {
+    check_order(
+        include_str!("fixtures/constant_let_else.gg"),
+        b"16:16:41:41:41\n1:1:9:9:8\n",
+    );
+}
+
+#[test]
 fn guarded_matches_preserve_binding_scope_and_effect_order_in_every_phase() {
     check_order(
         include_str!("fixtures/constant_match_guards.gg"),

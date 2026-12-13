@@ -175,6 +175,35 @@ fn fixed_array_bindings_keep_middle_values_and_element_types() {
 }
 
 #[test]
+fn let_else_rolls_back_partial_bindings_and_propagates_exits() {
+    for (body, expected) in [
+        ("let x = 41; let (x, 2) = (6, 4) else { return x }; x", 41),
+        ("let x = 41; let (x, 2) = (6, 2) else { return x }; x", 6),
+        ("let (x, 1) | (1, x) = (1, 7) else { return 5 }; x", 7),
+        (
+            "let attempt = 0; let [x, 3] = { attempt += 1; [7, 2] } else { return attempt }; x",
+            1,
+        ),
+        (
+            "let sum = 0; for i in 0..5 { let x @ 0..3 = i else { break }; sum += x }; sum",
+            3,
+        ),
+        (
+            "let sum = 0; for i in 0..5 { let x @ 2..4 = i else { continue }; sum += x }; sum",
+            5,
+        ),
+        ("let (x, 1) = (7, 1) else { panic(\"unreachable\") }; x", 7),
+    ] {
+        let source = format!("fn choose() int {{ {body} }}\nconst OUT: int = choose()");
+        assert_eq!(
+            evaluate_last_constant(&source).unwrap(),
+            ConstantValue::Int(expected),
+            "{body}"
+        );
+    }
+}
+
+#[test]
 fn match_guards_run_in_pattern_scope_and_only_after_a_match() {
     for (body, expected) in [
         (
