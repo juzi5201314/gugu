@@ -59,9 +59,26 @@ fn nested() int {
     }
 }
 
+struct Locator { n: int }
+impl Locator {
+    fn find(self: &Self, offset: int) int = self.n + offset
+}
+
+fn borrowed_methods() int {
+    let place = Locator { n: 40 }
+    let reference = &place
+    if (&reference).find(2) != 42 { return -1 }
+    let iter = values().iter()
+    let borrowed = &iter
+    let result = (&borrowed).find(fn(n: int) bool = n > 2)
+    if iter.next() != Some(1) { return -2 }
+    match result { Some(n) => n, None => -3 }
+}
+
 fn main() {
     _ = short_circuit()
     _ = empty_and_misses()
     _ = composed()
     _ = nested()
+    _ = borrowed_methods()
 }

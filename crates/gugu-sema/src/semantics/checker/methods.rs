@@ -401,20 +401,26 @@ impl Checker<'_, '_> {
         };
         let self_ty = self.resolve(&self_ty);
         let mut target = &self_ty;
-        let mut selected =
-            self.model
-                .method(self.module, target, interface.as_ref(), name, &assumptions);
         let mut dereferences = 0;
-        while matches!(selected, Ok(None)) {
+        let mut missing_bound = None;
+        let selected = loop {
+            let candidate = self.model.probe_method(
+                self.module,
+                target,
+                interface.as_ref(),
+                name,
+                &assumptions,
+                &mut missing_bound,
+            );
+            if !matches!(candidate, Ok(None)) {
+                break candidate;
+            }
             let Ty::Ref(inner) = target else {
-                break;
+                break missing_bound.map_or(Ok(None), Err);
             };
             target = inner;
             dereferences += 1;
-            selected =
-                self.model
-                    .method(self.module, target, interface.as_ref(), name, &assumptions);
-        }
+        };
         let method = match selected {
             Ok(Some(method)) => method,
             Ok(None) => {

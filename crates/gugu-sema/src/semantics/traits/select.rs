@@ -665,6 +665,25 @@ impl Model<'_> {
         name: &str,
         assumptions: &[Obligation],
     ) -> Result<Option<Method>, Diagnostic> {
+        let mut missing_bound = None;
+        let selected =
+            self.probe_method(module, ty, interface, name, assumptions, &mut missing_bound)?;
+        match (selected, missing_bound) {
+            (None, Some(error)) => Err(error),
+            (method, _) => Ok(method),
+        }
+    }
+
+    /// 只查询当前接收者层。缺少约束时允许调用方继续解引用，歧义等错误仍需立即报告。
+    pub(in super::super) fn probe_method(
+        &self,
+        module: usize,
+        ty: &Ty,
+        interface: Option<&TraitRef>,
+        name: &str,
+        assumptions: &[Obligation],
+        missing_bound: &mut Option<Diagnostic>,
+    ) -> Result<Option<Method>, Diagnostic> {
         if let Some(method) = self.dynamic_method(module, ty, interface, name)? {
             return Ok(Some(method));
         }
@@ -846,7 +865,7 @@ impl Model<'_> {
                         )
                     };
                     if let Some(error) = error {
-                        rejected = Some(error);
+                        missing_bound.get_or_insert(error);
                     }
                 }
             }

@@ -111,6 +111,16 @@ fn associated_projection_and_constant_paths_resolve_without_bare_names() {
 }
 
 #[test]
+fn unavailable_reference_impl_allows_deref_but_ambiguity_does_not() {
+    assert!(accepts(
+        "trait Marker {}\ntrait Metric { fn get(self) int }\nstruct Item { n: int }\nimpl[T: Marker] Metric for &T { fn get(self) int = 0 }\nimpl Metric for Item { fn get(self) int = self.n }\nfn main() { let item = Item { n: 42 }\n let r = &item\n let a: int = r.get()\n let b: int = Metric::get(r)\n _ = (a, b) }"
+    ));
+    assert!(!accepts(
+        "trait First { fn get(self) int }\ntrait Second { fn get(self) int }\nstruct Item {}\nimpl First for &Item { fn get(self) int = 1 }\nimpl Second for &Item { fn get(self) int = 2 }\nimpl Item { fn get(self) int = 3 }\nfn main() { let item = Item {}\n _ = (&item).get() }"
+    ));
+}
+
+#[test]
 fn bounded_impls_are_not_available_without_their_evidence() {
     assert!(!accepts(
         "trait Marker {}\ntrait Value { fn get(self) int }\nstruct Box[T] { value: T }\nimpl[T: Marker] Value for Box[T] { fn get(self) int = 1 }\nfn main() { let b: Box[int] = Box { value: 1 }\n _ = b.get() }"

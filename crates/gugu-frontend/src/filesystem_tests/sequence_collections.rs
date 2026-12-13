@@ -27,6 +27,7 @@ fn iterator_predicates_short_circuit_and_preserve_the_value_cursor() {
             ("empty_and_misses", 4),
             ("composed", 40),
             ("nested", 1),
+            ("borrowed_methods", 3),
         ],
         &[],
     );
