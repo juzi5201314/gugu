@@ -154,7 +154,9 @@ runtime 契约签名的记录目录不计入 executable mono/GIR/LIR body 数量
 
 ### `gugu add <package>`
 
-向 `gugu.toml` 添加依赖。`--dev` 加入 `[test-dependencies]`，`--build` 加入 `[build.dependencies]`，默认写入 `[dependencies]`。`<package>` 可带 `@version` 后缀拆分出版本约束，缺省为 `"*"`。`--path` 与 `--git` 互斥，`--rev`、`--branch`、`--tag` 最多设置一个。`--optional` 将依赖标记为可选。
+向 `gugu.toml` 添加依赖。`--dev` 加入 `[test-dependencies]`，`--build` 加入 `[build.dependencies]`，默认写入 `[dependencies]`。`--path` 与 `--git` 互斥，`--rev`、`--branch`、`--tag` 最多设置一个。`--optional` 将依赖标记为可选。
+
+`<package>` 的 `@version` 后缀指定版本约束。即使用 `--path` 或 `--git` 指定来源，显式约束也会写入同一条依赖的 `version` 字段，包括 `@*`。不带后缀时，registry 依赖写入 `version = "*"`，path 和 Git 依赖省略 `version`。实际解析时，所选来源的版本必须满足约束。
 
 `--features <list>` 为这条依赖设置 `features` 数组。按逗号分隔，去掉名称两端的空白，忽略空项，再排序并去重。`--no-default-features` 写入 `default-features = false`；`--default-features` 显式写入 `true`。两者都不指定时省略这一字段，沿用默认启用的规则；同时指定时退出码为 `2`，不改写清单。
 

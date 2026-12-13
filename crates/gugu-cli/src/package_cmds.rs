@@ -516,10 +516,15 @@ fn table_at<'a>(
     Some(current)
 }
 
-fn split_dependency(package: &str) -> (String, String) {
+fn split_dependency<'a>(
+    package: &'a str,
+    path: Option<&Path>,
+    git: Option<&str>,
+) -> (&'a str, Option<&'a str>) {
     match package.split_once('@') {
-        Some((name, version)) if !version.is_empty() => (name.to_owned(), version.to_owned()),
-        _ => (package.to_owned(), "*".to_owned()),
+        Some((name, version)) if !version.is_empty() => (name, Some(version)),
+        _ if path.is_some() || git.is_some() => (package, None),
+        _ => (package, Some("*")),
     }
 }
 
@@ -607,7 +612,13 @@ pub(crate) fn run_add(
             );
         }
     };
-    let (alias, version) = split_dependency(package);
+    let (alias, version) = split_dependency(package, path, git);
+    if let Some(version) = version {
+        entry.insert(
+            "version".to_owned(),
+            toml::Value::String(version.to_owned()),
+        );
+    }
     if let Some(path) = path {
         entry.insert(
             "path".to_owned(),
@@ -620,14 +631,12 @@ pub(crate) fn run_add(
                 entry.insert(key.to_owned(), toml::Value::String(value.to_owned()));
             }
         }
-    } else {
-        entry.insert("version".to_owned(), toml::Value::String(version));
     }
     let table = nested_table(
         root.as_table_mut().expect("manifest 根必须是 table"),
         table_name,
     );
-    table.insert(alias.clone(), toml::Value::Table(entry));
+    table.insert(alias.to_owned(), toml::Value::Table(entry));
     if let Err(code) = write_manifest(&manifest, &root, format) {
         return code;
     }
@@ -755,17 +764,32 @@ mod tests {
     #[test]
     fn split_dependency_parses_version_suffix() {
         assert_eq!(
-            split_dependency("owner/name@1.2.3"),
-            ("owner/name".to_owned(), "1.2.3".to_owned())
+            split_dependency("owner/name@1.2.3", None, None),
+            ("owner/name", Some("1.2.3"))
         );
         assert_eq!(
-            split_dependency("owner/name"),
-            ("owner/name".to_owned(), "*".to_owned())
+            split_dependency("owner/name", None, None),
+            ("owner/name", Some("*"))
         );
         assert_eq!(
-            split_dependency("owner/name@"),
-            ("owner/name@".to_owned(), "*".to_owned())
+            split_dependency("owner/name@", None, None),
+            ("owner/name@", Some("*"))
         );
+    }
+
+    #[test]
+    fn path_and_git_keep_explicit_versions_without_inventing_a_wildcard() {
+        for (path, git) in [
+            (Some(Path::new("../core")), None),
+            (None, Some("https://example.invalid/acme/core")),
+        ] {
+            assert_eq!(split_dependency("core", path, git), ("core", None));
+            assert_eq!(split_dependency("core@*", path, git), ("core", Some("*")));
+            assert_eq!(
+                split_dependency("core@~1.2", path, git),
+                ("core", Some("~1.2"))
+            );
+        }
     }
 
     #[test]

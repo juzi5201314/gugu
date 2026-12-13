@@ -271,7 +271,7 @@ pub(crate) enum Command {
     },
     /// 把依赖写入 gugu.toml，使用 --features 指定依赖的 feature。
     Add {
-        /// 依赖名（位置参数；与全局 -p/--package 区分）。
+        /// 依赖名，可用 name@version 指定约束；--path 和 --git 也保留此约束。
         #[arg(value_name = "package")]
         package_name: String,
         /// 写入 [test-dependencies]。

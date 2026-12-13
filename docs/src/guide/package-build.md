@@ -18,6 +18,8 @@ gugu tree --depth 1
 
 第一条命令把 `path`、`features = ["simd"]` 和 `default-features = false` 写入 `gugu.toml` 中的 `core` 依赖项。第二条命令按清单更新锁文件，第三条命令显示各根的直接依赖。要启用多个 feature，用逗号分隔，例如 `--features simd,yaml`。
 
+要限制本地包的版本，把第一条命令中的 `core` 换成 `core@1.0`。`--path` 决定去哪里找包，`@1.0` 决定接受哪些版本。如果 `../core` 现在是 `2.0.0`，`gugu update` 会报告版本不匹配。
+
 registry 依赖用 `owner/name` 指定包名。以下命令分别演示添加、指定版本和移除依赖：
 
 ```text
