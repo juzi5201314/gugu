@@ -53,6 +53,8 @@
 
 参数优先级：命令行参数 > 环境变量 > workspace 本地配置 > 用户配置 > 内置默认。
 
+全局选项写在子命令前后都受同一组互斥规则约束。`--lib`、`--bin`、`--test`、`--bench`、`--example` 和 `--all-targets` 不能混选；`--all-features` 不能与 `--features` 或 `--no-default-features` 同用；`--quiet` 与 `--verbose` 互斥。例如 `gugu --lib check --bin cli` 是用法错误，在读取项目、写锁或编译前以退出码 `2` 拒绝。`--` 后的程序或运行器参数不参与这项检查。
+
 优化目标只接受 `speed` 或 `size`，没有环境变量覆盖项；命令行优先于 `[build] opt-level`。同一次命令重复指定优化目标（包括混用别名）是用法错误。`run` 等命令的 `--` 之后属于程序参数，不解析优化别名。宿主 `build.gg` 使用默认 speed 档；目标程序的档位不传播到宿主构建任务。
 
 ## 子命令

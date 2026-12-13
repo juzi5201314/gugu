@@ -22,7 +22,7 @@ mod args_tests;
 #[path = "main_tests.rs"]
 mod tests;
 
-use clap::{ArgAction, Args, CommandFactory, Parser, Subcommand, error::ErrorKind};
+use clap::{ArgAction, Args, CommandFactory, FromArgMatches, Parser, Subcommand, error::ErrorKind};
 use gugu_compiler::{
     CachePolicy, CompileRequest, Compiler, DependencyCache, DependencyInput, EMBEDDED_ARTIFACTS,
     LockGraph, OptimizationGoal, Package, Project, TargetKind, TargetName, TargetSelection,
@@ -543,7 +543,37 @@ fn parse_arguments(arguments: impl IntoIterator<Item = OsString>) -> Result<Cli,
             argument
         });
     }
-    Cli::try_parse_from(normalized)
+    let mut command = Cli::command();
+    let mut matches = command.try_get_matches_from_mut(normalized)?;
+    validate_global_conflicts(&command, &matches)?;
+    Cli::from_arg_matches_mut(&mut matches).map_err(|error| error.format(&mut command))
+}
+
+// clap 在各层分别校验冲突，之后才合并全局参数。复用原有声明检查合并结果，
+// 避免子命令两侧的互斥选项同时生效；默认值和分隔符后的程序实参不参与。
+fn validate_global_conflicts(
+    command: &clap::Command,
+    matches: &clap::ArgMatches,
+) -> Result<(), clap::Error> {
+    let explicit = |arg: &clap::Arg| {
+        matches.value_source(arg.get_id().as_str()) == Some(clap::parser::ValueSource::CommandLine)
+    };
+    for arg in command
+        .get_arguments()
+        .filter(|arg| arg.is_global_set() && explicit(arg))
+    {
+        if let Some(other) = command
+            .get_arg_conflicts_with(arg)
+            .into_iter()
+            .find(|other| explicit(other))
+        {
+            return Err(clap::Error::raw(
+                ErrorKind::ArgumentConflict,
+                format!("{arg} 与 {other} 不能同时使用\n"),
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn format_hint(arguments: &[OsString]) -> OutputFormat {

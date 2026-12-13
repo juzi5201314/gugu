@@ -328,6 +328,50 @@ fn clean_help_distinguishes_build_outputs_from_both_caches() {
 }
 
 #[test]
+fn global_conflicts_apply_across_subcommand_boundaries() {
+    use super::parse_arguments;
+    let parse = |args: &[&str]| parse_arguments(args.iter().map(std::ffi::OsString::from));
+    let selectors = [
+        "--lib",
+        "--bin=app",
+        "--test=unit",
+        "--bench=speed",
+        "--example=demo",
+        "--all-targets",
+    ];
+    for left in selectors {
+        for right in selectors {
+            if left != right {
+                let error = parse(&["gugu", left, "check", right]).unwrap_err();
+                assert_eq!(
+                    error.kind(),
+                    clap::error::ErrorKind::ArgumentConflict,
+                    "{left} {right}"
+                );
+            }
+        }
+    }
+    for args in [
+        &["gugu", "-q", "version", "-v"][..],
+        &["gugu", "--features=x", "test", "--all-features"],
+        &["gugu", "--all-features", "doc", "--no-default-features"],
+        &["gugu", "cache", "--verbose", "dir", "--quiet"],
+    ] {
+        assert_eq!(
+            parse(args).unwrap_err().kind(),
+            clap::error::ErrorKind::ArgumentConflict,
+            "{args:?}"
+        );
+    }
+    assert!(parse(&["gugu", "--features=x", "check", "--no-default-features"]).is_ok());
+    let cli = parse(&["gugu", "-q", "run", "--bin=app", "--", "-v", "--lib"]).unwrap();
+    let Some(Command::Run { args, .. }) = cli.command else {
+        panic!("expected run")
+    };
+    assert_eq!(args, ["-v", "--lib"]);
+}
+
+#[test]
 fn optimization_aliases_and_conflicts() {
     use super::{OptimizationGoal, parse_arguments};
     let parse = |args: &[&str]| parse_arguments(args.iter().map(std::ffi::OsString::from));
