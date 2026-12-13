@@ -27,6 +27,44 @@ fn overlapping_target_directory_preserves_manifest_and_sources() {
 }
 
 #[test]
+fn package_checksum_ignores_the_configured_cache_not_same_named_siblings() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::create_dir_all(root.join("docs/cache")).unwrap();
+    fs::create_dir_all(root.join("cache-old")).unwrap();
+    fs::write(root.join("src/lib.gg"), "").unwrap();
+    fs::write(root.join("docs/cache/README.md"), "docs").unwrap();
+    fs::write(root.join("cache-old/notes.md"), "notes").unwrap();
+    fs::write(
+        root.join("gugu.toml"),
+        "[package]\nname = \"demo\"\ninclude = [\"**\"]\n",
+    )
+    .unwrap();
+    let project = Project::discover(root).unwrap();
+    let package = project.current_package().unwrap();
+    let collect = |cache| {
+        collect_archive_files(
+            &project,
+            package,
+            &GlobalArgs {
+                cache_dir: Some(root.join(cache)),
+                ..GlobalArgs::default()
+            },
+        )
+        .unwrap()
+    };
+    let original = collect("cache");
+    assert_eq!(original.files().len(), 4);
+    fs::create_dir_all(root.join("cache/generated")).unwrap();
+    fs::write(root.join("cache/generated/code.gg"), "generated").unwrap();
+    fs::write(root.join("cache/index.toml"), "cache").unwrap();
+    assert_eq!(collect("src/../cache"), original);
+    assert!(collect("src").files().contains_key("src/lib.gg"));
+    assert!(collect(".").files().contains_key("gugu.toml"));
+}
+
+#[test]
 fn custom_output_is_not_an_input_to_the_next_archive() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();

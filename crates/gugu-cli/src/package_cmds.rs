@@ -219,20 +219,27 @@ fn archive_name(package: &gugu_compiler::Package) -> String {
     format!("{}-{}.tar.gz", package.name(), package.version())
 }
 
+fn generated_subdirectory(package: &gugu_compiler::Package, dir: &Path) -> Option<PathBuf> {
+    let relative = dir.strip_prefix(package.root()).ok()?;
+    if relative.as_os_str().is_empty()
+        || package
+            .targets()
+            .iter()
+            .any(|item| item.entry().starts_with(dir))
+    {
+        return None;
+    }
+    Some(relative.to_path_buf())
+}
+
 /// 只排除包内实际使用的输出目录。首次打包时目录尚不存在，无需排除。
 fn archive_output(package: &gugu_compiler::Package, options: &GlobalArgs) -> Option<PathBuf> {
     let target = options.target_dir.as_deref()?.canonicalize().ok()?;
     if !target.is_dir() {
         return None;
     }
-    if let Ok(relative) = target.strip_prefix(package.root())
-        && !relative.as_os_str().is_empty()
-        && !package
-            .targets()
-            .iter()
-            .any(|item| item.entry().starts_with(&target))
-    {
-        return Some(relative.to_path_buf());
+    if let Some(relative) = generated_subdirectory(package, &target) {
+        return Some(relative);
     }
     // 与包根或源码入口重叠时，仅跳过本包输出文件。
     target
@@ -293,14 +300,20 @@ pub(crate) fn collect_archive_files(
             }
         })
     };
-    let output = archive_output(package, options);
+    let cache = crate::cache::cache_root(options)
+        .canonicalize()
+        .ok()
+        .filter(|dir| dir.is_dir())
+        .and_then(|dir| generated_subdirectory(package, &dir));
+    let generated = [archive_output(package, options), cache];
     gugu_compiler::PackageFiles::collect_for_archive(project.workspace(), package, |path| {
         // 默认排除（锁文件/临时文件/凭据）优先于保护与 include：
         // 宽匹配 include 不算显式收编凭据的意图。
         if default_excluded(path)
-            || output
-                .as_ref()
-                .is_some_and(|dir| Path::new(path).starts_with(dir))
+            || generated
+                .iter()
+                .flatten()
+                .any(|dir| Path::new(path).starts_with(dir))
         {
             return false;
         }
