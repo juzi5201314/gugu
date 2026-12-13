@@ -159,6 +159,9 @@ fn write_new(path: &Path, body: &str) -> Result<bool, String> {
 
 /// 写入前先校验骨架类型；纯工作区没有 package 名。
 fn scaffold_package_name(dir: &Path, options: &GlobalArgs) -> Result<Option<String>, String> {
+    if let Some(message) = crate::ProjectlessMode::Scaffold.conflict(options) {
+        return Err(message);
+    }
     if options.workspace {
         if options.lib || options.bin.is_some() {
             return Err("`--workspace` 不能与 `--lib` 或 `--bin` 同用".to_owned());
@@ -876,6 +879,33 @@ mod tests {
             assert_eq!(event["payload"]["result"], "ok");
             assert_eq!(event["kind"], event["reason"]);
             assert_eq!(event["result"], event["payload"]["result"]);
+        }
+    }
+
+    #[test]
+    fn scaffold_rejects_project_selectors_before_creating_any_files() {
+        use clap::Parser;
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("demo");
+        for flags in [
+            &["--test", "unit"][..],
+            &["--bench", "timing"],
+            &["--example", "demo"],
+            &["--all-targets"],
+            &["--features", "io"],
+            &["--all-features"],
+            &["--no-default-features"],
+            &["--package", "demo"],
+        ] {
+            for args in [
+                [&["gugu", "new", "demo"][..], flags].concat(),
+                [&["gugu"][..], flags, &["init", "--workspace"]].concat(),
+            ] {
+                let options = crate::Cli::try_parse_from(args).unwrap().global;
+                let message = scaffold(&dir, &options).unwrap_err();
+                assert!(message.contains(flags[0]), "{message}");
+                assert!(!dir.exists());
+            }
         }
     }
 

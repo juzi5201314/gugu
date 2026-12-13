@@ -201,7 +201,25 @@ fn scaffolding_help_describes_package_types_instead_of_target_selection() {
         assert!(help.contains("创建库包"));
         assert!(help.contains("创建工作区根目录"));
         assert!(!help.contains("--bin [<name>]"));
+        for flag in [
+            "--package",
+            "--test",
+            "--bench",
+            "--example",
+            "--all-targets",
+            "--features",
+            "--no-default-features",
+            "--all-features",
+        ] {
+            assert!(!help.contains(flag), "{name}: {flag}");
+        }
     }
+    let build = root
+        .find_subcommand_mut("build")
+        .unwrap()
+        .render_help()
+        .to_string();
+    assert!(build.contains("--test") && build.contains("--features"));
 }
 
 #[test]

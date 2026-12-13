@@ -222,7 +222,19 @@ struct Cli {
 }
 
 // clap 把全局选项传给子命令后，再为骨架命令收窄 --bin，避免吞掉 new 的路径。
-fn scaffold_options(command: clap::Command) -> clap::Command {
+fn scaffold_options(mut command: clap::Command) -> clap::Command {
+    for id in [
+        "package",
+        "test",
+        "bench",
+        "example",
+        "all_targets",
+        "features",
+        "no_default_features",
+        "all_features",
+    ] {
+        command = command.mut_arg(id, |arg| arg.hide(true));
+    }
     command
         .mut_arg("bin", |arg| {
             arg.num_args(0)
@@ -792,7 +804,7 @@ fn run_compile(file: Option<PathBuf>, options: &GlobalArgs, check_only: bool) ->
     let Some(file) = file else {
         return run_project_compile(options, target, check_only);
     };
-    if let Some(message) = single_file_mode_conflict(options) {
+    if let Some(message) = ProjectlessMode::SingleFile.conflict(options) {
         emit_cli_error(format, &message);
         return 2;
     }
@@ -826,28 +838,41 @@ fn run_compile(file: Option<PathBuf>, options: &GlobalArgs, check_only: bool) ->
     compilation.exit_code()
 }
 
-fn single_file_mode_conflict(options: &GlobalArgs) -> Option<String> {
-    let conflicts = [
-        options.package.is_some().then_some("-p/--package"),
-        options.workspace.then_some("--workspace"),
-        options.lib.then_some("--lib"),
-        options.bin.is_some().then_some("--bin"),
-        options.test.is_some().then_some("--test"),
-        options.bench.is_some().then_some("--bench"),
-        options.example.is_some().then_some("--example"),
-        options.all_targets.then_some("--all-targets"),
-        options.features.is_some().then_some("--features"),
-        options
-            .no_default_features
-            .then_some("--no-default-features"),
-        options.all_features.then_some("--all-features"),
-    ];
-    let names = conflicts
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join("、");
-    (!names.is_empty()).then(|| format!("单文件编译模式不支持参数：{names}"))
+/// 无现有项目可供选择的命令；创建骨架时复用三种选项来指定包类型。
+enum ProjectlessMode {
+    SingleFile,
+    Scaffold,
+}
+
+impl ProjectlessMode {
+    fn conflict(&self, options: &GlobalArgs) -> Option<String> {
+        let single = matches!(self, Self::SingleFile);
+        let conflicts = [
+            options.package.is_some().then_some("-p/--package"),
+            (single && options.workspace).then_some("--workspace"),
+            (single && options.lib).then_some("--lib"),
+            (single && options.bin.is_some()).then_some("--bin"),
+            options.test.is_some().then_some("--test"),
+            options.bench.is_some().then_some("--bench"),
+            options.example.is_some().then_some("--example"),
+            options.all_targets.then_some("--all-targets"),
+            options.features.is_some().then_some("--features"),
+            options
+                .no_default_features
+                .then_some("--no-default-features"),
+            options.all_features.then_some("--all-features"),
+        ];
+        let names = conflicts
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("、");
+        let mode = match self {
+            Self::SingleFile => "单文件编译模式",
+            Self::Scaffold => "`new` 和 `init`",
+        };
+        (!names.is_empty()).then(|| format!("{mode}不支持参数：{names}"))
+    }
 }
 
 /// 执行子命令的解析域覆盖：`test --lib`/`bench --lib` 在对应域下编译 lib。
