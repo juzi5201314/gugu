@@ -167,7 +167,10 @@ fn inherited_value(
         )
     })?;
     let mut merged = match inherited {
-        toml::Value::Table(table) => table.clone(),
+        toml::Value::Table(table) => {
+            validate_dependency_fields(alias, table, manifest_path)?;
+            table.clone()
+        }
         toml::Value::String(_) => {
             toml::map::Map::from_iter([("version".to_owned(), inherited.clone())])
         }
@@ -203,6 +206,41 @@ fn inherited_value(
         merged.insert(key.clone(), local.clone());
     }
     Ok(toml::Value::Table(merged))
+}
+
+fn validate_dependency_fields(
+    alias: &str,
+    table: &toml::Table,
+    manifest_path: &Path,
+) -> Result<(), ProjectError> {
+    for (key, value) in table {
+        let (valid, expected) = match key.as_str() {
+            "package" | "registry" | "path" | "git" | "rev" | "branch" | "tag" => {
+                (value.is_str(), "字符串")
+            }
+            "default-features" | "optional" | "workspace" => (value.is_bool(), "布尔值"),
+            "features" => (
+                value
+                    .as_array()
+                    .is_some_and(|values| values.iter().all(toml::Value::is_str)),
+                "字符串数组",
+            ),
+            "version" => continue, // 与字符串简写一起由 dependency_version 校验。
+            _ => {
+                return Err(invalid_manifest(
+                    manifest_path,
+                    format!("依赖 `{alias}` 包含未知字段 `{key}`"),
+                ));
+            }
+        };
+        if !valid {
+            return Err(invalid_manifest(
+                manifest_path,
+                format!("依赖 `{alias}` 的 `{key}` 必须是{expected}"),
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn dependency_version(
@@ -257,26 +295,7 @@ fn parse_dependency(
 ) -> Result<DependencySpec, ProjectError> {
     let table = value.as_table();
     if let Some(table) = table {
-        const ALLOWED: &[&str] = &[
-            "package",
-            "version",
-            "registry",
-            "path",
-            "git",
-            "rev",
-            "branch",
-            "tag",
-            "features",
-            "default-features",
-            "optional",
-            "workspace",
-        ];
-        if let Some(unknown) = table.keys().find(|key| !ALLOWED.contains(&key.as_str())) {
-            return Err(invalid_manifest(
-                manifest_path,
-                format!("依赖 `{alias}` 包含未知字段 `{unknown}`"),
-            ));
-        }
+        validate_dependency_fields(alias, table, manifest_path)?;
     }
     let package = table
         .and_then(|table| table.get("package"))
@@ -355,25 +374,15 @@ fn parse_dependency(
     let features = table
         .and_then(|table| table.get("features"))
         .and_then(toml::Value::as_array)
-        .map(|features| {
-            features
-                .iter()
-                .map(|feature| {
-                    feature
-                        .as_str()
-                        .map(str::to_owned)
-                        .ok_or_else(|| "feature 必须是字符串".to_owned())
-                })
-                .collect::<Result<Vec<_>, _>>()
+        .into_iter()
+        .flatten()
+        .map(|value| {
+            value
+                .as_str()
+                .expect("features 已校验为字符串数组")
+                .to_owned()
         })
-        .transpose()
-        .map_err(|message| {
-            invalid_manifest(
-                manifest_path,
-                format!("依赖 `{alias}` 的 feature 无效：{message}"),
-            )
-        })?
-        .unwrap_or_default();
+        .collect();
     let default_features = table
         .and_then(|table| table.get("default-features"))
         .and_then(toml::Value::as_bool)
@@ -465,6 +474,43 @@ fn invalid_manifest(path: &Path, message: impl Into<String>) -> ProjectError {
         path: path.to_path_buf(),
         message: message.into(),
     }
+}
+
+#[test]
+fn invalid_dependency_fields_identify_the_alias_and_field() {
+    let manifest = Path::new("gugu.toml");
+    for (field, value) in [
+        ("package", "false"),
+        ("registry", "[1]"),
+        ("path", "7"),
+        ("git", "false"),
+        ("rev", "1"),
+        ("branch", "true"),
+        ("tag", "7"),
+        ("workspace", r#""false""#),
+        ("optional", "2"),
+        ("default-features", r#""false""#),
+        ("features", r#""json""#),
+        ("features", r#"["json", false]"#),
+    ] {
+        let entry: toml::Value = toml::from_str(&format!("{field} = {value}")).unwrap();
+        let error = DependencySpec::validate_manifest_entry("core", &entry, manifest).unwrap_err();
+        let message = error.to_string();
+        assert!(
+            message.contains("`core`") && message.contains(&format!("`{field}`")),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn local_feature_array_cannot_mask_an_invalid_workspace_feature_list() {
+    let manifest = Path::new("gugu.toml");
+    let base = toml::from_str("features = \"bad\"").unwrap();
+    let inherited = BTreeMap::from([("core".into(), base)]);
+    let member = toml::from_str("workspace = true\nfeatures = [\"json\"]").unwrap();
+    let error = inherited_value("core", &member, &inherited, manifest).unwrap_err();
+    assert!(error.to_string().contains("`features`"));
 }
 
 #[test]
