@@ -14,6 +14,7 @@ use gugu_sema::{
     ParsedModule,
     ast::{AstRange, AttrKind, Attribute, FnDecl, ItemKind, TyId, TyKind, Visibility},
     cfg::CfgContext,
+    docs::{CodeFence, doc_line},
     modules::{parse_module, parse_module_in_expansion},
 };
 
@@ -219,6 +220,14 @@ fn collect_module(
     let items = module.file.items.as_slice(&module.arena.item_ids).to_vec();
     let mut identities = BTreeMap::new();
     let mut doc_index = 0_u32;
+    collect_doctests(
+        module,
+        module_index,
+        source,
+        module.file.inner_attributes,
+        &mut doc_index,
+        doctests,
+    );
     for item_id in items {
         if !module.configured.item_active(item_id) {
             continue;
@@ -508,7 +517,7 @@ fn span_text<'a>(source: &'a str, span: &Span) -> &'a str {
         .unwrap_or_default()
 }
 
-/// 抽取一个 item 上的 `///` doc 注释，收集 ` ``` ` 围栏里的可编译块。
+/// 同步消费每个围栏的全部行。非 Gugu 块的内部标记和闭栏都不能变成新测试。
 fn collect_doctests(
     module: &ParsedModule,
     module_index: usize,
@@ -517,81 +526,38 @@ fn collect_doctests(
     doc_index: &mut u32,
     doctests: &mut Vec<Doctest>,
 ) {
-    let mut in_fence = false;
-    let mut fence_line = 0_u32;
-    let mut fence_span: Option<Span> = None;
-    let mut code = String::new();
-    for attribute in attributes.as_slice(&module.arena.attrs) {
-        let (AttrKind::Doc { .. } | AttrKind::InnerDoc { .. }) = attribute.kind else {
+    let mut lines = attributes
+        .as_slice(&module.arena.attrs)
+        .iter()
+        .filter(|attr| matches!(attr.kind, AttrKind::Doc { .. } | AttrKind::InnerDoc { .. }))
+        .map(|attr| (doc_line(span_text(source, &attr.span)), &attr.span));
+    while let Some((line, span)) = lines.next() {
+        let Some((fence, info)) = CodeFence::open(line) else {
             continue;
         };
-        let raw = span_text(source, &attribute.span);
-        let line_text = doc_line(raw);
-        if line_text.trim_start().starts_with("```") {
-            if in_fence {
-                finish_fence(
-                    module_index,
-                    fence_line,
-                    fence_span.take(),
-                    doc_index,
-                    &code,
-                    doctests,
-                );
-                code.clear();
-                in_fence = false;
-                continue;
+        let runnable = matches!(info, "" | "gugu");
+        let mut code = String::new();
+        for (body, _) in lines.by_ref() {
+            if fence.closes(body) {
+                break;
             }
-            let info = line_text.trim_start()[3..].trim();
-            in_fence = info.is_empty() || info == "gugu";
-            fence_line = attribute.span.line();
-            fence_span = Some(attribute.span.clone());
-            continue;
+            if runnable {
+                code.push_str(body);
+                code.push('\n');
+            }
         }
-        if in_fence {
-            code.push_str(line_text);
-            code.push('\n');
+        if runnable {
+            doctests.push(Doctest {
+                module: module_index,
+                line: span.line(),
+                index: *doc_index,
+                program: code.contains("fn main"),
+                code,
+                fence: span.clone(),
+            });
+            *doc_index += 1;
         }
     }
-    if in_fence {
-        finish_fence(
-            module_index,
-            fence_line,
-            fence_span.take(),
-            doc_index,
-            &code,
-            doctests,
-        );
-    }
-}
-
-fn doc_line(raw: &str) -> &str {
-    let trimmed = raw.trim_start();
-    trimmed
-        .strip_prefix("///")
-        .or_else(|| trimmed.strip_prefix("//!"))
-        .map(|rest| rest.strip_prefix(' ').unwrap_or(rest))
-        .unwrap_or(trimmed)
-}
-
-fn finish_fence(
-    module_index: usize,
-    line: u32,
-    fence: Option<Span>,
-    doc_index: &mut u32,
-    code: &str,
-    doctests: &mut Vec<Doctest>,
-) {
-    let index = *doc_index;
-    *doc_index += 1;
-    let Some(fence) = fence else { return };
-    doctests.push(Doctest {
-        module: module_index,
-        line,
-        index,
-        code: code.to_owned(),
-        fence,
-        program: code.contains("fn main"),
-    });
 }
 
 /// doctest 模块源码：pub 项入作用域，`fn main` 围栏改独立程序名 + `#[test]` 适配器。

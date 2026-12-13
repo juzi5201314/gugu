@@ -87,6 +87,26 @@ fn test_domain_collects_sorts_and_wires_runner() {
 }
 
 #[test]
+fn doctests_collect_module_and_item_fences_without_compiling_illustrations() {
+    let request = CompileRequest::single_file_test(
+        "main.gg",
+        include_str!("../fixtures/harness_doc_fences.gg"),
+        TargetName::X86_64Linux,
+    );
+    let output = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS).compile_sema_for_test(request);
+    assert!(output.is_success(), "{:?}", output.diagnostics().items());
+    assert_eq!(
+        names_table(&generated(&output, "__gugu_harness")),
+        [
+            "doctest:main:27:2",
+            "doctest:main:2:0",
+            "doctest:main:30:3",
+            "doctest:main:9:1",
+        ]
+    );
+}
+
+#[test]
 fn bench_domain_collects_benches() {
     let output = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS).compile_full_for_test(
         CompileRequest::single_file_bench(

@@ -1,0 +1,32 @@
+//! 模块说明。
+//! ````gugu
+//! if inc(1) != 2 { panic("module") }
+//! ````
+//! ```text
+//! nothing executable
+//! ```
+//! 本段不是代码。
+//! ```
+//! if inc(3) != 4 { panic("second") }
+//! ```
+
+/// 示例。
+/// ````text
+/// ```gugu
+/// nested_example_only()
+/// ```
+/// ````
+/// ```ignore
+/// not_callable()
+/// ```
+/// 说明文字。
+/// ```other
+/// skipped()
+/// ```
+/// ```inline `code` only```
+/// `````  gugu
+/// if inc(4) != 5 { panic("item") }
+/// ``````
+/// ```
+/// if inc(6) != 7 { panic("unclosed") }
+pub fn inc(n: int) int = n + 1

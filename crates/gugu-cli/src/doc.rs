@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use gugu_compiler::docs::{DocItem, DocModule, DocWorld};
+use gugu_compiler::docs::{CodeFence, DocItem, DocModule, DocWorld};
 use gugu_compiler::{
     Compilation, CompileRequest, Compiler, DependencyDomain, DependencyInput, EMBEDDED_ARTIFACTS,
     LockGraph, LockedPackage, Package, PackageFiles, PackageSource, Project, Target,
@@ -440,27 +440,23 @@ fn flush_paragraph(out: &mut String, paragraph: &mut String) {
 /// 文档文本按段落与 ` ``` ` 围栏渲染；gugu 代码块进入 `<pre><code>`。
 fn docs_html(docs: &str) -> String {
     let mut out = String::new();
-    let mut fence_width = None;
+    let mut fence: Option<CodeFence> = None;
     let mut paragraph = String::new();
     for line in docs.lines() {
-        let trimmed = line.trim_start();
-        let rest = trimmed.trim_start_matches('`');
-        let width = trimmed.len() - rest.len();
-        if let Some(open) = fence_width {
-            if width >= open && rest.trim().is_empty() {
+        if let Some(open) = fence {
+            if open.closes(line) {
                 out.push_str("</code></pre>");
-                fence_width = None;
+                fence = None;
             } else {
                 out.push_str(&esc(line));
                 out.push('\n');
             }
             continue;
         }
-        // 同一行成对的反引号属于行内代码，不应吞掉后面的段落。
-        if width >= 3 && !rest.contains('`') {
+        if let Some((open, _)) = CodeFence::open(line) {
             flush_paragraph(&mut out, &mut paragraph);
             out.push_str("<pre><code>");
-            fence_width = Some(width);
+            fence = Some(open);
             continue;
         }
         if line.trim().is_empty() {
@@ -472,7 +468,7 @@ fn docs_html(docs: &str) -> String {
             paragraph.push_str(line.trim());
         }
     }
-    if fence_width.is_some() {
+    if fence.is_some() {
         out.push_str("</code></pre>");
     }
     flush_paragraph(&mut out, &mut paragraph);

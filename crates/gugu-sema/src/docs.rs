@@ -86,13 +86,37 @@ pub fn doc_text(
 }
 
 /// `///`/`//!` 注释行去掉前缀后的正文。
-fn doc_line(raw: &str) -> &str {
+pub fn doc_line(raw: &str) -> &str {
     let trimmed = raw.trim_start();
     trimmed
         .strip_prefix("///")
         .or_else(|| trimmed.strip_prefix("//!"))
         .map(|rest| rest.strip_prefix(' ').unwrap_or(rest))
         .unwrap_or(trimmed)
+}
+
+/// API 页面和文档测试共用同一套反引号围栏边界。
+#[derive(Clone, Copy, Debug)]
+pub struct CodeFence(usize);
+
+impl CodeFence {
+    fn marker(line: &str) -> (usize, &str) {
+        let trimmed = line.trim_start();
+        let rest = trimmed.trim_start_matches('`');
+        (trimmed.len() - rest.len(), rest.trim())
+    }
+
+    /// 开栏返回标记长度和信息串；行内代码不是开栏。
+    pub fn open(line: &str) -> Option<(Self, &str)> {
+        let (width, info) = Self::marker(line);
+        (width >= 3 && !info.contains('`')).then_some((Self(width), info))
+    }
+
+    /// 闭栏只可含空白和一段至少与开栏等长的反引号。
+    pub fn closes(self, line: &str) -> bool {
+        let (width, info) = Self::marker(line);
+        width >= self.0 && info.is_empty()
+    }
 }
 
 /// 声明签名：item 头部文本到第一个顶层 `{`、`=`、`;`、`,` 为止，空白折叠。
