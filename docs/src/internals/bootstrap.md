@@ -23,7 +23,8 @@ CLI 的 `materialize` 层负责落盘文件的执行权限。单文件输出在 
 | `fmt`、`doc` | 分别由 `formatting.rs` 和 `doc.rs` 的 `run` 处理 |
 | `clean`、`cache` | `cache.rs` 的 `run_clean`、`run_cache` |
 | `new`、`init`、`run`、`test`、`bench` | `commands.rs`，其中 `test` 和 `bench` 共用 `run_test_or_bench` |
-| `add`、`remove`、`update`、`vendor`、`package`、`login`、`explain` | `package_cmds.rs`；`update --precise` 转交 `registry_cmds.rs` 的 `run_update_precise` |
+| `add`、`remove` | `package_cmds.rs` 共用清单读取和写回入口；`package_cmds/remove.rs` 只访问指定的已有依赖表 |
+| `update`、`vendor`、`package`、`login`、`explain` | `package_cmds.rs`；`update --precise` 转交 `registry_cmds.rs` 的 `run_update_precise` |
 | `tree` | `package_cmds/tree.rs` 的 `run_tree`，文本和 JSON 共用一份正向或反向依赖图 |
 | `publish`、`yank` | `registry_cmds.rs` 的 `run_publish`、`run_yank` |
 
@@ -136,6 +137,7 @@ crates/
 │   ├── src/config.rs               CLI 配置合并、环境变量与本地配置发现
 │   ├── src/commands.rs             子命令分发、项目加载与执行目标选择
 │   ├── src/package_cmds.rs         清单编辑、依赖更新、打包与查询
+│   ├── src/package_cmds/remove.rs  按依赖表范围移除清单条目
 │   ├── src/package_cmds/tree.rs    正向与反向依赖树、版本筛选和深度控制
 │   ├── src/registry_cmds.rs        registry 操作与单包精确更新
 │   ├── src/formatting.rs           源码收集、格式检查与写回

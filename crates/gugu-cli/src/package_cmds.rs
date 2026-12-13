@@ -4,7 +4,9 @@
 
 #[cfg(test)]
 mod archive_tests;
+mod remove;
 mod tree;
+pub(crate) use remove::run_remove;
 pub(crate) use tree::run_tree;
 
 use std::{
@@ -518,7 +520,7 @@ pub(crate) fn run_login(registry: &str, token_stdin: bool, options: &GlobalArgs)
 // add / remove：manifest 编辑
 // ---------------------------------------------------------------------------
 
-fn manifest_path(options: &GlobalArgs) -> Result<PathBuf, i32> {
+fn read_manifest(options: &GlobalArgs) -> Result<(PathBuf, toml::Value), i32> {
     let format = format_of(options);
     let start = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let project = Project::discover(start).map_err(|error| fail(format, 2, error.to_string()))?;
@@ -532,7 +534,22 @@ fn manifest_path(options: &GlobalArgs) -> Result<PathBuf, i32> {
             "manifest 编辑需要唯一 package；workspace 请用 -p 指定",
         ));
     }
-    Ok(packages[0].manifest().to_path_buf())
+    let manifest = packages[0].manifest().to_path_buf();
+    let text = fs::read_to_string(&manifest).map_err(|error| {
+        fail(
+            format,
+            2,
+            format!("读取 `{}` 失败：{error}", manifest.display()),
+        )
+    })?;
+    let root = toml::from_str(&text).map_err(|error| {
+        fail(
+            format,
+            2,
+            format!("解析 `{}` 失败：{error}", manifest.display()),
+        )
+    })?;
+    Ok((manifest, root))
 }
 
 fn deps_table_name(dev: bool, build: bool) -> Result<&'static str, String> {
@@ -564,18 +581,6 @@ fn insert_dependency(
     }
     table.insert(alias.to_owned(), value);
     Ok(())
-}
-
-/// 按点分路径返回已存在的子表；任何一段缺失返回 None（不创建）。
-fn table_at<'a>(
-    root: &'a mut toml::map::Map<String, toml::Value>,
-    dotted: &str,
-) -> Option<&'a mut toml::map::Map<String, toml::Value>> {
-    let mut current = root;
-    for key in dotted.split('.') {
-        current = current.get_mut(key)?.as_table_mut()?;
-    }
-    Some(current)
 }
 
 fn split_dependency<'a>(
@@ -670,29 +675,9 @@ pub(crate) fn run_add(
         Ok(entry) => entry,
         Err(message) => return fail(format, 2, message),
     };
-    let manifest = match manifest_path(options) {
-        Ok(path) => path,
+    let (manifest, mut root) = match read_manifest(options) {
+        Ok(parsed) => parsed,
         Err(code) => return code,
-    };
-    let text = match fs::read_to_string(&manifest) {
-        Ok(text) => text,
-        Err(error) => {
-            return fail(
-                format,
-                2,
-                format!("读取 `{}` 失败：{error}", manifest.display()),
-            );
-        }
-    };
-    let mut root: toml::Value = match toml::from_str(&text) {
-        Ok(root) => root,
-        Err(error) => {
-            return fail(
-                format,
-                2,
-                format!("解析 `{}` 失败：{error}", manifest.display()),
-            );
-        }
     };
     let (alias, version) = split_dependency(package, path, git);
     if let Some(version) = version {
@@ -725,54 +710,6 @@ pub(crate) fn run_add(
     }
     if format == OutputFormat::Text {
         println!("added `{alias}` to [{table_name}]");
-    }
-    0
-}
-
-pub(crate) fn run_remove(package: &str, options: &GlobalArgs) -> i32 {
-    let format = format_of(options);
-    let manifest = match manifest_path(options) {
-        Ok(path) => path,
-        Err(code) => return code,
-    };
-    let text = match fs::read_to_string(&manifest) {
-        Ok(text) => text,
-        Err(error) => {
-            return fail(
-                format,
-                2,
-                format!("读取 `{}` 失败：{error}", manifest.display()),
-            );
-        }
-    };
-    let mut root: toml::Value = match toml::from_str(&text) {
-        Ok(root) => root,
-        Err(error) => {
-            return fail(
-                format,
-                2,
-                format!("解析 `{}` 失败：{error}", manifest.display()),
-            );
-        }
-    };
-    // remove 不创建空表：只在已存在的依赖表里删条目。
-    let mut removed = false;
-    for table_name in ["dependencies", "test-dependencies", "build.dependencies"] {
-        if let Some(table) = table_at(
-            root.as_table_mut().expect("manifest 根必须是 table"),
-            table_name,
-        ) {
-            removed |= table.remove(package).is_some();
-        }
-    }
-    if !removed {
-        return fail(format, 1, format!("manifest 中没有依赖 `{package}`"));
-    }
-    if let Err(code) = write_manifest(&manifest, &root, format) {
-        return code;
-    }
-    if format == OutputFormat::Text {
-        println!("removed `{package}`");
     }
     0
 }

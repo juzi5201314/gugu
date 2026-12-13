@@ -322,10 +322,20 @@ pub(crate) enum Command {
         #[arg(long)]
         tag: Option<String>,
     },
-    /// 移除依赖。
+    /// 移除依赖。默认移除普通、测试和构建表中的同名条目。
     Remove {
+        /// 清单中使用的依赖名或别名。
         #[arg(value_name = "package")]
         package_name: String,
+        /// 只移除 [dependencies] 中的条目。
+        #[arg(long, conflicts_with_all = ["dev", "build"])]
+        normal: bool,
+        /// 只移除 [test-dependencies] 中的条目。
+        #[arg(long, conflicts_with = "build")]
+        dev: bool,
+        /// 只移除 [build.dependencies] 中的条目。
+        #[arg(long)]
+        build: bool,
     },
     /// 更新锁文件。
     Update {

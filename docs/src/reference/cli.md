@@ -14,7 +14,8 @@
 | `gugu fmt [--check] [-p <package>]` | 默认写回当前包；`--check` 只检查，`-p` 选择一个成员，`--all` 与 `--workspace` 选择整个工作区 |
 | `gugu doc [--open] [--no-deps]` | 默认入口是 `target/doc/index.html`。`--open` 在浏览器打开总览，`--no-deps` 只生成所选包的文档 |
 | `gugu clean` | 默认删除构建目录；`--cache` 清理编译缓存，`--registry` 清理 registry 依赖缓存，`--all` 同时处理三者 |
-| `gugu add` / `remove` / `update` / `tree` / `vendor` | 依赖管理 |
+| `gugu add` / `update` / `tree` / `vendor` | 依赖管理 |
+| `gugu remove <package> [--normal\|--dev\|--build]` | 按清单中的键移除依赖；不指定范围时移除普通、测试、构建表中的所有同名条目 |
 | `gugu package` / `publish` / `yank` / `login` | 发布流 |
 | `gugu cache <子命令>` | 管理编译缓存：`dir`、`clean`、`gc`、`verify` |
 | `gugu explain <code>` | 解释诊断码/lint 名 |

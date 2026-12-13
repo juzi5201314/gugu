@@ -59,7 +59,12 @@ pub(crate) fn dispatch(command: &Command, options: &GlobalArgs) -> i32 {
             tag.as_deref(),
             options,
         ),
-        Command::Remove { package_name } => crate::package_cmds::run_remove(package_name, options),
+        Command::Remove {
+            package_name,
+            normal,
+            dev,
+            build,
+        } => crate::package_cmds::run_remove(package_name, *normal, *dev, *build, options),
         Command::Update { precise } => crate::package_cmds::run_update(precise.as_deref(), options),
         Command::Tree {
             depth,

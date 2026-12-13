@@ -47,6 +47,31 @@ fn registry_help_explains_offline_preflight_and_version_recovery() {
 }
 
 #[test]
+fn remove_accepts_at_most_one_dependency_section() {
+    let flags = ["--normal", "--dev", "--build"];
+    for flag in flags {
+        let cli = Cli::try_parse_from(["gugu", "remove", "acme/core", flag]).unwrap();
+        let Some(Command::Remove {
+            package_name,
+            normal,
+            dev,
+            build,
+        }) = cli.command
+        else {
+            panic!("expected remove");
+        };
+        assert_eq!(package_name, "acme/core");
+        assert_eq!([normal, dev, build], flags.map(|item| item == flag));
+        for other in flags {
+            if other != flag {
+                let err = Cli::try_parse_from(["gugu", "remove", "core", flag, other]).unwrap_err();
+                assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
+            }
+        }
+    }
+}
+
+#[test]
 fn named_help_matches_direct_help_for_every_subcommand() {
     let mut root = super::help_tree();
     for topic in root.get_subcommands_mut() {

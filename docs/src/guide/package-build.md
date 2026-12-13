@@ -29,6 +29,8 @@ gugu remove owner/name                    # 从清单移除依赖
 gugu update                               # 按当前清单刷新锁文件
 ```
 
+同一依赖也用于测试时，`gugu remove owner/name --dev` 只移除测试依赖，普通依赖不受影响。只移除普通依赖用 `--normal`，只移除构建依赖用 `--build`。不加这些选项时，三个表中的同名条目都会被移除。
+
 解析产物写 `gugu.lock`；`--locked` 要求锁文件已最新、`--frozen` 等价 `--locked --offline`、`--offline` 只用本地缓存与 vendor。CI 上建议 `gugu build --frozen`。
 
 ## registry 依赖的获取

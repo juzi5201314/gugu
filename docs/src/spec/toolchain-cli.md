@@ -184,7 +184,9 @@ runtime 契约签名的记录目录不计入 executable mono/GIR/LIR body 数量
 
 ### `gugu remove <package>`
 
-从 `gugu.toml` 移除依赖。
+按清单中的依赖键（有别名时用别名）移除条目。默认移除 `[dependencies]`、`[test-dependencies]` 和 `[build.dependencies]` 中所有同名条目。`--normal`、`--dev`、`--build` 分别限制为上述三个表之一，不能同时使用。
+
+移除操作不改动目标条件依赖、工作区共享依赖或 `gugu.lock`。所选范围没有匹配项时退出码为 `1`；选项冲突时退出码为 `2`。两者都不写入清单。
 
 ### `gugu update`
 
