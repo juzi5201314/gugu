@@ -24,6 +24,18 @@
 
 `Option`、`Result`、`Vec`、`HashMap`、`HashSet` 等在 Prelude 中免导入；其它标准库项必须显式 `use`。Prelude 是封闭兼容面，新增公开类型不会自动进入。
 
+## 迭代器：判断与查找
+
+假设 `values` 是依次包含 2、3、4 的 `Vec[int]`。只想判断是否有匹配项时用 `any`，需要知道是哪一个时用 `find`：
+
+| 调用 | 结果 | 空序列的结果 |
+| --- | --- | --- |
+| `values.iter().any(fn(n: int) bool = n > 2)` | `true` | `false` |
+| `values.iter().all(fn(n: int) bool = n < 3)` | `false` | `true` |
+| `values.iter().find(fn(n: int) bool = n > 2)` | `Some(3)` | `None` |
+
+这三个例子都只检查 2 和 3，不会再读取 4。也可以在 `map` 或 `filter` 后直接调用，不必先 `collect()`。
+
 ## 字符串：字节、字符与切片
 
 `string` 用 UTF-8 存储文本，不能用 `s[i]` 取单个字符。以 `let s = "A茶🍵"` 为例，`A` 占 1 个字节，`茶` 占 3 个，`🍵` 占 4 个。下标从 0 开始：

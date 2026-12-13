@@ -1,0 +1,67 @@
+fn values() Vec[int] {
+    let source = Vec[int]::new()
+    for n in 1..5 { source.push(n) }
+    source
+}
+
+fn short_circuit() int {
+    let trace = 0
+    let source = values()
+    let iter = source.iter()
+    _ = iter.next()
+    _ = source.set(1, 99)
+    if !iter.any(fn(n: int) bool { trace = trace * 10 + n; n == 3 }) { return -1 }
+    if iter.all(fn(n: int) bool { trace = trace * 10 + n; n < 3 }) { return -2 }
+    let first = iter.find(fn(n: int) bool { trace = trace * 10 + n; n >= 3 })
+    if first != Some(3) || iter.next() != Some(2) { return -3 }
+    trace
+}
+
+fn empty_and_misses() int {
+    let calls = 0
+    let empty = Vec[int]::new().iter()
+    let predicate = fn(n: int) bool { calls += 1; n > 0 }
+    if empty.any(predicate) || !empty.all(predicate) { return -1 }
+    if empty.find(predicate) != None || calls != 0 { return -2 }
+    let iter = values().iter()
+    if !iter.all(predicate) { return -3 }
+    if iter.any(fn(n: int) bool = n > 4) { return -4 }
+    if iter.find(fn(n: int) bool = n < 0) != None { return -5 }
+    calls
+}
+
+struct Counter { n: int }
+impl Iter for Counter {
+    type Item = int
+    fn next(self: &Self) Option[int] {
+        self.n += 1
+        if self.n > 4 { panic("find 取了多余的元素") }
+        Some(self.n)
+    }
+}
+
+fn composed() int {
+    let mapped = Counter { n: 0 }.map(fn(n: int) int = n * 10)
+    let filtered = mapped.filter(fn(n: int) bool = n > 10)
+    match filtered.find(fn(n: int) bool = n >= 40) {
+        Some(n) => n,
+        None => -1,
+    }
+}
+
+fn nested() int {
+    let source = Vec[Option[int]]::new()
+    source.push(None)
+    source.push(Some(7))
+    match source.iter().find(fn(value: Option[int]) bool = value == None) {
+        Some(None) => 1,
+        _ => -1,
+    }
+}
+
+fn main() {
+    _ = short_circuit()
+    _ = empty_and_misses()
+    _ = composed()
+    _ = nested()
+}

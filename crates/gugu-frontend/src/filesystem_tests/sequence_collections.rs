@@ -5,9 +5,35 @@ use super::{
 
 #[test]
 fn iterator_adapters_are_lazy_generic_and_preserve_snapshots() {
+    check_iterator_cases(
+        include_str!("fixtures/iter_adapters.gg"),
+        &[
+            ("mapped", 104),
+            ("filtered_fold", 61),
+            ("collected", 41),
+            ("empty", 7),
+            ("custom", 123),
+        ],
+    );
+}
+
+#[test]
+fn iterator_predicates_short_circuit_and_preserve_the_value_cursor() {
+    check_iterator_cases(
+        include_str!("fixtures/iter_predicates.gg"),
+        &[
+            ("short_circuit", 232323),
+            ("empty_and_misses", 4),
+            ("composed", 40),
+            ("nested", 1),
+        ],
+    );
+}
+
+fn check_iterator_cases(source: &str, cases: &[(&str, u64)]) {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",
-        include_str!("fixtures/iter_adapters.gg"),
+        source,
         TargetName::X86_64Linux,
     ));
     assert!(
@@ -17,13 +43,7 @@ fn iterator_adapters_are_lazy_generic_and_preserve_snapshots() {
     );
     let mut harness = Harness::new(&compiled);
     let mut memory = vec![0; 65536];
-    for (entry, expected) in [
-        ("mapped", 104),
-        ("filtered_fold", 61),
-        ("collected", 41),
-        ("empty", 7),
-        ("custom", 123),
-    ] {
+    for &(entry, expected) in cases {
         harness.reset_for_next_call(&mut memory);
         assert_eq!(
             harness.invoke("main.gg", entry, &[], &mut memory),

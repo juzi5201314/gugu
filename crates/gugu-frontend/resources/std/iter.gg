@@ -28,6 +28,9 @@ pub struct Filter[I, F] { source: I, predicate: F }
 pub trait IterExt[T] {
     fn map[U, F: Fn(T) U](self: Self, transform: F) Map[Self, F, U]
     fn filter[F: Fn(T) bool](self: Self, predicate: F) Filter[Self, F]
+    fn any[F: Fn(T) bool](self: Self, predicate: F) bool
+    fn all[F: Fn(T) bool](self: Self, predicate: F) bool
+    fn find[F: Fn(T) bool](self: Self, predicate: F) Option[T]
     fn fold[A, F: Fn(A, T) A](self: Self, initial: A, combine: F) A
     fn collect(self: Self) Vec[T]
 }
@@ -38,6 +41,24 @@ impl[I: Iter] IterExt[I::Item] for I {
     }
     fn filter[F: Fn(I::Item) bool](self: Self, predicate: F) Filter[I, F] {
         Filter[I, F] { source: self, predicate }
+    }
+    fn any[F: Fn(I::Item) bool](self: Self, predicate: F) bool {
+        while let Some(value) = self.next() {
+            if predicate(value) { return true }
+        }
+        false
+    }
+    fn all[F: Fn(I::Item) bool](self: Self, predicate: F) bool {
+        while let Some(value) = self.next() {
+            if !predicate(value) { return false }
+        }
+        true
+    }
+    fn find[F: Fn(I::Item) bool](self: Self, predicate: F) Option[I::Item] {
+        while let Some(value) = self.next() {
+            if predicate(value) { return Some(value) }
+        }
+        None
     }
     fn fold[A, F: Fn(A, I::Item) A](self: Self, initial: A, combine: F) A {
         let result = initial

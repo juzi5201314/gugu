@@ -82,7 +82,14 @@ trait Iter {
 
 标准集合的 IntoIter/Iter 实现捕获创建时快照并逐项产生语义副本；创建迭代器后的集合修改不会改变该迭代器观察到的序列，具体封存与分离成本见[标准库 · 集合与 Hash](standard-library.md#collections-and-hash)。
 
-`std.iter.IterExt[T]` 为所有 `Iter::Item = T` 的迭代器提供 `map`、`filter`、`fold` 和 `collect`，用户自定义迭代器也自动获得这些方法。`map(fn(T) U)` 与 `filter(fn(T) bool)` 按值保存当前游标，返回同时实现 `Iter` 和 `IntoIter` 的惰性适配器；创建时不调用回调，不提前遍历。`fold(initial, fn(A, T) A)` 顺序折叠剩余元素，空序列返回初始值；`collect()` 顺序收集为 `Vec[T]`。适配和消费不改变原迭代器的值游标，底层共享状态仍遵守该迭代器自身的语义。
+`std.iter.IterExt[T]` 为所有 `Iter::Item = T` 的迭代器提供以下方法，用户自定义迭代器也自动获得这些方法。适配和消费从当前游标开始，按值传入迭代器，不改变原迭代器的值游标；底层共享状态仍遵守该迭代器自身的语义。
+
+- `map(fn(T) U)` 与 `filter(fn(T) bool)` 返回同时实现 `Iter` 和 `IntoIter` 的惰性适配器；创建时不调用回调，不提前遍历。
+- `any(fn(T) bool)` 在首个匹配处返回 `true`，遍历结束仍未匹配则返回 `false`。`all(fn(T) bool)` 在首个不匹配处返回 `false`，否则返回 `true`。
+- `find(fn(T) bool)` 返回 `Option[T]`：首个匹配元素的 `Some(value)`，或没有匹配时的 `None`。若元素本身是 `None`，匹配时返回 `Some(None)`。
+- `fold(initial, fn(A, T) A)` 顺序折叠剩余元素，空序列返回初始值；`collect()` 顺序收集为 `Vec[T]`。
+
+`any`、`all`、`find` 按遍历顺序对每个取出的元素调用一次谓词，结果确定后不再调用 `next()` 或谓词。空序列不调用谓词，三者依次返回 `false`、`true`、`None`。
 
 适配器保存完整回调值，包括闭包的捕获环境。每次 `next()` 按遍历顺序调用保存的回调；对捕获变量的修改遵守普通闭包的共享槽语义，不能因回调经泛型字段保存而丢失。
 
