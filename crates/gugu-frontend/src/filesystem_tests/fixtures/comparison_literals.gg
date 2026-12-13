@@ -1,0 +1,30 @@
+//! 比较约束先决定两侧字面量类型，再选择具体的 Eq / Ord。
+use std.io.{println}
+
+struct Ticket[T] { n: T }
+
+impl Eq for Ticket[byte] {
+    fn eq(self: &Self, other: &Self) bool = self.n == other.n
+}
+
+impl Ord for Ticket[byte] {
+    fn cmp(self: &Self, other: &Self) int {
+        if self.n < other.n { -1 } else if self.n > other.n { 1 } else { 0 }
+    }
+}
+
+impl Add[int] for Ticket[byte] {
+    type Output = int
+    fn add(self, rhs: int) int = int(self.n) + rhs
+}
+
+fn main() {
+    let value: Option[byte] = Some(255)
+    println(value == Some(255), ":", Some(254) != value)
+    let nested: Option[Result[(byte, i16), string]] = Some(Ok((7, -23)))
+    println(nested < Some(Ok((7, -22))), ":", Some(Ok((7, -24))) >= nested)
+    let failure: Result[string, i8] = Err(-128)
+    println(failure <= Err(-128), ":", Err(0) > failure)
+    let typed: Ticket[byte] = Ticket { n: 7 }
+    println(Ticket { n: 7 } == typed, ":", typed > Ticket { n: 8 }, ":", typed + 2)
+}

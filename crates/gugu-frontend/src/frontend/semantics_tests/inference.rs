@@ -52,6 +52,26 @@ fn impl_callable_bounds_and_dependent_projections_share_the_generic_scope() {
 }
 
 #[test]
+fn comparison_inference_respects_numeric_ranges_and_explicit_types() {
+    for expression in [
+        "value == Some(256)",
+        "Some(-1) < value",
+        "value != Some(int(7))",
+        "Some(u16(7)) >= value",
+    ] {
+        let source =
+            format!("fn main() {{ let value: Option[byte] = Some(7)\n _ = {expression} }}");
+        let errors = frontend(&[("main.gg", &source)], &QueryEngine::new()).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.code() == crate::DiagnosticCode::InvalidExpression),
+            "不能隐式转换已定型数值或越界字面量：{expression}，{errors:?}"
+        );
+    }
+}
+
+#[test]
 fn compatible_and_blanket_bounds_still_require_method_disambiguation() {
     let source = include_str!("fixtures/deferred_method_ambiguity.gg");
     let blanket = source.replace("impl Marker for Parcel[int]", "impl[T] Marker for T");

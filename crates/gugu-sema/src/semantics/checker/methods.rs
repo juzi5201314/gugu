@@ -558,6 +558,13 @@ impl Checker<'_, '_> {
             .iter()
             .position(|t| t.definition.is_none() && t.name == interface)
             .expect("语言操作符 trait 已注册");
+        // Eq / Ord 两侧共用 Self；过早默认化右侧会把 Some(7) 固定为 Option[int]。
+        if comparison && (left.contains_inference() || right.contains_inference()) {
+            let errors = self.errors.len();
+            if self.relate(right, left, span, false) == Ty::Error || self.errors.len() != errors {
+                return Ty::Error;
+            }
+        }
         let right = self.pattern_type(right);
         let interface = TraitRef {
             id: interface_id,

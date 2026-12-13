@@ -25,6 +25,14 @@ fn assignment_preserves_place_and_old_value_across_rhs_mutations() {
 }
 
 #[test]
+fn comparison_operands_share_literal_constraints_before_dispatch() {
+    check_order(
+        include_str!("fixtures/comparison_literals.gg"),
+        b"true:true\ntrue:false\ntrue:true\ntrue:false:9\n",
+    );
+}
+
+#[test]
 fn builtin_operator_methods_preserve_places_and_runtime_checks() {
     check_operators(
         include_str!("fixtures/operator_methods.gg"),
