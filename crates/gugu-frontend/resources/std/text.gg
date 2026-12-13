@@ -479,6 +479,24 @@ impl string {
         None
     }
 
+    pub fn starts_with(self: &Self, prefix: string) bool =
+        self.bytes_view().starts_with(prefix.bytes_view())
+    pub fn ends_with(self: &Self, suffix: string) bool =
+        self.bytes_view().ends_with(suffix.bytes_view())
+
+    // 先比较字节。只有完整匹配后，切点才一定在 UTF-8 标量边界上。
+    pub fn strip_prefix(self: &Self, prefix: string) Option[string] {
+        if !self.starts_with(prefix) { return None }
+        let text = *self
+        Some(text[prefix.len()..])
+    }
+
+    pub fn strip_suffix(self: &Self, suffix: string) Option[string] {
+        if !self.ends_with(suffix) { return None }
+        let text = *self
+        Some(text[..text.len() - suffix.len()])
+    }
+
     pub fn chars(self: &Self) Chars = Chars { data: string_data(*self), offset: 0 }
     pub fn bytes_view(self: &Self) Bytes = Bytes::from_string(*self)
     pub fn normalize(self: &Self, form: NormalizationForm) string = normalize_text(*self, form)

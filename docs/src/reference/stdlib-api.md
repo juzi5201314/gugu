@@ -47,6 +47,10 @@
 | 读第二个 Unicode 标量 | `s.char_at(1)` | `Some('茶')` |
 | 读第三个 Unicode 标量 | `s.char_at(2)` | `Some('🍵')` |
 | 读不存在的第四个标量 | `s.char_at(3)` | `None` |
+| 检查前缀和后缀 | `s.starts_with("A茶") && s.ends_with("🍵")` | `true` |
+| 去掉匹配的前缀 | `s.strip_prefix("A")` | `Some("茶🍵")` |
+| 去掉匹配的后缀 | `s.strip_suffix("🍵")` | `Some("A茶")` |
+| 后缀不匹配 | `s.strip_suffix("茶")` | `None` |
 | 按字节范围取中间的字 | `s[1..4]` | `"茶"` |
 | 从字节偏移 4 取到末尾 | `s[4..]` | `"🍵"` |
 

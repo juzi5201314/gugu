@@ -1,0 +1,22 @@
+//! 字符串首尾匹配与移除。
+use std.io.{println}
+
+fn main() {
+    let text = "茶🍵茶"
+    println(text.starts_with("茶🍵"), ":", text.ends_with("🍵茶"))
+    println(text.strip_prefix("茶"), ":", text.strip_suffix("茶"))
+    println(text.strip_prefix(""), ":", "".strip_suffix(""))
+    println(text.strip_prefix(text), ":", text.strip_suffix(text))
+    println("abc".strip_prefix("abcd"), ":", "".strip_suffix("x"))
+    println("哈哈哈".strip_prefix("哈"), ":", "aaa".strip_suffix("a"))
+
+    // 不匹配的字节长度可能落在多字节字符中间；不能先切片再比较。
+    println("a茶".strip_prefix("ab"), ":", "茶a".strip_suffix("ba"))
+    println("éclair".starts_with("e\u{301}"), ":", "gugu".ends_with("GU"))
+
+    let original = "前缀abcdefghijklmnop后缀"
+    let after = original.strip_prefix("前缀")
+    let before = original.strip_suffix("后缀")
+    original.clear()
+    println(after, ":", before)
+}

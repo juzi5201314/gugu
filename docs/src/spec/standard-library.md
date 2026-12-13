@@ -184,6 +184,10 @@ fn truncate(self: &Self, byte_len: int)
 fn replace_range(self: &Self, range: Range, value: string)
 fn byte_at(self: &Self, byte_offset: int) Option[byte]
 fn char_at(self: &Self, scalar_index: int) Option[char]
+fn starts_with(self: &Self, prefix: string) bool
+fn ends_with(self: &Self, suffix: string) bool
+fn strip_prefix(self: &Self, prefix: string) Option[string]
+fn strip_suffix(self: &Self, suffix: string) Option[string]
 fn chars(self: &Self) impl IntoIter
 fn bytes_view(self: &Self) Bytes
 fn normalize(self: &Self, form: NormalizationForm) string
@@ -192,6 +196,8 @@ fn normalize(self: &Self, form: NormalizationForm) string
 `len`、capacity、range 与修改位置都按 byte 计。`char_at` 按 Unicode scalar 计并允许线性复杂度；需要全量处理时使用 `chars()`。`cap()` 不小于 `len()`；`with_capacity`、`reserve` 与 `shrink_to_fit` 只是容量提示，不改变内容。负 capacity、负 additional 或负索引 panic。`insert`、`remove`、`truncate`、`replace_range` 和 string range 的端点必须在范围内且位于 UTF-8 scalar 边界，否则 panic。
 
 `byte_at` 返回对应 UTF-8 byte，不要求索引位于 scalar 边界；`char_at` 返回对应的完整 Unicode scalar。非负索引达到或超过各自长度时返回 `None`，空字符串的任何非负索引也返回 `None`。两者的负索引始终 panic，包括空字符串；不修改接收者。
+
+`starts_with`、`ends_with` 按 UTF-8 字节精确匹配前缀或后缀，不折叠大小写，也不做 Unicode 规范化。`strip_prefix`、`strip_suffix` 匹配时只去掉一次，返回剩余部分的 `Some` 快照；不匹配时返回 `None`，即使按待匹配串长度切分会落在多字节字符中间也不会 panic。空串是任意 string 的前缀和后缀，去掉空串返回原值的快照；去掉完整匹配返回 `Some("")`。这四个方法均不修改接收者。
 
 string 不支持单整数 `s[i]`，避免把 byte、Unicode scalar 和用户可见 grapheme 混成同一种索引。`s[a..b]`、`s[a..]`、`s[..b]`、`s[..]` 返回 O(1) COW string 快照；创建快照会 seal backing。
 
