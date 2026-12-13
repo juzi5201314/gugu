@@ -6,7 +6,7 @@ use std::{
 
 use super::super::{
     error::ProjectError,
-    manifest::{self, RawManifest},
+    manifest::{self, RawManifest, validate_feature_name},
     model::Package,
 };
 use super::{
@@ -155,6 +155,19 @@ pub(crate) fn declared_features(
 ) -> Result<Vec<String>, ProjectError> {
     let empty = BTreeMap::new();
     let features = raw.features.as_ref().unwrap_or(&empty);
+    for (name, references) in features {
+        validate_feature_name(name, "[features]", path)?;
+        for reference in references {
+            // dep: 后只有依赖别名，转发引用中也只有斜杠后面是 feature 名。
+            if reference.starts_with("dep:") {
+                continue;
+            }
+            let feature = reference
+                .split_once('/')
+                .map_or(reference.as_str(), |(_, feature)| feature);
+            validate_feature_name(feature, format_args!("[features].{name}"), path)?;
+        }
+    }
     let mut names = features.keys().cloned().collect::<Vec<_>>();
     names.push("default".to_owned());
     visit_declarations(raw, path, |key, entry, _, _| {
@@ -168,6 +181,7 @@ pub(crate) fn declared_features(
         if optional.and_then(toml::Value::as_bool) == Some(true) {
             let alias = normalize_alias(key, path)?;
             if exposes_optional_alias(features, &alias) {
+                validate_feature_name(&alias, format_args!("可选依赖 `{key}`"), path)?;
                 names.push(alias);
             }
         }
@@ -501,12 +515,15 @@ fn parse_dependency(
         .into_iter()
         .flatten()
         .map(|value| {
-            value
-                .as_str()
-                .expect("features 已校验为字符串数组")
-                .to_owned()
+            let name = value.as_str().expect("features 已校验为字符串数组");
+            validate_feature_name(
+                name,
+                format_args!("依赖 `{alias}` 的 `features`"),
+                manifest_path,
+            )?;
+            Ok(name.to_owned())
         })
-        .collect();
+        .collect::<Result<_, ProjectError>>()?;
     let default_features = table
         .and_then(|table| table.get("default-features"))
         .and_then(toml::Value::as_bool)

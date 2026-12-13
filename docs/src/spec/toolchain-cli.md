@@ -188,6 +188,8 @@ runtime 契约签名的记录目录不计入 executable mono/GIR/LIR body 数量
 
 `--features <list>` 为这条依赖设置 `features` 数组。按逗号分隔，去掉名称两端的空白，忽略空项，再排序并去重。`--no-default-features` 写入 `default-features = false`；`--default-features` 显式写入 `true`。两者都不指定时省略这一字段，沿用默认启用的规则；同时指定时退出码为 `2`，不改写清单。
 
+`add --features` 只接受[普通 feature 名](packages-builds.md)。例如为 `acme/core` 启用 `simd` 应写 `gugu add acme/core --features simd`，不能写 `--features core/simd`。列表中任一非空名称不合法时，命令以退出码 `2` 拒绝，不改写清单或锁文件。
+
 `add` 在写入前校验包名、推导出的依赖别名、版本约束和清单中的相对路径。非法输入（如 `std`、`owner/std`、`core@`、`core@oops`）或将要写入的依赖表位置已有非表值时，以退出码 `2` 拒绝，保留原清单。此校验不访问 registry，也不要求本地依赖目录已经存在。
 
 `add` 和 `remove` 只修改清单，不直接刷新 `gugu.lock`。要按变更后的清单更新锁文件，运行 `gugu update`。

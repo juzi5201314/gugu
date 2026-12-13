@@ -812,6 +812,27 @@ mod tests {
     }
 
     #[test]
+    fn add_checks_every_feature_before_replacing_an_existing_entry() {
+        let original: toml::Value = toml::from_str("[dependencies]\ncore = \"1\"").unwrap();
+        let mut root = original.clone();
+        let options = GlobalArgs {
+            features: Some("base,core/tls".to_owned()),
+            ..GlobalArgs::default()
+        };
+        let entry = dependency_flags(&options, false, false).unwrap();
+        let error = insert_dependency(
+            &mut root,
+            Path::new("gugu.toml"),
+            "dependencies",
+            "core",
+            entry,
+        )
+        .unwrap_err();
+        assert!(error.contains("core/tls") && error.contains("features"));
+        assert_eq!(root, original);
+    }
+
+    #[test]
     fn add_writes_only_explicit_features_and_dependency_flags() {
         let options = GlobalArgs {
             features: Some("yaml, simd, ,simd, yaml".to_owned()),

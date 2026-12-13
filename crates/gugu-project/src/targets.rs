@@ -6,7 +6,7 @@ use std::{
 
 use super::{
     error::ProjectError,
-    manifest::{RawManifest, RawPackage, RawTarget},
+    manifest::{RawManifest, RawPackage, RawTarget, validate_feature_name},
     model::{Target, TargetKind},
     sorted_entries,
 };
@@ -201,6 +201,13 @@ fn explicit_target(
     let entry = resolve_entry(root, &path, manifest)?;
     let name = name.unwrap_or_else(|| default_target_name(&entry, root));
     validate_target_name(&name, manifest)?;
+    for feature in &required_features {
+        validate_feature_name(
+            feature,
+            format_args!("{kind} `{name}` 的 `required-features`"),
+            manifest,
+        )?;
+    }
     Ok(Target::new(
         kind,
         name,

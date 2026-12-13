@@ -305,6 +305,28 @@ pub(crate) fn build_package(
     .with_readme(package.readme.clone()))
 }
 
+pub(crate) fn validate_feature_name(
+    name: &str,
+    field: impl std::fmt::Display,
+    manifest: &Path,
+) -> Result<(), ProjectError> {
+    if !name.is_empty()
+        && !name.starts_with(['-', '_'])
+        && !name.ends_with(['-', '_'])
+        && name.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-')
+        })
+    {
+        return Ok(());
+    }
+    Err(ProjectError::InvalidManifest {
+        path: manifest.to_owned(),
+        message: format!(
+            "{field} 中的 feature 名 `{name}` 非法：只允许小写 ASCII 字母、数字、_ 和 -，首尾必须是字母或数字"
+        ),
+    })
+}
+
 pub(crate) fn validate_package_identity(
     owner: Option<&str>,
     name: &str,

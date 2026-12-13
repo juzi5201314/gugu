@@ -223,7 +223,9 @@ serde = { package = "data/serde", version = "1", optional = true }
 http = { package = "net/http", version = "2", default-features = false }
 ```
 
-Feature 名只能含小写 ASCII 字母、数字、`_`、`-`，不能以分隔符开头或结尾。`default` 是普通保留 feature；依赖未写 `default-features = false` 时自动启用。`dep:alias` 启用可选依赖而不把该依赖名隐式暴露成同名 feature；未被任何 `dep:` 使用的 optional 依赖自动提供同名 feature。`alias/feature` 启用依赖 feature。
+Feature 名非空，只能含小写 ASCII 字母、数字、`_`、`-`，首尾必须是字母或数字。例如 `3d`、`fast_mode`、`async-2` 合法，`Fast`、`_fast`、`fast-` 不合法。该规则适用于 `[features]` 的键、隐式 feature、目标的 `required-features` 和依赖的 `features` 数组。
+
+`default` 是普通保留 feature；依赖未写 `default-features = false` 时自动启用。`[features]` 的值可以引用本包 feature，也可以用 `alias/feature` 启用依赖 feature，或用 `dep:alias` 启用可选依赖而不把该依赖名隐式暴露成同名 feature。清单即使没有启用该引用，也会检查本包和转发的 feature 名是否合法；其中的 `alias` 仍按依赖别名规则解释。
 
 隐式 feature 使用依赖的实际别名。例如 `"acme/json-lib" = { version = "1", optional = true }` 提供 `json_lib`。可以用 `--features json_lib`、`--all-features` 或另一个 feature 的引用来启用；从工作区继承的可选依赖同样适用。若清单中任何 feature 引用 `dep:json_lib`，则不再自动声明 `json_lib`，即使该 feature 本次没有启用。显式定义的同名 feature 只展开自身引用；例如 `json_lib = []` 不会自动启用依赖，`json_lib = ["dep:json_lib"]` 才会。`dep:` 是清单中引用依赖的语法，不是可直接传给 `--features` 的名称。目标条件和依赖域的限制仍然生效。
 
