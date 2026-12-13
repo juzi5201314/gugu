@@ -146,12 +146,26 @@ fn write_new(path: &Path, body: &str) -> Result<bool, String> {
     }
 }
 
+/// 写入前先校验骨架类型；纯工作区没有 package 名。
+fn scaffold_package_name(dir: &Path, options: &GlobalArgs) -> Result<Option<String>, String> {
+    if options.workspace {
+        if options.lib || options.bin.is_some() {
+            return Err("`--workspace` 不能与 `--lib` 或 `--bin` 同用".to_owned());
+        }
+        return Ok(None);
+    }
+    if matches!(options.bin, Some(Some(_))) {
+        return Err("`new` 和 `init` 的 `--bin` 不接收目标名".to_owned());
+    }
+    package_name_from(dir)
+        .map(Some)
+        .ok_or_else(|| format!("无法从目录名推导合法 package 名：`{}`", dir.display()))
+}
+
 /// 生成 package 骨架（`--bin`/`--lib`/`--workspace`）。
 fn scaffold(dir: &Path, options: &GlobalArgs) -> Result<Vec<PathBuf>, String> {
-    let name = package_name_from(dir)
-        .ok_or_else(|| format!("无法从目录名推导合法 package 名：`{}`", dir.display()))?;
     let mut written = Vec::new();
-    if options.workspace {
+    let Some(name) = scaffold_package_name(dir, options)? else {
         fs::create_dir_all(dir).map_err(|e| format!("创建 `{}` 失败：{e}", dir.display()))?;
         let manifest = dir.join("gugu.toml");
         // `*` 会匹配 target/ 与 vendor/ 子目录，必须显式排除。
@@ -161,7 +175,7 @@ fn scaffold(dir: &Path, options: &GlobalArgs) -> Result<Vec<PathBuf>, String> {
         )?;
         written.push(manifest);
         return Ok(written);
-    }
+    };
     let src = dir.join("src");
     fs::create_dir_all(&src).map_err(|e| format!("创建 `{}` 失败：{e}", src.display()))?;
     let manifest = dir.join("gugu.toml");
@@ -779,6 +793,42 @@ mod tests {
             ),
             2
         );
+    }
+
+    #[test]
+    fn only_workspace_roots_can_skip_package_name_derivation() {
+        let numeric = Path::new("123-team");
+        let workspace = GlobalArgs {
+            workspace: true,
+            ..GlobalArgs::default()
+        };
+        assert_eq!(scaffold_package_name(numeric, &workspace), Ok(None));
+        assert!(scaffold_package_name(numeric, &GlobalArgs::default()).is_err());
+        let root = Path::new("My.Crate");
+        let bin = GlobalArgs {
+            bin: Some(None),
+            ..GlobalArgs::default()
+        };
+        assert_eq!(
+            scaffold_package_name(root, &bin),
+            Ok(Some("my-crate".to_owned()))
+        );
+        for options in [
+            GlobalArgs {
+                lib: true,
+                ..workspace.clone()
+            },
+            GlobalArgs {
+                bin: Some(None),
+                ..workspace
+            },
+            GlobalArgs {
+                bin: Some(Some("target".to_owned())),
+                ..GlobalArgs::default()
+            },
+        ] {
+            assert!(scaffold_package_name(root, &options).is_err());
+        }
     }
 
     #[test]

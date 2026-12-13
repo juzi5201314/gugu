@@ -63,6 +63,8 @@
 
 在 `new` 和 `init` 子命令中，`--bin` 是选择包类型的开关，不接收目标名。`gugu new --bin hello` 与 `gugu new hello --bin` 都在 `hello` 目录创建可执行包，`gugu init --bin` 使用当前目录。`build` 等命令仍支持用 `--bin <name>` 选择目标。
 
+`new --workspace` 和 `init --workspace` 只写工作区清单，不从根目录名推导包名，也不生成 `src/` 入口。根目录名不必是合法的包名；各成员包仍按包名规则检查。`--workspace` 不能和 `--lib`、`--bin` 同时指定；冲突时命令以退出码 `2` 拒绝，且不会创建目录或写文件。
+
 新建 bin 包的 `src/main.gg` 只包含 `fn main() {}` 和末尾换行。`new` 与 `init` 新写入的入口文件无需再排版即可通过 `gugu fmt --check`；已有入口文件不会为满足此规则而被改写。
 
 ### `gugu init`

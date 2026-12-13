@@ -226,7 +226,9 @@ fn scaffold_options(command: clap::Command) -> clap::Command {
                 .help("创建可执行包（默认），不接收目标名。")
         })
         .mut_arg("lib", |arg| arg.help("创建库包。"))
-        .mut_arg("workspace", |arg| arg.help("创建工作区根目录。"))
+        .mut_arg("workspace", |arg| {
+            arg.help("创建工作区根目录，不能与 --lib 或 --bin 同用。")
+        })
 }
 
 #[derive(Debug, Subcommand)]
