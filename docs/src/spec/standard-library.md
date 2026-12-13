@@ -186,6 +186,7 @@ fn byte_at(self: &Self, byte_offset: int) Option[byte]
 fn char_at(self: &Self, scalar_index: int) Option[char]
 fn find(self: &Self, pattern: string) Option[int]
 fn contains(self: &Self, pattern: string) bool
+fn split_once(self: &Self, separator: string) Option[(string, string)]
 fn starts_with(self: &Self, prefix: string) bool
 fn ends_with(self: &Self, suffix: string) bool
 fn strip_prefix(self: &Self, prefix: string) Option[string]
@@ -203,6 +204,8 @@ fn normalize(self: &Self, form: NormalizationForm) string
 `trim_start`、`trim_end` 和 `trim` 分别去掉开头、末尾和两端连续的 Unicode `White_Space` 标量，按 [Unicode 17.0.0 属性表](https://www.unicode.org/Public/17.0.0/ucd/PropList.txt) 判定。它们返回文本快照，不修改接收者或中间的空白。空串或全为空白的输入返回空串。U+00A0 和 U+3000 是空白；U+200B 和 U+FEFF 不是。
 
 `byte_at` 返回对应 UTF-8 byte，不要求索引位于 scalar 边界；`char_at` 返回对应的完整 Unicode scalar。非负索引达到或超过各自长度时返回 `None`，空字符串的任何非负索引也返回 `None`。两者的负索引始终 panic，包括空字符串；不修改接收者。
+
+`split_once` 按 `find` 的规则定位第一个完整分隔符，返回 `Some((前段, 后段))`，只去掉这一次命中的分隔符。两段都可以为空，且保留调用时的文本快照。分隔符为空时前段为空，后段是原文本；无匹配时返回 `None`。
 
 `find` 按 UTF-8 字节精确查找，返回首个匹配起点的**字节偏移** `Some(offset)`，未匹配返回 `None`；`contains` 只判断是否有匹配。空模式总是匹配偏移 0，包括接收者为空时。非空 string 模式的匹配起止点必然是 UTF-8 标量边界；查找不折叠大小写，也不做 Unicode 规范化。
 
@@ -254,6 +257,7 @@ fn slice(self: &Self, range: Range) Bytes
 fn split_at(self: &Self, index: int) (Bytes, Bytes)
 fn find(self: &Self, pattern: Bytes) Option[int]
 fn contains(self: &Self, pattern: Bytes) bool
+fn split_once(self: &Self, separator: Bytes) Option[(Bytes, Bytes)]
 fn starts_with(self: &Self, prefix: Bytes) bool
 fn ends_with(self: &Self, suffix: Bytes) bool
 fn copy_to(self: &Self, destination: &[byte]) int
@@ -264,6 +268,8 @@ fn thaw(self: &Self) ByteBuffer
 `string.bytes_view()` 创建零拷贝 Bytes，并 seal string backing。之后修改 string 必须分离，Bytes 内容保持稳定。需要可变 byte 存储时使用 `Vec[byte]` 或 I/O 缓冲类型；从任意可写切片构造 Bytes 必须复制，不能让安全代码通过别名修改快照。
 
 `Bytes.find` 与 `Bytes.contains` 只在当前区间内查找原始 byte 子串，不要求合法 UTF-8。首个匹配的偏移相对于当前区间起点；空模式匹配偏移 0，没有匹配则分别返回 `None` 和 `false`。
+
+`Bytes.split_once` 返回当前区间内首个分隔符前后的两个只读子区间，不包含该分隔符，也不做 UTF-8 解码。空分隔符返回空区间和原区间；无匹配时返回 `None`。
 
 `slice(range)` 返回共享同一不可变 backing 的半开区间快照，区间相对于当前 Bytes，嵌套 slice 仍不复制 byte。必须满足 `0 <= range.start <= range.end <= len()`，否则 panic；空区间合法，byte 边界不要求对齐 UTF-8 字符。`iter()` 返回按索引顺序复制 byte 的迭代器，实现 `Iter[Item = byte]` 和 `IntoIter`，可用于 `for byte in bytes.iter()`；迭代器保留创建时快照，耗尽后的 `next()` 始终返回 `None`。
 

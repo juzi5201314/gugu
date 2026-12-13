@@ -273,6 +273,12 @@ impl Bytes {
     pub fn contains(self: &Self, pattern: Bytes) bool =
         match self.find(pattern) { Some(_) => true, None => false }
 
+    /// 返回首个分隔符前后的只读字节区间，分隔符本身不在结果中。
+    pub fn split_once(self: &Self, separator: Bytes) Option[(Bytes, Bytes)] {
+        let index = self.find(separator)?
+        Some((self.slice(0..index), self.slice(index + separator.len()..self.len())))
+    }
+
     pub fn starts_with(self: &Self, prefix: Bytes) bool {
         if prefix.len() > self.len() { return false }
         for index in 0..prefix.len() {
@@ -557,6 +563,13 @@ impl string {
     /// 精确判断是否包含模式，不做大小写折叠或规范化。
     pub fn contains(self: &Self, pattern: string) bool =
         self.bytes_view().contains(pattern.bytes_view())
+
+    /// 返回首个分隔符前后的文本快照，找不到时返回 None。
+    pub fn split_once(self: &Self, separator: string) Option[(string, string)] {
+        let index = self.find(separator)?
+        let text = *self
+        Some((text[..index], text[index + separator.len()..]))
+    }
 
     pub fn starts_with(self: &Self, prefix: string) bool =
         self.bytes_view().starts_with(prefix.bytes_view())

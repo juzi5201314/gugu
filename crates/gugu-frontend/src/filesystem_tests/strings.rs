@@ -184,6 +184,28 @@ fn byte_string_literals_form_byte_arrays() {
 }
 
 #[test]
+fn split_once_keeps_snapshots_and_omits_only_the_first_separator() {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/split_once.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    assert_eq!(
+        run_case(&compiled, "main"),
+        concat!(
+            "[茶][茶🍵]\n[key][value=more]\n[][ba]\n",
+            "[][]\n[][茶]\n[][]\nNone\nNone\n[tail][]\n",
+            "true:true\ntrue:true\nNone\n",
+        )
+    );
+}
+
+#[test]
 fn substring_search_returns_the_first_byte_offset_in_the_current_view() {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",

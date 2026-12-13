@@ -52,6 +52,8 @@
 | 查找首个匹配的字节偏移 | `s.find("🍵")` | `Some(4)` |
 | 判断是否包含子串 | `s.contains("茶🍵")` | `true` |
 | 查找不存在的子串 | `s.find("🍵茶")` | `None` |
+| 在首个分隔符处拆开 | `s.split_once("茶")` | `Some(("A", "🍵"))` |
+| 保留后面的分隔符 | `"key=a=b".split_once("=")` | `Some(("key", "a=b"))` |
 | 检查前缀和后缀 | `s.starts_with("A茶") && s.ends_with("🍵")` | `true` |
 | 去掉匹配的前缀 | `s.strip_prefix("A")` | `Some("茶🍵")` |
 | 去掉匹配的后缀 | `s.strip_suffix("🍵")` | `Some("A茶")` |

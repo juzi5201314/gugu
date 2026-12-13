@@ -1,0 +1,37 @@
+//! split_once 只移除第一次命中的完整分隔符。
+use std.io.{println}
+use std.text.{Bytes}
+
+fn show(value: Option[(string, string)]) {
+    match value {
+        Some((left, right)) => println("[", left, "][", right, "]"),
+        None => println("None"),
+    }
+}
+
+fn main() {
+    let text = "茶🍵茶🍵"
+    let result = text.split_once("🍵")
+    text.clear()
+    show(result)
+    show("key=value=more".split_once("="))
+    show("ababa".split_once("aba"))
+    show("茶".split_once("茶"))
+    show("茶".split_once(""))
+    show("".split_once(""))
+    show("é".split_once("e\u{301}"))
+    show("茶".split_once("🍵"))
+    show("tail:".split_once(":"))
+    let data: [byte; 8] = [0, 255, 1, 255, 0, 255, 0, 2]
+    let raw = Bytes::copy_from(&data)
+    let middle = raw.slice(2..7)
+    match middle.split_once(raw.slice(3..5)) {
+        Some((left, right)) => println(left == raw.slice(2..3), ":", right == raw.slice(5..7)),
+        None => println("missing"),
+    }
+    match middle.split_once(Bytes::new()) {
+        Some((left, right)) => println(left.is_empty(), ":", right == middle),
+        None => println("missing"),
+    }
+    if let None = middle.split_once(raw.slice(6..8)) { println("None") }
+}
