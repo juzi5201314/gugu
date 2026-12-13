@@ -79,7 +79,7 @@ impl Model<'_> {
         let value = self.value(module, rhs, state)?;
         let result = if let Some((binary, left)) = previous {
             charge_concat(binary, &left, &value, state, span)?;
-            evaluate(binary, left, value)
+            self.binary_value(module, [place, rhs], binary, left, value, state)
                 .ok_or_else(|| self.fail(module, place, "comptime 复合赋值操作数类型不符"))?
         } else {
             value

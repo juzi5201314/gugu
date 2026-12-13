@@ -81,6 +81,14 @@ fn direct_constant_comparisons_match_runtime_for_nested_and_unordered_values() {
 }
 
 #[test]
+fn constant_division_keeps_unsigned_bits_and_signed_minima() {
+    check_order(
+        include_str!("fixtures/constant_division.gg"),
+        b"15:15:15:15\n",
+    );
+}
+
+#[test]
 fn assignment_preserves_place_and_old_value_across_rhs_mutations() {
     check_order(
         include_str!("fixtures/assignment_places.gg"),

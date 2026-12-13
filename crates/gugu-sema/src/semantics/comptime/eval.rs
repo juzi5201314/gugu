@@ -24,6 +24,7 @@ pub mod comparison;
 mod conversion;
 mod fields;
 mod generics;
+mod operations;
 #[cfg(test)]
 mod source_tests;
 #[cfg(test)]
@@ -414,6 +415,17 @@ impl Model<'_> {
                 let left = self.constant_type_scoped(module, lhs, stack, locals, lexical)?;
                 let right = self.constant_type_scoped(module, rhs, stack, locals, lexical)?;
                 if left != right {
+                    // 恢复局部绑定类型时，未标注的整数字面量不应抹去另一侧的显式宽度。
+                    if lexical && matches!(op, BinOp::Div | BinOp::Rem)
+                        && matches!((&left, &right), (Ty::Int { .. }, Ty::Int { .. }))
+                    {
+                        let literal = |id: ExprId| matches!(
+                            self.modules[module].arena.exprs[id.0 as usize].kind,
+                            ExprKind::Literal(LitKind::Int { .. })
+                        );
+                        if literal(rhs) { return Ok(left); }
+                        if literal(lhs) { return Ok(right); }
+                    }
                     return Err(self.error_at(span, "常量操作数类型不一致"));
                 }
                 Ok(
@@ -854,27 +866,9 @@ impl Model<'_> {
                     return Ok(left);
                 }
                 let right = self.value(module, rhs, state)?;
-                if comparison::needs_type(op, &left, &right) {
-                    let types = [lhs, rhs].map(|id| {
-                        self.constant_type_scoped(
-                            module,
-                            id,
-                            &mut state.const_stack.clone(),
-                            &mut Vec::new(),
-                            true,
-                        )
-                        .ok()
-                    });
-                    return comparison::early(
-                        op,
-                        &left,
-                        &right,
-                        types.each_ref().map(Option::as_ref),
-                    )
-                    .ok_or_else(fail);
-                }
                 charge_concat(op, &left, &right, state, &span)?;
-                evaluate(op, left, right).ok_or_else(fail)
+                self.binary_value(module, [lhs, rhs], op, left, right, state)
+                    .ok_or_else(fail)
             }
             ExprKind::Path(path) => self.path_value(module, expression, path, state),
             ExprKind::Call { callee, args, .. } => {
@@ -2246,8 +2240,7 @@ pub fn evaluate(op: BinOp, a: ConstantValue, b: ConstantValue) -> Option<Constan
             BinOp::Add => ConstantValue::Int(a.checked_add(b)?),
             BinOp::Sub => ConstantValue::Int(a.checked_sub(b)?),
             BinOp::Mul => ConstantValue::Int(a.checked_mul(b)?),
-            BinOp::Div => ConstantValue::Int(a.checked_div(b)?),
-            BinOp::Rem => ConstantValue::Int(a.checked_rem(b)?),
+            BinOp::Div | BinOp::Rem => ConstantValue::Int(operations::divide(op, a, b, None)?),
             BinOp::BitAnd => ConstantValue::Int(a & b),
             BinOp::BitOr => ConstantValue::Int(a | b),
             BinOp::BitXor => ConstantValue::Int(a ^ b),

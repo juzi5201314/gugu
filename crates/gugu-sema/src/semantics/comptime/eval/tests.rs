@@ -55,6 +55,35 @@ fn evaluate_last_constant(source: &str) -> Result<ConstantValue, Diagnostic> {
 }
 
 #[test]
+fn integer_division_uses_operand_types_before_the_next_expression() {
+    for (ty, expression, expected) in [
+        ("u128", "u128(-1) / 2", i128::MAX),
+        ("u128", "u128(-1) % 2", 1),
+        ("u128", "3 / u128(-1)", 0),
+        ("u128", "3 % u128(-1)", 3),
+        ("u128", "{ let n = u128(-1) / 1; n / 2 }", i128::MAX),
+        ("u128", "{ let n = [u128(-1)]; n[0] /= 2; n[0] }", i128::MAX),
+        ("u128", "{ let n = (3, u128(-1)); n.1 %= 2; n.1 }", 1),
+        ("int", "{ let n: i8 = -128; n /= -1; int(n) }", -128),
+        ("i128", "{ let n = i128(1) << 127; n / -1 }", i128::MIN),
+        ("i128", "{ let n = i128(1) << 127; n % -1 }", 0),
+        ("int", "-13 / 5", -2),
+        ("int", "-13 % 5", -3),
+    ] {
+        let source = format!("fn compute() {ty} = {expression}\nconst OUTPUT: {ty} = compute()");
+        assert_eq!(
+            evaluate_last_constant(&source).unwrap(),
+            ConstantValue::Int(expected),
+            "{expression}"
+        );
+    }
+    for expression in ["u128(-1) / 0", "u128(-1) % 0", "-5 / 0", "1 % 0"] {
+        let source = format!("fn compute() int = int({expression})\nconst OUTPUT = compute()");
+        assert!(evaluate_last_constant(&source).is_err(), "{expression}");
+    }
+}
+
+#[test]
 fn assignment_checks_the_original_index_before_running_the_rhs() {
     for op in ["=", "+="] {
         for index in [-1, 2] {
