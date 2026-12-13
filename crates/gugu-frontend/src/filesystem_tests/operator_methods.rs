@@ -73,6 +73,14 @@ fn projected_local_assignments_match_late_values_and_runtime() {
 }
 
 #[test]
+fn direct_constant_comparisons_match_runtime_for_nested_and_unordered_values() {
+    check_order(
+        include_str!("fixtures/constant_comparison_values.gg"),
+        b"4:4:4\n5:5:5\n2:2\n3:3:3\n",
+    );
+}
+
+#[test]
 fn assignment_preserves_place_and_old_value_across_rhs_mutations() {
     check_order(
         include_str!("fixtures/assignment_places.gg"),

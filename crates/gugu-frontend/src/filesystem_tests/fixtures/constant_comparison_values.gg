@@ -1,0 +1,51 @@
+//! 直接聚合比较只在对应元素相等时检查下一项，浮点无序不能当成相等。
+use std.io.{println}
+
+fn floats() int {
+    let nan = 0.0 / 0.0
+    if [nan] == [nan] || [0.0] != [-0.0] { return -1 }
+    if (nan, 1) < (0.0, 2) || (nan, 1) >= (0.0, 2) { return -2 }
+    if (1, [nan]) >= (2, [nan]) || !((1, [nan]) < (2, [nan])) { return -3 }
+    if (1, [2.0, -0.0], "y") != (1, [2.0, 0.0], "y") { return -4 }
+    4
+}
+
+fn ordered() int {
+    if !(([1, -2], "z") < ([1, -1], "a")) { return -1 }
+    if ["Z"] >= ["茶"] || ["é"] == ["é"] { return -2 }
+    if !([false] < [true]) || ['茶', '香'] <= ['a', 'b'] { return -3 }
+    if [1; 0] > [2; 0] || () != () { return -4 }
+    if false >= true || "Z" >= "茶" { return -5 }
+    5
+}
+
+fn rounded() int {
+    let a: f32 = 16777217.0
+    let b: f32 = 16777216.0
+    let c: (f32, int) = (16777217.0, 2)
+    let d: (f32, int) = (16777216.0, 3)
+    if a != b || c >= d { return -1 }
+    3
+}
+
+fn wide() int {
+    let high = u128(-1)
+    if high <= u128(0) || [u128(0)] >= [high] { return -1 }
+    if (1, high) <= (1, u128(3)) { return -2 }
+    2
+}
+
+const FLOATS: int = floats()
+const ORDERED: int = ordered()
+const WIDE: int = wide()
+const ROUNDED: int = rounded()
+const LATE_ROUNDED: int = rounded() + type_id_count() - type_id_count()
+const LATE_FLOATS: int = floats() + type_id_count() - type_id_count()
+const LATE_ORDERED: int = ordered() + type_id_count() - type_id_count()
+
+fn main() {
+    println(FLOATS, ":", LATE_FLOATS, ":", floats())
+    println(ORDERED, ":", LATE_ORDERED, ":", ordered())
+    println(WIDE, ":", wide())
+    println(ROUNDED, ":", LATE_ROUNDED, ":", rounded())
+}

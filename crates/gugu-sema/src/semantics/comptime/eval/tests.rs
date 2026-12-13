@@ -87,6 +87,25 @@ fn assignment_checks_each_projection_before_the_next_index() {
 }
 
 #[test]
+fn constant_comparison_preserves_signedness_from_either_operand() {
+    for expr in [
+        "u128(-1) > 0",
+        "0 < u128(-1)",
+        "[0] < [u128(-1)]",
+        "(-1, 0) < (0, 0)",
+        "[f32(16777217.0)] == [f32(16777216.0)]",
+        "[0.0 / 0.0] != [0.0 / 0.0]",
+    ] {
+        let source = format!("fn check() bool = {expr}\nconst OUTPUT: bool = check()");
+        assert_eq!(
+            evaluate_last_constant(&source).unwrap(),
+            ConstantValue::Bool(true),
+            "{expr}"
+        );
+    }
+}
+
+#[test]
 fn repeat_array_len_infers_int() {
     for source in [
         "const N = [1; 3].len()\nconst OUTPUT: int = N",

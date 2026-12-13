@@ -10,6 +10,7 @@ use crate::{
 };
 
 mod assignment;
+mod compare;
 
 const MAX_DEPTH: u32 = 128;
 
@@ -581,25 +582,9 @@ impl<'p, 'a> Evaluator<'p, 'a> {
         a: Value,
         b: Value,
     ) -> Result<Value, Diagnostic> {
-        let (a, b) = match (a, b) {
-            (Value::Type(a), Value::Type(b)) => (
-                Value::Integer(
-                    self.program
-                        .world
-                        .universe
-                        .type_id(&a)
-                        .ok_or_else(|| invalid("TypeId 越界"))? as u128,
-                ),
-                Value::Integer(
-                    self.program
-                        .world
-                        .universe
-                        .type_id(&b)
-                        .ok_or_else(|| invalid("TypeId 越界"))? as u128,
-                ),
-            ),
-            pair => pair,
-        };
+        if crate::semantics::comptime::eval::comparison::is_comparison(op) {
+            return self.compare(instance, ty, op, &a, &b);
+        }
         let (signed, bits) = match self
             .program
             .ty(instance, ty)
@@ -611,18 +596,6 @@ impl<'p, 'a> Evaluator<'p, 'a> {
                 _ => (false, 128),
             },
             None => (false, 128),
-        };
-        let comparison = |ordering: Option<std::cmp::Ordering>| -> Result<Value, Diagnostic> {
-            use std::cmp::Ordering::*;
-            Ok(Value::Bool(match op {
-                BinOp::Eq => ordering == Some(Equal),
-                BinOp::Ne => ordering != Some(Equal),
-                BinOp::Lt => ordering == Some(Less),
-                BinOp::Le => matches!(ordering, Some(Less | Equal)),
-                BinOp::Gt => ordering == Some(Greater),
-                BinOp::Ge => matches!(ordering, Some(Greater | Equal)),
-                _ => return Err(invalid("无效 late 比较操作")),
-            }))
         };
         match (a, b) {
             (Value::Integer(a), Value::Integer(b)) => {
@@ -645,13 +618,7 @@ impl<'p, 'a> Evaluator<'p, 'a> {
                     BinOp::Shl => a << b,
                     BinOp::Shr if signed => (sign(a) >> b) as u128,
                     BinOp::Shr => a >> b,
-                    _ => {
-                        return comparison(Some(if signed {
-                            sign(a).cmp(&sign(b))
-                        } else {
-                            a.cmp(&b)
-                        }));
-                    }
+                    _ => return Err(invalid("无效 late 整数运算")),
                 };
                 Ok(Value::Integer(mask(result, bits)))
             }
@@ -663,20 +630,15 @@ impl<'p, 'a> Evaluator<'p, 'a> {
                     BinOp::Mul => a * b,
                     BinOp::Div => a / b,
                     BinOp::Rem => a % b,
-                    _ => return comparison(a.partial_cmp(&b)),
+                    _ => return Err(invalid("无效 late 浮点运算")),
                 };
                 Ok(Value::Float(v.to_bits()))
             }
             (Value::Bool(a), Value::Bool(b)) => match op {
                 BinOp::And => Ok(Value::Bool(a && b)),
                 BinOp::Or => Ok(Value::Bool(a || b)),
-                _ => comparison(Some(a.cmp(&b))),
+                _ => Err(invalid("无效 late 布尔运算")),
             },
-            (Value::Char(a), Value::Char(b)) => comparison(Some(a.cmp(&b))),
-            (Value::String(a), Value::String(b)) => comparison(Some(a.cmp(&b))),
-            (Value::Aggregate(a), Value::Aggregate(b)) if matches!(op, BinOp::Eq | BinOp::Ne) => {
-                Ok(Value::Bool((a == b) == (op == BinOp::Eq)))
-            }
             _ => Err(invalid("late 二元运算类型不匹配")),
         }
     }

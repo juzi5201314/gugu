@@ -20,6 +20,7 @@ use crate::{Diagnostic, DiagnosticCode};
 mod arguments;
 mod array_init;
 mod assignment;
+pub mod comparison;
 mod conversion;
 mod fields;
 mod generics;
@@ -416,10 +417,7 @@ impl Model<'_> {
                     return Err(self.error_at(span, "常量操作数类型不一致"));
                 }
                 Ok(
-                    if matches!(
-                        op,
-                        BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
-                    ) {
+                    if comparison::is_comparison(op) {
                         Ty::Bool
                     } else {
                         left
@@ -856,6 +854,25 @@ impl Model<'_> {
                     return Ok(left);
                 }
                 let right = self.value(module, rhs, state)?;
+                if comparison::needs_type(op, &left, &right) {
+                    let types = [lhs, rhs].map(|id| {
+                        self.constant_type_scoped(
+                            module,
+                            id,
+                            &mut state.const_stack.clone(),
+                            &mut Vec::new(),
+                            true,
+                        )
+                        .ok()
+                    });
+                    return comparison::early(
+                        op,
+                        &left,
+                        &right,
+                        types.each_ref().map(Option::as_ref),
+                    )
+                    .ok_or_else(fail);
+                }
                 charge_concat(op, &left, &right, state, &span)?;
                 evaluate(op, left, right).ok_or_else(fail)
             }
@@ -2221,12 +2238,10 @@ pub fn in_type(value: ConstantValue, ty: &Ty) -> ConstantValue {
 }
 
 pub fn evaluate(op: BinOp, a: ConstantValue, b: ConstantValue) -> Option<ConstantValue> {
+    if comparison::is_comparison(op) {
+        return comparison::early(op, &a, &b, [None; 2]);
+    }
     Some(match (a, b) {
-        (ConstantValue::Type(a), ConstantValue::Type(b)) => match op {
-            BinOp::Eq => ConstantValue::Bool(a == b),
-            BinOp::Ne => ConstantValue::Bool(a != b),
-            _ => return None,
-        },
         (ConstantValue::Int(a), ConstantValue::Int(b)) => match op {
             BinOp::Add => ConstantValue::Int(a.checked_add(b)?),
             BinOp::Sub => ConstantValue::Int(a.checked_sub(b)?),
@@ -2238,19 +2253,11 @@ pub fn evaluate(op: BinOp, a: ConstantValue, b: ConstantValue) -> Option<Constan
             BinOp::BitXor => ConstantValue::Int(a ^ b),
             BinOp::Shl => ConstantValue::Int(a.checked_shl(u32::try_from(b).ok()?)?),
             BinOp::Shr => ConstantValue::Int(a.checked_shr(u32::try_from(b).ok()?)?),
-            BinOp::Eq => ConstantValue::Bool(a == b),
-            BinOp::Ne => ConstantValue::Bool(a != b),
-            BinOp::Lt => ConstantValue::Bool(a < b),
-            BinOp::Le => ConstantValue::Bool(a <= b),
-            BinOp::Gt => ConstantValue::Bool(a > b),
-            BinOp::Ge => ConstantValue::Bool(a >= b),
             _ => return None,
         },
         (ConstantValue::Bool(a), ConstantValue::Bool(b)) => match op {
             BinOp::And => ConstantValue::Bool(a && b),
             BinOp::Or => ConstantValue::Bool(a || b),
-            BinOp::Eq => ConstantValue::Bool(a == b),
-            BinOp::Ne => ConstantValue::Bool(a != b),
             _ => return None,
         },
         (ConstantValue::String(mut a), ConstantValue::String(b)) => match op {
@@ -2258,8 +2265,6 @@ pub fn evaluate(op: BinOp, a: ConstantValue, b: ConstantValue) -> Option<Constan
                 a.push_str(&b);
                 ConstantValue::String(a)
             }
-            BinOp::Eq => ConstantValue::Bool(a == b),
-            BinOp::Ne => ConstantValue::Bool(a != b),
             _ => return None,
         },
         (ConstantValue::Float32(a), ConstantValue::Float(b)) => {
@@ -2283,12 +2288,6 @@ pub fn evaluate(op: BinOp, a: ConstantValue, b: ConstantValue) -> Option<Constan
                 BinOp::Sub => ConstantValue::Float32((a - b).to_bits()),
                 BinOp::Mul => ConstantValue::Float32((a * b).to_bits()),
                 BinOp::Div => ConstantValue::Float32((a / b).to_bits()),
-                BinOp::Eq => ConstantValue::Bool(a == b),
-                BinOp::Ne => ConstantValue::Bool(a != b),
-                BinOp::Lt => ConstantValue::Bool(a < b),
-                BinOp::Le => ConstantValue::Bool(a <= b),
-                BinOp::Gt => ConstantValue::Bool(a > b),
-                BinOp::Ge => ConstantValue::Bool(a >= b),
                 _ => return None,
             }
         }
@@ -2299,12 +2298,6 @@ pub fn evaluate(op: BinOp, a: ConstantValue, b: ConstantValue) -> Option<Constan
                 BinOp::Sub => ConstantValue::Float((a - b).to_bits()),
                 BinOp::Mul => ConstantValue::Float((a * b).to_bits()),
                 BinOp::Div => ConstantValue::Float((a / b).to_bits()),
-                BinOp::Eq => ConstantValue::Bool(a == b),
-                BinOp::Ne => ConstantValue::Bool(a != b),
-                BinOp::Lt => ConstantValue::Bool(a < b),
-                BinOp::Le => ConstantValue::Bool(a <= b),
-                BinOp::Gt => ConstantValue::Bool(a > b),
-                BinOp::Ge => ConstantValue::Bool(a >= b),
                 _ => return None,
             }
         }

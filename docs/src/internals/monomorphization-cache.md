@@ -136,7 +136,7 @@ query kind 使用固定 `u16` 编号和独立 schema 版本。当前注册表为
 | 23 | `FunctionAnalysisSummary` | `MonoKey` + analysis policy + world 输入（schema 5） | completed SCC 中的函数摘要投影 |
 | 24 | `WholeProgramAnalysis` | closed-world instance graph + analysis policy + late table（schema 7，输入含冻结 HIR 指纹、generic GIR 指纹与实例图/late 指纹） | 排序摘要、world-local 证明事实与按调用闭包传播的预算耗尽 owner 表 |
 | 25 | `FreezeTypeUniverse` | closed-world instance graph（schema 1；实例 world schema 6） | `TypeUniverseKey`、类型序列与稠密编号 |
-| 26 | `EvaluateLateComptime` | `LateConstKey` + `TypeUniverseKey` + registry（逐表达式 schema 4，LIR 聚合依赖 schema 1） | 固定形状 late 标量聚合与类型重定位 |
+| 26 | `EvaluateLateComptime` | `LateConstKey` + `TypeUniverseKey` + registry（逐表达式 schema 5，LIR 聚合依赖 schema 1） | 固定形状 late 标量聚合与类型重定位 |
 | 27 | `AnalysisSccSummary` | 排序 `MonoKey` 集 + analysis policy + world 输入（schema 5） | 完整 SCC 摘要固定点 |
 | 28 | `PublicFunctionSummary` | `MonoKey` + analysis semantics revision + public policy revision + 已完成 world 的结果指纹（schema 2） | 内容寻址跨 package 摘要 |
 | 29 | `EscapeAndPlacement` | 放置前 GIR 指纹 + 分析输入指纹 + 冻结 HIR 指纹（schema 5，域 `gugu-escape-placement-v1`） | `PlacementWorldV1` |
