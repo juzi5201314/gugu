@@ -160,6 +160,8 @@ runtime 契约签名的记录目录不计入 executable mono/GIR/LIR body 数量
 
 格式化源码并写回规范排版，具体规则见[格式化与代码风格](format-style.md)。`--check` 只检查不写入，存在差异时退出码为 `1`；默认处理当前包，`-p <package>` 选择单个成员，`--all` 和 `--workspace` 都选择整个工作区；单包选择与整工作区选择不能同时指定。该命令不执行 `build.gg`、不下载依赖，也不改写 `vendor/`、`target/` 或清单。
 
+例如 `gugu fmt --test basic` 不能只格式化测试文件，因此会报错并保持所有源码不变。若要预览包内所有文件的变化，改用 `gugu fmt --check`；在工作区内可加 `-p <package>` 限定成员。
+
 写回模式先检查全部所选文件。若后面的文件有语法错误，前面的文件也保留原文；写回阶段则逐个替换文件，不保证整批回滚。`--check` 仍按扫描顺序报告差异。
 
 格式化时使用生效的 `--target-dir` 和 `--cache-dir`（也可由环境或配置提供）识别生成目录。例如 `gugu fmt --all --target-dir out` 不会把 `out/` 中生成的 `.gg` 当成源码。

@@ -17,6 +17,9 @@ fn select_packages<'a>(
     all: bool,
     options: &GlobalArgs,
 ) -> Result<Vec<&'a Package>, String> {
+    if let Some(message) = crate::SelectionScope::Format.conflict(options) {
+        return Err(message);
+    }
     let all = all || options.workspace;
     if all && options.package.is_some() {
         return Err("gugu fmt 的 `-p` 不能与 `--all` 或 `--workspace` 同用".to_owned());
@@ -372,6 +375,34 @@ mod tests {
         assert!(selected(Some("old"), false, false).is_err());
         assert!(selected(Some("util"), true, false).is_err());
         assert!(selected(Some("util"), false, true).is_err());
+    }
+
+    #[test]
+    fn formatter_rejects_target_and_feature_filters_before_scanning() {
+        use clap::Parser;
+
+        let dir = formatter_workspace();
+        let project = Project::discover(dir.path()).unwrap();
+        for args in [
+            &["--lib"][..],
+            &["--bin"],
+            &["--bin", "app"],
+            &["--test", "basic"],
+            &["--bench", "speed"],
+            &["--example", "demo"],
+            &["--all-targets"],
+            &["--features", "extra"],
+            &["--all-features"],
+            &["--no-default-features"],
+        ] {
+            let cli =
+                crate::Cli::try_parse_from(["gugu", "fmt"].into_iter().chain(args.iter().copied()))
+                    .unwrap();
+            for all in [false, true] {
+                let error = select_packages(&project, all, &cli.global).unwrap_err();
+                assert!(error.contains(args[0]), "{args:?}: {error}");
+            }
+        }
     }
 
     #[test]

@@ -230,6 +230,19 @@ fn fmt_help_explains_read_only_check_and_workspace_selection() {
     for detail in ["不写回", "退出码为 1", "工作区的全部成员"] {
         assert!(help.contains(detail), "缺少 {detail}：{help}");
     }
+    for flag in [
+        "--lib",
+        "--bin",
+        "--test",
+        "--bench",
+        "--example",
+        "--all-targets",
+        "--features",
+        "--all-features",
+        "--no-default-features",
+    ] {
+        assert!(!help.contains(flag), "{flag}: {help}");
+    }
     for flags in [["--check", "--all"], ["--all", "--check"]] {
         let cli = Cli::try_parse_from(["gugu", "fmt", flags[0], flags[1]]).unwrap();
         assert!(matches!(

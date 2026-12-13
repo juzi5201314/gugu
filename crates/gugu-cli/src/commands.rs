@@ -159,7 +159,7 @@ fn write_new(path: &Path, body: &str) -> Result<bool, String> {
 
 /// 写入前先校验骨架类型；纯工作区没有 package 名。
 fn scaffold_package_name(dir: &Path, options: &GlobalArgs) -> Result<Option<String>, String> {
-    if let Some(message) = crate::ProjectlessMode::Scaffold.conflict(options) {
+    if let Some(message) = crate::SelectionScope::Scaffold.conflict(options) {
         return Err(message);
     }
     if options.workspace {

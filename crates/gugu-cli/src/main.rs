@@ -248,12 +248,11 @@ fn execution_options(command: clap::Command) -> clap::Command {
     }
 }
 
-// clap 把全局选项传给子命令后，再为骨架命令收窄 --bin，避免吞掉 new 的路径。
-fn scaffold_options(command: clap::Command) -> clap::Command {
-    hide_options(
+// 骨架命令和 fmt 都不按已有的目标或特性筛选源码。
+fn package_options(command: clap::Command) -> clap::Command {
+    let command = hide_options(
         command,
         &[
-            "package",
             "test",
             "bench",
             "example",
@@ -262,25 +261,31 @@ fn scaffold_options(command: clap::Command) -> clap::Command {
             "no_default_features",
             "all_features",
         ],
-    )
-    .mut_arg("bin", |arg| {
-        arg.num_args(0)
-            .value_name(None)
-            .help("创建可执行包（默认），不接收目标名。")
-    })
-    .mut_arg("lib", |arg| arg.help("创建库包。"))
-    .mut_arg("workspace", |arg| {
-        arg.help("创建工作区根目录，不能与 --lib 或 --bin 同用。")
-    })
+    );
+    if command.get_name() == "fmt" {
+        return hide_options(command, &["lib", "bin"]);
+    }
+    // 骨架命令复用 --bin 指定包类型，不能吞掉 new 的路径。
+    command
+        .mut_arg("package", |arg| arg.hide(true))
+        .mut_arg("bin", |arg| {
+            arg.num_args(0)
+                .value_name(None)
+                .help("创建可执行包（默认），不接收目标名。")
+        })
+        .mut_arg("lib", |arg| arg.help("创建库包。"))
+        .mut_arg("workspace", |arg| {
+            arg.help("创建工作区根目录，不能与 --lib 或 --bin 同用。")
+        })
 }
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
     /// 创建新 package 或 workspace。
-    #[command(defer = scaffold_options)]
+    #[command(defer = package_options)]
     New { path: PathBuf },
     /// 在当前目录初始化 package 或 workspace。
-    #[command(defer = scaffold_options)]
+    #[command(defer = package_options)]
     Init,
     /// 编译一个单文件入口或空 package。
     Build { file: Option<PathBuf> },
@@ -309,6 +314,7 @@ pub(crate) enum Command {
         args: Vec<OsString>,
     },
     /// 默认格式化当前包；-p 选择成员，--all 或 --workspace 选择全部成员。
+    #[command(defer = package_options)]
     Fmt {
         /// 只检查，不写回；发现格式差异时退出码为 1。
         #[arg(long)]
@@ -835,7 +841,7 @@ fn run_compile(file: Option<PathBuf>, options: &GlobalArgs, check_only: bool) ->
     let Some(file) = file else {
         return run_project_compile(options, target, check_only);
     };
-    if let Some(message) = ProjectlessMode::SingleFile.conflict(options) {
+    if let Some(message) = SelectionScope::SingleFile.conflict(options) {
         emit_cli_error(format, &message);
         return 2;
     }
@@ -869,20 +875,21 @@ fn run_compile(file: Option<PathBuf>, options: &GlobalArgs, check_only: bool) ->
     compilation.exit_code()
 }
 
-/// 无现有项目可供选择的命令；创建骨架时复用三种选项来指定包类型。
-enum ProjectlessMode {
+/// 不按已有编译目标或特性选择源码的命令。
+enum SelectionScope {
     SingleFile,
     Scaffold,
+    Format,
 }
 
-impl ProjectlessMode {
+impl SelectionScope {
     fn conflict(&self, options: &GlobalArgs) -> Option<String> {
-        let single = matches!(self, Self::SingleFile);
+        let scaffold = matches!(self, Self::Scaffold);
         let conflicts = [
-            options.package.is_some().then_some("-p/--package"),
-            (single && options.workspace).then_some("--workspace"),
-            (single && options.lib).then_some("--lib"),
-            (single && options.bin.is_some()).then_some("--bin"),
+            (!matches!(self, Self::Format) && options.package.is_some()).then_some("-p/--package"),
+            (matches!(self, Self::SingleFile) && options.workspace).then_some("--workspace"),
+            (!scaffold && options.lib).then_some("--lib"),
+            (!scaffold && options.bin.is_some()).then_some("--bin"),
             options.test.is_some().then_some("--test"),
             options.bench.is_some().then_some("--bench"),
             options.example.is_some().then_some("--example"),
@@ -901,6 +908,7 @@ impl ProjectlessMode {
         let mode = match self {
             Self::SingleFile => "单文件编译模式",
             Self::Scaffold => "`new` 和 `init`",
+            Self::Format => "`gugu fmt` 只按包选择源码，",
         };
         (!names.is_empty()).then(|| format!("{mode}不支持参数：{names}"))
     }

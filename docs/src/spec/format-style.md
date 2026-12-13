@@ -24,6 +24,8 @@
 
 `gugu fmt -p <package>` 只处理指定成员，可按短名或 `owner/name` 选择，不要求当前目录本身是 package。指定成员与 `--all` 或 `--workspace` 冲突；包不存在或短名不唯一时也报用法错误，退出码为 `2`，不改写任何源码。无根包的工作区根必须显式选择成员或整个工作区。以上选择对写回和 `--check` 同样生效。
 
+格式化的最小选择单位是包，不是编译目标。指定 `--lib`、`--bin`、`--test`、`--bench`、`--example`、`--all-targets`、`--features`、`--all-features` 或 `--no-default-features` 时，命令在扫描待格式化文件前以退出码 `2` 拒绝，不能忽略这些参数后改写整个包。选项位于 `fmt` 前后、是否指定 `--check`，都不影响这条规则。
+
 遇到另有 `gugu.toml` 的子目录时，当前 package 的扫描在此停止。若根 package 的 `packages/util/` 是 workspace 成员，根目录下的 `gugu fmt` 不会格式化它；`gugu fmt --all` 则把它作为独立成员处理一次。被 `workspace.exclude` 排除的包和未列入成员的嵌套包在两种模式下都不会随父包处理。`--check` 采用相同的文件选择规则，不重复报告成员文件。需要处理多个成员时请显式使用 `--all`，入选文件的排版及诊断位置规则不变。
 
 `gugu fmt` 不格式化 `gugu.toml`、`gugu.lock` 或外部依赖源码。清单和锁文件的字段顺序、路径表示与发布约束由[包、依赖与构建模型](packages-builds.md)和[发布与生态](publishing-ecosystem.md)规定。编辑器可以在保存时调用 `gugu fmt`，但不能用自定义排版器宣称源码符合 Gugu 规范。

@@ -270,7 +270,7 @@ fn single_file_mode_rejects_project_selectors() {
 
     // 纯单文件输入不触发任何冲突。
     assert!(
-        super::ProjectlessMode::SingleFile
+        super::SelectionScope::SingleFile
             .conflict(&base())
             .is_none()
     );
@@ -279,7 +279,7 @@ fn single_file_mode_rejects_project_selectors() {
     let mut with_package = base();
     with_package.package = Some("demo".to_owned());
     assert_eq!(
-        super::ProjectlessMode::SingleFile
+        super::SelectionScope::SingleFile
             .conflict(&with_package)
             .as_deref(),
         Some("单文件编译模式不支持参数：-p/--package")
@@ -288,7 +288,7 @@ fn single_file_mode_rejects_project_selectors() {
     let mut with_workspace = base();
     with_workspace.workspace = true;
     assert_eq!(
-        super::ProjectlessMode::SingleFile
+        super::SelectionScope::SingleFile
             .conflict(&with_workspace)
             .as_deref(),
         Some("单文件编译模式不支持参数：--workspace")
@@ -299,7 +299,7 @@ fn single_file_mode_rejects_project_selectors() {
     combined.lib = true;
     combined.all_targets = true;
     assert_eq!(
-        super::ProjectlessMode::SingleFile
+        super::SelectionScope::SingleFile
             .conflict(&combined)
             .as_deref(),
         Some("单文件编译模式不支持参数：--lib、--all-targets")
