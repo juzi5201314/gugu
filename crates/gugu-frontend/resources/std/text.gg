@@ -157,6 +157,32 @@ pub unsafe fn alloc_bytes(length: int) &[byte] {
     unsafe { std.runtime.alloc_bytes(uint(length)) }
 }
 
+// Two-Way 查找的临界分解：分别按正序、逆序求最大后缀的起点与周期。
+fn maximal_suffix(data: &[byte], ascending: bool) (int, int) {
+    let start = 0
+    let candidate = 1
+    let matched = 0
+    let period = 1
+    while candidate + matched < data.len() {
+        let a = data[start + matched]
+        let b = data[candidate + matched]
+        if a == b {
+            matched += 1
+            if matched == period { candidate += period; matched = 0 }
+        } else if (a < b) == ascending {
+            start = candidate
+            candidate += 1
+            matched = 0
+            period = 1
+        } else {
+            candidate += matched + 1
+            matched = 0
+            period = candidate - start
+        }
+    }
+    (start, period)
+}
+
 impl Bytes {
     pub fn new() Bytes {
         let empty: [byte; 0] = []
@@ -200,6 +226,52 @@ impl Bytes {
         if index < 0 || index > self.data.len() { panic("byte split out of range") }
         (Bytes { data: self.data[..index] }, Bytes { data: self.data[index..] })
     }
+
+    /// 返回首个匹配在当前视图内的字节偏移，未匹配返回 None；空模式在偏移 0 匹配。
+    pub fn find(self: &Self, pattern: Bytes) Option[int] {
+        let size = pattern.len()
+        if size == 0 { return Some(0) }
+        if size > self.len() { return None }
+        if size == 1 {
+            for i in 0..self.len() {
+                if self.data[i] == pattern.data[0] { return Some(i) };
+            }
+            return None
+        }
+        // 先从临界点向右比较，再回查左半段。周期模式沿用重叠前缀，避免反复扫描。
+        let (split, shift) = maximal_suffix(pattern.data, true)
+        let (other, period) = maximal_suffix(pattern.data, false)
+        if other > split { split = other; shift = period }
+        let overlap = size - shift
+        for i in 0..split {
+            if pattern.data[i] != pattern.data[i + shift] {
+                shift = if split > size - split { split } else { size - split }
+                overlap = 0
+                break
+            };
+        }
+        let start = 0
+        let known = 0
+        while start <= self.len() - size {
+            let i = if split > known { split } else { known }
+            while i < size && self.data[start + i] == pattern.data[i] { i += 1 }
+            if i < size {
+                start += i - split + 1
+                known = 0
+                continue
+            }
+            i = split
+            while i > known && self.data[start + i - 1] == pattern.data[i - 1] { i -= 1 }
+            if i <= known { return Some(start) }
+            start += shift
+            known = overlap
+        }
+        None
+    }
+
+    /// 判断当前视图是否包含原始字节模式，不要求 UTF-8。
+    pub fn contains(self: &Self, pattern: Bytes) bool =
+        match self.find(pattern) { Some(_) => true, None => false }
 
     pub fn starts_with(self: &Self, prefix: Bytes) bool {
         if prefix.len() > self.len() { return false }
@@ -478,6 +550,13 @@ impl string {
         }
         None
     }
+
+    /// 返回首个匹配的 UTF-8 字节偏移，未匹配返回 None；空模式在偏移 0 匹配。
+    pub fn find(self: &Self, pattern: string) Option[int] =
+        self.bytes_view().find(pattern.bytes_view())
+    /// 精确判断是否包含模式，不做大小写折叠或规范化。
+    pub fn contains(self: &Self, pattern: string) bool =
+        self.bytes_view().contains(pattern.bytes_view())
 
     pub fn starts_with(self: &Self, prefix: string) bool =
         self.bytes_view().starts_with(prefix.bytes_view())

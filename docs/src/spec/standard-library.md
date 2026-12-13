@@ -184,6 +184,8 @@ fn truncate(self: &Self, byte_len: int)
 fn replace_range(self: &Self, range: Range, value: string)
 fn byte_at(self: &Self, byte_offset: int) Option[byte]
 fn char_at(self: &Self, scalar_index: int) Option[char]
+fn find(self: &Self, pattern: string) Option[int]
+fn contains(self: &Self, pattern: string) bool
 fn starts_with(self: &Self, prefix: string) bool
 fn ends_with(self: &Self, suffix: string) bool
 fn strip_prefix(self: &Self, prefix: string) Option[string]
@@ -196,6 +198,8 @@ fn normalize(self: &Self, form: NormalizationForm) string
 `len`、capacity、range 与修改位置都按 byte 计。`char_at` 按 Unicode scalar 计并允许线性复杂度；需要全量处理时使用 `chars()`。`cap()` 不小于 `len()`；`with_capacity`、`reserve` 与 `shrink_to_fit` 只是容量提示，不改变内容。负 capacity、负 additional 或负索引 panic。`insert`、`remove`、`truncate`、`replace_range` 和 string range 的端点必须在范围内且位于 UTF-8 scalar 边界，否则 panic。
 
 `byte_at` 返回对应 UTF-8 byte，不要求索引位于 scalar 边界；`char_at` 返回对应的完整 Unicode scalar。非负索引达到或超过各自长度时返回 `None`，空字符串的任何非负索引也返回 `None`。两者的负索引始终 panic，包括空字符串；不修改接收者。
+
+`find` 按 UTF-8 字节精确查找，返回首个匹配起点的**字节偏移** `Some(offset)`，未匹配返回 `None`；`contains` 只判断是否有匹配。空模式总是匹配偏移 0，包括接收者为空时。非空 string 模式的匹配起止点必然是 UTF-8 标量边界；查找不折叠大小写，也不做 Unicode 规范化。
 
 `starts_with`、`ends_with` 按 UTF-8 字节精确匹配前缀或后缀，不折叠大小写，也不做 Unicode 规范化。`strip_prefix`、`strip_suffix` 匹配时只去掉一次，返回剩余部分的 `Some` 快照；不匹配时返回 `None`，即使按待匹配串长度切分会落在多字节字符中间也不会 panic。空串是任意 string 的前缀和后缀，去掉空串返回原值的快照；去掉完整匹配返回 `Some("")`。这四个方法均不修改接收者。
 
@@ -243,6 +247,8 @@ fn is_empty(self: &Self) bool
 fn get(self: &Self, index: int) Option[byte]
 fn slice(self: &Self, range: Range) Bytes
 fn split_at(self: &Self, index: int) (Bytes, Bytes)
+fn find(self: &Self, pattern: Bytes) Option[int]
+fn contains(self: &Self, pattern: Bytes) bool
 fn starts_with(self: &Self, prefix: Bytes) bool
 fn ends_with(self: &Self, suffix: Bytes) bool
 fn copy_to(self: &Self, destination: &[byte]) int
@@ -251,6 +257,8 @@ fn thaw(self: &Self) ByteBuffer
 ```
 
 `string.bytes_view()` 创建零拷贝 Bytes，并 seal string backing。之后修改 string 必须分离，Bytes 内容保持稳定。需要可变 byte 存储时使用 `Vec[byte]` 或 I/O 缓冲类型；从任意可写切片构造 Bytes 必须复制，不能让安全代码通过别名修改快照。
+
+`Bytes.find` 与 `Bytes.contains` 只在当前区间内查找原始 byte 子串，不要求合法 UTF-8。首个匹配的偏移相对于当前区间起点；空模式匹配偏移 0，没有匹配则分别返回 `None` 和 `false`。
 
 `slice(range)` 返回共享同一不可变 backing 的半开区间快照，区间相对于当前 Bytes，嵌套 slice 仍不复制 byte。必须满足 `0 <= range.start <= range.end <= len()`，否则 panic；空区间合法，byte 边界不要求对齐 UTF-8 字符。`iter()` 返回按索引顺序复制 byte 的迭代器，实现 `Iter[Item = byte]` 和 `IntoIter`，可用于 `for byte in bytes.iter()`；迭代器保留创建时快照，耗尽后的 `next()` 始终返回 `None`。
 

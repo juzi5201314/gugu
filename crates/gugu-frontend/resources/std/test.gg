@@ -200,21 +200,6 @@ fn write_uint(fd: uint, value: uint) {
     unsafe { _ = std.runtime.report_write(fd, std.ptr.addr_of(buffer[cursor]), uint(20 - cursor)) }
 }
 
-fn contains(hay: string, needle: string) bool {
-    let hb = sb(hay)
-    let nb = sb(needle)
-    if nb.len() == 0 { return true }
-    if nb.len() > hb.len() { return false }
-    let i = 0
-    while i + nb.len() <= hb.len() {
-        let j = 0
-        while j < nb.len() && hb[i + j] == nb[j] { j = j + 1 }
-        if j == nb.len() { return true }
-        i = i + 1
-    }
-    false
-}
-
 fn str_eq(left: string, right: string) bool = left == right
 
 fn is_flag(text: string) bool {
@@ -282,7 +267,7 @@ pub fn __run_tests(
     for i in 0..int(count) {
         let id = uint(i)
         let nm = name(id)
-        if string_len(args.filter) != 0 && !contains(nm, args.filter) { continue }
+        if string_len(args.filter) != 0 && !nm.contains(args.filter) { continue }
         if args.list {
             write_str(1, nm)
             write_str(1, ": test\n")

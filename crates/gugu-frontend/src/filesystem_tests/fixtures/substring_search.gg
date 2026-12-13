@@ -1,0 +1,19 @@
+//! 只按原始字节查找，不做 Unicode 归一化。
+use std.io.{println}
+use std.text.{Bytes}
+
+fn main() {
+    let text = "A茶🍵茶🍵"
+    println(text.find("🍵"), ":", text.find("茶🍵"), ":", text.contains("🍵茶"))
+    println(text.find("茶a"), ":", "é".contains("e\u{301}"), ":", "gugu".contains("GU"))
+    println("".find(""), ":", text.contains(""), ":", "".find("a"))
+    println("ababababaca".find("ababaca"), ":", "abababab".find("baba"))
+    println("aaaaab".find("aaab"), ":", "aaaaa".find("aaab"))
+    println("banana".find("a"), ":", "banana".find("x"), ":", "abc".find("abcd"))
+    let data: [byte; 8] = [255, 1, 0, 255, 0, 255, 0, 2]
+    let bytes = Bytes::copy_from(&data)
+    let middle = bytes.slice(1..7)
+    let pattern = bytes.slice(2..5)
+    println(middle.find(pattern), ":", middle.contains(pattern), ":", pattern.find(pattern))
+    println(middle.find(bytes.slice(6..8)), ":", middle.find(Bytes::new()))
+}
