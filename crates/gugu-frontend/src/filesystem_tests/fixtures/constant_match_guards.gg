@@ -1,0 +1,33 @@
+//! 模式先绑定，守卫失败时只丢弃本臂的局部槽。
+use std.io.{println}
+
+fn score(n: int) int {
+    let visits = 0
+    let value = match ({ visits += 1; n }) {
+        99 if 1 / 0 == 0 => -1,
+        x if { visits += 10; x == 0 } => 100,
+        x if { visits += 100; x > 0 } => x + 10,
+        _ => 3,
+    }
+    visits * 1000 + value
+}
+
+fn width() int {
+    let top: int = 7
+    match (u128(-1), 4) {
+        (top, n) if top >> 127 == 1 => n,
+        _ => top,
+    }
+}
+
+const EARLY: int = score(4)
+const LATE: int = score(4) + type_id_count() - type_id_count()
+const ZERO: int = score(0)
+const NEGATIVE: int = score(-1)
+const WIDTH: int = width()
+
+fn main() {
+    let slots: [byte; width()] = [0; width()]
+    println(EARLY, ":", LATE, ":", score(4))
+    println(ZERO, ":", NEGATIVE, ":", WIDTH, ":", slots.len())
+}

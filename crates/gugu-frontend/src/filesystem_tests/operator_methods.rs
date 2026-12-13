@@ -113,6 +113,14 @@ fn shifts_agree_across_constant_evaluation_specialization_and_runtime() {
 }
 
 #[test]
+fn guarded_matches_preserve_binding_scope_and_effect_order_in_every_phase() {
+    check_order(
+        include_str!("fixtures/constant_match_guards.gg"),
+        b"111014:111014:111014\n11100:111003:4:4\n",
+    );
+}
+
+#[test]
 fn constant_match_uses_half_open_ranges_and_typed_literal_values() {
     check_order(
         include_str!("fixtures/constant_match_ranges.gg"),

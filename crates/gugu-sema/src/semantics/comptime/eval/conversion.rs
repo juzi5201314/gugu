@@ -119,7 +119,10 @@ impl Model<'_> {
                     .as_slice(&arena.match_arms)
                     .iter()
                     .find(|arm| {
-                        arena.exprs[arm.body.0 as usize].span.contains(span)
+                        (arena.exprs[arm.body.0 as usize].span.contains(span)
+                            || arm.guard.is_some_and(|guard| {
+                                arena.exprs[guard.0 as usize].span.contains(span)
+                            }))
                             && self.constant_pattern_binds(module, arm.pat, name)
                     })
                     .map(|arm| (arm.pat, scrutinee)),

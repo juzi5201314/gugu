@@ -150,6 +150,45 @@ fn constant_group_hints_distinguish_missing_and_explicit_integer_widths() {
 }
 
 #[test]
+fn match_guards_run_in_pattern_scope_and_only_after_a_match() {
+    for (body, expected) in [
+        (
+            "match 7 { 0 if 1 / 0 > 0 => -1, n if n > 0 => n, _ => 0 }",
+            7,
+        ),
+        ("match 7 { n if n < 0 => 1 / 0, _ => 4 }", 4),
+        (
+            "match 7 { n if n > 0 => 2, _ if 1 / 0 > 0 => -1, _ => 0 }",
+            2,
+        ),
+        (
+            "{ let x: int = 3; match (u128(-1), 5) { (x, n) if x >> 127 == 1 => n, _ => x } }",
+            5,
+        ),
+        ("{ let x = 3; match 7 { x if x == 0 => -1, _ => x } }", 3),
+        (
+            "{ let hits = 0; let v = match 7 { n if { hits += 1; n < 0 } => 0, n => n }; hits + v }",
+            8,
+        ),
+    ] {
+        let source = format!("fn compute() int = {body}\nconst OUTPUT = compute()");
+        assert_eq!(
+            evaluate_last_constant(&source).unwrap(),
+            ConstantValue::Int(expected),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn a_panic_in_a_reached_match_guard_is_not_a_mismatch() {
+    let source =
+        "fn compute() int = match 1 { x if x / 0 > 0 => x, _ => 2 }\nconst OUTPUT = compute()";
+    let error = evaluate_last_constant(source).unwrap_err();
+    assert_eq!(error.code(), DiagnosticCode::ComptimePanic);
+}
+
+#[test]
 fn constant_range_patterns_exclude_the_upper_endpoint() {
     for (value, pattern, expected) in [
         ("2", "2..5", 1),

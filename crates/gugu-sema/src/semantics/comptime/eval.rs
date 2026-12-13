@@ -1246,23 +1246,19 @@ impl Model<'_> {
         let arena = &self.modules[module].arena;
         let scrutinee = self.value(module, scrutinee, state)?;
         for arm in arms.as_slice(&arena.match_arms) {
-            if arm.guard.is_some() {
-                return Err(self.fail(module, expression, "comptime match 不支持守卫"));
-            }
-            state.frames.push(Vec::new());
-            match self.match_pattern(module, arm.pat, &scrutinee, state) {
-                Ok(true) => {
-                    let result = self.hinted_value(module, arm.body, state, hint);
-                    state.frames.pop();
-                    return result;
+            let selected = state.with_scope(|state| {
+                if self.match_pattern(module, arm.pat, &scrutinee, state)?
+                    && arm
+                        .guard
+                        .map_or(Ok(true), |guard| self.condition(module, guard, state))?
+                {
+                    self.hinted_value(module, arm.body, state, hint).map(Some)
+                } else {
+                    Ok(None)
                 }
-                Ok(false) => {
-                    state.frames.pop();
-                }
-                Err(error) => {
-                    state.frames.pop();
-                    return Err(error);
-                }
+            })?;
+            if let Some(value) = selected {
+                return Ok(value);
             }
         }
         Err(self.fail(module, expression, "comptime match 没有匹配分支"))
