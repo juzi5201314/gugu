@@ -1,0 +1,27 @@
+//! 同一分支组内的整数字面量应跟随有明确位宽的分支或元素。
+use std.io.{println}
+
+fn checked_values() int {
+    let max: u128 = 340282366920938463463374607431768211455
+    let half: u128 = 170141183460469231731687303715884105727
+    let tiny: byte = 0
+    let high = if true { max } else { 0 }
+    let picked = match (max, 1) { (value, _) => value }
+    let array = [0, max, 1]
+    let pairs = [(max, 0), (1, max)]
+    let shift = match 0 { 0 => 1 << 8, _ => tiny }
+    let words = [1 << 70, max]
+    let score = 0
+    if high / 2 == half { score += 1 }
+    if picked >> 127 == 1 { score += 2 }
+    if array[1] % 2 == 1 { score += 4 }
+    if pairs[0].0 / 2 == half && pairs[1].1 / 2 == half { score += 8 }
+    if shift == 1 { score += 16 }
+    if words[0] == 1180591620717411303424 { score += 32 }
+    score
+}
+
+const EARLY: int = checked_values()
+const LATE: int = checked_values() + type_id_count() - type_id_count()
+
+fn main() { println(EARLY, ":", LATE, ":", checked_values()) }

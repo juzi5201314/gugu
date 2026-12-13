@@ -172,7 +172,10 @@ impl Model<'_> {
         let arena = &self.modules[module].arena;
         match arena.pats[pattern.0 as usize].kind {
             PatKind::Ident(binding) => binding == name,
-            PatKind::Tuple(patterns) => patterns
+            PatKind::At {
+                name: binding, pat, ..
+            } => binding == name || self.constant_pattern_binds(module, pat, name),
+            PatKind::Tuple(patterns) | PatKind::Or(patterns) => patterns
                 .as_slice(&arena.pat_ids)
                 .iter()
                 .any(|&pattern| self.constant_pattern_binds(module, pattern, name)),
@@ -187,13 +190,34 @@ impl Model<'_> {
         name: crate::intern::Symbol,
         ty: Ty,
     ) -> Result<Ty, Diagnostic> {
-        let mut bindings = Vec::new();
-        self.bind_constant_type(module, pattern, ty, &mut bindings)?;
-        Ok(bindings
-            .into_iter()
-            .find(|(binding, _)| *binding == name)
-            .expect("已确认模式包含该绑定")
-            .1)
+        let arena = &self.modules[module].arena;
+        let pattern = &arena.pats[pattern.0 as usize];
+        let missing = || self.error_at(&pattern.span, "常量模式与绑定类型不匹配");
+        match (&pattern.kind, ty) {
+            (PatKind::Ident(binding) | PatKind::At { name: binding, .. }, ty)
+                if *binding == name =>
+            {
+                Ok(ty)
+            }
+            (PatKind::At { pat, .. }, ty) => {
+                self.constant_pattern_binding_type(module, *pat, name, ty)
+            }
+            (PatKind::Tuple(parts), Ty::Tuple(types)) if parts.len as usize == types.len() => {
+                let (&part, ty) = parts
+                    .as_slice(&arena.pat_ids)
+                    .iter()
+                    .zip(types)
+                    .find(|(part, _)| self.constant_pattern_binds(module, **part, name))
+                    .ok_or_else(missing)?;
+                self.constant_pattern_binding_type(module, part, name, ty)
+            }
+            (PatKind::Or(parts), ty) => {
+                // 各选项必须绑定同名同类型的变量，由模式检查器负责验证。
+                let &part = parts.as_slice(&arena.pat_ids).first().ok_or_else(missing)?;
+                self.constant_pattern_binding_type(module, part, name, ty)
+            }
+            _ => Err(missing()),
+        }
     }
 }
 

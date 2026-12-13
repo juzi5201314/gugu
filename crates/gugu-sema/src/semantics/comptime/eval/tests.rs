@@ -55,6 +55,101 @@ fn evaluate_last_constant(source: &str) -> Result<ConstantValue, Diagnostic> {
 }
 
 #[test]
+fn constant_branches_and_array_elements_retain_width_and_signedness() {
+    for (body, expected) in [
+        (
+            "let n = if true { u128(-1) } else { 1 / 0 }; n / 2",
+            i128::MAX,
+        ),
+        ("let n = match 0 { 0 => u128(-1), _ => 0 }; n >> 127", 1),
+        ("let n = [0, u128(-1), 1]; n[1] % 2", 1),
+        (
+            "let n = [(u128(-1), 0), (1, u128(-1))]; n[1].1 / 2",
+            i128::MAX,
+        ),
+        (
+            "let n = if true { [u128(-1), 0] } else { [0; 2] }; n[0] / 2",
+            i128::MAX,
+        ),
+        (
+            "let n = match (1, u128(-1)) { (1, x @ _) => x, _ => 0 }; n / 2",
+            i128::MAX,
+        ),
+        (
+            "let n = match (1, u128(-1)) { (1, x) | (2, x) => x, _ => 0 }; n / 2",
+            i128::MAX,
+        ),
+        (
+            "let n = if true { let x = u128(-1); x } else { 0 }; n / 2",
+            i128::MAX,
+        ),
+    ] {
+        let source = format!("fn compute() u128 {{ {body} }}\nconst OUTPUT = compute()");
+        assert_eq!(
+            evaluate_last_constant(&source).unwrap(),
+            ConstantValue::Int(expected),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn constant_shifts_use_sibling_types_before_evaluating_the_selected_branch() {
+    for (body, expected) in [
+        ("let n = if true { 1 << 70 } else { u128(0) }; n", 1 << 70),
+        ("let n = match 1 { 1 => 1 << 70, _ => u128(0) }; n", 1 << 70),
+        ("let n = [1 << 70, u128(0)]; n[0]", 1 << 70),
+        ("let n: u128 = if true { 1 << 70 } else { 0 }; n", 1 << 70),
+        (
+            "let n = if true { (1 << 70, 0) } else { (u128(0), 1) }; n.0",
+            1 << 70,
+        ),
+        ("let n = (1 << 70) + u128(0); n", 1 << 70),
+        (
+            "if (if true { 1 << 70 } else { u128(0) }) > 70 { 1 } else { 0 }",
+            1,
+        ),
+    ] {
+        let source = format!("fn compute() u128 {{ {body} }}\nconst OUTPUT = compute()");
+        assert_eq!(
+            evaluate_last_constant(&source).unwrap(),
+            ConstantValue::Int(expected),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn constant_group_hints_distinguish_missing_and_explicit_integer_widths() {
+    for body in [
+        "let x = if true { $ } else { 0 }; x",
+        "let x = match 1 { 1 => $, _ => 0 }; x",
+        "let x = [$, 0]; x[0]",
+        "let x = [($, true), (1, false)]; x[0].0",
+        "let x = $ + 0; x",
+    ] {
+        let body = body.replace('$', &u128::MAX.to_string());
+        let source = format!("fn compute() u128 {{ {body} }}\nconst OUTPUT = compute()");
+        assert_eq!(
+            evaluate_last_constant(&source).unwrap(),
+            ConstantValue::Int(-1),
+            "{source}"
+        );
+    }
+    for body in [
+        "let x = ((1 << 70) + u128(0), 0); x.0",
+        "if [1 << 70, u128(0)] > [70, 0] { 1 << 70 } else { 0 }",
+    ] {
+        let source = format!("fn compute() u128 {{ {body} }}\nconst OUTPUT = compute()");
+        assert_eq!(
+            evaluate_last_constant(&source).unwrap(),
+            ConstantValue::Int(1 << 70),
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn constant_range_patterns_exclude_the_upper_endpoint() {
     for (value, pattern, expected) in [
         ("2", "2..5", 1),

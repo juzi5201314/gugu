@@ -1,4 +1,5 @@
-//! 仅当未定宽的整数移位需要上下文时才查询类型，不求值另一侧或改变访问顺序。
+//! 按需恢复常量类型，不求值另一侧或改变访问顺序。
+use super::group::Evidence;
 use super::*;
 use crate::ast::TyId;
 
@@ -8,6 +9,12 @@ pub(super) enum Hint<'a> {
     Known(&'a Ty),
     Declared(Option<TyId>),
     Operand(ExprId),
+    Peer(ExprId),
+    Group(
+        &'a Hint<'a>,
+        ExprId,
+        &'a std::cell::OnceCell<Option<Evidence>>,
+    ),
     Argument(DefRef, usize),
     Element(&'a Hint<'a>, usize),
     Field(ExprId, crate::intern::Symbol),
@@ -23,6 +30,9 @@ impl Hint<'_> {
             Self::Operand(id) => model
                 .constant_type_scoped(module, id, &mut stack, &mut Vec::new(), true)
                 .ok(),
+            Self::Peer(id) if untyped(model, module, id) => None,
+            Self::Peer(id) => Self::Operand(id).resolve(model, module, state),
+            Self::Group(..) | Self::Element(..) => self.evidence(model, module, state)?.concrete(),
             Self::Argument(def, index) => {
                 let parsed = &model.modules[def.module];
                 let ItemKind::Function(id) = parsed.arena.items[def.item.0 as usize].kind else {
@@ -39,17 +49,34 @@ impl Hint<'_> {
                     .form_with_context(def.module, param.ty?, &mut stack)
                     .ok()
             }
-            Self::Element(parent, i) => match parent.resolve(model, module, state)? {
-                Ty::Tuple(fields) => fields.into_iter().nth(i),
-                Ty::Array(element, _) | Ty::Slice(element) => Some(*element),
-                _ => None,
-            },
             Self::Field(base, name) => {
                 let ty = Self::Operand(base).resolve(model, module, state)?;
                 model
                     .find_field(&ty, model.name(module, name))
                     .map(|(_, ty, _)| ty)
             }
+        }
+    }
+
+    // 先投影元组或数组，再询问当前元素有没有确定类型。未约束的整数不能
+    // 仅因默认值为 int，就被当成有符号上下文拒绝一个合法的 u128 字面量。
+    fn evidence(self, model: &Model<'_>, module: usize, state: &EvalState) -> Option<Evidence> {
+        match self {
+            Self::Group(parent, expr, cached) => cached
+                .get_or_init(|| {
+                    let mut stack = state.const_stack.clone();
+                    if let Self::Peer(other) = parent {
+                        return model
+                            .common_evidence(module, expr, [expr, *other].into_iter(), &mut stack)
+                            .ok();
+                    }
+                    parent
+                        .evidence(model, module, state)
+                        .or_else(|| model.type_evidence(module, expr, &mut stack).ok())
+                })
+                .clone(),
+            Self::Element(parent, i) => parent.evidence(model, module, state)?.element(i),
+            _ => self.resolve(model, module, state).map(Evidence::fixed),
         }
     }
 }
@@ -61,9 +88,28 @@ pub(super) fn untyped(model: &Model<'_>, module: usize, id: ExprId) -> bool {
         ExprKind::Paren(inner)
         | ExprKind::Comptime(inner)
         | ExprKind::Unsafe(inner)
-        | ExprKind::Unary { expr: inner, .. } => untyped(model, module, inner),
+        | ExprKind::Unary {
+            expr: inner,
+            op: UnOp::BitNot | UnOp::Neg,
+        }
+        | ExprKind::Block {
+            tail: Some(inner), ..
+        } => untyped(model, module, inner),
+        ExprKind::If {
+            then_block,
+            else_branch: Some(other),
+            ..
+        } => untyped(model, module, then_block) && untyped(model, module, other),
+        ExprKind::Match { arms, .. } => {
+            arms.len != 0
+                && arms
+                    .as_slice(&model.modules[module].arena.match_arms)
+                    .iter()
+                    .all(|arm| untyped(model, module, arm.body))
+        }
         ExprKind::Binary { lhs, rhs, op } => {
-            untyped(model, module, lhs)
+            !comparison::is_comparison(op)
+                && untyped(model, module, lhs)
                 && (matches!(op, BinOp::Shl | BinOp::Shr) || untyped(model, module, rhs))
         }
         _ => false,

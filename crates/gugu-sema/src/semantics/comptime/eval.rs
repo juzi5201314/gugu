@@ -25,6 +25,7 @@ pub mod comparison;
 mod conversion;
 mod fields;
 mod generics;
+mod group;
 mod hint;
 mod operations;
 pub mod shift;
@@ -406,6 +407,8 @@ impl Model<'_> {
         let span = &self.modules[module].arena.exprs[expr.0 as usize].span;
         match self.modules[module].arena.exprs[usize::try_from(expr.0).expect("表达式下标")].kind
         {
+            ExprKind::Array(_) | ExprKind::If { else_branch: Some(_), .. } | ExprKind::Match { .. }
+                if lexical => self.group_type(module, expr, stack),
             ExprKind::Literal(LitKind::Int { .. }) => Ok(Ty::int()),
             ExprKind::Literal(LitKind::Char { .. }) => Ok(Ty::Char),
             ExprKind::Literal(LitKind::ByteChar { .. }) => Ok(Ty::Int {
@@ -910,7 +913,9 @@ impl Model<'_> {
             ExprKind::Binary { lhs, rhs, op } => {
                 let shifting = matches!(op, BinOp::Shl | BinOp::Shr);
                 let compared = comparison::is_comparison(op);
-                let left_hint = if compared { Hint::Operand(rhs) } else { hint };
+                let from_peer =
+                    compared || (!shifting && matches!(hint, Hint::None | Hint::Declared(None)));
+                let left_hint = if from_peer { Hint::Peer(rhs) } else { hint };
                 let left = self.hinted_value(module, lhs, state, left_hint)?;
                 if matches!(
                     (&left, op),
@@ -921,8 +926,8 @@ impl Model<'_> {
                 }
                 let right_hint = if shifting {
                     Hint::None
-                } else if compared || matches!(hint, Hint::None) {
-                    Hint::Operand(lhs)
+                } else if from_peer {
+                    Hint::Peer(lhs)
                 } else {
                     hint
                 };
@@ -937,11 +942,15 @@ impl Model<'_> {
             }
             ExprKind::Tuple(elements) if elements.len == 0 => Ok(ConstantValue::Unit),
             ExprKind::Tuple(elements) => {
+                let cached = std::cell::OnceCell::new();
+                let hint = Hint::Group(&hint, expression, &cached);
                 let elements =
                     self.hinted_values(module, elements, state, |i| Hint::Element(&hint, i))?;
                 Ok(ConstantValue::Tuple(elements))
             }
             ExprKind::Array(elements) => {
+                let cached = std::cell::OnceCell::new();
+                let hint = Hint::Group(&hint, expression, &cached);
                 let elements =
                     self.hinted_values(module, elements, state, |i| Hint::Element(&hint, i))?;
                 Ok(ConstantValue::Array(elements))
@@ -1019,6 +1028,8 @@ impl Model<'_> {
                 then_block,
                 else_branch,
             } => {
+                let cached = std::cell::OnceCell::new();
+                let hint = Hint::Group(&hint, expression, &cached);
                 if self.condition(module, cond, state)? {
                     self.hinted_value(module, then_block, state, hint)
                 } else if let Some(else_branch) = else_branch {
@@ -1070,7 +1081,15 @@ impl Model<'_> {
                 state.with_scope(|state| self.block(module, stmts, tail, state, hint))
             }
             ExprKind::Match { scrutinee, arms } => {
-                self.match_value(module, expression, scrutinee, arms, state, hint)
+                let cached = std::cell::OnceCell::new();
+                self.match_value(
+                    module,
+                    expression,
+                    scrutinee,
+                    arms,
+                    state,
+                    Hint::Group(&hint, expression, &cached),
+                )
             }
             ExprKind::TryOp(inner) => match self.value(module, inner, state)? {
                 ConstantValue::ResultOk(value) => Ok(*value),
