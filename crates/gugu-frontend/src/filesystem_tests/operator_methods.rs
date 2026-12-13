@@ -105,6 +105,14 @@ fn constant_match_uses_half_open_ranges_and_typed_literal_values() {
 }
 
 #[test]
+fn constant_full_width_literals_and_arithmetic_match_runtime() {
+    check_order(
+        include_str!("fixtures/constant_full_width.gg"),
+        b"127:127:127\n",
+    );
+}
+
+#[test]
 fn assignment_preserves_place_and_old_value_across_rhs_mutations() {
     check_order(
         include_str!("fixtures/assignment_places.gg"),

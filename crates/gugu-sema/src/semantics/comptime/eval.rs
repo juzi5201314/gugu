@@ -11,6 +11,7 @@ use super::super::super::ast::{
     PatId, PatKind, StmtId, StmtKind, UnOp,
 };
 use super::super::model::{ArrayLength, DefRef, Model, Ty};
+use super::super::numeric;
 use super::super::traits::MemberKind;
 use super::registry::{self, Domain};
 use crate::query::{QueryEngine, QueryKey, QueryKind};
@@ -28,7 +29,7 @@ mod hint;
 mod operations;
 pub mod shift;
 use hint::Hint;
-pub use operations::integer_panic;
+pub use operations::{integer_overflow, integer_panic, wide_arithmetic};
 #[cfg(test)]
 mod source_tests;
 #[cfg(test)]
@@ -427,15 +428,12 @@ impl Model<'_> {
                 }
                 if left != right {
                     // 恢复局部绑定类型时，未标注的整数字面量不应抹去另一侧的显式宽度。
-                    if lexical && matches!(op, BinOp::Div | BinOp::Rem)
+                    if lexical && matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem
+                        | BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor)
                         && matches!((&left, &right), (Ty::Int { .. }, Ty::Int { .. }))
                     {
-                        let literal = |id: ExprId| matches!(
-                            self.modules[module].arena.exprs[id.0 as usize].kind,
-                            ExprKind::Literal(LitKind::Int { .. })
-                        );
-                        if literal(rhs) { return Ok(left); }
-                        if literal(lhs) { return Ok(right); }
+                        if hint::untyped(self, module, rhs) { return Ok(left); }
+                        if hint::untyped(self, module, lhs) { return Ok(right); }
                     }
                     return Err(self.error_at(span, "常量操作数类型不一致"));
                 }
@@ -851,6 +849,16 @@ impl Model<'_> {
         match arena.exprs[expression.0 as usize].kind {
             ExprKind::Literal(lit) => {
                 let value = self.literal_value(module, lit).ok_or_else(fail)?;
+                // 存储位型为负说明幅值至少是 2^127。正字面量处在有符号上下文时
+                // 交由类型检查器指出越界，避免后续运算把它误当成已求出的负数。
+                if matches!(&value, ConstantValue::Int(v) if *v < 0)
+                    && matches!(
+                        hint.resolve(self, module, state),
+                        Some(Ty::Int { signed: true, .. })
+                    )
+                {
+                    return Err(self.fail(module, expression, "整数字面量超出目标类型范围"));
+                }
                 if let ConstantValue::String(text) = &value {
                     state.alloc(text.len() as u64, &span)?;
                 }
@@ -863,12 +871,32 @@ impl Model<'_> {
                 self.hinted_value(module, inner, state, hint)
             }
             ExprKind::Unary { op, expr } => {
-                let inner = self.hinted_value(module, expr, state, hint)?;
+                let negative_literal = op == UnOp::Neg
+                    && matches!(
+                        arena.exprs[expr.0 as usize].kind,
+                        ExprKind::Literal(LitKind::Int { .. })
+                    );
+                let operand_hint = if negative_literal { Hint::None } else { hint };
+                let inner = self.hinted_value(module, expr, state, operand_hint)?;
                 match (op, inner) {
                     (UnOp::Not, ConstantValue::Bool(value)) => Ok(ConstantValue::Bool(!value)),
-                    (UnOp::Neg, ConstantValue::Int(value)) => {
-                        value.checked_neg().map(ConstantValue::Int).ok_or_else(fail)
+                    // 只有紧贴负号的整数字面量能以 2^127 的幅值表示 i128 最小值。
+                    // 对已求出的最小值再次取负仍须检查溢出。
+                    (UnOp::Neg, ConstantValue::Int(i128::MIN)) if negative_literal => {
+                        Ok(ConstantValue::Int(i128::MIN))
                     }
+                    (UnOp::Neg, ConstantValue::Int(i128::MIN))
+                        if matches!(
+                            Hint::Operand(expr).resolve(self, module, state),
+                            Some(Ty::Int { signed: false, .. })
+                        ) =>
+                    {
+                        Err(self.fail(module, expression, "负号要求有符号整数或浮点数"))
+                    }
+                    (UnOp::Neg, ConstantValue::Int(value)) => value
+                        .checked_neg()
+                        .map(ConstantValue::Int)
+                        .ok_or_else(|| integer_overflow(Some(span.clone())).into()),
                     (UnOp::BitNot, ConstantValue::Int(value)) => Ok(ConstantValue::Int(!value)),
                     (UnOp::Neg, ConstantValue::Float(bits)) => {
                         Ok(ConstantValue::Float((-f64::from_bits(bits)).to_bits()))
@@ -1224,7 +1252,9 @@ impl Model<'_> {
                 (literal, _) => literal.as_ref() == Some(value),
             },
             PatKind::NegativeLiteral(lit) => match (self.literal_value(module, lit), value) {
-                (Some(ConstantValue::Int(inner)), ConstantValue::Int(value)) => -inner == *value,
+                (Some(ConstantValue::Int(inner)), ConstantValue::Int(value)) => {
+                    inner.wrapping_neg() == *value
+                }
                 (Some(ConstantValue::Float(bits)), ConstantValue::Float(value)) => {
                     f64::from_bits(*value) == -f64::from_bits(bits)
                 }
@@ -1314,18 +1344,10 @@ impl Model<'_> {
             LitKind::Bool(value) => Some(ConstantValue::Bool(value)),
             LitKind::Char { value, .. } => Some(ConstantValue::Int(i128::from(value as u32))),
             LitKind::ByteChar { value, .. } => Some(ConstantValue::Int(i128::from(value))),
-            LitKind::Int { limbs, .. } => {
-                let mut value = 0i128;
-                for &limb in limbs
-                    .as_slice(&self.modules[module].arena.int_limbs)
-                    .iter()
-                    .rev()
-                {
-                    value = value
-                        .checked_mul(1i128 << 32)?
-                        .checked_add(i128::from(limb))?;
-                }
-                Some(ConstantValue::Int(value))
+            LitKind::Int { .. } => {
+                // 先解码完整幅值，由类型检查器按字面量所在的有符号/无符号域验证范围。
+                let magnitude = numeric::magnitude(&self.modules[module].arena, lit)?;
+                Some(ConstantValue::Int(magnitude as i128))
             }
             LitKind::Float { digits, exp10 } => {
                 let value = format!("{}e{exp10}", self.name(module, digits))

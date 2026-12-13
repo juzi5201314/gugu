@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     Diagnostic, DiagnosticCode,
-    semantics::comptime::eval::{integer_panic, shift},
+    semantics::comptime::eval::{integer_overflow, integer_panic, shift, wide_arithmetic},
 };
 use crate::{
     ast::{AssignOp, BinOp, UnOp},
@@ -223,7 +223,24 @@ impl<'p, 'a> Evaluator<'p, 'a> {
             }
             ExprKind::Unary { operation, value } => match (operation, self.value(frame, *value)?) {
                 (UnOp::Not, Value::Bool(v)) => Ok(Value::Bool(!v)),
-                (UnOp::Neg, Value::Integer(v)) => Ok(Value::Integer(v.wrapping_neg())),
+                (UnOp::Neg, Value::Integer(v)) => {
+                    if v == 1_u128 << 127
+                        && matches!(
+                            self.integer_width(frame.instance, owner.expression_types[id.index()]),
+                            Some(shift::Width {
+                                signed: true,
+                                bits: 128
+                            })
+                        )
+                        && !matches!(
+                            owner.expressions[value.index()].kind,
+                            ExprKind::Literal(hir::Literal::Integer(_))
+                        )
+                    {
+                        return Err(integer_overflow(None).into());
+                    }
+                    Ok(Value::Integer(v.wrapping_neg()))
+                }
                 (UnOp::BitNot, Value::Integer(v)) => Ok(Value::Integer(!v)),
                 (UnOp::Neg, Value::Float(v)) => Ok(Value::Float((-f64::from_bits(v)).to_bits())),
                 _ => Err(invalid("late 不允许指针或引用操作").into()),
@@ -585,6 +602,14 @@ impl<'p, 'a> Evaluator<'p, 'a> {
         self.normalize(instance, ty, value)
     }
 
+    fn integer_width(&self, instance: usize, id: hir::TypeId) -> Option<shift::Width> {
+        let key = self.program.ty(instance, id).ok()?;
+        match self.program.world.universe.record(&key).ok()?.shape {
+            Shape::Int { signed, bits } => Some(shift::Width { signed, bits }),
+            _ => None,
+        }
+    }
+
     fn binary(
         &self,
         instance: usize,
@@ -596,13 +621,7 @@ impl<'p, 'a> Evaluator<'p, 'a> {
         if crate::semantics::comptime::eval::comparison::is_comparison(op) {
             return self.compare(instance, ty, op, &a, &b).map(Value::Bool);
         }
-        let width = |id| {
-            let key = self.program.ty(instance, id).ok()?;
-            match self.program.world.universe.record(&key).ok()?.shape {
-                Shape::Int { signed, bits } => Some(shift::Width { signed, bits }),
-                _ => None,
-            }
-        };
+        let width = |id| self.integer_width(instance, id);
         match (a, b) {
             (Value::Integer(a), Value::Integer(b)) => {
                 let lhs = width(ty).unwrap_or(shift::Width {
@@ -612,6 +631,9 @@ impl<'p, 'a> Evaluator<'p, 'a> {
                 let shift::Width { signed, bits } = lhs;
                 let sign = |v| ((v << (128 - bits)) as i128) >> (128 - bits);
                 let result = match op {
+                    BinOp::Add | BinOp::Sub | BinOp::Mul if bits == 128 => {
+                        wide_arithmetic(op, [a, b], signed).ok_or_else(|| integer_overflow(None))?
+                    }
                     BinOp::Add => a.wrapping_add(b),
                     BinOp::Sub => a.wrapping_sub(b),
                     BinOp::Mul => a.wrapping_mul(b),

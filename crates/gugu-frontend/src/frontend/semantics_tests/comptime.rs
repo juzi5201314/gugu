@@ -183,6 +183,58 @@ fn late_integer_panic_is_not_a_phase_mismatch() {
 }
 
 #[test]
+fn wide_integer_overflow_is_checked_in_both_constant_phases() {
+    for (ty, expression) in [
+        ("u128", "340282366920938463463374607431768211455 + 1"),
+        ("u128", "{ let x: u128 = 0; x -= 1; x }"),
+        (
+            "u128",
+            "{ let x: u128 = 170141183460469231731687303715884105728; x *= 2; x }",
+        ),
+        ("i128", "170141183460469231731687303715884105727 + 1"),
+        (
+            "i128",
+            "{ let x: i128 = -170141183460469231731687303715884105728; -x }",
+        ),
+    ] {
+        for suffix in ["", " + type_id_count() - type_id_count()"] {
+            let source = format!(
+                "fn compute() {ty} = {expression}\nfn score() int {{ if compute() == 0 {{ 1 }} else {{ 2 }} }}\nconst OUTPUT: int = score(){suffix}\nfn main() {{ _ = OUTPUT }}"
+            );
+            assert_eq!(
+                diagnostics_of(&source),
+                [DiagnosticCode::ComptimePanic],
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn invalid_wide_operands_keep_type_errors_instead_of_overflow() {
+    for (ty, expression) in [
+        ("i128", "-(170141183460469231731687303715884105728)"),
+        ("i128", "-{ 170141183460469231731687303715884105728 }"),
+        (
+            "i128",
+            "{ let n: i128 = 170141183460469231731687303715884105728; n - 1 }",
+        ),
+        ("u128", "-(u128(1) << 127)"),
+    ] {
+        let source = format!("const OUTPUT: {ty} = {expression}\nfn main() {{ _ = OUTPUT }}");
+        let codes = diagnostics_of(&source);
+        assert!(
+            codes.contains(&DiagnosticCode::InvalidExpression),
+            "{source}: {codes:?}"
+        );
+        assert!(
+            !codes.contains(&DiagnosticCode::ComptimePanic),
+            "{source}: {codes:?}"
+        );
+    }
+}
+
+#[test]
 fn budget_exhaustion_is_deterministic() {
     let output = frontend(
         &[(

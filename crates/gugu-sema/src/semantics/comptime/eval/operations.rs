@@ -16,6 +16,34 @@ pub fn integer_panic(op: BinOp, span: Option<crate::Span>) -> Diagnostic {
     )
 }
 
+/// 两个常量阶段都按实际类型检查完整 128 位乘积或和、差，不按保存位型的类型判断溢出。
+pub fn wide_arithmetic(op: BinOp, [a, b]: [u128; 2], signed: bool) -> Option<u128> {
+    if signed {
+        let (a, b) = (a as i128, b as i128);
+        return match op {
+            BinOp::Add => a.checked_add(b),
+            BinOp::Sub => a.checked_sub(b),
+            BinOp::Mul => a.checked_mul(b),
+            _ => None,
+        }
+        .map(|v| v as u128);
+    }
+    match op {
+        BinOp::Add => a.checked_add(b),
+        BinOp::Sub => a.checked_sub(b),
+        BinOp::Mul => a.checked_mul(b),
+        _ => None,
+    }
+}
+
+pub fn integer_overflow(span: Option<crate::Span>) -> Diagnostic {
+    Diagnostic::error(
+        DiagnosticCode::ComptimePanic,
+        "编译期求值 panic：整数运算溢出",
+        span,
+    )
+}
+
 impl Model<'_> {
     pub(super) fn checked_binary_value(
         &self,
@@ -26,6 +54,25 @@ impl Model<'_> {
         state: &EvalState,
         hint: Hint<'_>,
     ) -> EvalResult<Option<ConstantValue>> {
+        // 普通非负 int 的和、积在 i128 中可精确表示。跨越最高位时按实际类型
+        // 判断溢出；u128 的有符号存储位型本身不表示数学上的负数。
+        if matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul)
+            && let [ConstantValue::Int(a), ConstantValue::Int(b)] = &values
+            && (*a < 0
+                || *b < 0
+                || *a > i128::from(i64::MAX)
+                || *b > i128::from(i64::MAX)
+                || (op == BinOp::Sub && a < b))
+            && let Some(Ty::Int { signed, bits: 128 }) =
+                self.integer_type(module, operands, state, hint)
+        {
+            let result =
+                wide_arithmetic(op, [*a as u128, *b as u128], signed).ok_or_else(|| {
+                    let span = &self.modules[module].arena.exprs[operands[1].0 as usize].span;
+                    integer_overflow(Some(span.clone()))
+                })?;
+            return Ok(Some(ConstantValue::Int(result as i128)));
+        }
         // 先按实际位宽求值，不能把设置了最高位的无符号移位量误判成负数。
         let can_trap = matches!(
             (&values, op),
@@ -51,6 +98,28 @@ impl Model<'_> {
             return Err(integer_panic(op, Some(span.clone())).into());
         }
         Ok(result)
+    }
+
+    fn integer_type(
+        &self,
+        module: usize,
+        operands: [ExprId; 2],
+        state: &EvalState,
+        hint: Hint<'_>,
+    ) -> Option<Ty> {
+        let untyped = operands.map(|id| hint::untyped(self, module, id));
+        if untyped == [true, true]
+            && let Some(ty @ Ty::Int { .. }) = hint.resolve(self, module, state)
+        {
+            return Some(ty);
+        }
+        let [left, right] = operands.map(|id| Hint::Operand(id).resolve(self, module, state));
+        match (left, right) {
+            (Some(a @ Ty::Int { .. }), Some(b @ Ty::Int { .. })) if a == b || untyped[1] => Some(a),
+            (Some(Ty::Int { .. }), Some(b @ Ty::Int { .. })) if untyped[0] => Some(b),
+            (Some(ty @ Ty::Int { .. }), None) | (None, Some(ty @ Ty::Int { .. })) => Some(ty),
+            _ => None,
+        }
     }
 
     fn binary_value(
@@ -83,19 +152,8 @@ impl Model<'_> {
             && let (ConstantValue::Int(a), ConstantValue::Int(b)) = (&left, &right)
             && (*a < 0 || *b < 0)
         {
-            // 非负位型的商余与符号无关。任一侧都可能只是默认 int 的字面量。
-            let operands = types();
-            let ty = operands
-                .iter()
-                .flatten()
-                .find(|ty| matches!(ty, Ty::Int { .. }) && **ty != Ty::int())
-                .or_else(|| {
-                    operands
-                        .iter()
-                        .flatten()
-                        .find(|ty| matches!(ty, Ty::Int { .. }))
-                });
-            return divide(op, *a, *b, ty).map(ConstantValue::Int);
+            let ty = self.integer_type(module, operands, state, hint);
+            return divide(op, *a, *b, ty.as_ref()).map(ConstantValue::Int);
         }
         evaluate(op, left, right)
     }

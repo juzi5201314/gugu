@@ -78,6 +78,78 @@ fn constant_range_patterns_exclude_the_upper_endpoint() {
 }
 
 #[test]
+fn constant_integer_literals_keep_the_full_unsigned_magnitude() {
+    for (ty, expression, expected) in [
+        ("u128", "340282366920938463463374607431768211455", -1),
+        ("u128", "0xffff_ffff_ffff_ffff_ffff_ffff_ffff_ffff", -1),
+        (
+            "u128",
+            "170141183460469231731687303715884105727 + 1",
+            i128::MIN,
+        ),
+        (
+            "u128",
+            "170141183460469231731687303715884105728 - 1",
+            i128::MAX,
+        ),
+        (
+            "u128",
+            "85070591730234615865843651857942052864 * 2",
+            i128::MIN,
+        ),
+        (
+            "u128",
+            "340282366920938463463374607431768211455 / 2",
+            i128::MAX,
+        ),
+        ("u128", "340282366920938463463374607431768211455 % 2", 1),
+        (
+            "u128",
+            "{ let n = (u128(1) << 127) + 1; n / 2 }",
+            1_i128 << 126,
+        ),
+        (
+            "u128",
+            "{ let n = 1 + (u128(1) << 127); n / 2 }",
+            1_i128 << 126,
+        ),
+        (
+            "i128",
+            "-170141183460469231731687303715884105728",
+            i128::MIN,
+        ),
+    ] {
+        let source = format!("fn compute() {ty} = {expression}\nconst OUTPUT: {ty} = compute()");
+        assert_eq!(
+            evaluate_last_constant(&source).unwrap(),
+            ConstantValue::Int(expected),
+            "{expression}"
+        );
+    }
+}
+
+#[test]
+fn constant_wide_arithmetic_reports_overflow_in_the_declared_domain() {
+    for (ty, expression) in [
+        ("u128", "u128(-1) + 1"),
+        ("u128", "u128(0) - 1"),
+        ("u128", "u128(-1) * 2"),
+        ("u128", "{ let x = u128(-1); x += 1; x }"),
+        ("i128", "170141183460469231731687303715884105727 + 1"),
+        ("i128", "-170141183460469231731687303715884105728 - 1"),
+        (
+            "i128",
+            "{ let x: i128 = -170141183460469231731687303715884105728; -x }",
+        ),
+    ] {
+        let source = format!("fn compute() {ty} = {expression}\nconst OUTPUT: {ty} = compute()");
+        let error = evaluate_last_constant(&source).unwrap_err();
+        assert_eq!(error.code(), DiagnosticCode::ComptimePanic, "{expression}");
+        assert!(error.span().is_some(), "{expression}");
+    }
+}
+
+#[test]
 fn shifts_use_the_left_integer_width_and_check_only_negative_counts() {
     for (ty, expression, expected) in [
         ("int", "1 << 64", 1),
