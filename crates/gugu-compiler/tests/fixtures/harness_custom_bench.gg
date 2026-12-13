@@ -1,0 +1,6 @@
+//! 自定义 bench 保留自己的入口。
+fn main() {}
+
+#[cfg(feature = "local")]
+#[bench]
+fn selected(b: &std.test.Bencher) { b.iter(fn() {}) }

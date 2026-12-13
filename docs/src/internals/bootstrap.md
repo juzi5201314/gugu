@@ -75,6 +75,8 @@ target 自动发现由 `discover_directory_targets` 将宿主物理路径转换�
 
 test/bench 解析域与 harness 开关分别传入 `CfgContext`，二者共同进入 action 输入。`harness = false` 保留解析域，但要求合法 main，并跳过生成测试入口和文档测试。CLI 再次设置 test/bench 域时仍保留该 target 的 harness 开关。
 
+独立的自定义 bench 还把相对 package 根的入口逻辑路径计入 action 输入。配置阶段拒绝 `#[bench]` 与内建运行器收集用例共用同一条归属规则：入口本身以及 `target_module_directory` 下的模块属于当前 target，单纯进入源码快照的库和共享模块不因此归入该 target。
+
 ## 依赖解析
 
 CLI 的 build/check、run/test/bench、doc 与 build task 把 `resolve_project_lock` 返回的 `DependencyInput` 交给 `CompileRequest::with_dependencies`。frontend 以所选 target 的解析域遍历锁图，从已验证 `PackageFiles` 读取依赖的 lib 入口、源码根与 feature 声明，并为源码快照分配 package 身份派生的独立逻辑目录。依赖不重新落盘，也不直接读取缓存或 vendor 物理目录。

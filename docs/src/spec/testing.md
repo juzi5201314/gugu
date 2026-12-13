@@ -159,4 +159,4 @@ fn black_box[T](value: T) T
 
 测量完成后，完整样本必须跨越 benchmark 协程的结束边界交付运行器；报告不得截断字段或引用已经结束的栈存储。顶层测量与其后代协程全部成功后才打印成功报告；任一归属失败只打印失败报告并计入退出状态。
 
-`gugu bench` 只缓存编译结果，不缓存或复用历史测量。`harness = false` 的 bench 按普通 main 可执行程序构建和运行，仍处于 `cfg(bench)` 并可以使用 test-dependencies；其中出现 `#[bench]` 是编译错误。
+`gugu bench` 只缓存编译结果，不缓存或复用历史测量。`harness = false` 的 bench 按普通 main 可执行程序构建和运行，仍处于 `cfg(bench)` 并可以使用 test-dependencies。该入口和所属子模块中的有效 `#[bench]` 是编译错误。被 `cfg` 裁掉的声明不参与此检查。同时可见的库或共享模块若在该 target 的模块范围之外，可以含有自己的 `#[bench]`；自定义入口不收集也不执行它们。

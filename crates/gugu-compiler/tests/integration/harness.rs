@@ -175,6 +175,81 @@ fn project_targets_use_the_requested_harness_domain() {
     std::fs::remove_dir_all(directory).unwrap();
 }
 
+fn write_custom_bench_package(root: &std::path::Path) {
+    use std::fs;
+    fs::create_dir(root.join("src")).unwrap();
+    fs::create_dir(root.join("driver")).unwrap();
+    fs::write(
+        root.join("gugu.toml"),
+        concat!(
+            "[package]\nname = \"suite\"\n[features]\nlocal = []\nnested = []\n",
+            "[[bench]]\nname = \"custom\"\npath = \"driver.gg\"\nharness = false\n"
+        ),
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/lib.gg"),
+        include_str!("../fixtures/harness_library.gg"),
+    )
+    .unwrap();
+    fs::write(
+        root.join("driver.gg"),
+        include_str!("../fixtures/harness_custom_bench.gg"),
+    )
+    .unwrap();
+    fs::write(
+        root.join("driver/helper.gg"),
+        include_str!("../fixtures/harness_custom_helper.gg"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn custom_bench_rejects_only_active_cases_owned_by_the_selected_target() {
+    use gugu_compiler::{DiagnosticCode, Project, TargetKind};
+    use std::path::Path;
+    let temp = tempfile::tempdir().unwrap();
+    write_custom_bench_package(temp.path());
+    let project = Project::discover(temp.path()).unwrap();
+    let package = project.current_package().unwrap();
+    let target = package
+        .targets()
+        .iter()
+        .find(|target| target.kind() == TargetKind::Bench)
+        .unwrap();
+    let compiler = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS);
+    let compile = |features| {
+        compiler.compile_sema_for_test(CompileRequest::project_target(
+            package,
+            target,
+            "suite",
+            TargetName::X86_64Linux,
+            features,
+            Default::default(),
+        ))
+    };
+    let output = compile(vec![]);
+    assert!(output.is_success(), "{:?}", output.diagnostics().items());
+    assert!(output.source_map().file_id("src/lib.gg").is_some());
+    assert!(output.source_map().file_id("__gugu_harness.gg").is_none());
+    for (feature, file) in [("local", "driver.gg"), ("nested", "driver/helper.gg")] {
+        let output = compile(vec![feature.to_owned()]);
+        let errors = output
+            .diagnostics()
+            .items()
+            .iter()
+            .filter(|d| d.code() == DiagnosticCode::LexInvalidAttributeArg)
+            .map(|d| d.span().expect("bench 标记应有来源").path())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            errors,
+            [Path::new(file)],
+            "{:?}",
+            output.diagnostics().items()
+        );
+    }
+}
+
 #[test]
 fn test_targets_collect_only_their_own_cases() {
     use gugu_compiler::{Project, TargetKind};

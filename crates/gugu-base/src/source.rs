@@ -894,6 +894,11 @@ pub fn target_module_directory(entry: &Path) -> PathBuf {
     }
 }
 
+/// 测试或基准的入口文件及其专属模块，按逻辑路径组件而非字符串前缀匹配。
+pub fn target_owns_module(entry: &str, path: &str) -> bool {
+    path == entry || Path::new(path).starts_with(target_module_directory(Path::new(entry)))
+}
+
 /// 把 package-relative 路径规范化为 `/` 分隔、不含 `.` 与 `..` 的逻辑路径。
 pub fn normalize_logical_path(path: &Path) -> Result<String, SourceError> {
     let original = path.to_string_lossy().into_owned();

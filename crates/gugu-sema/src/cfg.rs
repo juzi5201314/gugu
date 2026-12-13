@@ -48,6 +48,7 @@ pub struct CfgContext {
     /// 是否生成内建 harness；关闭时仍保留 test/bench 的 cfg 与依赖解析域。
     harness: bool,
     isolate_harness: bool,
+    custom_bench_entry: Option<String>,
     custom: BTreeMap<String, Option<String>>,
 }
 
@@ -68,6 +69,7 @@ impl CfgContext {
             bench,
             harness: true,
             isolate_harness: false,
+            custom_bench_entry: None,
             custom,
         }
     }
@@ -86,6 +88,21 @@ impl CfgContext {
 
     pub fn isolated_harness(&self) -> bool {
         self.isolate_harness
+    }
+
+    /// 自定义 bench 可见同包库，但不能把库里的用例当成入口自己的声明。
+    pub fn with_project_entry(mut self, entry: &str) -> Self {
+        self.custom_bench_entry =
+            (self.bench && !self.harness && self.isolate_harness).then(|| entry.to_owned());
+        self
+    }
+
+    fn forbids_bench_case(&self, path: &str) -> bool {
+        !self.harness
+            && self
+                .custom_bench_entry
+                .as_deref()
+                .is_none_or(|entry| gugu_base::source::target_owns_module(entry, path))
     }
 
     pub fn target_only(target: TargetName) -> Self {
@@ -127,6 +144,9 @@ impl CfgContext {
                 "harness-isolated".to_owned(),
                 if self.isolate_harness { "1" } else { "0" }.to_owned(),
             );
+        }
+        if let Some(entry) = &self.custom_bench_entry {
+            map.insert("custom-bench-entry".to_owned(), entry.clone());
         }
         for (key, value) in &self.custom {
             map.insert(format!("cfg:{key}"), value.clone().unwrap_or_default());
@@ -441,8 +461,7 @@ struct Configurator<'a> {
 impl Configurator<'_> {
     fn item(&mut self, item_id: ItemId) {
         let item = &self.arena.items[item_id.0 as usize];
-        let mut active = self.attributes(item.attributes);
-        active &= self.harness_domain(item.attributes);
+        let active = self.attributes(item.attributes) && self.harness_domain(item.attributes);
         self.configured.items[item_id.0 as usize] = active;
         if !active {
             return;
@@ -1014,7 +1033,10 @@ impl Configurator<'_> {
                 "bench" => {
                     if !self.context.bench {
                         active = false;
-                    } else if !self.context.harness {
+                    } else if self
+                        .context
+                        .forbids_bench_case(self.snapshot.logical_path())
+                    {
                         self.diagnostics.push(Diagnostic::error(
                             DiagnosticCode::LexInvalidAttributeArg,
                             "harness = false 的 bench target 中不允许 #[bench]",

@@ -1973,6 +1973,7 @@ fn load_project_sources(
         snapshots.push(read_project_snapshot(&path, &logical)?);
     }
     let entry = project_logical_path(package_root, entry)?;
+    let cfg = cfg.with_project_entry(&entry);
     let source_root = if package_root == source_root {
         String::new()
     } else {

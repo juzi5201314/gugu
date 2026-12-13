@@ -7,6 +7,7 @@ use gugu_base::{
     diagnostics::{Diagnostic, DiagnosticCode},
     source::{
         ExpansionId, ExpansionInput, SourceFileId, SourceMap, SourceSlot, SourceSnapshot, Span,
+        target_owns_module,
     },
 };
 use gugu_sema::{
@@ -44,14 +45,6 @@ struct Doctest {
     program: bool,
 }
 
-fn owns_test_module(entry: &str, path: &str) -> bool {
-    if path == entry {
-        return true;
-    }
-    let directory = gugu_base::source::target_module_directory(std::path::Path::new(entry));
-    std::path::Path::new(path).starts_with(directory)
-}
-
 /// 收集标记项与 doctest，生成 manifest 与 doctest 模块；返回入口应指向的文件 ID。
 ///
 /// 仅在 `cfg.harness()` 域生成入口；自定义 main 的 test/bench 不收集用例。
@@ -80,7 +73,7 @@ pub fn apply(
         let Some(source) = source_map.snapshot(module.file.source) else {
             continue;
         };
-        if cfg.isolated_harness() && !owns_test_module(entry, source.logical_path()) {
+        if cfg.isolated_harness() && !target_owns_module(entry, source.logical_path()) {
             continue;
         }
         collect_module(
