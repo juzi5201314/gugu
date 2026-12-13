@@ -39,11 +39,7 @@ pub(crate) fn materialize_target(
         .target_dir
         .clone()
         .unwrap_or_else(|| workspace_root.join("target"));
-    for dir in LAYOUT_DIRS {
-        fs::create_dir_all(target_root.join(dir)).map_err(|error| {
-            emit_cli_error(format, &format!("创建 `target/{dir}` 失败：{error}"));
-        })?;
-    }
+    create_layout(&target_root).map_err(|error| emit_cli_error(format, &error))?;
     if let Some(plan) = compilation.image_plan() {
         let kind = image_kind(target, plan.linux_image_kind(), plan.windows_image_kind());
         let bytes = image_bytes(target, plan);
@@ -114,14 +110,21 @@ pub(crate) fn materialize_single_file(
     write_executable(&output, &bytes, format)
 }
 
+fn create_output_directory(directory: &Path) -> Result<(), String> {
+    fs::create_dir_all(directory)
+        .map_err(|error| format!("创建输出目录 `{}` 失败：{error}", directory.display()))
+}
+
+fn create_layout(target_root: &Path) -> Result<(), String> {
+    for dir in LAYOUT_DIRS {
+        create_output_directory(&target_root.join(dir))?;
+    }
+    Ok(())
+}
+
 fn write_executable(output: &Path, bytes: &[u8], format: OutputFormat) -> Result<(), ()> {
     if let Some(directory) = output.parent() {
-        fs::create_dir_all(directory).map_err(|error| {
-            emit_cli_error(
-                format,
-                &format!("创建输出目录 `{}` 失败：{error}", directory.display()),
-            );
-        })?;
+        create_output_directory(directory).map_err(|error| emit_cli_error(format, &error))?;
     }
     fs::write(output, bytes).map_err(|error| {
         emit_cli_error(
@@ -309,6 +312,25 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
+
+    #[test]
+    fn layout_diagnostics_name_the_blocked_directory_under_the_selected_root() {
+        for dir in LAYOUT_DIRS {
+            let root = tempfile::tempdir().unwrap();
+            let selected = root.path().join("自定义 build");
+            fs::create_dir(&selected).unwrap();
+            let blocked = selected.join(dir);
+            fs::write(&blocked, b"keep").unwrap();
+
+            let error = create_layout(&selected).unwrap_err();
+
+            assert!(
+                error.contains(&format!("`{}`", blocked.display())),
+                "{error}"
+            );
+            assert_eq!(fs::read(blocked).unwrap(), b"keep");
+        }
+    }
 
     #[test]
     fn single_file_output_creates_nested_directories_and_reuses_them() {
