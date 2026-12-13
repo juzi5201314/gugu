@@ -1,0 +1,72 @@
+//! 双端队列的两段快照共享前后游标，交错读取不重复元素。
+use std.collections.{Deque}
+use std.io.{println}
+
+fn mixed() int {
+    let queue = Deque[int]::new()
+    queue.push_front(2)
+    queue.push_front(1)
+    queue.push_back(3)
+    queue.push_back(4)
+    queue.push_back(5)
+    let snapshot = queue.iter()
+    let alias = queue
+    if alias.pop_back() != Some(5) || queue.pop_front() != Some(1) {
+        return -1
+    }
+    if !queue.set(1, 11) {
+        return -2
+    }
+    if snapshot.next_back() != Some(5) || snapshot.next() != Some(1) {
+        return -3
+    }
+    if snapshot.next_back() != Some(4) || snapshot.next() != Some(2) {
+        return -4
+    }
+    if snapshot.next_back() != Some(3) {
+        return -5
+    }
+    if snapshot.next() != None || snapshot.next_back() != None {
+        return -6
+    }
+    queue.len()
+}
+
+fn edges() int {
+    let queue = Deque[int]::new()
+    if queue.pop_front() != None || queue.pop_back() != None {
+        return -1
+    }
+    queue.push_front(24)
+    let left = queue.iter()
+    if queue.pop_back() != Some(24) || !queue.is_empty() {
+        return -2
+    }
+    queue.push_back(32)
+    let right = queue.iter()
+    if queue.pop_front() != Some(32) || !queue.is_empty() {
+        return -3
+    }
+    if left.next_back() != Some(24) || left.next() != None {
+        return -4
+    }
+    if right.next() != Some(32) || right.next_back() != None {
+        return -5
+    }
+    for i in 0..5 {
+        queue.push_front(i)
+    }
+    let reversed = queue.iter()
+    if queue.pop_back() != Some(0) {
+        return -6
+    }
+    let code = 0
+    while let Some(n) = reversed.next_back() {
+        code = code * 10 + n
+    }
+    code
+}
+
+fn main() {
+    println(mixed(), ":", edges())
+}

@@ -149,6 +149,15 @@ fn binary_heap_from_slice_heapifies_once_and_preserves_every_value() {
 }
 
 #[test]
+fn deque_snapshot_shares_the_remaining_range_across_both_ends() {
+    check_iterator_cases(
+        include_str!("fixtures/deque_ends.gg"),
+        &[("mixed", 3), ("edges", 1234)],
+        &[],
+    );
+}
+
+#[test]
 fn vec_iter_for_preserves_order_cursor_and_snapshot_on_x64() {
     check_vec_iter_for_preserves_order_cursor_and_snapshot(TargetName::X86_64Linux);
 }

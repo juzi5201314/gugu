@@ -430,7 +430,7 @@ Vec、Deque、BinaryHeap、LinkedList、BitSet、SmallVec 和全部 Map/Set 都�
 
 `Vec.truncate(n)` 保留前 n 项，丢弃后面的元素，超过当前长度时不填充或扩展；n 为负数时立即 panic，包括空集合。`Vec.clear()` 等价于 `truncate(0)`。两者都不返回元素；所有别名立即观察到新长度，先前的迭代快照仍观察旧内容。
 
-`Deque[T]` 提供 `new`、`len`、`is_empty`、`get`、`set`、`front`、`back`、`push_front`、`push_back`、`pop_front`、`pop_back` 与 `iter`。下标从队首开始；查询、写入和空队列弹出沿用 Vec 的 Option/bool 契约。迭代从队首到队尾。
+`Deque[T]` 提供 `new`、`len`、`is_empty`、`get`、`set`、`front`、`back`、`push_front`、`push_back`、`pop_front`、`pop_back` 与 `iter`。下标从队首开始；查询、写入和空队列弹出沿用 Vec 的 Option/bool 契约。迭代从队首到队尾。`DequeIter.next_back()` 从同一快照的队尾取出元素，与 `next()` 共用剩余区间，可以交替调用。两端都不会重复已取出的元素；相遇后两个方法都持续返回 `None`。
 
 `BinaryHeap[T: Ord]` 是最大堆，提供 `new`、`from_slice`、`len`、`is_empty`、`push`、`peek`、`pop` 与 `iter`；peek/pop 返回最大元素的 Option，空堆返回 None。重复元素分别保留，push/pop 使用 O(log len) 次比较；iter 捕获快照但不承诺排序。
 

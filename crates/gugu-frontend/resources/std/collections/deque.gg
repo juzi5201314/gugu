@@ -29,11 +29,17 @@ impl[T] Deque[T] {
         else { self.state.back.set(index - front, value) }
     }
     pub fn pop_front(self: &Self) Option[T] {
-        if self.state.front.is_empty() { self.rebalance(true) }
+        if self.state.front.is_empty() {
+            if self.state.back.len() <= 1 { return self.state.back.pop() }
+            self.rebalance(true)
+        }
         self.state.front.pop()
     }
     pub fn pop_back(self: &Self) Option[T] {
-        if self.state.back.is_empty() { self.rebalance(false) }
+        if self.state.back.is_empty() {
+            if self.state.front.len() <= 1 { return self.state.front.pop() }
+            self.rebalance(false)
+        }
         self.state.back.pop()
     }
     fn rebalance(self: &Self, toward_front: bool) {
@@ -54,6 +60,12 @@ impl[T] Deque[T] {
     }
     pub fn iter(self: &Self) DequeIter[T] = DequeIter {
         front: self.state.front.iter(), back: self.state.back.iter(),
+    }
+}
+impl[T] DequeIter[T] {
+    /// 从快照尾部取出下一个元素；与 next 共享剩余区间。
+    pub fn next_back(self: &Self) Option[T] {
+        match self.back.next_back() { Some(value) => Some(value), None => self.front.next() }
     }
 }
 impl[T] Iter for DequeIter[T] {
