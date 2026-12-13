@@ -28,16 +28,12 @@ const PREC_MUL: u8 = 20;
 
 impl Parser<'_> {
     pub(super) fn parse_expression(&mut self) -> ExprId {
-        self.parse_expr_with_attrs()
-    }
-
-    fn parse_expr_with_attrs(&mut self) -> ExprId {
         let attrs = self.parse_outer_attributes();
-        self.parse_expr_with_outer_attrs(attrs)
+        self.parse_expr_with_outer_attrs(attrs, true)
     }
 
-    fn parse_expr_with_outer_attrs(&mut self, attrs: Vec<Attribute>) -> ExprId {
-        let expr = self.parse_expr_core();
+    fn parse_expr_with_outer_attrs(&mut self, attrs: Vec<Attribute>, allow_range: bool) -> ExprId {
+        let expr = self.parse_expr_core(allow_range);
         if !attrs.is_empty() {
             let stored = self.store_attrs(attrs);
             self.arena.exprs[expr.0 as usize].attributes = stored;
@@ -45,7 +41,7 @@ impl Parser<'_> {
         expr
     }
 
-    fn parse_expr_core(&mut self) -> ExprId {
+    fn parse_expr_core(&mut self, allow_range: bool) -> ExprId {
         match self.kind() {
             TokenKind::KwIf => self.parse_if(),
             TokenKind::KwMatch => self.parse_match(),
@@ -63,12 +59,14 @@ impl Parser<'_> {
                 self.bump();
                 self.push_expr(mark, ExprKind::Continue)
             }
-            _ => self.parse_binary(0, true),
+            _ => self.parse_binary(0, allow_range),
         }
     }
 
-    fn parse_expr_no_range(&mut self) -> ExprId {
-        self.parse_binary(0, false)
+    // 只把最外层的 `..` 留给切片；端点仍走完整的表达式入口。
+    fn parse_index_bound(&mut self) -> ExprId {
+        let attrs = self.parse_outer_attributes();
+        self.parse_expr_with_outer_attrs(attrs, false)
     }
 
     pub(super) fn parse_pattern_endpoint(&mut self) -> ExprId {
@@ -112,7 +110,7 @@ impl Parser<'_> {
                 self.eat(TokenKind::Semi);
                 continue;
             }
-            let expr = self.parse_expr_with_outer_attrs(attrs);
+            let expr = self.parse_expr_with_outer_attrs(attrs, true);
             if self.is_assign_op() {
                 stmts.push(self.finish_assign(expr));
                 self.eat(TokenKind::Semi);
@@ -526,16 +524,16 @@ impl Parser<'_> {
             let end = if self.at(TokenKind::RBracket) {
                 None
             } else {
-                Some(self.parse_expr_no_range())
+                Some(self.parse_index_bound())
             };
             IndexKind::Range { start: None, end }
         } else {
-            let start = self.parse_expr_no_range();
+            let start = self.parse_index_bound();
             if self.eat(TokenKind::DotDot) {
                 let end = if self.at(TokenKind::RBracket) {
                     None
                 } else {
-                    Some(self.parse_expr_no_range())
+                    Some(self.parse_index_bound())
                 };
                 IndexKind::Range {
                     start: Some(start),

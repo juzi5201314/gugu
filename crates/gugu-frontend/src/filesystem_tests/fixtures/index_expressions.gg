@@ -1,0 +1,23 @@
+//! 下标和切片的最外层 .. 只分隔端点，不限制端点里的控制流。
+
+use std.io.{println}
+
+fn main() {
+    let a = [11, 22, 33, 44]
+    let flag = true
+    let i = a[if flag { 2 } else { 0 }]
+    a[match flag { true => 1, false => 0 }] += 5
+    println(i, ":", a[loop { break 1 }])
+    let part = a[if flag { 1 } else { 0 }..match flag { true => 3, false => 4 }]
+    println(part.len(), ":", part[0], ":", part[1])
+    if a[if flag { 1 } else { 2 }] == 27 { println("ok") }
+    let text = "A茶🍵"
+    println(text[..if flag { 4 } else { 1 }], ":", text[match flag { true => 4, false => 1 }..])
+    let value = comptime source {
+        match std.syntax.parse_expr("a[if true { 3 } else { 0 }]") {
+            Ok(node) => Ok(node),
+            Err(_) => std.syntax.parse_expr("a[0]"),
+        }
+    }
+    println(value)
+}

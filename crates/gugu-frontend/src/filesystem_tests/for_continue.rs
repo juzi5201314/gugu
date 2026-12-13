@@ -135,6 +135,15 @@ fn control_headers_keep_indices_and_slices_before_the_body() {
 }
 
 #[test]
+fn index_and_slice_bounds_accept_control_expressions_and_generated_source() {
+    check_iteration_output(
+        TargetName::X86_64Linux,
+        include_str!("fixtures/index_expressions.gg"),
+        "33:27\n2:27:33\nok\nA茶:🍵\n44\n".as_bytes(),
+    );
+}
+
+#[test]
 fn ranges_slices_and_iteration_capture_inputs_on_x64() {
     check_sequence_order(TargetName::X86_64Linux);
 }

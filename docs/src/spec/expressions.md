@@ -9,6 +9,8 @@
 
 例如 `if flags[i] { ... }`、`if prefix == text[..end] { ... }` 和 `for n in values[start..] { ... }` 中，紧邻块的方括号仍是下标或切片，不是泛型实参。下一行另起的块也不会把前一行的下标改成泛型实参。
 
+下标与切片的两个端点都是表达式，可直接写 `xs[if flag { 1 } else { 0 }]` 或 `xs[..match flag { true => 2, false => 1 }]`。方括号最外层的 `..` 分隔起止端点；分支或括号中的区间不作切片分隔符。
+
 ```gugu
 use std.io.{print}
 use std.io as io2
