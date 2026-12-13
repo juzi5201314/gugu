@@ -71,6 +71,8 @@
 
 在当前目录初始化 package 或 workspace，语义同 `new`，但不创建目录。
 
+`new` 和 `init` 成功时，`--format json` 各输出一条 `scaffold` 事件，`payload.result` 为 `"ok"`。同一对象还保留 `new` 原有的顶层 `kind: "scaffold"` 与 `result: "ok"`，不会重复输出事件。`json-diagnostic-short` 成功时不输出；用法错误在两种 JSON 格式下都输出 `cli-error`，退出码为 `2`。默认文本模式下，`new` 逐行列出创建的文件，`init` 成功时保持静默。
+
 ### `gugu build`
 
 编译选中 target。无 target 选择器时，默认选择当前 package 的 lib 与所有 bin；在 workspace 根且无 `-p` 时，依次选择 `default-members`、根 package 或全部成员；在成员目录启动时默认只选择当前 package。`--workspace` 覆盖默认选择并包含根 package 在内的全部成员。
@@ -288,6 +290,7 @@ NDJSON，每行一个 JSON 对象。信封：
 
 - `compiler-diagnostic`：编译诊断
 - `cli-error`：命令行解析或配置诊断
+- `scaffold`：`new` 或 `init` 成功创建项目骨架
 - `compiler-artifact`：生成物路径
 - `build-start` / `build-finish`：构建阶段
 - `test-start` / `test-result` / `test-finish`：测试事件

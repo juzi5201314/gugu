@@ -39,4 +39,6 @@
 
 `--format json` 每行输出一个 JSON 对象。`reason` 表示事件类型，`payload` 包含事件数据。例如，`gugu --format json fmt --all --check` 为每个有差异的文件输出一个 `fmt-diff`（含 `path`、`line`、`column`），检查完成后输出一个 `fmt-result`（含 `changed`、`check`）。
 
+`gugu --format json new hello` 和 `gugu --format json init` 成功时都输出一条 `scaffold` 事件，`payload.result` 为 `"ok"`。只想收集错误时，改用 `--format json-diagnostic-short`，成功时没有输出。
+
 `--format json-diagnostic-short` 只输出诊断，每条一行，可能有多条。编译诊断 `compiler-diagnostic` 包含 `code`、`severity`、`file`、`line`、`column`、`message` 等字段；没有源码范围的 `cli-error` 使用 `message` 和 `suggestion`。格式差异不是诊断：`gugu --format json-diagnostic-short fmt --check` 可能没有任何输出却返回 `1`。脚本应检查退出码；如果还需要文件列表，改用 `--format json`。完整协议见[工具链与命令行](../spec/toolchain-cli.md)。

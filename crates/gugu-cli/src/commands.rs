@@ -199,6 +199,36 @@ fn scaffold(dir: &Path, options: &GlobalArgs) -> Result<Vec<PathBuf>, String> {
     Ok(written)
 }
 
+fn scaffold_report(format: OutputFormat, created: &[PathBuf]) -> Vec<String> {
+    match format {
+        OutputFormat::Text => created
+            .iter()
+            .map(|file| format!("created {}", file.display()))
+            .collect(),
+        OutputFormat::Json => {
+            // 保留 new 已有的顶层字段，与标准信封共用一条记录。
+            let (kind, result) = ("scaffold", "ok");
+            vec![
+                json!({
+                    "reason": kind,
+                    "payload": { "result": result },
+                    "kind": kind,
+                    "result": result,
+                })
+                .to_string(),
+            ]
+        }
+        OutputFormat::JsonDiagnosticShort => Vec::new(),
+    }
+}
+
+fn print_scaffold(format: OutputFormat, created: &[PathBuf]) -> i32 {
+    for line in scaffold_report(format, created) {
+        println!("{line}");
+    }
+    0
+}
+
 fn run_new(path: &Path, options: &GlobalArgs) -> i32 {
     let format = format_of(options);
     if path.exists() && path.read_dir().is_ok_and(|mut d| d.next().is_some()) {
@@ -209,16 +239,7 @@ fn run_new(path: &Path, options: &GlobalArgs) -> i32 {
         );
     }
     match scaffold(path, options) {
-        Ok(written) => {
-            if format == OutputFormat::Text {
-                for file in written {
-                    println!("created {}", file.display());
-                }
-            } else {
-                println!("{}", json!({"kind": "scaffold", "result": "ok"}));
-            }
-            0
-        }
+        Ok(written) => print_scaffold(format, &written),
         Err(message) => fail(format, 2, message),
     }
 }
@@ -230,7 +251,7 @@ fn run_init(options: &GlobalArgs) -> i32 {
         return fail(format, 2, "当前目录已存在 `gugu.toml`");
     }
     match scaffold(&cwd, options) {
-        Ok(_) => 0,
+        Ok(_) => print_scaffold(format, &[]),
         Err(message) => fail(format, 2, message),
     }
 }
@@ -885,6 +906,26 @@ mod tests {
             .unwrap();
         assert_eq!(answer.kind, "function");
         assert!(answer.docs.contains("42"));
+    }
+
+    #[test]
+    fn scaffold_success_preserves_text_and_emits_only_one_json_event() {
+        let files = [PathBuf::from("gugu.toml"), PathBuf::from("src/lib.gg")];
+        assert_eq!(
+            scaffold_report(OutputFormat::Text, &files),
+            ["created gugu.toml", "created src/lib.gg"]
+        );
+        assert!(scaffold_report(OutputFormat::Text, &[]).is_empty());
+        for listing in [files.as_slice(), &[]] {
+            assert!(scaffold_report(OutputFormat::JsonDiagnosticShort, listing).is_empty());
+            let report = scaffold_report(OutputFormat::Json, listing);
+            assert_eq!(report.len(), 1);
+            let event: serde_json::Value = serde_json::from_str(&report[0]).unwrap();
+            assert_eq!(event["reason"], "scaffold");
+            assert_eq!(event["payload"]["result"], "ok");
+            assert_eq!(event["kind"], event["reason"]);
+            assert_eq!(event["result"], event["payload"]["result"]);
+        }
     }
 
     #[test]
