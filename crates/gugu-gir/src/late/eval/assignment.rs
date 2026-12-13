@@ -41,19 +41,14 @@ impl Evaluator<'_, '_> {
         place: ExprId,
         op: AssignOp,
         rhs: ExprId,
-    ) -> Result<(), Diagnostic> {
-        let Some(destination) = self.assignment_place(frame, place)? else {
-            return Ok(());
-        };
+    ) -> EvalResult<()> {
+        let destination = self.assignment_place(frame, place)?;
         let old = if op == AssignOp::Assign {
             None
         } else {
             Some(destination.target(frame)?.clone())
         };
         let value = self.value(frame, rhs)?;
-        if frame.exit.is_some() {
-            return Ok(());
-        }
         let owner = self.program.owner(frame.instance)?;
         let ty = owner.expression_types[place.index()];
         let result = if let Some(left) = old {
@@ -61,14 +56,12 @@ impl Evaluator<'_, '_> {
         } else {
             value
         };
-        destination.store(frame, self.normalize(frame.instance, ty, result)?)
+        destination
+            .store(frame, self.normalize(frame.instance, ty, result)?)
+            .map_err(Into::into)
     }
 
-    fn assignment_place(
-        &mut self,
-        frame: &mut Frame,
-        mut base: ExprId,
-    ) -> Result<Option<LocalPlace>, Diagnostic> {
+    fn assignment_place(&mut self, frame: &mut Frame, mut base: ExprId) -> EvalResult<LocalPlace> {
         let owner = self.program.owner(frame.instance)?;
         let mut chain = Vec::new();
         let local = loop {
@@ -76,13 +69,13 @@ impl Evaluator<'_, '_> {
                 ExprKind::Resolved(hir::Res::Local(local)) => break local.index(),
                 ExprKind::Field { base: parent, .. } | ExprKind::Index { base: parent, .. } => {
                     if chain.len() + self.depth as usize >= MAX_DEPTH as usize {
-                        return Err(budget());
+                        return Err(budget().into());
                     }
                     self.fuel = self.fuel.checked_sub(1).ok_or_else(budget)?;
                     chain.push(base);
                     base = *parent;
                 }
-                _ => return Err(invalid("late 只能修改本次求值的局部槽")),
+                _ => return Err(invalid("late 只能修改本次求值的局部槽").into()),
             }
         };
         let mut place = LocalPlace {
@@ -94,12 +87,8 @@ impl Evaluator<'_, '_> {
             let index = match &owner.expressions[part.index()].kind {
                 ExprKind::Field { index, .. } => *index as usize,
                 ExprKind::Index { index, .. } => {
-                    let value = self.value(frame, *index)?;
-                    if frame.exit.is_some() {
-                        return Ok(None);
-                    }
-                    let Value::Integer(index) = value else {
-                        return Err(invalid("late 赋值下标不是整数"));
+                    let Value::Integer(index) = self.value(frame, *index)? else {
+                        return Err(invalid("late 赋值下标不是整数").into());
                     };
                     usize::try_from(index).map_err(|_| invalid("late 赋值下标越界"))?
                 }
@@ -108,6 +97,6 @@ impl Evaluator<'_, '_> {
             place.path.push(index);
             place.target(frame)?;
         }
-        Ok(Some(place))
+        Ok(place)
     }
 }

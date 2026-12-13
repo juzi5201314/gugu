@@ -49,6 +49,22 @@ fn late_assignments_evaluate_each_projection_once_before_rhs_mutations() {
 }
 
 #[test]
+fn late_loops_keep_break_values_and_propagate_returns() {
+    check_order(
+        include_str!("fixtures/late_loop_values.gg"),
+        b"35:35:35\n15:15:16:16\n42:42:12:12\n",
+    );
+}
+
+#[test]
+fn late_expression_exits_skip_siblings_and_reach_only_their_target() {
+    check_order(
+        include_str!("fixtures/late_expression_exits.gg"),
+        b"77:77:66:66\n55:55:5:5\n79:79:31:31:42:42\n28:28\n",
+    );
+}
+
+#[test]
 fn assignment_preserves_place_and_old_value_across_rhs_mutations() {
     check_order(
         include_str!("fixtures/assignment_places.gg"),

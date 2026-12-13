@@ -1,0 +1,64 @@
+//! 退出必须直接穿过父表达式，不能被后续操作覆盖。
+use std.io.{println}
+
+fn failure() int { panic("must not run") }
+fn add(x: int, y: int) int = x + y
+
+fn binary(flag: bool) int {
+    (if flag { return 77 } else { 2 }) + failure()
+}
+
+fn argument() int {
+    add(if true { return 66 } else { 1 }, failure())
+}
+
+fn nesting(flag: bool) int {
+    let answer = loop {
+        break if flag { return 55 } else { break 4 }
+    }
+    answer + 1
+}
+
+fn skip() int {
+    let n = 0
+    let sum = 0
+    while n < 3 {
+        n += 1
+        sum += add(if n < 3 { continue } else { 1 }, 76)
+    }
+    for i in 0..4 {
+        sum += add(if i == 1 { break } else { i }, 2)
+    }
+    sum
+}
+
+fn tuple() int {
+    let (a, b) = if true { return 31 } else { (1, 2) }
+    a + b
+}
+
+fn array() int {
+    let data = [if true { return 42 } else { 1 }, failure()]
+    data[0]
+}
+
+fn message() int {
+    panic(if true { return 28 } else { "must not run" })
+}
+
+const ZERO = type_id_count() - type_id_count()
+const BINARY: int = binary(true) + ZERO
+const ARGUMENT: int = argument() + ZERO
+const A: int = nesting(true) + ZERO
+const B: int = nesting(false) + ZERO
+const SKIP: int = skip() + ZERO
+const TUPLE: int = tuple() + ZERO
+const ARRAY: int = array() + ZERO
+const MESSAGE: int = message() + ZERO
+
+fn main() {
+    println(BINARY, ":", binary(true), ":", ARGUMENT, ":", argument())
+    println(A, ":", nesting(true), ":", B, ":", nesting(false))
+    println(SKIP, ":", skip(), ":", TUPLE, ":", tuple(), ":", ARRAY, ":", array())
+    println(MESSAGE, ":", message())
+}

@@ -1,0 +1,45 @@
+//! 晚期 loop 保留 break 携带的值，不吞掉离开函数的 return。
+use std.io.{println}
+
+fn score() int {
+    let n = 0
+    let answer = loop {
+        n += 1
+        if n < 3 { continue }
+        break n * 10 + 2
+    }
+    answer + n
+}
+
+fn layers() int {
+    let n = 0
+    let answer = loop {
+        let inner = loop { break 4 }
+        n += inner
+        if n >= 12 { break n + 3 }
+    }
+    answer
+}
+
+fn nested() int = loop { break (loop { break 7 }) + 9 }
+
+fn branch(flag: bool) int {
+    let answer = loop {
+        if flag { return 42 }
+        break 6
+    }
+    answer * 2
+}
+
+const EARLY: int = score()
+const SCORE: int = score() + type_id_count() - type_id_count()
+const LAYERS: int = layers() + type_id_count() - type_id_count()
+const NESTED: int = nested() + type_id_count() - type_id_count()
+const LEAVE: int = branch(true) + type_id_count() - type_id_count()
+const RESUME: int = branch(false) + type_id_count() - type_id_count()
+
+fn main() {
+    println(EARLY, ":", SCORE, ":", score())
+    println(LAYERS, ":", layers(), ":", NESTED, ":", nested())
+    println(LEAVE, ":", branch(true), ":", RESUME, ":", branch(false))
+}

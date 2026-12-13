@@ -23,7 +23,20 @@ pub(super) struct Evaluator<'p, 'a> {
 struct Frame {
     instance: usize,
     locals: Vec<Option<Value>>,
-    exit: Option<(hir::ExitTarget, Value)>,
+}
+
+/// 退出与诊断都立即终止当前表达式。只有目标循环或调用边界能接收退出值。
+enum EvalError {
+    Diagnostic(Diagnostic),
+    Exit(hir::ExitTarget, Value),
+}
+
+type EvalResult<T> = Result<T, EvalError>;
+
+impl From<Diagnostic> for EvalError {
+    fn from(error: Diagnostic) -> Self {
+        Self::Diagnostic(error)
+    }
 }
 
 impl<'p, 'a> Evaluator<'p, 'a> {
@@ -38,14 +51,16 @@ impl<'p, 'a> Evaluator<'p, 'a> {
 
     pub fn evaluate(&mut self, instance: usize, expr: ExprId) -> Result<Value, Diagnostic> {
         let mut frame = self.frame(instance)?;
-        self.value(&mut frame, expr)
+        self.value(&mut frame, expr).map_err(|error| match error {
+            EvalError::Diagnostic(error) => error,
+            EvalError::Exit(_, _) => invalid("late 常量具有未闭合控制出口"),
+        })
     }
 
     fn frame(&self, instance: usize) -> Result<Frame, Diagnostic> {
         Ok(Frame {
             instance,
             locals: vec![None; self.program.owner(instance)?.locals.len()],
-            exit: None,
         })
     }
 
@@ -60,30 +75,31 @@ impl<'p, 'a> Evaluator<'p, 'a> {
         Ok(())
     }
 
-    fn value(&mut self, frame: &mut Frame, id: ExprId) -> Result<Value, Diagnostic> {
+    fn value(&mut self, frame: &mut Frame, id: ExprId) -> EvalResult<Value> {
         self.fuel = self.fuel.checked_sub(1).ok_or_else(budget)?;
-        self.depth += 1;
-        if self.depth > MAX_DEPTH {
-            return Err(budget());
+        if self.depth >= MAX_DEPTH {
+            return Err(budget().into());
         }
+        self.depth += 1;
         let result = self.expression(frame, id);
         self.depth -= 1;
+        let value = result?;
         let owner = self.program.owner(frame.instance)?;
-        result.and_then(|value| {
-            self.normalize(frame.instance, owner.expression_types[id.index()], value)
-        })
+        self.normalize(frame.instance, owner.expression_types[id.index()], value)
+            .map_err(Into::into)
     }
 
-    fn expression(&mut self, frame: &mut Frame, id: ExprId) -> Result<Value, Diagnostic> {
+    fn expression(&mut self, frame: &mut Frame, id: ExprId) -> EvalResult<Value> {
         let owner = self.program.owner(frame.instance)?;
+        let expression = &owner.expressions[id.index()];
         let values = |range: &std::ops::Range<u32>| {
             &owner.expression_ids[range.start as usize..range.end as usize]
         };
-        match &owner.expressions[id.index()].kind {
-            ExprKind::Literal(literal) => literal_value(literal),
+        match &expression.kind {
+            ExprKind::Literal(literal) => literal_value(literal).map_err(Into::into),
             ExprKind::Resolved(hir::Res::Local(local)) => frame.locals[local.index()]
                 .clone()
-                .ok_or_else(|| invalid("late comptime 不能读取运行时局部值")),
+                .ok_or_else(|| invalid("late comptime 不能读取运行时局部值").into()),
             ExprKind::Resolved(
                 hir::Res::Def(def)
                 | hir::Res::Associated {
@@ -94,8 +110,8 @@ impl<'p, 'a> Evaluator<'p, 'a> {
                     .program
                     .constant(*def)
                     .ok_or_else(|| invalid("late 常量依赖没有进入闭世界"))?;
-                let mut nested = self.frame(instance)?;
-                self.value(&mut nested, self.program.owner(instance)?.body)
+                self.evaluate(instance, self.program.owner(instance)?.body)
+                    .map_err(Into::into)
             }
             ExprKind::Comptime { value } => self.value(frame, *value),
             ExprKind::Tuple(range) | ExprKind::Array(range) => {
@@ -113,7 +129,7 @@ impl<'p, 'a> Evaluator<'p, 'a> {
                     .ty(frame.instance, owner.expression_types[id.index()])?;
                 let count = match &self.program.world.universe.record(&key)?.shape {
                     Shape::Array(_, count) => *count,
-                    _ => return Err(invalid("late repeat 缺少实例化数组类型")),
+                    _ => return Err(invalid("late repeat 缺少实例化数组类型").into()),
                 };
                 self.allocate(usize::try_from(count).map_err(|_| budget())?)?;
                 Ok(Value::Aggregate(vec![
@@ -132,24 +148,24 @@ impl<'p, 'a> Evaluator<'p, 'a> {
             }
             ExprKind::Field { base, index } => {
                 let Value::Aggregate(fields) = self.value(frame, *base)? else {
-                    return Err(invalid("late 字段访问要求聚合值"));
+                    return Err(invalid("late 字段访问要求聚合值").into());
                 };
                 fields
                     .into_iter()
                     .nth(*index as usize)
-                    .ok_or_else(|| invalid("late 字段越界"))
+                    .ok_or_else(|| invalid("late 字段越界").into())
             }
             ExprKind::Index { base, index, .. } => {
                 let Value::Aggregate(fields) = self.value(frame, *base)? else {
-                    return Err(invalid("late 下标要求数组或元组"));
+                    return Err(invalid("late 下标要求数组或元组").into());
                 };
                 let Value::Integer(index) = self.value(frame, *index)? else {
-                    return Err(invalid("late 下标要求整数"));
+                    return Err(invalid("late 下标要求整数").into());
                 };
                 fields
                     .into_iter()
                     .nth(usize::try_from(index).map_err(|_| invalid("late 下标越界"))?)
-                    .ok_or_else(|| invalid("late 下标越界"))
+                    .ok_or_else(|| invalid("late 下标越界").into())
             }
             ExprKind::Block {
                 statements, tail, ..
@@ -158,9 +174,6 @@ impl<'p, 'a> Evaluator<'p, 'a> {
                     &owner.statement_ids[statements.start as usize..statements.end as usize]
                 {
                     self.statement(frame, *statement)?;
-                    if frame.exit.is_some() {
-                        return Ok(Value::Unit);
-                    }
                 }
                 tail.map_or(Ok(Value::Unit), |e| self.value(frame, e))
             }
@@ -199,13 +212,14 @@ impl<'p, 'a> Evaluator<'p, 'a> {
                     a,
                     b,
                 )
+                .map_err(Into::into)
             }
             ExprKind::Unary { operation, value } => match (operation, self.value(frame, *value)?) {
                 (UnOp::Not, Value::Bool(v)) => Ok(Value::Bool(!v)),
                 (UnOp::Neg, Value::Integer(v)) => Ok(Value::Integer(v.wrapping_neg())),
                 (UnOp::BitNot, Value::Integer(v)) => Ok(Value::Integer(!v)),
                 (UnOp::Neg, Value::Float(v)) => Ok(Value::Float((-f64::from_bits(v)).to_bits())),
-                _ => Err(invalid("late 不允许指针或引用操作")),
+                _ => Err(invalid("late 不允许指针或引用操作").into()),
             },
             ExprKind::Intrinsic {
                 operation,
@@ -230,7 +244,7 @@ impl<'p, 'a> Evaluator<'p, 'a> {
                         )
                     {
                         let value = self.value(frame, args[0])?;
-                        self.convert(frame.instance, *ty, value)
+                        self.convert(frame.instance, *ty, value).map_err(Into::into)
                     } else {
                         Ok(Value::Aggregate(
                             args.iter()
@@ -245,7 +259,7 @@ impl<'p, 'a> Evaluator<'p, 'a> {
                 let (Value::Integer(start), Value::Integer(end)) =
                     (self.value(frame, *start)?, self.value(frame, *end)?)
                 else {
-                    return Err(invalid("late 范围要求整数"));
+                    return Err(invalid("late 范围要求整数").into());
                 };
                 Ok(Value::Range(start as i64 as i128, end as i64 as i128))
             }
@@ -256,39 +270,34 @@ impl<'p, 'a> Evaluator<'p, 'a> {
                 ..
             } => {
                 let Value::Range(start, end) = self.value(frame, *value)? else {
-                    return Err(invalid("late for 要求固定整数范围"));
+                    return Err(invalid("late for 要求固定整数范围").into());
                 };
                 for n in start..end {
                     self.bind(frame, *pattern, &Value::Integer(n as u128))?;
-                    self.value(frame, *body)?;
-                    if loop_exit(frame) {
-                        break;
+                    if let Some(value) = loop_exit(expression.scope, self.value(frame, *body))? {
+                        return Ok(value);
                     }
                 }
                 Ok(Value::Unit)
             }
-            ExprKind::While { condition, body } => {
-                while self.condition(frame, *condition)? {
-                    self.value(frame, *body)?;
-                    if loop_exit(frame) {
-                        break;
-                    }
+            ExprKind::While { condition, body } => loop {
+                let step = match self.condition(frame, *condition) {
+                    Ok(true) => self.value(frame, *body),
+                    Ok(false) => break Ok(Value::Unit),
+                    Err(exit) => Err(exit),
+                };
+                if let Some(value) = loop_exit(expression.scope, step)? {
+                    break Ok(value);
                 }
-                Ok(Value::Unit)
-            }
-            ExprKind::Loop { body } => {
-                loop {
-                    self.value(frame, *body)?;
-                    if loop_exit(frame) {
-                        break;
-                    }
+            },
+            ExprKind::Loop { body } => loop {
+                if let Some(value) = loop_exit(expression.scope, self.value(frame, *body))? {
+                    break Ok(value);
                 }
-                Ok(Value::Unit)
-            }
+            },
             ExprKind::Exit { target, value, .. } => {
                 let value = value.map_or(Ok(Value::Unit), |id| self.value(frame, id))?;
-                frame.exit = Some((*target, value));
-                Ok(Value::Unit)
+                Err(EvalError::Exit(*target, value))
             }
             ExprKind::Match { value, arms } => {
                 let value = self.value(frame, *value)?;
@@ -299,13 +308,13 @@ impl<'p, 'a> Evaluator<'p, 'a> {
                         return self.value(frame, arm.body);
                     }
                 }
-                Err(invalid("late match 没有匹配分支"))
+                Err(invalid("late match 没有匹配分支").into())
             }
-            _ => Err(invalid("late 闭包包含不能编译期执行的操作")),
+            _ => Err(invalid("late 闭包包含不能编译期执行的操作").into()),
         }
     }
 
-    fn statement(&mut self, frame: &mut Frame, id: hir::StmtId) -> Result<(), Diagnostic> {
+    fn statement(&mut self, frame: &mut Frame, id: hir::StmtId) -> EvalResult<()> {
         let owner = self.program.owner(frame.instance)?;
         match &owner.statements[id.index()].kind {
             StatementKind::Let {
@@ -318,7 +327,7 @@ impl<'p, 'a> Evaluator<'p, 'a> {
                     if let Some(e) = otherwise {
                         self.value(frame, *e)?;
                     } else {
-                        return Err(invalid("late 绑定模式不匹配"));
+                        return Err(invalid("late 绑定模式不匹配").into());
                     }
                 }
             }
@@ -334,7 +343,7 @@ impl<'p, 'a> Evaluator<'p, 'a> {
             } => {
                 self.assign(frame, *place, *operation, *value)?;
             }
-            _ => return Err(invalid("late 不允许 static、调度或清理注册")),
+            _ => return Err(invalid("late 不允许 static、调度或清理注册").into()),
         }
         Ok(())
     }
@@ -403,10 +412,10 @@ impl<'p, 'a> Evaluator<'p, 'a> {
         }
     }
 
-    fn condition(&mut self, frame: &mut Frame, expr: ExprId) -> Result<bool, Diagnostic> {
+    fn condition(&mut self, frame: &mut Frame, expr: ExprId) -> EvalResult<bool> {
         match self.value(frame, expr)? {
             Value::Bool(value) => Ok(value),
-            _ => Err(invalid("late 条件必须是 bool")),
+            _ => Err(invalid("late 条件必须是 bool").into()),
         }
     }
 
@@ -416,14 +425,14 @@ impl<'p, 'a> Evaluator<'p, 'a> {
         expression: ExprId,
         receiver: Option<ExprId>,
         arguments: &[ExprId],
-    ) -> Result<Value, Diagnostic> {
+    ) -> EvalResult<Value> {
         let instance = self
             .program
             .callee(frame.instance, expression)
             .ok_or_else(|| invalid("late 调用没有唯一静态实例"))?;
         let owner = self.program.owner(instance)?;
         if !owner.captures.is_empty() {
-            return Err(invalid("late 调用不能捕获运行时环境"));
+            return Err(invalid("late 调用不能捕获运行时环境").into());
         }
         let mut args = Vec::with_capacity(arguments.len() + usize::from(receiver.is_some()));
         if let Some(receiver) = receiver {
@@ -434,16 +443,15 @@ impl<'p, 'a> Evaluator<'p, 'a> {
         }
         let mut nested = self.frame(instance)?;
         if owner.parameters.len() != args.len() {
-            return Err(invalid("late 调用实参数量不匹配"));
+            return Err(invalid("late 调用实参数量不匹配").into());
         }
         for (param, arg) in owner.parameters.iter().zip(&args) {
             self.bind(&mut nested, *param, arg)?;
         }
-        let value = self.value(&mut nested, owner.body)?;
-        match nested.exit {
-            Some((hir::ExitTarget::Return, value)) => Ok(value),
-            None => Ok(value),
-            _ => Err(invalid("late 函数具有未闭合控制出口")),
+        match self.value(&mut nested, owner.body) {
+            Err(EvalError::Exit(hir::ExitTarget::Return, value)) => Ok(value),
+            Err(EvalError::Exit(_, _)) => Err(invalid("late 函数具有未闭合控制出口").into()),
+            result => result,
         }
     }
 
@@ -454,13 +462,13 @@ impl<'p, 'a> Evaluator<'p, 'a> {
         arguments: &[ExprId],
         types: &[hir::TypeId],
         _field: Option<u32>,
-    ) -> Result<Value, Diagnostic> {
+    ) -> EvalResult<Value> {
         let universe = &self.program.world.universe;
         let first = |this: &mut Self, frame: &mut Frame| {
-            arguments
+            let id = arguments
                 .first()
-                .ok_or_else(|| invalid("late intrinsic 缺少实参"))
-                .and_then(|id| this.value(frame, *id))
+                .ok_or_else(|| invalid("late intrinsic 缺少实参"))?;
+            this.value(frame, *id)
         };
         match builtin {
             Builtin::TypeIdCount => Ok(Value::Integer(universe.records.len() as u128)),
@@ -476,7 +484,7 @@ impl<'p, 'a> Evaluator<'p, 'a> {
             }
             Builtin::TypeAsInt | Builtin::TypeName => {
                 let Value::Type(key) = first(self, frame)? else {
-                    return Err(invalid("TypeId 方法需要符号化类型身份"));
+                    return Err(invalid("TypeId 方法需要符号化类型身份").into());
                 };
                 if builtin == Builtin::TypeAsInt {
                     Ok(Value::Integer(
@@ -506,18 +514,25 @@ impl<'p, 'a> Evaluator<'p, 'a> {
             }
             Builtin::Len => match first(self, frame)? {
                 Value::Aggregate(values) => Ok(Value::Integer(values.len() as u128)),
-                _ => Err(invalid("late len 需要固定数组")),
+                _ => Err(invalid("late len 需要固定数组").into()),
             },
-            Builtin::Panic => Err(Diagnostic::error(
-                DiagnosticCode::ComptimePanic,
-                "late comptime 执行了 panic",
-                None,
-            )),
+            Builtin::Panic => {
+                for &argument in arguments {
+                    self.value(frame, argument)?;
+                }
+                Err(Diagnostic::error(
+                    DiagnosticCode::ComptimePanic,
+                    "late comptime 执行了 panic",
+                    None,
+                )
+                .into())
+            }
             _ => Err(Diagnostic::error(
                 DiagnosticCode::ComptimeCapability,
                 "该能力不允许在 LateConst 执行域执行",
                 None,
-            )),
+            )
+            .into()),
         }
     }
 
@@ -691,18 +706,16 @@ fn literal_value(literal: &hir::Literal) -> Result<Value, Diagnostic> {
         _ => return Err(invalid("late 字节或 C 字符串不可发布")),
     })
 }
-fn loop_exit(frame: &mut Frame) -> bool {
-    match frame.exit {
-        Some((hir::ExitTarget::Break(_), _)) => {
-            frame.exit = None;
-            true
+
+/// 只消费本层的 break / continue。其它出口（例如 return）继续向外传播。
+fn loop_exit(scope: hir::ScopeId, result: EvalResult<Value>) -> EvalResult<Option<Value>> {
+    match result {
+        Err(EvalError::Exit(hir::ExitTarget::Break(target), value)) if target == scope => {
+            Ok(Some(value))
         }
-        Some((hir::ExitTarget::Continue(_), _)) => {
-            frame.exit = None;
-            false
-        }
-        Some(_) => true,
-        None => false,
+        Err(EvalError::Exit(hir::ExitTarget::Continue(target), _)) if target == scope => Ok(None),
+        Err(error) => Err(error),
+        Ok(_) => Ok(None),
     }
 }
 fn assign_op(op: AssignOp) -> BinOp {
