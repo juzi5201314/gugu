@@ -91,6 +91,8 @@ CLI 的 build/check、run/test/bench、doc 与 build task 把 `resolve_project_l
 
 `project::cache` 实现外部依赖输入的闭环。`PackageFiles` 只接受规范相对路径，按 UTF-8 字节序和长度前缀编码文件内容，并以 `gugu-package-v1` 内容流计算 SHA-256。gzip tar 归档先解包并拒绝绝对路径、父目录、符号链接和特殊文件，再校验 checksum；校验成功后才进入缓存。
 
+`package` 与 `publish` 通过 `collect_archive_files` 共用文件选择规则。`PackageFiles::from_directory_filtered` 在校验逻辑相对路径之后、读取普通文件内容之前应用筛选条件，避免读取及复制包内已有的输出归档。依赖输入仍使用不带额外筛选条件的 `from_directory`。
+
 `DependencyCache` 使用 `dependencies/v1/packages/<package-key>/`、`tmp/` 和 `quarantine/` 布局。条目记录 package identity、registry checksum、文件长度和 BLAKE3 文件摘要；读取时验证目录结构、记录、每个文件和整体 checksum。损坏条目会原子移入 quarantine，读取不会继续消费不可信字节；同一 package 的并发写入使用临时目录和 create-if-absent 发布。
 
 `prepare_dependency_inputs` 以 `LockGraph` 为唯一 package 集合：path package 从本地规范目录读取，registry package 必须匹配锁定 checksum，Git package 必须匹配锁定 source 并验证缓存内容。启用 vendor 时，`vendor/.gugu-vendor.toml` 必须与锁图 package identity、目录映射和内容摘要完全一致，并且不会回退到缓存或网络；path package 仍从本地读取。CLI 在进入 codegen 前执行这一门禁。

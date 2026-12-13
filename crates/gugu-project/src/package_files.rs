@@ -28,9 +28,17 @@ impl PackageFiles {
 
     /// 从 package 目录读取普通文件。
     pub fn from_directory(root: impl AsRef<Path>) -> Result<Self, CacheError> {
+        Self::from_directory_filtered(root, |_| true)
+    }
+
+    /// 文件路径通过检查后，仅读取被选中的普通文件。参数是以 / 分隔的包内相对路径。
+    pub fn from_directory_filtered(
+        root: impl AsRef<Path>,
+        include: impl Fn(&str) -> bool,
+    ) -> Result<Self, CacheError> {
         let root = root.as_ref();
         let mut files = BTreeMap::new();
-        collect_directory_files(root, root, &mut files)?;
+        collect_directory_files(root, root, &include, &mut files)?;
         Self::new(files)
     }
 
@@ -93,6 +101,7 @@ pub(super) fn parse_archive(bytes: &[u8]) -> Result<PackageFiles, CacheError> {
 fn collect_directory_files(
     root: &Path,
     directory: &Path,
+    include: &impl Fn(&str) -> bool,
     files: &mut BTreeMap<String, Vec<u8>>,
 ) -> Result<(), CacheError> {
     let entries = fs::read_dir(directory).map_err(|error| io_error(directory, error))?;
@@ -117,13 +126,16 @@ fn collect_directory_files(
             .strip_prefix(root)
             .map_err(|_| invalid_error(&path, "无法计算 package 相对路径"))?;
         if file_type.is_dir() {
-            collect_directory_files(root, &path, files)?;
+            collect_directory_files(root, &path, include, files)?;
         } else if file_type.is_file() {
             let logical = relative
                 .to_str()
                 .ok_or_else(|| invalid_error(&path, "路径不是 UTF-8"))?
                 .replace(std::path::MAIN_SEPARATOR, "/");
             validate_file_path(&logical)?;
+            if !include(&logical) {
+                continue;
+            }
             let bytes = fs::read(&path).map_err(|error| io_error(&path, error))?;
             files.insert(logical, bytes);
         } else {

@@ -38,6 +38,8 @@ gugu yank owner/name             # 撤回已发布版本
 
 在工作区根目录执行 `gugu package -p core`，或进入 `core` 目录执行 `gugu package`，归档默认都写到工作区根目录的 `target/package/`。归档文件名不含 owner；若要保留短名和版本都相同的不同成员归档，用 `--target-dir` 分别指定输出目录。
 
+自定义输出目录时，预览、打包和发布要使用同一个 `--target-dir`，例如 `gugu package --list --target-dir out` 和 `gugu package --target-dir out`。把 `out/` 专门留给生成物，别在里面存放要发布的文件。
+
 归档遵守清单的 `include`/`exclude`，并默认排除凭据、临时文件与锁文件。签名要求、策略字段与 deny-yanked 语义见[发布与生态](../spec/publishing-ecosystem.md)。
 
 ## 运行时旋钮

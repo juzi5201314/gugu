@@ -69,6 +69,29 @@ fn directory_files_use_canonical_paths_and_checksums() {
 }
 
 #[test]
+fn directory_filter_sees_only_canonical_package_paths() {
+    let root = TempDir::new().unwrap();
+    let expected = files();
+    std::fs::create_dir(root.path().join("src")).unwrap();
+    for (path, bytes) in expected.files() {
+        std::fs::write(root.path().join(path), bytes).unwrap();
+    }
+    std::fs::write(root.path().join("src/old.tar.gz"), "not a source").unwrap();
+    let filtered = PackageFiles::from_directory_filtered(root.path(), |path| {
+        matches!(path, "gugu.toml" | "src/lib.gg")
+    })
+    .unwrap();
+    assert_eq!(filtered, expected);
+    assert_eq!(
+        PackageFiles::from_directory(root.path())
+            .unwrap()
+            .files()
+            .len(),
+        3
+    );
+}
+
+#[test]
 fn logical_package_paths_reject_backslashes() {
     let error = PackageFiles::new(BTreeMap::from([(
         "src\\lib.gg".to_owned(),

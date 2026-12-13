@@ -538,11 +538,7 @@ pub(crate) fn run_publish(
         );
     }
     let package = &packages[0];
-    let collected = match gugu_compiler::PackageFiles::from_directory(package.root()) {
-        Ok(files) => files,
-        Err(error) => return fail(format, 1, error.to_string()),
-    };
-    let files = match crate::package_cmds::filter_archive_files(package, &collected) {
+    let files = match crate::package_cmds::collect_archive_files(package, options) {
         Ok(files) => files,
         Err(message) => return fail(format, 1, message),
     };

@@ -1,6 +1,62 @@
 use super::*;
 
 #[test]
+fn overlapping_target_directory_preserves_manifest_and_sources() {
+    for dir in ["src", "."] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir(root.join("src")).unwrap();
+        fs::write(root.join("gugu.toml"), "[package]\nname = \"core\"\n").unwrap();
+        fs::write(root.join("src/lib.gg"), "").unwrap();
+        let project = Project::discover(root).unwrap();
+        let package = project.current_package().unwrap();
+        let options = GlobalArgs {
+            target_dir: Some(root.join(dir)),
+            ..GlobalArgs::default()
+        };
+        let expected = collect_archive_files(package, &options).unwrap();
+        assert_eq!(expected.files().len(), 2);
+        assert!(expected.files().contains_key("gugu.toml"));
+        assert!(expected.files().contains_key("src/lib.gg"));
+        package_report(&project, package, false, &options).unwrap();
+        assert_eq!(collect_archive_files(package, &options).unwrap(), expected);
+    }
+}
+
+#[test]
+fn custom_output_is_not_an_input_to_the_next_archive() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::create_dir(root.join("out-extra")).unwrap();
+    fs::write(root.join("out-extra/guide.md"), "guide").unwrap();
+    fs::write(root.join("src/lib.gg"), "").unwrap();
+    fs::write(
+        root.join("gugu.toml"),
+        "[package]\nname = \"core\"\ninclude = [\"**\"]\n",
+    )
+    .unwrap();
+    let project = Project::discover(root).unwrap();
+    let package = project.current_package().unwrap();
+    let options = GlobalArgs {
+        target_dir: Some(root.join("out")),
+        ..GlobalArgs::default()
+    };
+    let expected = collect_archive_files(package, &options).unwrap();
+    assert_eq!(expected.files().len(), 3);
+    assert!(!root.join("out").exists());
+    package_report(&project, package, false, &options).unwrap();
+    fs::write(root.join("out/generated.txt"), "artifact").unwrap();
+    assert_eq!(collect_archive_files(package, &options).unwrap(), expected);
+    assert_eq!(
+        package_report(&project, package, true, &options)
+            .unwrap()
+            .unwrap(),
+        "gugu.toml\nout-extra/guide.md\nsrc/lib.gg"
+    );
+}
+
+#[test]
 fn member_archive_uses_the_workspace_target_directory() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();

@@ -181,9 +181,7 @@ fn package_report(
     options: &GlobalArgs,
 ) -> Result<Option<String>, String> {
     let format = format_of(options);
-    let collected = gugu_compiler::PackageFiles::from_directory(package.root())
-        .map_err(|error| error.to_string())?;
-    let files = filter_archive_files(package, &collected)?;
+    let files = collect_archive_files(package, options)?;
     if list {
         let paths: Vec<_> = files.files().keys().map(String::as_str).collect();
         return Ok(match format {
@@ -206,8 +204,7 @@ fn package_report(
         .join("package");
     fs::create_dir_all(&out_dir)
         .map_err(|error| format!("创建 `{}` 失败：{error}", out_dir.display()))?;
-    let file_name = format!("{}-{}.tar.gz", package.name(), package.version());
-    let output = out_dir.join(&file_name);
+    let output = out_dir.join(archive_name(package));
     write_archive(&files, &output)?;
     Ok(match format {
         OutputFormat::Text => Some(format!("packaged {} (sha256 {checksum})", output.display())),
@@ -221,15 +218,37 @@ fn package_report(
     })
 }
 
-/// 归档内容规则（publishing-ecosystem 规范）：默认排除产物/凭据/锁文件；
-/// `include` 替换候选集合，`exclude` 随后删减，但不能删掉清单、选中 target 或 build task。
-pub(crate) fn filter_archive_files(
-    package: &gugu_compiler::Package,
-    files: &gugu_compiler::PackageFiles,
-) -> Result<gugu_compiler::PackageFiles, String> {
-    let manifest_path = package.root().join("gugu.toml");
+fn archive_name(package: &gugu_compiler::Package) -> String {
+    format!("{}-{}.tar.gz", package.name(), package.version())
+}
+
+/// 只排除包内实际使用的输出目录。首次打包时目录尚不存在，无需排除。
+fn archive_output(package: &gugu_compiler::Package, options: &GlobalArgs) -> Option<PathBuf> {
+    let target = options.target_dir.as_deref()?.canonicalize().ok()?;
+    if !target.is_dir() {
+        return None;
+    }
+    if let Ok(relative) = target.strip_prefix(package.root())
+        && !relative.as_os_str().is_empty()
+        && !package
+            .targets()
+            .iter()
+            .any(|item| item.entry().starts_with(&target))
+    {
+        return Some(relative.to_path_buf());
+    }
+    // 与包根或源码入口重叠时，仅跳过本包输出文件。
+    target
+        .join("package")
+        .join(archive_name(package))
+        .strip_prefix(package.root())
+        .ok()
+        .map(Path::to_path_buf)
+}
+
+fn archive_patterns(manifest_path: &Path) -> Result<(Vec<String>, Vec<String>), String> {
     let raw: toml::Value = toml::from_str(
-        &fs::read_to_string(&manifest_path)
+        &fs::read_to_string(manifest_path)
             .map_err(|e| format!("读取 `{}` 失败：{e}", manifest_path.display()))?,
     )
     .map_err(|e| format!("解析 `{}` 失败：{e}", manifest_path.display()))?;
@@ -246,8 +265,16 @@ pub(crate) fn filter_archive_files(
             })
             .unwrap_or_default()
     };
-    let include = read_list("include");
-    let exclude = read_list("exclude");
+    Ok((read_list("include"), read_list("exclude")))
+}
+
+/// 归档内容规则（publishing-ecosystem 规范）：默认排除产物/凭据/锁文件；
+/// `include` 替换候选集合，`exclude` 随后删减，但不能删掉清单、选中 target 或 build task。
+pub(crate) fn collect_archive_files(
+    package: &gugu_compiler::Package,
+    options: &GlobalArgs,
+) -> Result<gugu_compiler::PackageFiles, String> {
+    let (include, exclude) = archive_patterns(package.manifest())?;
     // 受保护集合：清单、build task、所有选中 target 的入口与源码根。
     let mut protected: Vec<PathBuf> = vec![PathBuf::from("gugu.toml"), PathBuf::from("build.gg")];
     for target in package.targets() {
@@ -268,26 +295,26 @@ pub(crate) fn filter_archive_files(
             }
         })
     };
-    let filtered: std::collections::BTreeMap<String, Vec<u8>> = files
-        .files()
-        .iter()
-        .filter(|(path, _)| {
-            // 默认排除（锁文件/临时文件/凭据）优先于保护与 include：
-            // 宽匹配 include 不算显式收编凭据的意图。
-            if default_excluded(path) {
-                return false;
-            }
-            if is_protected(path) {
-                return true;
-            }
-            if !include.is_empty() && !include.iter().any(|p| glob_match(p, path)) {
-                return false;
-            }
-            !exclude.iter().any(|p| glob_match(p, path))
-        })
-        .map(|(path, bytes)| (path.clone(), bytes.clone()))
-        .collect();
-    gugu_compiler::PackageFiles::new(filtered).map_err(|error| error.to_string())
+    let output = archive_output(package, options);
+    gugu_compiler::PackageFiles::from_directory_filtered(package.root(), |path| {
+        // 默认排除（锁文件/临时文件/凭据）优先于保护与 include：
+        // 宽匹配 include 不算显式收编凭据的意图。
+        if default_excluded(path)
+            || output
+                .as_ref()
+                .is_some_and(|dir| Path::new(path).starts_with(dir))
+        {
+            return false;
+        }
+        if is_protected(path) {
+            return true;
+        }
+        if !include.is_empty() && !include.iter().any(|p| glob_match(p, path)) {
+            return false;
+        }
+        !exclude.iter().any(|p| glob_match(p, path))
+    })
+    .map_err(|error| error.to_string())
 }
 
 /// 默认排除：锁文件、编辑器临时文件、系统文件与常见凭据文件。
