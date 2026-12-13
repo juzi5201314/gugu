@@ -17,15 +17,9 @@ impl Builder<'_> {
         let arm_ids: Vec<u32> = (arms.start..arms.end).collect();
         for (row, arm_index) in arm_ids.into_iter().enumerate() {
             let arm = self.owner.arms[arm_index as usize].clone();
-            let ok = self.fresh(false);
             let fail = self.fresh(false);
             self.switch_to(current_fail);
-            self.emit_pattern_test(place, arm.pattern, ok, fail)?;
-            self.switch_to(ok);
-            // 绑定先于守卫：守卫读取模式绑定，绑定必须已在当前块定义；
-            // 语义层（checker::flow::matching）同样以绑定先行。
-            self.start_pattern_storage(arm.pattern);
-            self.bind_pattern(place, arm.pattern)?;
+            self.match_and_bind(place, arm.pattern, fail)?;
             if let Some(guard) = arm.guard {
                 let Some(cond) = self.emit_expr(guard)? else {
                     current_fail = fail;
@@ -58,7 +52,77 @@ impl Builder<'_> {
         Ok(Some(dest))
     }
 
-    pub(super) fn emit_pattern_test(
+    // 有多种绑定位置时，先在命中的路径上取值，再合流到守卫或后续代码。
+    pub(super) fn match_and_bind(
+        &mut self,
+        place: Place,
+        pattern: hir::PatternId,
+        fail: BlockId,
+    ) -> Result<(), Diagnostic> {
+        if let hir::PatternKind::Or(range) = &self.owner.patterns[pattern.index()].kind {
+            return self.bind_or(place, range.clone(), Some(fail));
+        }
+        let ok = self.fresh(false);
+        self.emit_pattern_test(place, pattern, ok, fail)?;
+        self.switch_to(ok);
+        self.start_pattern_storage(pattern);
+        self.bind_pattern(place, pattern)
+    }
+
+    // 不可驳模式或已通过外层结构测试的子模式不需要失败出口；从同一 place
+    // 判别各候选，不重新求值被匹配的表达式，也不在外层测试完成前复制局部值。
+    fn bind_or(
+        &mut self,
+        place: Place,
+        range: Range<u32>,
+        fail: Option<BlockId>,
+    ) -> Result<(), Diagnostic> {
+        let alternatives = &self.owner.pattern_ids[range.start as usize..range.end as usize];
+        let &first = alternatives
+            .first()
+            .ok_or_else(|| gir_error("or 模式缺少候选"))?;
+        let initial: Vec<_> = binds(self.owner, first)
+            .into_iter()
+            .map(|binding| {
+                let index = self.hir_to_gir[binding.index()].index();
+                (index, self.written[index].clone())
+            })
+            .collect();
+        if initial.is_empty() {
+            if let Some(fail) = fail {
+                let ok = self.fresh(false);
+                self.test_or(place, range, ok, fail)?;
+                self.switch_to(ok);
+            }
+            return Ok(());
+        }
+        let done = self.fresh(false);
+        for (index, &alternative) in alternatives.iter().enumerate() {
+            let last = index + 1 == alternatives.len();
+            let next = if last { fail } else { Some(self.fresh(false)) };
+            if let Some(miss) = next {
+                let matched = self.fresh(false);
+                self.emit_pattern_test(place, alternative, matched, miss)?;
+                self.switch_to(matched);
+            }
+            if fail.is_some() {
+                self.start_pattern_storage(alternative);
+            }
+            self.bind_pattern(place, alternative)?;
+            self.goto(done);
+            if !last {
+                // 相邻分支互斥。后一个候选不能把前一个分支的初始化当成覆盖写。
+                for (index, state) in &initial {
+                    self.written[*index] = state.clone();
+                }
+                self.switch_to(next.expect("非末项必有失败后继"));
+            }
+        }
+        self.switch_to(done);
+        Ok(())
+    }
+
+    fn emit_pattern_test(
         &mut self,
         place: Place,
         pattern: hir::PatternId,
@@ -480,11 +544,7 @@ impl Builder<'_> {
                 suffix,
                 ..
             } => self.bind_array(place, prefix.clone(), *rest, suffix.clone())?,
-            hir::PatternKind::Or(range) => {
-                if let Some(first) = self.owner.pattern_ids.get(range.start as usize) {
-                    self.bind_pattern(place, *first)?;
-                }
-            }
+            hir::PatternKind::Or(range) => self.bind_or(place, range.clone(), None)?,
         }
         Ok(())
     }

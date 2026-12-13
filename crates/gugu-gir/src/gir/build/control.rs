@@ -80,7 +80,9 @@ impl Builder<'_> {
         value: Option<ExprId>,
         otherwise: Option<ExprId>,
     ) -> Result<(), Diagnostic> {
-        self.start_pattern_storage(pattern);
+        if otherwise.is_none() {
+            self.start_pattern_storage(pattern);
+        }
         let Some(value) = value else {
             if let hir::PatternKind::Bind(local) = self.owner.patterns[pattern.index()].kind {
                 let local = self.hir_to_gir[local.index()];
@@ -97,12 +99,12 @@ impl Builder<'_> {
             return Ok(());
         };
         if let Some(otherwise) = otherwise {
-            let ok = self.fresh(false);
+            let start = self.current;
             let fail = self.fresh(false);
-            self.emit_pattern_test(Place::local(local), pattern, ok, fail)?;
             self.switch_to(fail);
             let _ = self.emit_expr(otherwise)?;
-            self.switch_to(ok);
+            self.switch_to(start);
+            return self.match_and_bind(Place::local(local), pattern, fail);
         }
         self.bind_pattern(Place::local(local), pattern)
     }
@@ -296,16 +298,19 @@ impl Builder<'_> {
         else_value: Option<ExprId>,
     ) -> Result<Option<LocalId>, Diagnostic> {
         if self.condition_is_let_chain(condition) {
+            let else_block = self.fresh(false);
+            let dest = self.temp(self.expr_ty(id));
+            if self
+                .emit_condition_operand(condition, else_block)?
+                .is_none()
+            {
+                return Ok(None);
+            }
             let blocks = IfBlocks {
-                then_block: self.fresh(false),
-                else_block: self.fresh(false),
+                then_block: self.current,
+                else_block,
                 join: self.fresh(false),
             };
-            let dest = self.temp(self.expr_ty(id));
-            match self.emit_condition_operand(condition, blocks.then_block, blocks.else_block)? {
-                Some(()) => {}
-                None => return Ok(None),
-            }
             return self.finish_if(id, dest, blocks, then_value, else_value);
         }
         let Some(cond) = self.emit_expr(condition)? else {
@@ -385,11 +390,10 @@ impl Builder<'_> {
     /// 直接指向 `fail`，不产生布尔合流块。SSA 封口要求被读变量在目标块的
     /// 所有前驱路径上都有定义，而模式绑定只在匹配成功的路径上存在，因此
     /// `let` 段禁止走「绑定路径与失败路径合并出布尔再统一开关」的形状。
-    /// 返回 `None` 表示条件发散（子表达式已终止当前块）。
+    /// 成功路径停在所有绑定完成后的块，返回 `None` 表示条件发散。
     fn emit_condition_operand(
         &mut self,
         condition: ExprId,
-        ok: BlockId,
         fail: BlockId,
     ) -> Result<Option<()>, Diagnostic> {
         match self.owner.expressions[condition.index()].kind.clone() {
@@ -397,11 +401,7 @@ impl Builder<'_> {
                 let Some(local) = self.emit_expr(value)? else {
                     return Ok(None);
                 };
-                self.emit_pattern_test(Place::local(local), pattern, ok, fail)?;
-                self.switch_to(ok);
-                self.start_pattern_storage(pattern);
-                self.bind_pattern(Place::local(local), pattern)?;
-                Ok(Some(()))
+                self.match_and_bind(Place::local(local), pattern, fail)?;
             }
             hir::ExprKind::Binary {
                 operation: BinOp::And,
@@ -409,23 +409,25 @@ impl Builder<'_> {
                 right,
                 ..
             } => {
-                let right_ok = self.fresh(false);
-                self.emit_condition_operand(left, right_ok, fail)?;
-                self.switch_to(right_ok);
-                self.emit_condition_operand(right, ok, fail)
+                if self.emit_condition_operand(left, fail)?.is_none() {
+                    return Ok(None);
+                }
+                return self.emit_condition_operand(right, fail);
             }
             _ => {
                 let Some(cond) = self.emit_expr(condition)? else {
                     return Ok(None);
                 };
+                let ok = self.fresh(false);
                 self.terminate(Terminator::SwitchInt {
                     value: copy_of(cond),
                     targets: vec![(1, ok)],
                     otherwise: fail,
                 });
-                Ok(Some(()))
+                self.switch_to(ok);
             }
         }
+        Ok(Some(()))
     }
 
     pub(super) fn emit_short_circuit(
@@ -479,12 +481,10 @@ impl Builder<'_> {
         self.switch_to(header);
         if let Some(condition) = condition {
             let body_block = if self.condition_is_let_chain(condition) {
-                let body_block = self.fresh(false);
-                match self.emit_condition_operand(condition, body_block, exit)? {
-                    Some(()) => {}
-                    None => return Ok(None),
+                if self.emit_condition_operand(condition, exit)?.is_none() {
+                    return Ok(None);
                 }
-                body_block
+                self.current
             } else {
                 let Some(cond) = self.emit_expr(condition)? else {
                     return Ok(None);

@@ -231,9 +231,11 @@ HIR同样提供保持源码臂优先级的 pattern matrix。GIR把它编译成�
 
 ### generic GIR 构造
 
-`BuildGenericGir`（query 11，当前 schema 40，输入域 `gugu-build-generic-gir-v2`）在冻结 HIR 上为每个 owner 构造一份 generic body；键是 owner 的单元依赖指纹——owner 带类型表（表达式类型、局部、模式、分派、调整、检查、可变参数调用、借用约束）按 `hir::Type` 展开的传递闭包，加上闭包内定义的稳定键与签名，不再折叠世界 HIR 指纹，因此改动某个用户模块不会让其它模块的 body 失效，经结构/前驱/`StorageLive`/`StorageDead`/cleanup 序列/cancelled/scoped view/`NoSafepoint` verifier 后写入 `GirWorldV1`。`FrontendOutput`、`BuildIr`、`ImagePlan` 与 `ActionInputs` 消费该 world；`-Zdump-gir` 打印稳定文本 dump（见[工具链 CLI](../spec/toolchain-cli.md#development-interface)）。差异诊断为 `E0055`。
+`BuildGenericGir`（query 11，当前 schema 41，输入域 `gugu-build-generic-gir-v2`）在冻结 HIR 上为每个 owner 构造一份 generic body；键是 owner 的单元依赖指纹——owner 带类型表（表达式类型、局部、模式、分派、调整、检查、可变参数调用、借用约束）按 `hir::Type` 展开的传递闭包，加上闭包内定义的稳定键与签名，不再折叠世界 HIR 指纹，因此改动某个用户模块不会让其它模块的 body 失效，经结构/前驱/`StorageLive`/`StorageDead`/cleanup 序列/cancelled/scoped view/`NoSafepoint` verifier 后写入 `GirWorldV1`。`FrontendOutput`、`BuildIr`、`ImagePlan` 与 `ActionInputs` 消费该 world；`-Zdump-gir` 打印稳定文本 dump（见[工具链 CLI](../spec/toolchain-cli.md#development-interface)）。差异诊断为 `E0055`。
 
-schema 40 按 HIR 参数模式的声明顺序与类型建立函数签名和实参槽，不按绑定个数展开。简单名称直接复用参数槽；通配符保留参数位置但不引入名字；其它不可驳模式在入口处按 `let` 的规则将各部分绑定到独立局部槽。
+schema 41 将带绑定的 or 模式降为各候选独立的取值路径。顶层候选匹配后按自身投影复制到共同的局部槽，合流后才执行守卫或 `let` 链的下一段。嵌套 or 在整个外层测试通过后从原 place 判别，不重复执行被匹配的表达式。互斥分支各自从相同的局部初始化状态开始。
+
+schema 40 起按 HIR 参数模式的声明顺序与类型建立函数签名和实参槽，不按绑定个数展开。简单名称直接复用参数槽；通配符保留参数位置但不引入名字；其它不可驳模式在入口处按 `let` 的规则将各部分绑定到独立局部槽。
 
 降低具名 `Construct` 时依次求值 HIR 原顺序中的每个表达式，立即按传值规则保存，再用 `FieldValue.field` 放进对应的声明槽。普通 `Aggregate` 的操作数按字段声明顺序排列；union 只有一个操作数，选中的字段号仍单独存入 `AggregateKind::Union`。schema 39 使旧的按书写位置装配字段的缓存失效。
 

@@ -9,6 +9,14 @@ fn check_order(source: &str, expected: &[u8]) {
 }
 
 #[test]
+fn or_patterns_bind_the_selected_fields_before_guards_and_chains() {
+    check_order(
+        include_str!("fixtures/or_pattern_bindings.gg"),
+        b"7:7:7:7:0\n17:78:76:7\n",
+    );
+}
+
+#[test]
 fn parameter_patterns_keep_argument_positions_and_bind_on_entry() {
     check_order(
         include_str!("fixtures/parameter_patterns.gg"),

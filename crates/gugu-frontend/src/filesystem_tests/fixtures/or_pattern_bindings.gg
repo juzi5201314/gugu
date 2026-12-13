@@ -1,0 +1,47 @@
+//! 或模式按最先匹配的候选取值。多种投影在守卫之前合流。
+use std.io.{println}
+
+fn pick(pair: (int, int)) int {
+    match pair {
+        (x, 1) | (1, x) => x, _ => 0
+    }
+}
+
+fn argument((x, 1) | (_, x): (int, int)) int = x
+
+fn once(count: &int)(int, int) {
+    *count += 1
+    (1, 7)
+}
+
+fn selected() int {
+    let count = 0
+    let value = match once(&count) {
+        (x, 1) | (1, x) if x > 4 => x,
+        _ => 0,
+    }
+    count * 10 + value
+}
+
+fn nested() int {
+    if let ((x, 1) | (1, x), y) = ((1, 7), 8) && x > 5 {
+        x * 10 + y
+    } else {
+        0
+    }
+}
+
+fn tail() int {
+    let [xs @ .., 0] | [0, xs @ ..] = [0, 7, 6] else {
+        return 0
+    }
+    xs[0] * 10 + xs[1]
+}
+
+const EARLY: int = pick((1, 7))
+const LATE: int = pick((1, 7)) + type_id_count() - type_id_count()
+
+fn main() {
+    println(pick((7, 1)), ":", pick((1, 7)), ":", EARLY, ":", LATE, ":", pick((4, 2)))
+    println(selected(), ":", nested(), ":", tail(), ":", argument((1, 7)))
+}
