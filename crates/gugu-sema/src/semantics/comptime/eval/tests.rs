@@ -72,6 +72,21 @@ fn assignment_checks_the_original_index_before_running_the_rhs() {
 }
 
 #[test]
+fn assignment_checks_each_projection_before_the_next_index() {
+    for place in ["a[2][1 / 0]", "a[0][2]"] {
+        let source = format!(
+            "fn update() int {{ let a = [[1, 2], [3, 4]]; {place} += 1 / 0; a[0][0] }}\nconst OUTPUT: int = update()"
+        );
+        let error = evaluate_last_constant(&source).unwrap_err();
+        assert_eq!(error.code(), DiagnosticCode::InvalidExpression);
+        assert!(
+            error.message().contains("数组赋值要求有效的局部数组和下标"),
+            "{place}: {error:?}"
+        );
+    }
+}
+
+#[test]
 fn repeat_array_len_infers_int() {
     for source in [
         "const N = [1; 3].len()\nconst OUTPUT: int = N",

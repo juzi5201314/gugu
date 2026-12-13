@@ -1,35 +1,52 @@
-//! 先确定编译期局部槽和数组下标，再求右值。跨越右侧求值时不能持有帧内引用。
+//! 先确定编译期局部槽和投影，再求右值。跨越右侧求值时不能持有帧内引用。
 use super::*;
+use crate::ast::PathId;
 
 #[derive(Clone, Copy)]
-struct LocalPlace {
-    frame: usize,
-    slot: usize,
-    index: Option<usize>,
+enum Projection<'m> {
+    Field(&'m str),
+    Tuple(usize),
+    Index(usize),
 }
 
-impl LocalPlace {
-    // 右侧可以替换整个数组；写回时从同一个语义槽重新取得当前数组，不能覆盖其它元素。
+struct LocalPlace<'m> {
+    frame: usize,
+    slot: usize,
+    path: Vec<Projection<'m>>,
+}
+
+impl LocalPlace<'_> {
+    // 右侧可以替换任意一层聚合；写回时从原槽出发，不能覆盖其它字段或元素。
     fn target<'a>(
-        self,
+        &self,
         state: &'a mut EvalState,
         span: &crate::Span,
     ) -> EvalResult<&'a mut ConstantValue> {
-        let value = &mut state.frames[self.frame][self.slot].1;
-        let Some(index) = self.index else {
-            return Ok(value);
-        };
-        if let ConstantValue::Array(elements) = value
-            && let Some(element) = elements.get_mut(index)
-        {
-            return Ok(element);
+        let mut value = &mut state.frames[self.frame][self.slot].1;
+        for &step in &self.path {
+            value = match (step, value) {
+                (Projection::Field(name), ConstantValue::Struct(fields)) => fields.get_mut(name),
+                (Projection::Tuple(index), ConstantValue::Tuple(fields)) => fields.get_mut(index),
+                (Projection::Index(index), ConstantValue::Array(elements)) => {
+                    elements.get_mut(index)
+                }
+                _ => None,
+            }
+            .ok_or_else(|| {
+                let message = match step {
+                    Projection::Index(_) => "comptime 数组赋值要求有效的局部数组和下标",
+                    Projection::Field(_) | Projection::Tuple(_) => {
+                        "comptime 字段赋值要求有效的局部聚合和字段"
+                    }
+                };
+                Diagnostic::error(
+                    DiagnosticCode::InvalidExpression,
+                    message,
+                    Some(span.clone()),
+                )
+            })?;
         }
-        Err(Diagnostic::error(
-            DiagnosticCode::InvalidExpression,
-            "comptime 数组赋值要求有效的局部数组和下标",
-            Some(span.clone()),
-        )
-        .into())
+        Ok(value)
     }
 }
 
@@ -50,7 +67,7 @@ impl Model<'_> {
             self.value(module, rhs, state)?;
             return Ok(());
         };
-        // 普通赋值也必须在右值的副作用前检查下标。复合赋值只复制目标值，不复制整个数组。
+        // 普通赋值也必须先检查最终投影。复合赋值只复制目标值，不复制整个聚合。
         let original = destination.target(state, span)?;
         let previous = if let Some(binary) = compound_operator(op) {
             let bytes = original.heap_bytes();
@@ -76,42 +93,80 @@ impl Model<'_> {
         module: usize,
         place: ExprId,
         state: &mut EvalState,
-    ) -> EvalResult<Option<LocalPlace>> {
+    ) -> EvalResult<Option<LocalPlace<'_>>> {
         let arena = &self.modules[module].arena;
-        let (base, index) = match arena.exprs[place.0 as usize].kind {
-            ExprKind::Index {
-                base,
-                index: IndexKind::Expr(index),
-            } => (base, Some(index)),
-            _ => (place, None),
+        let (root, chain) = self.assignment_root(module, place, state)?;
+        let names = self.path(module, root);
+        let [name, fields @ ..] = names.as_slice() else {
+            return Err(self.fail(module, place, "comptime 赋值目标必须是局部绑定"));
         };
-        let invalid = || self.fail(module, place, "comptime 赋值目标必须是局部绑定");
-        let ExprKind::Path(path) = arena.exprs[base.0 as usize].kind else {
-            return Err(invalid());
-        };
-        let names = self.path(module, path);
-        let [name] = names.as_slice() else {
-            return Err(invalid());
-        };
-        if index.is_none() && *name == "_" {
+        if fields.is_empty() && chain.is_empty() && *name == "_" {
             return Ok(None);
         }
         let (frame, slot) = state
             .slot(name)
             .ok_or_else(|| self.fail(module, place, "comptime 赋值只能写入局部绑定"))?;
-        let index = if let Some(expression) = index {
-            let value = self.int_operand(module, expression, state)?;
-            Some(usize::try_from(value).map_err(|_| {
-                self.fail(
-                    module,
-                    expression,
-                    "comptime 数组赋值要求有效的局部数组和下标",
-                )
-            })?)
-        } else {
-            None
+        let mut destination = LocalPlace {
+            frame,
+            slot,
+            path: Vec::with_capacity(fields.len() + chain.len()),
         };
-        Ok(Some(LocalPlace { frame, slot, index }))
+        // 点分路径附带的字段总在外层括号、下标或元组投影之前。
+        for &field in fields {
+            state.step(&arena.exprs[place.0 as usize].span)?;
+            destination.path.push(Projection::Field(field));
+        }
+        for part in chain.into_iter().rev() {
+            let expression = &arena.exprs[part.0 as usize];
+            let step = match expression.kind {
+                ExprKind::Field { name, .. } => Projection::Field(self.name(module, name)),
+                ExprKind::TupleField { index, .. } => Projection::Tuple(index as usize),
+                ExprKind::Index {
+                    index: IndexKind::Expr(index),
+                    ..
+                } => {
+                    // 先检查已有投影，不能在第一层越界后执行下一层下标的副作用。
+                    destination.target(state, &expression.span)?;
+                    let value = self.int_operand(module, index, state)?;
+                    Projection::Index(usize::try_from(value).map_err(|_| {
+                        self.fail(module, index, "comptime 数组赋值要求有效的局部数组和下标")
+                    })?)
+                }
+                _ => unreachable!("只保存字段和下标"),
+            };
+            destination.path.push(step);
+        }
+        Ok(Some(destination))
+    }
+
+    fn assignment_root(
+        &self,
+        module: usize,
+        mut base: ExprId,
+        state: &mut EvalState,
+    ) -> EvalResult<(PathId, Vec<ExprId>)> {
+        let arena = &self.modules[module].arena;
+        let mut chain = Vec::new();
+        loop {
+            let expression = &arena.exprs[base.0 as usize];
+            match expression.kind {
+                ExprKind::Path(path) if self.plain_root_name(module, path).is_some() => {
+                    return Ok((path, chain));
+                }
+                ExprKind::Paren(inner) => base = inner,
+                ExprKind::Field { base: parent, .. }
+                | ExprKind::TupleField { base: parent, .. }
+                | ExprKind::Index {
+                    base: parent,
+                    index: IndexKind::Expr(_),
+                } => {
+                    chain.push(base);
+                    base = parent;
+                }
+                _ => return Err(self.fail(module, base, "comptime 赋值目标必须是局部绑定")),
+            }
+            state.step(&expression.span)?;
+        }
     }
 }
 

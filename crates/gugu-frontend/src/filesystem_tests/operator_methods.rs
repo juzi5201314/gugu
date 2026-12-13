@@ -65,6 +65,14 @@ fn late_expression_exits_skip_siblings_and_reach_only_their_target() {
 }
 
 #[test]
+fn projected_local_assignments_match_late_values_and_runtime() {
+    check_order(
+        include_str!("fixtures/constant_place_projections.gg"),
+        b"4:4:1\n1230679:1230679:1230679\n911:911:466:466\n94:94:77:77\n",
+    );
+}
+
+#[test]
 fn assignment_preserves_place_and_old_value_across_rhs_mutations() {
     check_order(
         include_str!("fixtures/assignment_places.gg"),
