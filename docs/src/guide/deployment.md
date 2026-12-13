@@ -39,14 +39,15 @@ gugu cache verify                # 校验全局 action cache 完整性
 
 ## 发布到 registry
 
+先在 `[package]` 中显式设置 `publish = true`，并配置默认 registry。预览文件和生成归档不需要登录。以下检查不会上传归档：
+
 ```text
-gugu login <registry>            # token 写入本地凭据（0600）
-gugu package --list              # 预览文件列表，不写归档
-gugu package                     # 生成归档并计算校验和
-gugu publish --dry-run           # 走完整校验不上传
-gugu publish                     # 上传归档 + 签名
-gugu yank owner/name             # 撤回已发布版本
+gugu package --list
+gugu package
+gugu publish --dry-run --offline
 ```
+
+离线预检使用本地可用的依赖，不能确认远端是否已有这个版本。要同时要求锁文件已是最新的，用 `gugu publish --dry-run --frozen`。离线模式会拒绝实际发布、撤回和恢复版本。
 
 在工作区里用 `gugu package -p core --list` 查看 `core` 会打包哪些文件。列表中的路径相对于包根目录。要在脚本里读取列表，加上 `--format json`，读取 `payload.files`。确认内容后，去掉 `--list` 再生成归档。
 
@@ -55,6 +56,10 @@ gugu yank owner/name             # 撤回已发布版本
 自定义输出目录时，预览、打包和发布要使用同一个 `--target-dir`，例如 `gugu package --list --target-dir out` 和 `gugu package --target-dir out`。把 `out/` 专门留给生成物，别在里面存放要发布的文件。
 
 归档遵守清单的 `include`/`exclude`，并默认排除凭据、临时文件与锁文件。签名要求、策略字段与 deny-yanked 语义见[发布与生态](../spec/publishing-ecosystem.md)。
+
+确定要上传时，先确认默认 registry 和版本号。假设默认 registry 名为 `team`，可用 `gugu login team --token-stdin` 从标准输入保存凭据，再用 `gugu publish` 上传；需要签名时显式传 `--sign <key>`。
+
+如需撤回某个已发布的版本，必须精确指定版本号，例如 `gugu yank owner/name --version 1.2.3`。要恢复这个版本，在同一条命令末尾加 `--undo`。
 
 ## 运行时旋钮
 

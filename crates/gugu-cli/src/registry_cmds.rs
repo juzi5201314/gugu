@@ -23,7 +23,7 @@ use crate::commands::{discover, fail, format_of, parse_target_or_exit};
 use crate::config::{ConfigValues, load_config};
 use crate::output::{OutputFormat, emit_cli_error, emit_event};
 use crate::package_cmds::archive_bytes;
-use crate::{GlobalArgs, TargetName};
+use crate::{Command, GlobalArgs, TargetName};
 
 const TOKEN_ENV: &str = "GUGU_REGISTRY_TOKEN";
 
@@ -505,6 +505,20 @@ fn warn_unverified(format: OutputFormat, name: &str, version: &str, identity: &s
             "warning",
             json!({ "code": "signature-unverified", "message": message }),
         ),
+    }
+}
+
+/// 在装载发布项目、写锁文件或创建 registry 客户端之前拒绝离线写操作。
+pub(crate) fn validate_mode(command: &Command, offline: bool) -> Result<(), &'static str> {
+    if !offline {
+        return Ok(());
+    }
+    match command {
+        Command::Publish { dry_run: false, .. } => {
+            Err("离线模式禁止发布；只检查本地归档请用 `gugu publish --dry-run --offline`")
+        }
+        Command::Yank { .. } => Err("离线模式禁止使用 `gugu yank` 撤回或恢复版本"),
+        _ => Ok(()),
     }
 }
 

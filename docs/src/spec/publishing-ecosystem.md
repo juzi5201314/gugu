@@ -309,6 +309,8 @@ Authorization: Bearer example-token
 - `--frozen`：同时启用 `--locked` 和 `--offline`；不自动启用 vendor。
 - `--vendor`：只从当前 workspace 的 `vendor/` 读取 registry/Git 依赖，并验证 vendor manifest、source mapping、锁图和 checksum；vendor 不完整或不一致时失败，不回退网络。
 
+离线模式禁止更改 registry 状态。实际发布、撤回和恢复版本都在命令分派时拒绝，不尝试建立连接或签名，也不更新锁文件。`publish --dry-run` 仍可用本地输入检查归档。
+
 `--offline` 对 build task 也生效：`std.build` 的网络入口必须拒绝请求；任务使用已允许的本地文件和进程仍按权限门执行。用户程序在 `gugu run` 中访问网络不属于工具链依赖下载，但 `gugu run --offline` 仍把该开关传递给工具链构建阶段，不改变程序自身的运行时网络语义。
 
 ### 镜像与缓存

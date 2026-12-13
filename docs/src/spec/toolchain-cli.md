@@ -224,15 +224,19 @@ runtime 契约签名的记录目录不计入 executable mono/GIR/LIR body 数量
 
 ### `gugu publish`
 
+离线模式（`--offline`、`--frozen` 或 `GUGU_OFFLINE=1`）只允许 `publish --dry-run`。请求实际发布会在生成归档或更新锁文件之前以退出码 `2` 拒绝。
+
 发布到 registry。清单要求 `[package] publish = true`；path 依赖必须同时声明 registry `version` 回退，Git 依赖必须锁定 `rev`。`--dry-run` 只执行本地和归档视图检查，不上传；`--registry <name>` 选择 registry；`--sign <key>` 读取 base64url 32 字节私钥并按 Protocol v1 消息格式生成发布者签名，随 `X-Gugu-Package-Signature` 头提交。bearer token 取自 `GUGU_REGISTRY_TOKEN` 或用户配置 `registries.<name>.token`，缺失时报 `registry-auth`。发布成功后输出 `publish-result`。
 
 ### `gugu yank <owner/name>`
+
+离线模式下，撤回和 `--undo` 都以退出码 `2` 拒绝，不连接 registry。
 
 撤回 registry 中的精确版本：必须提供 `--version <version>`；`--undo` 恢复可解析状态。yank 不删除归档，不改变 checksum，已有锁文件仍可使用。协议和解析语义见[发布与生态](publishing-ecosystem.md)。
 
 ### `gugu login <registry>`
 
-保存 registry bearer token 到用户配置。`--registry <name>` 选择 registry；`--token-stdin` 从标准输入读取 token。token 不进入 workspace、清单、锁文件、诊断或日志。
+保存 registry bearer token 到用户配置。用位置参数 `<registry>` 选择 registry；`--token-stdin` 从标准输入读取 token，否则读取 `GUGU_REGISTRY_TOKEN`。token 不进入 workspace、清单、锁文件、诊断或日志。
 
 ### `gugu cache`
 

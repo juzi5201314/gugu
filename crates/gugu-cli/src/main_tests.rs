@@ -53,6 +53,31 @@ fn global_from_values(mut raw: GlobalArgs, config: ConfigValues) -> Result<Globa
 }
 
 #[test]
+fn offline_registry_commands_allow_local_checks_but_not_publication_or_yank() {
+    for mode in ["--offline", "--frozen"] {
+        for (args, allowed) in [
+            (vec!["publish"], false),
+            (vec!["publish", "--dry-run"], true),
+            (vec!["yank", "acme/core", "--version", "1.2.3"], false),
+            (
+                vec!["yank", "acme/core", "--version", "1.2.3", "--undo"],
+                false,
+            ),
+            (vec!["package"], true),
+            (vec!["update"], true),
+        ] {
+            let cli = Cli::try_parse_from(["gugu", mode].into_iter().chain(args.iter().copied()))
+                .unwrap();
+            let command = cli.command.unwrap();
+            let options = global_from_values(cli.global, ConfigValues::default()).unwrap();
+            let result = super::registry_cmds::validate_mode(&command, options.offline);
+            assert_eq!(result.is_ok(), allowed, "{args:?} {mode}");
+            assert!(super::registry_cmds::validate_mode(&command, false).is_ok());
+        }
+    }
+}
+
+#[test]
 fn version_text_output_includes_commit_host_and_llvm() {
     let lines = super::version_text_lines();
     assert_eq!(lines.len(), 4);

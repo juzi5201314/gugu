@@ -25,8 +25,10 @@ use crate::{
     resolve_project_lock,
 };
 
-/// 子命令统一入口；所有分支要么返回规范退出码，要么提前 emit 错误。
 pub(crate) fn dispatch(command: &Command, options: &GlobalArgs) -> i32 {
+    if let Err(message) = crate::registry_cmds::validate_mode(command, options.offline) {
+        return fail(format_of(options), 2, message);
+    }
     match command {
         Command::New { path } => run_new(path, options),
         Command::Init => run_init(options),
