@@ -5,6 +5,103 @@ use tempfile::TempDir;
 use super::super::{Project, support::package};
 
 #[test]
+fn workspace_package_fields_are_explicit_and_archives_keep_the_resolved_values() {
+    let root = TempDir::new().unwrap();
+    fs::write(
+        root.path().join("gugu.toml"),
+        r#"
+[workspace]
+members = ["app", "local"]
+[workspace.package]
+owner = "acme"
+version = "1.2.3"
+authors = ["Team"]
+license = "MIT"
+publish = true
+"#,
+    )
+    .unwrap();
+    let source = r#"
+[package]
+name = "app"
+owner.workspace = true
+version = { workspace = true }
+authors.workspace = true
+license = "Apache-2.0"
+"#;
+    let app = package(&root, "app", source, &[("src/lib.gg", "")]);
+    package(
+        &root,
+        "local",
+        "[package]\nname = \"local\"\n",
+        &[("src/lib.gg", "")],
+    );
+    let project = Project::discover(&app).unwrap();
+    let member = project.current_package().unwrap();
+    assert_eq!(member.package_name(), "acme/app");
+    assert_eq!(member.version(), "1.2.3");
+    let local = project.select_packages(Some("local"), false).unwrap()[0];
+    assert_eq!(local.owner(), None);
+    assert_eq!(local.version(), "0.0.0");
+    let files =
+        crate::PackageFiles::collect_for_archive(project.workspace(), member, |_| true).unwrap();
+    let text = std::str::from_utf8(&files.files()["gugu.toml"]).unwrap();
+    let document: toml::Value = toml::from_str(text).unwrap();
+    let fields = &document["package"];
+    assert_eq!(fields["owner"].as_str(), Some("acme"));
+    assert_eq!(fields["version"].as_str(), Some("1.2.3"));
+    assert_eq!(fields["authors"][0].as_str(), Some("Team"));
+    assert_eq!(fields["license"].as_str(), Some("Apache-2.0"));
+    assert!(fields.get("publish").is_none());
+    assert_eq!(fs::read_to_string(app.join("gugu.toml")).unwrap(), source);
+}
+
+#[test]
+fn root_package_can_select_its_own_workspace_defaults() {
+    let root = TempDir::new().unwrap();
+    let dir = package(
+        &root,
+        ".",
+        "[package]\nname = \"root\"\nowner.workspace = true\n[workspace.package]\nowner = \"acme\"\n",
+        &[("src/lib.gg", "")],
+    );
+    let project = Project::discover(dir).unwrap();
+    assert_eq!(
+        project.current_package().unwrap().package_name(),
+        "acme/root"
+    );
+}
+
+#[test]
+fn package_inheritance_rejects_missing_fields_malformed_markers_and_publication_flags() {
+    let root = TempDir::new().unwrap();
+    fs::write(
+        root.path().join("gugu.toml"),
+        "[workspace]\nmembers = [\"app\"]\n[workspace.package]\nversion = 12\npublish = true\n",
+    )
+    .unwrap();
+    for entry in [
+        "owner.workspace = true",
+        "version.workspace = true",
+        "license.workspace = false",
+        "description = { workspace = true, value = \"extra\" }",
+        "publish.workspace = true",
+    ] {
+        let member = package(
+            &root,
+            "app",
+            &format!("[package]\nname = \"app\"\n{entry}\n"),
+            &[("src/lib.gg", "")],
+        );
+        let error = Project::discover(member).unwrap_err();
+        assert!(
+            matches!(error, crate::ProjectError::InvalidManifest { .. }),
+            "{entry}: {error}"
+        );
+    }
+}
+
+#[test]
 fn virtual_workspace_resolves_members_globs_and_defaults() {
     let root = TempDir::new().expect("tempdir");
     fs::write(

@@ -109,6 +109,8 @@ unused = "warn"
 
 成员可用 `{ workspace = true }` 继承 `[workspace.package]` 字段、`[workspace.dependencies]` 条目和 `[workspace.lints]`。成员不能覆盖已经继承的 source、版本约束或 lint 级别后再声称继承；需要不同值时必须完全写出本地条目。依赖 feature 可以在继承条目上追加，不能删除根条目启用的 feature。
 
+`[package]` 可显式继承 `owner`、`version`、`description`、`license`、`repository`、`homepage`、`documentation`、`readme`、`authors`、`keywords` 和 `categories`。只有写了 `{ workspace = true }` 的字段取自 `[workspace.package]`，不自动填充未写的字段。继承标记不能与本地值混用；缺少对应根字段、标记不为 `true` 或根值类型不符都会报清单错误。包名和发布开关不能继承。工作区根同时也是包时同样适用。
+
 workspace 共享根目录的 `gugu.lock` 和 `target/`。在根执行命令时，若有 `default-members` 就选择它；没有该字段且根清单同时是 package，就只选择根 package；虚拟 workspace 默认选择全部成员。在成员目录执行命令时，默认只选择当前成员 package。`-p <owner/name>` 或 `--workspace` 覆盖默认选择；`--workspace` 会选择包括根 package 在内的全部成员。package 名称或 target 名称产生歧义时必须要求更完整的选择参数。
 
 根级 `[patch.<registry>]`、workspace 依赖和 lint 只在 workspace 根生效；成员中的对应根级表是错误。语言没有 profile 表。

@@ -168,6 +168,13 @@ pub(crate) fn normalize_archive_manifest(
     } else {
         None
     };
+    if let Some(fields) = source
+        .get_mut("package")
+        .and_then(toml::Value::as_table_mut)
+    {
+        let defaults = root.as_ref().and_then(|root| root.package.as_ref());
+        changed |= manifest::expand_package_fields(fields, defaults, path)?;
+    }
     let inherited = root.and_then(|root| root.dependencies).unwrap_or_default();
     let mut edit = |alias: &str, entry: &mut toml::Value| {
         if entry.get("workspace").and_then(toml::Value::as_bool) == Some(true) {

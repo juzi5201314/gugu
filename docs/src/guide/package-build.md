@@ -60,6 +60,17 @@ gugu tree --workspace --depth 1
 
 新建工作区把根目录下的普通子目录当作成员，默认排除 `target`、`vendor` 和以点开头的目录。如果旧工作区在初始化 Git 后提示 `.git` 不是合法成员，可在根清单的 `[workspace]` 下把 `".*"` 加到 `exclude`。自定义输出目录也要排除，例如用 `--target-dir out` 时可以写 `exclude = ["target", "vendor", ".*", "out"]`。
 
+多个包共享同一个 owner、版本或许可证时，可以在根清单中集中维护：
+
+```toml
+[workspace.package]
+owner = "acme"
+version = "1.2.3"
+license = "MIT"
+```
+
+在想要继承的成员清单 `[package]` 下，把原有的版本行替换为 `version.workspace = true`，再写 `owner.workspace = true` 和 `license.workspace = true`。没选择继承的字段不会被自动填入。运行 `gugu tree --workspace` 可以核对包名和版本；打包时，归档内的清单会写入实际值。包名和 `publish` 开关仍由各包自己声明。
+
 想看工作区中的 `app` 直接依赖了谁，运行 `gugu tree -p app --depth 1`。反过来，想看整个工作区中谁直接依赖 `core`，运行 `gugu tree --workspace --invert core --depth 1`。只想检查是否同时引入了多个版本时，运行 `gugu tree --workspace --duplicates --depth 0`。
 
 工作区根如果也是一个包，`gugu package -p <根包名> --list` 只预览根包本身，不会把子包一起装进去。实际打包时，归档里的 `gugu.toml` 不再要求工作区成员目录存在；从 `workspace.dependencies` 继承的依赖会写成独立条目。源清单保持不变。

@@ -182,6 +182,8 @@ registry、index、download 和 API 的外部 URL 必须使用 HTTPS。工具可
 
 发布前必须从已选入归档的清单中校验这三个身份字段，不能用源目录重新读取的内容或本地默认版本代替。缺少发布身份或身份与所选 package 不一致时，实际发布和 `--dry-run` 都会在更新锁图前失败。
 
+显式选择继承的包字段在归档前展开。例如 `owner.workspace = true` 会在归档清单里写入实际 owner。根级 `[workspace.package]` 不能替成员决定 `publish`，此开关仍须在成员自身清单上显式启用。
+
 ### Package SHA-256 {#package-sha-256}
 
 `cksum` 和锁文件中的 registry 摘要计算如下，避免压缩器版本、tar header 和宿主文件系统元数据影响结果。先按归档路径的 UTF-8 字节序排列所有普通文件，然后构造规范内容流：

@@ -12,6 +12,7 @@ use super::{error::ProjectError, model::Package, targets::discover_targets};
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub(crate) struct RawManifest {
+    #[serde(default, deserialize_with = "deserialize_package")]
     pub(crate) package: Option<RawPackage>,
     pub(crate) workspace: Option<RawWorkspace>,
     pub(crate) lib: Option<RawLib>,
@@ -33,6 +34,9 @@ pub(crate) struct RawManifest {
 #[derive(Debug, Deserialize, Default)]
 #[serde(deny_unknown_fields, default)]
 pub(crate) struct RawPackage {
+    // 只有包含继承标记的包需要保留原始字段，待找到工作区后再按同一结构校验。
+    #[serde(skip)]
+    pending_fields: Option<toml::Table>,
     pub(crate) owner: Option<String>,
     pub(crate) name: Option<String>,
     pub(crate) version: Option<String>,
@@ -94,6 +98,99 @@ pub(crate) struct RawTarget {
     #[serde(rename = "required-features")]
     pub(crate) required_features: Vec<String>,
     pub(crate) harness: Option<bool>,
+}
+
+fn inherited_package_fields(fields: &toml::Table) -> Result<Vec<&'static str>, String> {
+    const ALLOWED: &[&str] = &[
+        "owner",
+        "version",
+        "description",
+        "license",
+        "repository",
+        "homepage",
+        "documentation",
+        "readme",
+        "authors",
+        "keywords",
+        "categories",
+    ];
+    let mut selected = Vec::new();
+    for &key in ALLOWED {
+        let Some(marker) = fields.get(key).and_then(toml::Value::as_table) else {
+            continue;
+        };
+        if marker.len() != 1 || marker.get("workspace").and_then(toml::Value::as_bool) != Some(true)
+        {
+            return Err(format!(
+                "[package].{key} 继承标记必须是 {{ workspace = true }}"
+            ));
+        }
+        selected.push(key);
+    }
+    Ok(selected)
+}
+
+fn deserialize_package<'de, D>(deserializer: D) -> Result<Option<RawPackage>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::de::Error;
+    let mut fields = toml::Table::deserialize(deserializer)?;
+    let selected = inherited_package_fields(&fields).map_err(D::Error::custom)?;
+    let pending = (!selected.is_empty()).then(|| fields.clone());
+    for key in selected {
+        fields.remove(key);
+    }
+    let mut package: RawPackage = toml::Value::Table(fields)
+        .try_into()
+        .map_err(D::Error::custom)?;
+    package.pending_fields = pending;
+    Ok(Some(package))
+}
+
+/// 项目发现与归档使用同一套显式继承规则，不把工作区全部默认值复制给成员。
+pub(crate) fn expand_package_fields(
+    fields: &mut toml::Table,
+    defaults: Option<&toml::Value>,
+    manifest: &Path,
+) -> Result<bool, ProjectError> {
+    let invalid = |message| ProjectError::InvalidManifest {
+        path: manifest.to_owned(),
+        message,
+    };
+    let selected = inherited_package_fields(fields).map_err(invalid)?;
+    for &key in &selected {
+        let value = defaults.and_then(|table| table.get(key)).ok_or_else(|| {
+            invalid(format!(
+                "[package].{key} 要求工作区提供 [workspace.package].{key}"
+            ))
+        })?;
+        fields.insert(key.to_owned(), value.clone());
+    }
+    Ok(!selected.is_empty())
+}
+
+fn resolve_package_fields(raw: &mut RawManifest, manifest: &Path) -> Result<(), ProjectError> {
+    let Some(mut fields) = raw
+        .package
+        .as_mut()
+        .and_then(|package| package.pending_fields.take())
+    else {
+        return Ok(());
+    };
+    let (_, root) = find_workspace_manifest(manifest, raw)?;
+    let defaults = root
+        .workspace
+        .as_ref()
+        .and_then(|workspace| workspace.package.as_ref());
+    expand_package_fields(&mut fields, defaults, manifest)?;
+    raw.package = Some(toml::Value::Table(fields).try_into().map_err(|error| {
+        ProjectError::InvalidManifest {
+            path: manifest.to_owned(),
+            message: format!("从 [workspace.package] 继承的字段无效：{error}"),
+        }
+    })?);
+    Ok(())
 }
 
 pub(crate) fn find_manifest(start: &Path) -> Result<PathBuf, ProjectError> {
@@ -162,7 +259,8 @@ pub(crate) fn read_manifest(path: &Path) -> Result<RawManifest, ProjectError> {
 }
 
 pub(crate) fn build_package(manifest: &Path) -> Result<Package, ProjectError> {
-    let raw = read_manifest(manifest)?;
+    let mut raw = read_manifest(manifest)?;
+    resolve_package_fields(&mut raw, manifest)?;
     let package = raw
         .package
         .as_ref()
