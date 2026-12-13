@@ -140,6 +140,15 @@ fn collection_iterators_enter_for_at_the_current_snapshot_position() {
 }
 
 #[test]
+fn binary_heap_from_slice_heapifies_once_and_preserves_every_value() {
+    check_iterator_cases(
+        include_str!("fixtures/heap_from_slice.gg"),
+        &[("values", 41), ("empty", 1), ("comparisons", 17)],
+        &[],
+    );
+}
+
+#[test]
 fn vec_iter_for_preserves_order_cursor_and_snapshot_on_x64() {
     check_vec_iter_for_preserves_order_cursor_and_snapshot(TargetName::X86_64Linux);
 }

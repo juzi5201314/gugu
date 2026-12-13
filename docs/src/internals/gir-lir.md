@@ -312,7 +312,7 @@ scoped verifier 在完整 LIR 调用图形成后、优化前和最终 world 检�
 
 集合预导入表指向 `std.collections.hashmap` / `std.collections.set` 中的原始类型声明，而不是 `std.collections` 的重导出，因为隐式导入早于 use 解析收集；内建源单元不注入预导入，hashmap 模块显式导入 `std.hash.Hasher`。
 
-Deque、BinaryHeap、LinkedList、BitSet、SmallVec 同样登记为共享身份集合，LinkedList 的 for_each_ref 复用既有 scoped view 钩子。Deque 由逆序前半 Vec 和正序后半 Vec 构成，一端耗尽时平分剩余元素；迭代器捕获两个持久根，组合 VecIter.next_back 与 next。BinaryHeap 在 Vec 连续下标上维护最大堆，调整仅沿祖先或孩子路径，迭代保留堆数组快照。BitSet 把非负 int 按 64 位字打包到 Vec，按字和位顺序迭代。SmallVec 的 State 内含 `[Option[T]; N]` 与可选 Vec，容量溢出时搬入 Vec 并清空内联槽；内联迭代复制至多 N 个元素，溢出后复用 Vec 的 O(1) 快照。Vec.pop 沿持久路径清空末项，保留旧迭代器且不让已删除元素被当前根继续持有。
+Deque、BinaryHeap、LinkedList、BitSet、SmallVec 同样登记为共享身份集合，LinkedList 的 for_each_ref 复用既有 scoped view 钩子。Deque 由逆序前半 Vec 和正序后半 Vec 构成，一端耗尽时平分剩余元素；迭代器捕获两个持久根，组合 VecIter.next_back 与 next。BinaryHeap 在 Vec 连续下标上维护最大堆，调整仅沿祖先或孩子路径，迭代保留堆数组快照。批量建堆先用 Vec.from_slice 存入所有元素，再从最后一个非叶节点起倒序下沉，子树在父节点之前成堆。下沉与 pop 共用孩子选择逻辑；原位不动的元素无需重复写回。BitSet 把非负 int 按 64 位字打包到 Vec，按字和位顺序迭代。SmallVec 的 State 内含 `[Option[T]; N]` 与可选 Vec，容量溢出时搬入 Vec 并清空内联槽；内联迭代复制至多 N 个元素，溢出后复用 Vec 的 O(1) 快照。Vec.pop 沿持久路径清空末项，保留旧迭代器且不让已删除元素被当前根继续持有。
 
 LinkedList 的 State 保存双向链端点、长度与 view 计数；Node 保存托管前后指针、owner、代际、alive 与 `Option[&T]` 元素载荷。每个节点使用独立受管载荷，使 for_each_ref 能零复制借用 T；安全模式解构 Option[T] 会复制 T，因此不把元素直接放在可选值内。删除断开链接、置 alive=false 并清空载荷引用，stale cursor 只保留身份，不保留已删除元素。跨 list splice 改 owner 并递增代际，同 list 重排不改代际。cursor 持有 owner、节点与形成时代际，验证同时检查三者；短暂地址比较之间没有 safepoint，地址不作为保存的身份。节点和 owner 始终由普通 GC 引用保持存活。迭代器复制当前节点值，for_each_ref 直接借用并由 view 计数禁止别名写入。
 

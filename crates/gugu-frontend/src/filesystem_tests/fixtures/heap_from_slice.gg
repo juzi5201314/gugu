@@ -1,0 +1,83 @@
+//! 从偏移切片建堆，使用自定义排序、共享别名和独立快照。
+use std.collections.{BinaryHeap}
+use std.io.{println}
+
+fn values() int {
+    let data: [i32; 11] = [42, 4, 8, -2, 8, 10, 5, 1, 4, 3, 99]
+    let heap = BinaryHeap[i32]::from_slice(data[1..10])
+    let alias = heap
+    let saved = heap.iter()
+    data[5] = 51
+    if heap.peek() != Some(10) || heap.len() != 9 {
+        return -1
+    }
+    alias.push(7)
+    let expected: [i32; 10] = [10, 8, 8, 7, 5, 4, 4, 3, 1, -2]
+    for i in 0..expected.len() {
+        let n = expected[i]
+        if heap.peek() != Some(n) || alias.pop() != Some(n) {
+            return -2
+        }
+    }
+    if !heap.is_empty() || heap.pop() != None || data[1] != 4 {
+        return -3
+    }
+    let total = 0
+    for value in saved {
+        total += int(value)
+    }
+    total
+}
+
+fn empty() int {
+    let input: [int; 1] = [15]
+    let none = BinaryHeap[int]::from_slice(input[1..1])
+    let one = BinaryHeap[int]::from_slice(&input)
+    if none.peek() != None || none.pop() != None {
+        return -1
+    }
+    if one.pop() != Some(15) || one.pop() != None {
+        return -2
+    }
+    none.push(-12)
+    if none.pop() == Some(-12) {
+        1
+    } else {
+        0
+    }
+}
+
+struct Reverse {
+    value: int, calls: &int
+}
+impl Ord for Reverse {
+    fn cmp(self: &Self, other: &Self) int {
+        *self.calls += 1
+        Ord::cmp(&other.value, &self.value)
+    }
+}
+
+fn comparisons() int {
+    let calls = 0
+    let data: [Reverse; 17] = [Reverse {
+        value: 0, calls: &calls
+    }; 17]
+    for i in 0..17 {
+        data[i].value = 17 - i
+    }
+    let heap = BinaryHeap[Reverse]::from_slice(&data)
+    if calls == 0 || calls > 2 * data.len() {
+        return -1
+    }
+    let first = match heap.peek() {
+        Some(value) => value, None => return -2
+    }
+    if first.value != 1 {
+        return -3
+    }
+    heap.len()
+}
+
+fn main() {
+    println(values(), ":", empty(), ":", comparisons())
+}

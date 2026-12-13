@@ -4,11 +4,24 @@ use std.vec.{Vec, VecIter}
 pub struct BinaryHeap[T] { values: Vec[T] }
 impl[T: Ord] BinaryHeap[T] {
     pub fn new() Self = Self { values: Vec[T]::new() }
+    /// 按切片当前内容建立最大堆，从最后一个父节点起逐层下沉。
+    pub fn from_slice(values: &[T]) Self {
+        let heap = Self { values: Vec[T]::from_slice(values) }
+        let parent = heap.len() / 2
+        while parent > 0 {
+            parent -= 1
+            let value = heap.at(parent)
+            let slot = heap.sift_down(parent, value)
+            if slot != parent { _ = heap.values.set(slot, value) }
+        }
+        heap
+    }
     pub fn len(self: &Self) int = self.values.len()
     pub fn is_empty(self: &Self) bool = self.values.is_empty()
     pub fn peek(self: &Self) Option[T] = self.values.get(0)
     pub fn push(self: &Self, value: T) {
-        let index = self.len()
+        let appended = self.len()
+        let index = appended
         self.values.push(value)
         while index > 0 {
             let parent = (index - 1) / 2
@@ -17,24 +30,36 @@ impl[T: Ord] BinaryHeap[T] {
             _ = self.values.set(index, old)
             index = parent
         }
-        _ = self.values.set(index, value)
+        if index != appended { _ = self.values.set(index, value) }
     }
     pub fn pop(self: &Self) Option[T] {
         let first = self.peek()
         let last = match self.values.pop() { None => return None, Some(value) => value }
+        if !self.is_empty() {
+            let slot = self.sift_down(0, last)
+            _ = self.values.set(slot, last)
+        }
+        first
+    }
+    // 子树已成堆。只上移更大的孩子，留给调用者一次写回候选值。
+    fn sift_down(self: &Self, start: int, candidate: T) int {
         let count = self.len()
-        if count == 0 { return first }
-        let index = 0
+        let index = start
         while index < count / 2 {
             let child = index * 2 + 1
-            if child + 1 < count && self.at(child + 1) > self.at(child) { child += 1 }
             let value = self.at(child)
-            if last >= value { break }
+            if child + 1 < count {
+                let right = self.at(child + 1)
+                if right > value {
+                    child += 1
+                    value = right
+                }
+            }
+            if candidate >= value { break }
             _ = self.values.set(index, value)
             index = child
         }
-        _ = self.values.set(index, last)
-        first
+        index
     }
     fn at(self: &Self, index: int) T {
         match self.values.get(index) { Some(value) => value, None => panic("堆下标越界") }

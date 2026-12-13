@@ -432,7 +432,9 @@ Vec、Deque、BinaryHeap、LinkedList、BitSet、SmallVec 和全部 Map/Set 都�
 
 `Deque[T]` 提供 `new`、`len`、`is_empty`、`get`、`set`、`front`、`back`、`push_front`、`push_back`、`pop_front`、`pop_back` 与 `iter`。下标从队首开始；查询、写入和空队列弹出沿用 Vec 的 Option/bool 契约。迭代从队首到队尾。
 
-`BinaryHeap[T: Ord]` 是最大堆，提供 `new`、`len`、`is_empty`、`push`、`peek`、`pop` 与 `iter`；peek/pop 返回最大元素的 Option，空堆返回 None。重复元素分别保留，push/pop 使用 O(log len) 次比较；iter 捕获快照但不承诺排序。
+`BinaryHeap[T: Ord]` 是最大堆，提供 `new`、`from_slice`、`len`、`is_empty`、`push`、`peek`、`pop` 与 `iter`；peek/pop 返回最大元素的 Option，空堆返回 None。重复元素分别保留，push/pop 使用 O(log len) 次比较；iter 捕获快照但不承诺排序。
+
+`BinaryHeap[T]::from_slice(values: &[T])` 按传值规则复制切片的全部元素，再用 O(len) 次比较建立最大堆。它不改变源切片的顺序，也不保留源槽；空切片得到空堆。若元素的排序相同，仍保留每个元素，不保证相同排序之间的弹出次序。
 
 `BitSet` 保存非负 int，提供 `new`、`len`、`is_empty`、`contains(value)`、`insert(value) -> bool`、`remove(value) -> bool`、`clear` 与 `iter`。len 是元素数；插入新元素、删除已有元素分别返回 true。负数查询/删除返回 false，插入负数 panic；迭代严格升序且保持创建时快照。Deque、BinaryHeap、BitSet 均实现 IntoIter。
 
