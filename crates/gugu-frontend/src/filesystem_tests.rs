@@ -55,6 +55,7 @@ mod slice_patterns;
 mod source_locations;
 mod static_fields;
 mod strings;
+mod test_runner;
 mod trace;
 mod try_expression;
 mod type_names;

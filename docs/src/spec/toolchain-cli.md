@@ -134,6 +134,8 @@ runtime 契约签名的记录目录不计入 executable mono/GIR/LIR body 数量
 
 编译并运行测试。默认在 test 域下收集 lib 与全部 test target；`--test <name>` 只运行该 test target；`--lib` 只编译并运行库内测试。`cfg(test)` 生效，默认生成测试 harness 入口，库源码不要求 `main`；`harness = false` 的 test target 使用其普通 `main`。`--all-targets` 编译所有 target，但只执行 lib 与 test 的测试产物。`-- <args>` 传给测试 harness 或自定义测试入口。可执行镜像只能在宿主目标上运行，`--target` 非宿主时按用法错误拒绝。
 
+内建测试运行器支持 `--exact`。如 `gugu test --test basic -- --exact basic.advances` 只运行该完整身份，不会连带匹配 `basic.advances_twice`。可先用 `--list` 查看名称，也可同时传 `--exact` 和 `--list` 验证选择。运行器选项必须放在 `--` 之后，不改变编译范围。
+
 ### `gugu bench`
 
 `--test <name>` 只选择该 test target，在 bench 域收集它的 `#[bench]`，不执行该文件的 `#[test]`，也不编译无关的测试目标。名称不存在或所需 feature 未启用时按用法错误拒绝。

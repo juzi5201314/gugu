@@ -62,7 +62,7 @@ test result: ok. 3 passed; 0 failed; 1 ignored
 
 `--test basic` 选的是文件对应的测试目标；单独的 `--` 把后面的参数交给测试运行器。
 
-例如 `gugu test advances --test basic` 也能只筛选 `basic` 里的 `advances`。要传入 `--list` 这样的运行器选项，请像下面这样写在 `--` 后面。
+例如 `gugu test advances --test basic` 会在 `basic` 里筛选所有名称包含 `advances` 的测试。要传入 `--list` 这样的运行器选项，请像下面这样写在 `--` 后面。
 
 ```text
 gugu test --test basic -- --list
@@ -75,6 +75,8 @@ gugu test --test basic -- --include-ignored
 2. `advances` 按名称子串筛选，匹配两个测试，其中 `advances_twice` 仍然跳过。
 3. `rejects_zero` 在这个文件中只匹配一个测试，适合单独检查页码 0 的处理。
 4. `--include-ignored` 连同默认忽略的用例一起执行，这次应有 4 个测试通过。
+
+只想运行 `advances`，又不想把 `advances_twice` 算进来时，从 `--list` 复制完整名称，运行 `gugu test --test basic -- --exact basic.advances`。省略 `basic.` 会匹配不到。加上 `--list` 可只预览精确匹配，不执行测试。
 
 若看到 `0 passed; 0 failed`，先用 `--list` 检查名称。没有匹配项也会成功退出。若列表为空，检查独立测试是否放在 `tests/` 下。库内测试可以写在 `src/lib.gg` 中；默认不收集 `src/main.gg` 里的测试。
 

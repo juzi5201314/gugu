@@ -31,6 +31,18 @@ pub(super) fn capture(
     vec![written]
 }
 
+pub(super) fn captured_stdout(harness: &Harness<'_>) -> String {
+    let bytes = harness
+        .calls
+        .iter()
+        .flat_map(|(fd, bytes)| {
+            assert_eq!(*fd, 1);
+            bytes.iter().map(|byte| u8::try_from(*byte).unwrap())
+        })
+        .collect();
+    String::from_utf8(bytes).unwrap()
+}
+
 pub(super) fn output(source: &str, script: &[(u64, u64, u64)]) -> Vec<(u64, Vec<u8>)> {
     output_with_heap(source, script, 262144)
 }

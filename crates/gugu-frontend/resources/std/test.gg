@@ -200,28 +200,30 @@ fn write_uint(fd: uint, value: uint) {
     unsafe { _ = std.runtime.report_write(fd, std.ptr.addr_of(buffer[cursor]), uint(20 - cursor)) }
 }
 
-fn str_eq(left: string, right: string) bool = left == right
+struct HarnessArgs { filter: string, list: bool, ignored: bool, exact: bool }
 
-fn is_flag(text: string) bool {
-    let b = sb(text)
-    b.len() >= 2 && b[0] == byte(45) && b[1] == byte(45)
+impl HarnessArgs {
+    fn accepts(self: &Self, name: string) bool {
+        if self.filter.is_empty() { return true }
+        if self.exact { name == self.filter } else { name.contains(self.filter) }
+    }
 }
-
-struct HarnessArgs { filter: string, list: bool, ignored: bool }
 
 fn __args() HarnessArgs {
     let argv = env.args()
-    let args = HarnessArgs { filter: "", list: false, ignored: false }
+    let args = HarnessArgs { filter: "", list: false, ignored: false, exact: false }
     let i = 1
     while i < argv.len() {
         match argv.get(i) {
             Some(arg) => {
                 let text = arg.to_string_lossy()
-                if str_eq(text, "--ignored") || str_eq(text, "--include-ignored") {
+                if text == "--ignored" || text == "--include-ignored" {
                     args.ignored = true
-                } else if str_eq(text, "--list") {
+                } else if text == "--list" {
                     args.list = true
-                } else if !is_flag(text) && string_len(args.filter) == 0 {
+                } else if text == "--exact" {
+                    args.exact = true
+                } else if !text.starts_with("--") && args.filter.is_empty() {
                     args.filter = text
                 } else {
                     ()
@@ -267,7 +269,7 @@ pub fn __run_tests(
     for i in 0..int(count) {
         let id = uint(i)
         let nm = name(id)
-        if string_len(args.filter) != 0 && !nm.contains(args.filter) { continue }
+        if !args.accepts(nm) { continue }
         if args.list {
             write_str(1, nm)
             write_str(1, ": test\n")
@@ -334,8 +336,6 @@ pub fn __run_tests(
     write_str(1, " ignored\n")
     failures
 }
-
-fn string_len(value: string) int = sb(value).len()
 
 fn report_bench(nm: string, sample: &BenchSample) {
     write_str(1, "bench ")

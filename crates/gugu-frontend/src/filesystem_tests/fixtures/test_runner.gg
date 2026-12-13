@@ -1,0 +1,37 @@
+//! 内建测试运行器按完整身份筛选。
+use std.path.{OsString}
+
+fn argument(value: string) OsString {
+    match OsString::from_string(value) {
+        Ok(arg) => arg,
+        Err(_) => panic("无效的测试参数"),
+    }
+}
+
+#[used]
+fn runner_args(mode: int) Vec[OsString] {
+    let args = Vec[OsString]::new()
+    args.push(argument("basic"))
+    if mode < 5 { args.push(argument("--list")) }
+    if mode != 0 && mode != 4 { args.push(argument("--exact")) }
+    if mode == 2 || mode == 5 {
+        args.push(argument("advances"))
+    } else if mode == 6 {
+        args.push(argument("basic.advances_twice"))
+    } else if mode != 3 {
+        args.push(argument("basic.advances"))
+    }
+    if mode == 4 { args.push(argument("--exact")) }
+    args
+}
+
+/// 普通用例。
+#[test]
+fn advances() {}
+/// 同名前缀的忽略用例。
+#[test]
+#[ignore]
+fn advances_twice() {}
+/// 无关用例。
+#[test]
+fn other() {}

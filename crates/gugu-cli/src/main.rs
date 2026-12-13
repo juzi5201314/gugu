@@ -255,7 +255,7 @@ pub(crate) enum Command {
     },
     /// 运行测试，可用 --lib、--test <name> 或 --all-targets。
     Test {
-        /// 名称筛选词。用 `--` 分隔测试运行器选项，例如 `-- --list`。
+        /// 名称筛选词。用 `--` 分隔运行器选项，如 `-- --list` 或 `-- --exact basic.advances`。
         args: Vec<OsString>,
     },
     /// 运行基准，可用 --lib、--test <name>、--bench <name> 或 --all-targets。
