@@ -115,6 +115,14 @@ pub(crate) fn materialize_single_file(
 }
 
 fn write_executable(output: &Path, bytes: &[u8], format: OutputFormat) -> Result<(), ()> {
+    if let Some(directory) = output.parent() {
+        fs::create_dir_all(directory).map_err(|error| {
+            emit_cli_error(
+                format,
+                &format!("创建输出目录 `{}` 失败：{error}", directory.display()),
+            );
+        })?;
+    }
     fs::write(output, bytes).map_err(|error| {
         emit_cli_error(
             format,
@@ -295,12 +303,36 @@ fn artifact_extension(target: TargetName, kind: &str) -> &'static str {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
 
+    #[test]
+    fn single_file_output_creates_nested_directories_and_reuses_them() {
+        let root = tempfile::tempdir().unwrap();
+        let output = root.path().join("out dir").join("子目录").join("hello");
+
+        write_executable(&output, b"first", OutputFormat::Text).unwrap();
+        assert_eq!(fs::read(&output).unwrap(), b"first");
+        write_executable(&output, b"second", OutputFormat::Text).unwrap();
+        assert_eq!(fs::read(output).unwrap(), b"second");
+    }
+
+    #[test]
+    fn single_file_output_keeps_a_file_blocking_the_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("occupied");
+        fs::write(&file, b"keep").unwrap();
+        let output = file.join("bin").join("hello");
+
+        assert!(write_executable(&output, b"image", OutputFormat::Text).is_err());
+        assert_eq!(fs::read(file).unwrap(), b"keep");
+    }
+
+    #[cfg(unix)]
     #[test]
     fn single_file_output_is_executable_on_creation() {
         let directory = tempfile::tempdir().expect("创建临时目录");
@@ -317,6 +349,7 @@ mod tests {
         assert_eq!(fs::read(output).unwrap(), b"image");
     }
 
+    #[cfg(unix)]
     #[test]
     fn single_file_output_restores_execute_bits_without_widening_access() {
         let directory = tempfile::tempdir().expect("创建临时目录");

@@ -338,7 +338,7 @@ runtime 契约签名的记录目录不计入 executable mono/GIR/LIR body 数量
 - 输入可使用绝对路径或相对于当前工作目录的路径；`hello.gg` 与 `./hello.gg` 等价，不要求显式写出 `./`。
 - 文件必须是合法模块根，可以引用同目录或子目录的其它 `.gg` 文件，形成闭世界。
 - 不读取 `gugu.toml`，不解析依赖，不启用 feature，不执行 build.gg。
-- 输出到当前目录或 `--target-dir` 指定目录。
+- 输出到当前目录或 `--target-dir` 指定目录。单文件 `build` 在写出产物前自动创建缺失的目录层级，例如 `gugu build hello.gg --target-dir out/bin` 可直接写入尚不存在的 `out/bin/`。路径中有普通文件阻挡时保留该文件并报告错误。`check` 和源码编译失败的 `build` 不为写出产物创建目录。
 - 诊断仍使用统一格式。
 
 该模式用于脚本、示例与底层调试，不用于多 package 项目。
