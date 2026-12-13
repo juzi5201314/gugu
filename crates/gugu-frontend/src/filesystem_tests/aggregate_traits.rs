@@ -8,6 +8,12 @@ fn aggregate_traits_preserve_element_implementations() {
 }
 
 #[test]
+fn inferred_method_bounds_discard_only_impossible_receiver_heads() {
+    let actual = printing::output(include_str!("fixtures/method_bound_heads.gg"), &[]);
+    assert_eq!(actual, [(1, b"42:41:43:20\n".to_vec())]);
+}
+
+#[test]
 fn associated_type_heads_resolve_generic_bounds_aliases_and_prelude_types() {
     let actual = printing::output(include_str!("fixtures/associated_type_heads.gg"), &[]);
     assert_eq!(

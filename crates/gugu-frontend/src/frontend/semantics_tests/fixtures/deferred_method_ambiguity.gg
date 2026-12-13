@@ -1,0 +1,12 @@
+//! 只要约束仍可能成立，保留歧义。
+struct Parcel[T] { item: T }
+trait Marker { fn size(self: Self) int }
+impl Marker for Parcel[int] { fn size(self: Self) int { _ = self; 1 } }
+trait Bounded { fn inspect(self: Self) int }
+impl[T: Marker] Bounded for T { fn inspect(self: Self) int { _ = self; 9 } }
+trait Direct { fn inspect(self: Self) int }
+impl[T] Direct for Parcel[T] { fn inspect(self: Self) int { _ = self; 41 } }
+fn main() {
+    let inferred = Parcel { item: 1 }
+    _ = inferred.inspect()
+}

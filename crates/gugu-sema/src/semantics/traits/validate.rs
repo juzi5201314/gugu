@@ -5,7 +5,7 @@ use super::{Implementation, Member, MemberKind, Obligation};
 use crate::Diagnostic;
 use std::collections::{BTreeMap, HashMap};
 
-/// 用于把重叠检查分桶的 `self_ty` 顶层构造子；泛型参数或投影可与任意具体类型重叠，单独放进通配桶。
+/// 重叠检查和推断期候选筛选共用的顶层构造子；参数与投影放进通配桶。
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
 enum SelfHead {
     Wildcard,
@@ -81,6 +81,44 @@ fn self_head(ty: &Ty) -> SelfHead {
 type FormedBound = (Option<super::TraitRef>, Option<Ty>);
 
 impl Model<'_> {
+    /// 推断只能改变未定的部分。若外层类型已经排除所有证据，不应让该约束制造方法歧义。
+    pub(super) fn bound_may_match(
+        &self,
+        ty: &Ty,
+        interface: &super::TraitRef,
+        assumptions: &[Obligation],
+    ) -> bool {
+        let head = self_head(ty);
+        if matches!(
+            head,
+            SelfHead::Wildcard | SelfHead::Opaque(_) | SelfHead::Dyn
+        ) {
+            return true;
+        }
+        let definition = &self.traits.interfaces[interface.id];
+        // 其它内建 trait 可能由编译器按元素或操作数合成，不要求显式 impl。
+        if definition.definition.is_none()
+            && !matches!(definition.name.as_str(), "Iter" | "IntoIter")
+        {
+            return true;
+        }
+        let compatible = |candidate: &Ty| {
+            let other = self_head(candidate);
+            other == SelfHead::Wildcard || other == head
+        };
+        assumptions
+            .iter()
+            .any(|bound| bound.interface.id == interface.id && compatible(&bound.ty))
+            || self.traits.implementations.iter().any(|implementation| {
+                !implementation.negative
+                    && implementation
+                        .interface
+                        .as_ref()
+                        .is_some_and(|candidate| candidate.id == interface.id)
+                    && compatible(&implementation.self_ty)
+            })
+    }
+
     pub(in super::super) fn validate_traits(&self) -> Result<(), Diagnostic> {
         for implementation in &self.traits.implementations {
             self.validate_implementation(implementation)?;

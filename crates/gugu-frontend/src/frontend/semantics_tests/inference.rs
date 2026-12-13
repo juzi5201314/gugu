@@ -52,6 +52,21 @@ fn impl_callable_bounds_and_dependent_projections_share_the_generic_scope() {
 }
 
 #[test]
+fn compatible_and_blanket_bounds_still_require_method_disambiguation() {
+    let source = include_str!("fixtures/deferred_method_ambiguity.gg");
+    let blanket = source.replace("impl Marker for Parcel[int]", "impl[T] Marker for T");
+    for input in [source, &blanket] {
+        let errors = frontend(&[("main.gg", input)], &QueryEngine::new()).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.message().contains("trait 方法候选不唯一")),
+            "不能用推断变量排除仍可匹配的实现：{errors:?}"
+        );
+    }
+}
+
+#[test]
 fn rejected_projection_candidate_does_not_hide_a_valid_concrete_impl() {
     frontend(
         &[(

@@ -1,0 +1,52 @@
+//! 未定数字类型不应让明显不适用的 blanket 实现参与方法消歧。
+use std.io.{println}
+
+trait Label { fn find(self: Self) int }
+impl[T] Label for Option[T] { fn find(self: Self) int { _ = self; 42 } }
+
+struct Parcel[T] { item: T }
+struct Other[T] { item: T }
+trait Marker { fn size(self: Self) int }
+impl Marker for Other[int] { fn size(self: Self) int { _ = self; 3 } }
+
+trait Blanket { fn inspect(self: Self) int }
+impl[T: Marker] Blanket for T { fn inspect(self: Self) int { _ = self; 9 } }
+
+trait Direct {
+    fn inspect(self: Self) int
+    fn access(self: Self) int
+}
+impl[T] Direct for Parcel[T] {
+    fn inspect(self: Self) int { _ = self; 41 }
+    fn access(self: Self) int { _ = self; 43 }
+}
+
+impl[T: Marker] Parcel[T] {
+    fn access(self: Self) int { _ = self; 11 }
+}
+
+fn inferred_payload() int {
+    let maybe = Some(7)
+    let result = maybe.find()
+    let explicit: Option[u64] = maybe
+    if explicit != Some(u64(7)) { return -1 }
+    result
+}
+
+fn different_constructor() int {
+    let parcel = Parcel { item: 1 }
+    parcel.inspect()
+}
+
+fn constrained_inherent() int {
+    let parcel = Parcel { item: Some(1) }
+    parcel.access()
+}
+
+fn viable_bound() int {
+    let other = Other { item: 1 }
+    let parcel = Parcel { item: other }
+    other.inspect() + parcel.access()
+}
+
+fn main() { println(inferred_payload(), ":", different_constructor(), ":", constrained_inherent(), ":", viable_bound()) }

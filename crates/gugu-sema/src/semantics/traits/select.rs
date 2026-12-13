@@ -291,7 +291,7 @@ impl Model<'_> {
                     && (ty.contains_inference()
                         || interface.arguments.iter().any(Ty::contains_inference))
                 {
-                    return false;
+                    return !self.bound_may_match(&ty, &interface, assumptions);
                 }
                 self.require_trait_inner(&ty, &interface, assumptions, stack)
                     .is_err()
@@ -702,6 +702,9 @@ impl Model<'_> {
                         if ty.contains_inference()
                             || interface.arguments.iter().any(Ty::contains_inference)
                         {
+                            if !self.bound_may_match(&ty, &interface, assumptions) {
+                                return true;
+                            }
                             obligations.push(Obligation {
                                 ty,
                                 interface,
