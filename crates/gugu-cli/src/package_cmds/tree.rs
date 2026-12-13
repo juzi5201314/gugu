@@ -1,5 +1,8 @@
 //! 依赖树是锁图的只读视图；文本与 JSON 按同一方向查询相邻包。
-use std::collections::BTreeMap;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 use gugu_compiler::{LockGraph, PackageId, PackageSource};
 use serde_json::json;
@@ -17,52 +20,66 @@ struct Tree<'a> {
 }
 
 impl<'a> Tree<'a> {
-    fn new(lock: &'a LockGraph, invert: Option<&str>, duplicates: bool) -> Result<Self, String> {
-        let reverse = invert.is_some() || duplicates;
+    fn forward<'p>(
+        lock: &'a LockGraph,
+        workspace: &Path,
+        selected: impl IntoIterator<Item = &'p Path>,
+    ) -> Self {
+        let selected = selected.into_iter().collect::<BTreeSet<_>>();
         let mut tree = Self::default();
         for package in &lock.packages {
             let id = &package.id;
-            if reverse {
-                if invert.is_none_or(|name| id.name() == name) {
-                    tree.roots.push(id);
-                }
-                for edge in &package.dependencies {
-                    tree.children.entry(&edge.package).or_default().push(id);
-                }
-            } else {
-                if matches!(id.source(), PackageSource::Path { .. }) {
-                    tree.roots.push(id);
-                }
-                let children = package
-                    .dependencies
-                    .iter()
-                    .map(|edge| &edge.package)
-                    .collect();
-                tree.children.insert(id, children);
+            // path 依赖也在锁图中；只有本次选中的成员目录才能产生根。
+            if let PackageSource::Path { path } = id.source()
+                && selected.contains(workspace.join(path).as_path())
+            {
+                tree.roots.push(id);
+            }
+            let children = package
+                .dependencies
+                .iter()
+                .map(|edge| &edge.package)
+                .collect();
+            tree.children.insert(id, children);
+        }
+        tree
+    }
+
+    fn reverse(
+        lock: &'a LockGraph,
+        invert: Option<&str>,
+        duplicates: bool,
+    ) -> Result<Self, String> {
+        let mut tree = Self::default();
+        for package in &lock.packages {
+            let id = &package.id;
+            if invert.is_none_or(|name| id.name() == name) {
+                tree.roots.push(id);
+            }
+            for edge in &package.dependencies {
+                tree.children.entry(&edge.package).or_default().push(id);
             }
         }
-        if reverse {
-            if let Some(name) = invert
-                && tree.roots.is_empty()
-            {
-                return Err(format!("锁图中没有 package `{name}`"));
-            }
-            tree.roots.sort_unstable();
-            if duplicates {
-                // PackageId 按包名、版本、来源排序。先按包名分组，再比较版本，不能只数节点。
-                tree.roots = tree
-                    .roots
-                    .chunk_by(|a, b| a.name() == b.name())
-                    .filter(|group| group.iter().any(|id| id.version() != group[0].version()))
-                    .flatten()
-                    .copied()
-                    .collect();
-            }
-            // 别名或依赖域不同，仍可能指向同一对包；反向视图只列一次直接依赖方。
-            for parents in tree.children.values_mut() {
-                parents.sort_unstable();
-                parents.dedup();
-            }
+        if let Some(name) = invert
+            && tree.roots.is_empty()
+        {
+            return Err(format!("锁图中没有 package `{name}`"));
+        }
+        tree.roots.sort_unstable();
+        if duplicates {
+            // PackageId 按包名、版本、来源排序。先按包名分组，再比较版本，不能只数节点。
+            tree.roots = tree
+                .roots
+                .chunk_by(|a, b| a.name() == b.name())
+                .filter(|group| group.iter().any(|id| id.version() != group[0].version()))
+                .flatten()
+                .copied()
+                .collect();
+        }
+        // 别名或依赖域不同，仍可能指向同一对包；反向视图只列一次直接依赖方。
+        for parents in tree.children.values_mut() {
+            parents.sort_unstable();
+            parents.dedup();
         }
         Ok(tree)
     }
@@ -183,13 +200,21 @@ pub(crate) fn run_tree(
         Ok(target) => target,
         Err(code) => return code,
     };
-    let (context, _packages) = match load_project(options, target, false) {
+    let (context, packages) = match load_project(options, target, false) {
         Ok(value) => value,
         Err(code) => return code,
     };
-    let tree = match Tree::new(&context.lock, invert, duplicates) {
-        Ok(tree) => tree,
-        Err(error) => return fail(format, 2, error),
+    let tree = if invert.is_some() || duplicates {
+        match Tree::reverse(&context.lock, invert, duplicates) {
+            Ok(tree) => tree,
+            Err(error) => return fail(format, 2, error),
+        }
+    } else {
+        Tree::forward(
+            &context.lock,
+            context.project.workspace().root(),
+            packages.iter().map(|package| package.root()),
+        )
     };
     match format {
         OutputFormat::Text => {
@@ -271,7 +296,7 @@ mod tests {
             ],
         };
         let mut visits = Visits::default();
-        let view = Tree::new(&lock, None, false).unwrap();
+        let view = Tree::forward(&lock, Path::new("ws"), [Path::new("ws/root")]);
         let tree = tree_json(&view, &root, None, &mut visits);
         assert_eq!(tree["name"], "root");
         assert_eq!(tree["version"], "1.0.0");
@@ -297,6 +322,44 @@ mod tests {
     }
 
     #[test]
+    fn forward_roots_match_selected_directories_without_hiding_path_dependencies() {
+        let workspace = Path::new("project");
+        let member = Path::new("project/member");
+        let root = PackageId::new(
+            "app",
+            gugu_compiler::Version::new(1, 0, 0),
+            PackageSource::Path {
+                path: ".".to_owned(),
+            },
+        );
+        let local = lock_id("member");
+        let external = PackageId::new(
+            local.name(),
+            local.version().clone(),
+            PackageSource::Path {
+                path: "../member".to_owned(),
+            },
+        );
+        let lock = LockGraph {
+            version: 1,
+            packages: vec![
+                package(&root, &[("local", &local)]),
+                package(&local, &[("outside", &external)]),
+                package(&external, &[]),
+            ],
+        };
+        let app = Tree::forward(&lock, workspace, [workspace]);
+        assert_eq!(app.roots, [&root]);
+        assert_eq!(app.children(&root), [&local]);
+        assert_eq!(app.children(&local), [&external]);
+        let selected = Tree::forward(&lock, workspace, [member]);
+        assert_eq!(selected.roots, [&local]);
+        assert_eq!(selected.children(&local), [&external]);
+        let all = Tree::forward(&lock, workspace, [member, workspace]);
+        assert_eq!(all.roots, [&root, &local]);
+    }
+
+    #[test]
     fn inverse_tree_follows_only_parent_edges_and_counts_depth_from_the_selected_package() {
         let [app, left, right, leaf, extra, own] =
             ["app", "left", "right", "leaf", "extra", "own"].map(lock_id);
@@ -314,7 +377,7 @@ mod tests {
                 package(&own, &[]),
             ],
         };
-        let view = Tree::new(&lock, Some("leaf"), false).unwrap();
+        let view = Tree::reverse(&lock, Some("leaf"), false).unwrap();
         assert_eq!(view.roots, [&leaf]);
         assert_eq!(view.children(&leaf), [&left, &right]);
         assert_eq!(view.children(&left), [&app]);
@@ -330,11 +393,11 @@ mod tests {
         let root = render(Some(0));
         assert_eq!(root["name"], "leaf");
         assert_eq!(root["dependencies"], json!([]));
-        let top = Tree::new(&lock, Some("app"), false).unwrap();
+        let top = Tree::reverse(&lock, Some("app"), false).unwrap();
         assert_eq!(top.roots, [&app]);
         assert!(top.children(&app).is_empty());
-        assert!(Tree::new(&lock, Some("alias"), false).is_err());
-        assert!(Tree::new(&lock, Some("missing"), false).is_err());
+        assert!(Tree::reverse(&lock, Some("alias"), false).is_err());
+        assert!(Tree::reverse(&lock, Some("missing"), false).is_err());
     }
 
     #[test]
@@ -363,7 +426,7 @@ mod tests {
                 package(&b, &[("second", &v2)]),
             ],
         };
-        let view = Tree::new(&lock, Some("core"), false).unwrap();
+        let view = Tree::reverse(&lock, Some("core"), false).unwrap();
         assert_eq!(view.roots, [&v1, &other, &v2]);
         assert_eq!(view.children(&v1), [&a]);
         assert_eq!(view.children(&v2), [&b]);
@@ -392,7 +455,7 @@ mod tests {
                 package(&common, &[]),
             ],
         };
-        let view = Tree::new(&lock, None, true).unwrap();
+        let view = Tree::reverse(&lock, None, true).unwrap();
         assert_eq!(view.roots, [&v1, &v2]);
         assert_eq!(view.children(&v1), [&left]);
         assert_eq!(view.children(&v2), [&right]);
@@ -401,11 +464,11 @@ mod tests {
         assert_eq!(direct["source"]["kind"], "registry");
         assert_eq!(direct["dependencies"][0]["name"], "right");
         assert_eq!(direct["dependencies"][0]["truncated"], true);
-        let core = Tree::new(&lock, Some("core"), true).unwrap();
+        let core = Tree::reverse(&lock, Some("core"), true).unwrap();
         assert_eq!(core.roots, view.roots);
-        let common = Tree::new(&lock, Some("common"), true).unwrap();
+        let common = Tree::reverse(&lock, Some("common"), true).unwrap();
         assert!(common.roots.is_empty());
-        assert!(Tree::new(&lock, Some("missing"), true).is_err());
+        assert!(Tree::reverse(&lock, Some("missing"), true).is_err());
     }
 
     #[test]
@@ -426,8 +489,8 @@ mod tests {
                 package(&other, &[]),
             ],
         };
-        assert!(Tree::new(&lock, None, true).unwrap().roots.is_empty());
-        let ordinary = Tree::new(&lock, Some("core"), false).unwrap();
+        assert!(Tree::reverse(&lock, None, true).unwrap().roots.is_empty());
+        let ordinary = Tree::reverse(&lock, Some("core"), false).unwrap();
         assert_eq!(ordinary.roots, [&one, &other]);
     }
 
@@ -446,8 +509,8 @@ mod tests {
                 package(&end, &[]),
             ],
         };
-        let forward = Tree::new(&lock, None, false).unwrap();
-        let reverse = Tree::new(&lock, Some("shared"), false).unwrap();
+        let forward = Tree::forward(&lock, Path::new("ws"), [Path::new("ws/app")]);
+        let reverse = Tree::reverse(&lock, Some("shared"), false).unwrap();
         for (view, root, child) in [(&forward, &app, "tip"), (&reverse, &shared, "parent")] {
             let tree = tree_json(view, root, Some(2), &mut Visits::default());
             let long = &tree["dependencies"][0]["dependencies"][0];

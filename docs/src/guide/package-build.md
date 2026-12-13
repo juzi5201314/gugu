@@ -16,7 +16,7 @@ gugu update
 gugu tree --depth 1
 ```
 
-第一条命令把 `path`、`features = ["simd"]` 和 `default-features = false` 写入 `gugu.toml` 中的 `core` 依赖项。第二条命令按清单更新锁文件，第三条命令显示各根的直接依赖。要启用多个 feature，用逗号分隔，例如 `--features simd,yaml`。
+第一条命令把 `path`、`features = ["simd"]` 和 `default-features = false` 写入 `gugu.toml` 中的 `core` 依赖项。第二条命令按清单更新锁文件，第三条命令只显示当前包和它的直接依赖。`core` 是本地依赖，不会因此单独列为一棵树。要启用多个 feature，用逗号分隔，例如 `--features simd,yaml`。
 
 要限制本地包的版本，把第一条命令中的 `core` 换成 `core@1.0`。`--path` 决定去哪里找包，`@1.0` 决定接受哪些版本。如果 `../core` 现在是 `2.0.0`，`gugu update` 会报告版本不匹配。
 
@@ -38,6 +38,8 @@ gugu update                               # 按当前清单刷新锁文件
 ## workspace
 
 `gugu.toml` 用 `members`/`exclude` 声明 workspace；`-p owner/name` 选单包、`--workspace` 选全部。收集式命令（`test`/`bench`/`--all-targets`/`--lib`）跳过没有对应 target 的成员。
+
+想看工作区中的 `app` 直接依赖了谁，运行 `gugu tree -p app --depth 1`。反过来，想看整个工作区中谁直接依赖 `core`，运行 `gugu tree --workspace --invert core --depth 1`。只想检查是否同时引入了多个版本时，运行 `gugu tree --workspace --duplicates --depth 0`。
 
 ## build.gg 与权限门
 

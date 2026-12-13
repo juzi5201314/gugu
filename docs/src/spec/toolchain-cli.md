@@ -176,7 +176,9 @@ runtime 契约签名的记录目录不计入 executable mono/GIR/LIR body 数量
 
 ### `gugu tree`
 
-打印依赖树。`--depth <n>` 从根开始按依赖边数限制深度，`0` 只显示根。
+正向依赖树只以本次选中的包为根，按锁图顺序展示。`-p <package>` 指定单包，`--workspace` 选择全部成员；未指定时，从成员目录启动选当前包，从工作区根启动依次使用 `default-members`、根包或全部成员。本地路径依赖仍作为子节点显示，只有同时被选中时才另列为根。
+
+`--depth <n>` 从根开始按依赖边数限制深度，`0` 只显示根。
 
 同一个包通常只展开一次。设置 `--depth` 后，如果后来从更短的路径遇到它，就会按新路径的剩余层数继续展开。例如 `app` 同时依赖 `a` 和 `shared`，`a` 也依赖 `shared`，而 `shared` 依赖 `tip`。`--depth 2` 会在 `app → a → shared` 处停止，但仍会显示 `app → shared → tip`。第二次出现的 `shared` 在 JSON 中仍标为 `repeated: true`。
 
