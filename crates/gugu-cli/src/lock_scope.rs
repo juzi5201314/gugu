@@ -53,6 +53,7 @@ pub(super) fn resolve_roots<'a>(
     for package in roots {
         let name = package.package_name();
         let enabled = enabled_features(options, package);
+        let use_default = enabled.iter().any(|feature| feature == "default");
         request.root_features.insert(
             name.clone(),
             enabled
@@ -62,7 +63,7 @@ pub(super) fn resolve_roots<'a>(
         );
         request
             .root_default_features
-            .insert(name.clone(), !options.no_default_features);
+            .insert(name.clone(), use_default);
         request.roots.push(name);
     }
     project

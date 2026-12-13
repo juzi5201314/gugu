@@ -13,6 +13,7 @@ mod materialize;
 mod output;
 mod package_cmds;
 mod registry_cmds;
+mod root_resolution;
 
 #[cfg(test)]
 mod args_tests;
@@ -23,10 +24,9 @@ mod tests;
 
 use clap::{ArgAction, Args, CommandFactory, Parser, Subcommand, error::ErrorKind};
 use gugu_compiler::{
-    CachePolicy, CompileRequest, Compiler, DependencyCache, DependencyDomain, DependencyInput,
-    EMBEDDED_ARTIFACTS, LockGraph, OptimizationGoal, Package, PackageSource, Project, TargetKind,
-    TargetName, TargetSelection, candidates_from_lock, default_cache_root,
-    prepare_dependency_inputs,
+    CachePolicy, CompileRequest, Compiler, DependencyCache, DependencyInput, EMBEDDED_ARTIFACTS,
+    LockGraph, OptimizationGoal, Package, Project, TargetKind, TargetName, TargetSelection,
+    candidates_from_lock, default_cache_root, prepare_dependency_inputs,
 };
 use serde_json::json;
 use std::{
@@ -39,6 +39,7 @@ use std::{
 use crate::{
     config::{ConfigValues, environment_flag, environment_path, environment_text, load_config},
     output::{ColorMode, OutputFormat, emit_cli_error, parse_color, print_compilation},
+    root_resolution::RootResolution,
 };
 #[derive(Clone, Debug, Default, Args)]
 pub(crate) struct GlobalArgs {
@@ -906,8 +907,8 @@ pub(crate) fn compile_package(
     selection: &TargetSelection,
     domain: RunDomain,
 ) -> Result<i32, ()> {
-    let features = enabled_features(options, package);
-    let selected = match package.select_targets_in(selection, &features) {
+    let resolved = RootResolution::new(lock, project_root, package, options, domain);
+    let selected = match resolved.targets(selection) {
         Ok(selected) => selected,
         Err(error) => {
             emit_cli_error(format, &error.to_string());
@@ -915,20 +916,14 @@ pub(crate) fn compile_package(
         }
     };
     // build task 在任何 target 源码编译前运行一次；输出注入所有 target。
-    let (build_identity, build_externals) = package_resolution(
-        lock,
-        project_root,
-        package,
-        TargetKind::Build,
-        RunDomain::Default,
-    );
+    let (build_identity, build_externals) = resolved.dependencies(TargetKind::Build);
     let build_output = build_task::run_build_task(
         project_root,
         package,
         compiler,
         options,
         target,
-        &features,
+        resolved.features(TargetKind::Build),
         format,
         build_externals,
         build_identity,
@@ -937,14 +932,13 @@ pub(crate) fn compile_package(
     )?;
     let mut exit_code = 0;
     for package_target in selected {
-        let (package_identity, external_packages) =
-            package_resolution(lock, project_root, package, package_target.kind(), domain);
+        let (package_identity, external_packages) = resolved.dependencies(package_target.kind());
         let mut request = CompileRequest::project_target(
             package,
             package_target,
             package_identity,
             target,
-            features.clone(),
+            resolved.features(package_target.kind()).to_vec(),
             external_packages,
         )
         .with_dependencies(lock, inputs)
@@ -1083,52 +1077,6 @@ pub(crate) fn resolve_project_lock(
         })?;
     }
     Ok((graph, inputs))
-}
-
-pub(crate) fn package_resolution(
-    lock: &LockGraph,
-    project_root: &Path,
-    package: &Package,
-    target: TargetKind,
-    domain: RunDomain,
-) -> (String, BTreeSet<String>) {
-    // test/bench 域下 lib 也用 test-dependencies 编译（库内 #[test]/#[bench]）。
-    let include_test = matches!(
-        target,
-        TargetKind::Test | TargetKind::Bench | TargetKind::Example
-    ) || matches!(domain, RunDomain::Test | RunDomain::Bench);
-    let relative = package
-        .root()
-        .strip_prefix(project_root)
-        .expect("workspace package 必须位于项目根内");
-    let locked = lock
-        .packages
-        .iter()
-        .find(|locked| {
-            locked.id.name() == package.package_name()
-                && locked.id.version().to_string() == package.version()
-                && matches!(
-                    locked.id.source(),
-                    PackageSource::Path { path }
-                        if (path == "." && relative.as_os_str().is_empty())
-                            || Path::new(path) == relative
-                )
-        })
-        .expect("已解析锁图必须包含当前 package 的精确 source identity");
-    let aliases = locked
-        .dependencies
-        .iter()
-        .filter(|dependency| {
-            if target == TargetKind::Build {
-                dependency.domain == DependencyDomain::Build
-            } else {
-                dependency.domain == DependencyDomain::Normal
-                    || (include_test && dependency.domain == DependencyDomain::Test)
-            }
-        })
-        .map(|dependency| dependency.alias.clone())
-        .collect();
-    (locked.id.to_string(), aliases)
 }
 
 fn run_project_compile(options: &GlobalArgs, target: TargetName, check_only: bool) -> i32 {

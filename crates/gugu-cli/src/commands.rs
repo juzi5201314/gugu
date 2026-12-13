@@ -20,7 +20,7 @@ use gugu_compiler::{
 use serde_json::json;
 
 use crate::{
-    Command, GlobalArgs, RunDomain, compile_package, enabled_features, materialize,
+    Command, GlobalArgs, RootResolution, RunDomain, compile_package, materialize,
     output::{OutputFormat, emit_cli_error},
     resolve_project_lock,
 };
@@ -384,8 +384,8 @@ fn compile_and_exec(
     let mut exit_code = 0;
     let mut executed = false;
     for package in packages {
-        let features = enabled_features(options, package);
-        let selected = match package.select_targets_in(selection, &features) {
+        let resolved = RootResolution::new(&context.lock, &root, package, options, domain);
+        let selected = match resolved.targets(selection) {
             Ok(selected) => selected,
             Err(error) => {
                 // 收集式选择（test/bench 全量、--all-targets、--lib）在工作区里
@@ -402,7 +402,8 @@ fn compile_and_exec(
                     && matches!(error, gugu_compiler::ProjectError::TargetSelection { .. })
                     && exec_kinds.iter().all(|kind| {
                         package.targets().iter().all(|target| {
-                            target.kind() != *kind || !target.features_enabled(&features)
+                            target.kind() != *kind
+                                || !target.features_enabled(resolved.features(*kind))
                         })
                     })
                 {

@@ -18,8 +18,7 @@ use serde_json::json;
 
 use crate::output::{OutputFormat, emit_event};
 use crate::{
-    GlobalArgs, RunDomain, emit_cli_error, enabled_features, package_resolution, print_compilation,
-    resolve_project_lock,
+    GlobalArgs, RootResolution, RunDomain, emit_cli_error, print_compilation, resolve_project_lock,
 };
 
 /// `gugu doc [--open] [--no-deps]` 入口。
@@ -68,8 +67,10 @@ pub(crate) fn run(options: &GlobalArgs, open: bool, no_deps: bool) -> i32 {
     let compiler = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS);
     let mut output = DocOutput::default();
     for package in &packages {
-        let features = enabled_features(options, package);
-        let Some(target_ref) = doc_target(package, &features) else {
+        let resolved =
+            RootResolution::new(&lock, &workspace_root, package, options, RunDomain::Default);
+        let features = resolved.features(gugu_compiler::TargetKind::Lib);
+        let Some(target_ref) = doc_target(package, features) else {
             emit_cli_error(
                 format,
                 &format!(
@@ -79,15 +80,14 @@ pub(crate) fn run(options: &GlobalArgs, open: bool, no_deps: bool) -> i32 {
             );
             return 2;
         };
-        let (identity, external) = package_resolution(
-            &lock,
-            &workspace_root,
-            package,
-            target_ref.kind(),
-            RunDomain::Default,
-        );
+        let (identity, external) = resolved.dependencies(target_ref.kind());
         let request = CompileRequest::project_target(
-            package, target_ref, identity, target, features, external,
+            package,
+            target_ref,
+            identity,
+            target,
+            features.to_vec(),
+            external,
         )
         .with_dependencies(&lock, &inputs);
         #[expect(

@@ -227,6 +227,8 @@ Feature 必须 additive：启用 feature 不能删除 API、禁用依赖或改�
 
 同一 package ID 分三域统一 feature：目标普通依赖域、目标 test/bench/example 域、宿主 build.gg 域。每个域内对所有选择 target 取并集；三域之间不泄漏，不同目标名之间也不统一。feature 集与目标名进入编译缓存 key。
 
+根包也使用解析得到的 feature 闭包。若 `default = ["bundle"]` 且 `bundle = ["cli"]`，则默认构建会选择要求 `cli` 的 target，源码中的 `cfg(feature = "cli")` 也生效。关闭自动默认 feature 后仍可用 `--features bundle` 或显式 `--features default` 启用它。混合选择 target 时，各 target 只读取本域结果。
+
 ## 锁文件
 
 workspace 使用根目录的一个 `gugu.lock`。普通解析命令采用 Cargo 行为：锁不存在时创建；清单约束变化、选择 target/feature 需要新节点或锁中节点不再合法时，普通 build/check/test 可以自动更新。`--locked` 要求命令不得改变锁，`--offline` 禁止网络，`--frozen` 同时等价于 locked + offline。命令行参数、输出格式与退出码见[工具链与命令行](toolchain-cli.md)。

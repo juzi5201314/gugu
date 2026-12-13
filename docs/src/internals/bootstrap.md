@@ -87,6 +87,8 @@ CLI 的 build/check、run/test/bench、doc 与 build task 把 `resolve_project_l
 
 每个解析节点第一次激活时都要检查依赖边，不能把空 feature 集当成已经完成解析。再次访问同一节点时，只有新增 feature 才需要重新展开；在处理依赖边前先标记节点已激活，循环由最终图检查统一报告。
 
+`RootResolution` 以包名、版本和工作区相对路径匹配当前根的锁记录。目标预选、编译、执行和文档生成使用解析后的 feature 集，而不是只看命令行列出的名称。普通目标读取 normal 域，测试、基准和示例读取 test 域，构建任务读取 build 域。`--all-targets` 中各目标仍各自检查 `required-features`。
+
 `LockGraph` 只写规范字段：版本、package ID、checksum、已解析依赖边、边的域与条件，以及 normal/test/build feature 集。package、依赖边和 feature 均在编码前稳定排序并去重；path source 只能写规范相对路径，Git source 必须写完整 commit/tree。锁图读取会验证版本、source、SemVer、域、重复 package ID 和悬空边。CLI 普通 `build`/`check` 按需写根锁文件，`--locked` 只读。
 
 `lock_scope::resolve` 先按所选根解析。非刷新命令选择部分成员时，如果所得图与现有锁不同，只有在锁覆盖所选图、且用同一份候选索引对全工作区重算后规范编码完全一致时才保留整份锁。额外检查不重新抓取索引，也不把未选成员的根 feature 或依赖输入带入本次命令。
