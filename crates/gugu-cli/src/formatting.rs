@@ -1,5 +1,6 @@
 use std::{
     env, fs,
+    io::{self, Write},
     path::{Path, PathBuf},
 };
 
@@ -108,15 +109,31 @@ fn format_file(path: &Path, root: &Path, check: bool, options: &GlobalArgs) -> R
         return Ok(false);
     };
     if !check {
-        let temporary = path.with_extension("gg.gugu-fmt-tmp");
-        fs::write(&temporary, rendered)
-            .and_then(|()| fs::rename(&temporary, path))
+        replace_source(path, &rendered)
             .map_err(|error| emit_cli_error(format, &source_io_error(relative, "写回", error)))?;
     }
     if let Some(report) = difference_report(format, relative, position, check) {
         println!("{report}");
     }
     Ok(true)
+}
+
+fn replace_source(path: &Path, rendered: &str) -> io::Result<()> {
+    let directory = path.parent().expect("源码文件必须位于目录中");
+    let mut temporary = tempfile::NamedTempFile::new_in(directory)?;
+    temporary.write_all(rendered.as_bytes())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        // 仅保留普通读写执行位，不把特殊权限位转移给替换后的文件。
+        let mode = fs::metadata(path)?.permissions().mode() & 0o777;
+        temporary
+            .as_file()
+            .set_permissions(fs::Permissions::from_mode(mode))?;
+    }
+    temporary.persist(path).map_err(|error| error.error)?;
+    Ok(())
 }
 
 fn machine_diagnostic(format: OutputFormat, error: &FormatError) -> Option<&Diagnostic> {
@@ -382,6 +399,34 @@ mod tests {
             ..options
         };
         assert!(!generated_directories(&project, &overlap).contains(&root.join("src")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn writeback_preserves_source_mode_and_skips_unchanged_files() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let path = root.join("main.gg");
+        let options = GlobalArgs {
+            format: Some(OutputFormat::JsonDiagnosticShort),
+            ..GlobalArgs::default()
+        };
+        for mode in [0o600, 0o640, 0o750] {
+            fs::write(&path, "fn main() {}").unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+            let before = fs::metadata(&path).unwrap();
+            assert!(format_file(&path, root, true, &options).unwrap());
+            assert_eq!(fs::metadata(&path).unwrap().ino(), before.ino());
+            assert!(format_file(&path, root, false, &options).unwrap());
+            assert!(fs::read_to_string(&path).unwrap().ends_with('\n'));
+            let after = fs::metadata(&path).unwrap();
+            assert_eq!(after.mode() & 0o777, mode);
+            assert!(!format_file(&path, root, false, &options).unwrap());
+            assert_eq!(fs::metadata(&path).unwrap().ino(), after.ino());
+            assert_eq!(fs::read_dir(root).unwrap().count(), 1);
+        }
     }
 
     #[test]

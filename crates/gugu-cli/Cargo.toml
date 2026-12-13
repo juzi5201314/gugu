@@ -19,8 +19,8 @@ gugu-registry = { path = "../gugu-registry" }
 serde.workspace = true
 serde_json.workspace = true
 tar.workspace = true
+tempfile = "3"
 toml.workspace = true
 
 [dev-dependencies]
 gugu-compiler = { path = "../gugu-compiler", features = ["test-support"] }
-tempfile = "3"
