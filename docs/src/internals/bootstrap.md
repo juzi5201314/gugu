@@ -14,7 +14,21 @@ CLI 的 `materialize` 层负责落盘文件的执行权限。单文件输出在 
 
 `gugu` 是唯一 CLI 入口：根级全局参数可在子命令前后解析，配置按内置默认、用户配置、当前 workspace 的 `.gugu/config.toml`、`--config`、环境变量、命令行的顺序合并，后层覆盖前层。`--frozen` 在解析结果中同时设置 `offline` 与 `locked`。
 
-规范表中的 `new`、`init`、`build`、`check`、`run`、`test`、`bench`、`fmt`、`doc`、`clean`、`add`、`remove`、`update`、`tree`、`vendor`、`package`、`publish`、`yank`、`login`、`cache`、`explain`、`version` 和 `help` 均已登记。`build`、`check`、`fmt`、`doc`、`version` 和 `help` 接入真实 action；其它已登记命令返回统一 `cli-error`，不会调用 compiler。
+查找子命令的实现时，从 `crates/gugu-cli/src/main.rs` 开始。`run_process` 解析参数，`execute` 先处理帮助和版本请求，再为其余命令合并配置。`execute` 没有直接处理的子命令交给 `commands::dispatch`。下表中的路径都相对 `crates/gugu-cli/src/`。
+
+| 子命令 | 实现入口 |
+| --- | --- |
+| `help`、`version` | `main.rs` 的 `print_help`、`print_version` |
+| `build`、`check` | `main.rs` 的 `run_compile`，由 `check_only` 区分 |
+| `fmt`、`doc` | 分别由 `formatting.rs` 和 `doc.rs` 的 `run` 处理 |
+| `clean`、`cache` | `cache.rs` 的 `run_clean`、`run_cache` |
+| `new`、`init`、`run`、`test`、`bench` | `commands.rs`，其中 `test` 和 `bench` 共用 `run_test_or_bench` |
+| `add`、`remove`、`update`、`vendor`、`package`、`login`、`explain` | `package_cmds.rs`；`update --precise` 转交 `registry_cmds.rs` 的 `run_update_precise` |
+| `tree` | `package_cmds/tree.rs` 的 `run_tree`，文本和 JSON 共用一份正向或反向依赖图 |
+| `publish`、`yank` | `registry_cmds.rs` 的 `run_publish`、`run_yank` |
+
+命令行错误和编译器诊断走不同的输出路径。在 `output.rs` 中，`emit_cli_error` 在文本模式下写入标准错误流，在 `json` 和 `json-diagnostic-short` 模式下发送 `cli-error` 事件。两种 JSON 模式下，`emit_diagnostic` 为编译器诊断发送 `compiler-diagnostic` 事件。各命令的成功输出和退出码见[工具链与命令行](../spec/toolchain-cli.md)。
+
 现状基线是 [`gugu-cli`](../../../crates/gugu-cli/src/main.rs)：compiler 已接入源码、清单、依赖、缓存、词法/AST、类型/语义检查、冻结 HIR 与 generic GIR；runtime 调度/GC、LIR、后端机器码与标准库语义仍按对应内部契约推进。
 
 ### Build-time runtime artifact
@@ -106,6 +120,14 @@ crates/
 ├── gugu-cli/
 │   ├── src/main.rs                 单一 gugu 入口、参数解析与 bootstrap 执行编排
 │   ├── src/config.rs               CLI 配置合并、环境变量与本地配置发现
+│   ├── src/commands.rs             子命令分发、项目加载与执行目标选择
+│   ├── src/package_cmds.rs         清单编辑、依赖更新、打包与查询
+│   ├── src/package_cmds/tree.rs    正向与反向依赖树、版本筛选和深度控制
+│   ├── src/registry_cmds.rs        registry 操作与单包精确更新
+│   ├── src/formatting.rs           源码收集、格式检查与写回
+│   ├── src/doc.rs                  文档生成与输出目录管理
+│   ├── src/cache.rs                编译缓存管理与 clean 清理范围
+│   ├── src/args_tests.rs           命令行选项、帮助文本与参数边界测试
 │   └── src/output.rs               Text/JSON 格式化、事件流、诊断渲染与敏感信息清理
 ├── gugu-compiler/
 │   ├── build.rs                    build-time 物化：builder source 表 → 前端派生 → GUGURT01 bytes
