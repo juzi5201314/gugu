@@ -110,6 +110,64 @@ fn prerelease_numbers_compare_numerically_beyond_machine_width() {
 }
 
 #[test]
+fn shortened_comparisons_preserve_precision_operator_and_round_trip() {
+    assert_eq!(VersionReq::default().to_string(), "*");
+    for (req, allowed, rejected) in [
+        (">1.2", "1.3.0", "1.2.99"),
+        ("<=1.2", "1.2.99", "1.3.0"),
+        (">1", "2.0.0", "1.9.9"),
+        ("<=1", "1.9.9", "2.0.0"),
+        (">=1.2.*", "1.3.0", "1.1.9"),
+        ("<1.X", "0.9.0", "1.0.0"),
+        ("^1.2.x", "1.3.0", "2.0.0"),
+        ("~1.2.x", "1.2.9", "1.3.0"),
+        ("=1.2", "1.2.9", "1.3.0"),
+        ("1.2.*", "1.2.9", "1.3.0"),
+        (">=1.2.1-rc, 1.*", "1.2.1", "1.2.1-rc"),
+        ("^1.2, >=1.2.0-rc", "1.2.0-rc", "2.0.0"),
+        ("~1.2, >=1.2.1-rc", "1.2.1", "1.2.1-rc"),
+    ] {
+        let requirement = VersionReq::parse(req).unwrap();
+        let serialized = VersionReq::parse(&requirement.to_string()).unwrap();
+        assert_eq!(requirement, serialized, "{req}");
+        assert!(
+            requirement.matches(&Version::parse(allowed).unwrap()),
+            "{req}"
+        );
+        assert!(
+            !requirement.matches(&Version::parse(rejected).unwrap()),
+            "{req}"
+        );
+    }
+}
+
+#[test]
+fn compatible_prefixes_exclude_next_prerelease_and_compare_maximum_numbers() {
+    let max = u64::MAX;
+    for (req, version) in [
+        ("^1.2.3, >=2.0.0-rc", "2.0.0-rc"),
+        ("~1.2, >=1.3.0-rc", "1.3.0-rc"),
+    ] {
+        assert!(
+            !VersionReq::parse(req)
+                .unwrap()
+                .matches(&Version::parse(version).unwrap())
+        );
+    }
+    let last = Version::new(1, max, 1);
+    assert!(
+        !VersionReq::parse(&format!(">1.{max}"))
+            .unwrap()
+            .matches(&last)
+    );
+    assert!(
+        VersionReq::parse(&format!("<=1.{max}"))
+            .unwrap()
+            .matches(&last)
+    );
+}
+
+#[test]
 fn bare_versions_use_caret_bounds_and_keep_exact_pins_distinct() {
     for (bare, allowed, rejected) in [
         ("1.2.3", "1.9.0", "2.0.0"),

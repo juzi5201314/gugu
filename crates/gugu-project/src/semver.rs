@@ -178,20 +178,61 @@ fn compare_identifier(left: &str, right: &str) -> Ordering {
 }
 
 /// 一个可组合的 SemVer 版本约束。
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
 pub struct VersionReq {
     comparators: Vec<Comparator>,
     prerelease_bases: BTreeSet<(u64, u64, u64)>,
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-enum Comparator {
-    Any,
-    Greater(Version),
-    GreaterEqual(Version),
-    Less(Version),
-    LessEqual(Version),
-    Exact(Version),
+struct Comparator {
+    relation: Relation,
+    version: Version,
+    precision: usize,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum Relation {
+    Greater,
+    GreaterEqual,
+    Less,
+    LessEqual,
+    Exact,
+    Caret,
+    Tilde,
+}
+
+impl Comparator {
+    fn matches(&self, version: &Version) -> bool {
+        let bound = &self.version;
+        let requested = [bound.major, bound.minor, bound.patch];
+        let actual = [version.major, version.minor, version.patch];
+        // 缩写只比较写出的数字前缀，不能把 >1.2 当成 >1.2.0。
+        let order = if self.precision == 3 {
+            version.precedence_cmp(bound)
+        } else {
+            actual[..self.precision].cmp(&requested[..self.precision])
+        };
+        let equal = order.is_eq() && (self.precision == 3 || !version.is_prerelease());
+        match self.relation {
+            Relation::Greater => order.is_gt(),
+            Relation::GreaterEqual => order.is_gt() || equal,
+            Relation::Less => order.is_lt(),
+            Relation::LessEqual => order.is_lt() || equal,
+            Relation::Exact => equal,
+            Relation::Caret => {
+                let width = requested
+                    .iter()
+                    .position(|&part| part != 0)
+                    .map_or(self.precision, |index| index + 1);
+                actual[..width] == requested[..width] && !order.is_lt()
+            }
+            Relation::Tilde => {
+                let width = self.precision.min(2);
+                actual[..width] == requested[..width] && (order.is_gt() || equal)
+            }
+        }
+    }
 }
 
 impl VersionReq {
@@ -201,6 +242,9 @@ impl VersionReq {
         if input.is_empty() {
             return Err("版本约束不能为空".to_owned());
         }
+        if is_wildcard(input) {
+            return Ok(Self::default());
+        }
         let mut comparators = Vec::new();
         let mut prerelease_bases = BTreeSet::new();
         for part in input.split(',') {
@@ -208,17 +252,14 @@ impl VersionReq {
             if part.is_empty() {
                 return Err("版本约束不能包含空交集项".to_owned());
             }
-            if part != input && (part == "*" || part.eq_ignore_ascii_case("x")) {
+            if is_wildcard(part) {
                 return Err("单独的版本通配符不能与其它约束求交集".to_owned());
             }
-            for comparator in parse_comparator(part)? {
-                if let Some(version) = comparator_version(&comparator)
-                    && version.is_prerelease()
-                {
-                    prerelease_bases.insert(version.prerelease_base());
-                }
-                comparators.push(comparator);
+            let comparator = parse_comparator(part)?;
+            if comparator.version.is_prerelease() {
+                prerelease_bases.insert(comparator.version.prerelease_base());
             }
+            comparators.push(comparator);
         }
         Ok(Self {
             comparators,
@@ -229,25 +270,18 @@ impl VersionReq {
     /// 判断一个版本是否满足约束。
     pub fn matches(&self, version: &Version) -> bool {
         (!version.is_prerelease() || self.prerelease_bases.contains(&version.prerelease_base()))
-            && self.comparators.iter().all(|comparator| match comparator {
-                Comparator::Any => true,
-                Comparator::Greater(bound) => version.precedence_cmp(bound) == Ordering::Greater,
-                Comparator::GreaterEqual(bound) => version.precedence_cmp(bound) != Ordering::Less,
-                Comparator::Less(bound) => version.precedence_cmp(bound) == Ordering::Less,
-                Comparator::LessEqual(bound) => version.precedence_cmp(bound) != Ordering::Greater,
-                Comparator::Exact(bound) => version.precedence_cmp(bound) == Ordering::Equal,
-            })
-    }
-}
-
-impl Default for VersionReq {
-    fn default() -> Self {
-        Self::parse("*").expect("通配版本约束恒合法")
+            && self
+                .comparators
+                .iter()
+                .all(|comparator| comparator.matches(version))
     }
 }
 
 impl fmt::Display for VersionReq {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.comparators.is_empty() {
+            return formatter.write_str("*");
+        }
         for (index, comparator) in self.comparators.iter().enumerate() {
             if index > 0 {
                 formatter.write_str(", ")?;
@@ -260,87 +294,58 @@ impl fmt::Display for VersionReq {
 
 impl fmt::Display for Comparator {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Any => formatter.write_str("*"),
-            Self::Greater(value) => write!(formatter, ">{value}"),
-            Self::GreaterEqual(value) => write!(formatter, ">={value}"),
-            Self::Less(value) => write!(formatter, "<{value}"),
-            Self::LessEqual(value) => write!(formatter, "<={value}"),
-            Self::Exact(value) => write!(formatter, "={value}"),
+        formatter.write_str(match self.relation {
+            Relation::Greater => ">",
+            Relation::GreaterEqual => ">=",
+            Relation::Less => "<",
+            Relation::LessEqual => "<=",
+            Relation::Exact => "=",
+            Relation::Caret => "^",
+            Relation::Tilde => "~",
+        })?;
+        let version = &self.version;
+        match self.precision {
+            1 => write!(formatter, "{}", version.major),
+            2 => write!(formatter, "{}.{}", version.major, version.minor),
+            _ => version.fmt(formatter),
         }
     }
 }
 
-fn comparator_version(comparator: &Comparator) -> Option<&Version> {
-    match comparator {
-        Comparator::Any => None,
-        Comparator::Greater(value)
-        | Comparator::GreaterEqual(value)
-        | Comparator::Less(value)
-        | Comparator::LessEqual(value)
-        | Comparator::Exact(value) => Some(value),
-    }
+fn is_wildcard(text: &str) -> bool {
+    text == "*" || text.eq_ignore_ascii_case("x")
 }
 
-fn parse_comparator(input: &str) -> Result<Vec<Comparator>, String> {
+fn parse_comparator(input: &str) -> Result<Comparator, String> {
     let (operator, value) = [">=", "<=", "^", "~", ">", "<", "="]
         .iter()
         .find_map(|operator| input.strip_prefix(operator).map(|value| (*operator, value)))
         .unwrap_or(("", input));
     let value = value.trim();
-    let wildcard = value == "*" || value.eq_ignore_ascii_case("x");
-    if wildcard {
-        return if operator.is_empty() {
-            Ok(vec![Comparator::Any])
-        } else {
-            Err(format!("版本约束 `{input}` 不能对通配符使用 `{operator}`"))
-        };
+    if is_wildcard(value) {
+        return Err(format!("版本约束 `{input}` 不能对通配符使用 `{operator}`"));
     }
     let PartialVersion {
         version,
         precision,
         wildcard,
     } = parse_partial_version(value)?;
-    if wildcard || (operator == "=" && precision < 3) {
-        return Ok(prefix_bounds(version, precision));
-    }
-    if matches!(operator, "" | "^") {
-        // 裸版本始终等价于 caret，包括显式写出 patch 的版本。全零时保留写出的精度。
-        let width = [version.major, version.minor, version.patch]
-            .iter()
-            .position(|&part| part != 0)
-            .map_or(precision, |index| index + 1);
-        return Ok(prefix_bounds(version, width));
-    }
-    if operator == "~" {
-        return Ok(prefix_bounds(version, precision.min(2)));
-    }
-    Ok(vec![match operator {
-        ">" => Comparator::Greater(version),
-        ">=" => Comparator::GreaterEqual(version),
-        "<" => Comparator::Less(version),
-        "<=" => Comparator::LessEqual(version),
-        "=" => Comparator::Exact(version),
+    let relation = match operator {
+        ">" => Relation::Greater,
+        ">=" => Relation::GreaterEqual,
+        "<" => Relation::Less,
+        "<=" => Relation::LessEqual,
+        "=" => Relation::Exact,
+        "" if wildcard => Relation::Exact,
+        "" | "^" => Relation::Caret,
+        "~" => Relation::Tilde,
         _ => return Err(format!("未知版本运算符 `{operator}`")),
-    }])
-}
-
-/// 固定前 width 段，取该前缀的下一个值为开上界。若最高位也无法进位，
-/// 则没有更大的可表示前缀，保留下界即可。
-fn prefix_bounds(lower: Version, width: usize) -> Vec<Comparator> {
-    let mut parts = [lower.major, lower.minor, lower.patch];
-    parts[width..].fill(0);
-    let mut bounds = vec![Comparator::GreaterEqual(lower)];
-    for index in (0..width).rev() {
-        if let Some(next) = parts[index].checked_add(1) {
-            parts[index] = next;
-            let [major, minor, patch] = parts;
-            bounds.push(Comparator::Less(Version::new(major, minor, patch)));
-            break;
-        }
-        parts[index] = 0;
-    }
-    bounds
+    };
+    Ok(Comparator {
+        relation,
+        version,
+        precision,
+    })
 }
 
 fn parse_partial_version(input: &str) -> Result<PartialVersion, String> {
@@ -357,7 +362,7 @@ fn parse_partial_version(input: &str) -> Result<PartialVersion, String> {
         if index >= numbers.len() || component.is_empty() {
             return Err(format!("非法版本约束 `{input}`"));
         }
-        if component == "*" || component.eq_ignore_ascii_case("x") {
+        if is_wildcard(component) {
             if index == 0 {
                 return Err(format!("单独的版本通配符不能带分量或后缀 `{input}`"));
             }
