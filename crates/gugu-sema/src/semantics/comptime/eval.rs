@@ -1243,7 +1243,7 @@ impl Model<'_> {
                 let ConstantValue::Int(end) = self.value(module, end, state)? else {
                     return Err(fail("范围模式端点必须是整数"));
                 };
-                start <= *value && *value <= end
+                start <= *value && *value < end
             }
             PatKind::Tuple(patterns)
                 if patterns.len == 0 && matches!(value, ConstantValue::Unit) =>

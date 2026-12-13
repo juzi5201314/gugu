@@ -359,20 +359,25 @@ impl<'p, 'a> Evaluator<'p, 'a> {
         value: &Value,
     ) -> Result<bool, Diagnostic> {
         let owner = self.program.owner(frame.instance)?;
-        match &owner.patterns[id.index()].kind {
+        let pattern = &owner.patterns[id.index()];
+        let test = |op, literal| {
+            self.compare(
+                frame.instance,
+                pattern.ty,
+                op,
+                value,
+                &literal_value(literal)?,
+            )
+        };
+        match &pattern.kind {
             PatternKind::Wildcard => Ok(true),
             PatternKind::Bind(local) => {
                 frame.locals[local.index()] = Some(value.clone());
                 Ok(true)
             }
-            PatternKind::Literal(literal) => Ok(literal_value(literal)? == *value),
+            PatternKind::Literal(literal) => test(BinOp::Eq, literal),
             PatternKind::Range { start, end } => {
-                let (Value::Integer(start), Value::Integer(end), Value::Integer(value)) =
-                    (literal_value(start)?, literal_value(end)?, value)
-                else {
-                    return Err(invalid("late 范围模式不是整数"));
-                };
-                Ok(start <= *value && *value <= end)
+                Ok(test(BinOp::Ge, start)? && test(BinOp::Lt, end)?)
             }
             PatternKind::Tuple(range) => {
                 let Value::Aggregate(values) = value else {
@@ -586,7 +591,7 @@ impl<'p, 'a> Evaluator<'p, 'a> {
         b: Value,
     ) -> Result<Value, Diagnostic> {
         if crate::semantics::comptime::eval::comparison::is_comparison(op) {
-            return self.compare(instance, ty, op, &a, &b);
+            return self.compare(instance, ty, op, &a, &b).map(Value::Bool);
         }
         let width = |id| {
             let key = self.program.ty(instance, id).ok()?;

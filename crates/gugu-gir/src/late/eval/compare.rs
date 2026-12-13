@@ -13,12 +13,10 @@ impl Evaluator<'_, '_> {
         op: BinOp,
         left: &Value,
         right: &Value,
-    ) -> Result<Value, Diagnostic> {
+    ) -> Result<bool, Diagnostic> {
         let key = self.program.ty(instance, ty)?;
         let order = value_order(&self.program.world.universe, &key, left, right)?;
-        comparison::result(op, order)
-            .map(Value::Bool)
-            .ok_or_else(|| invalid("无效 late 比较操作"))
+        comparison::result(op, order).ok_or_else(|| invalid("无效 late 比较操作"))
     }
 }
 

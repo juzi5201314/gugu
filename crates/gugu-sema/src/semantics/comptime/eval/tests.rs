@@ -55,6 +55,29 @@ fn evaluate_last_constant(source: &str) -> Result<ConstantValue, Diagnostic> {
 }
 
 #[test]
+fn constant_range_patterns_exclude_the_upper_endpoint() {
+    for (value, pattern, expected) in [
+        ("2", "2..5", 1),
+        ("5", "2..5", 2),
+        ("-1", "-4..-1", 2),
+        ("0", "-1..1", 1),
+        ("'茶'", "'兰'..'钟'", 1),
+        ("'钟'", "'兰'..'钟'", 2),
+        ("(5, 1)", "(2..5, 1)", 2),
+        ("7", "1..3 | 4..7", 2),
+    ] {
+        let source = format!(
+            "fn compute() int = match {value} {{ {pattern} => 1, _ => 2 }}\nconst OUTPUT = compute()"
+        );
+        assert_eq!(
+            evaluate_last_constant(&source).unwrap(),
+            ConstantValue::Int(expected),
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn shifts_use_the_left_integer_width_and_check_only_negative_counts() {
     for (ty, expression, expected) in [
         ("int", "1 << 64", 1),

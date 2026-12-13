@@ -97,6 +97,14 @@ fn shifts_agree_across_constant_evaluation_specialization_and_runtime() {
 }
 
 #[test]
+fn constant_match_uses_half_open_ranges_and_typed_literal_values() {
+    check_order(
+        include_str!("fixtures/constant_match_ranges.gg"),
+        b"127:127:127\n",
+    );
+}
+
+#[test]
 fn assignment_preserves_place_and_old_value_across_rhs_mutations() {
     check_order(
         include_str!("fixtures/assignment_places.gg"),
