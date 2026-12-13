@@ -224,6 +224,8 @@ runtime 契约签名的记录目录不计入 executable mono/GIR/LIR body 数量
 
 ### `gugu publish`
 
+`gugu help publish` 区分“不上传”和“不联网”：`--dry-run` 阻止上传，`--offline` 阻止网络访问，需要纯本地预检时同时使用两者。`gugu help yank` 说明撤回和恢复都需要联网。
+
 实际发布和 `--dry-run` 都检查本次归档中的 `gugu.toml`，要求 `[package]` 显式声明 `owner`、`name` 和完整的 SemVer `version`，且与所选包身份一致。本地省略版本时的默认值 `0.0.0` 不能代替声明；显式填写 `version = "0.0.0"` 是合法的。缺少发布身份不妨碍本地 `package --list` 预览。
 
 离线模式（`--offline`、`--frozen` 或 `GUGU_OFFLINE=1`）只允许 `publish --dry-run`。请求实际发布会在生成归档或更新锁文件之前以退出码 `2` 拒绝。

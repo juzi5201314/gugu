@@ -15,7 +15,7 @@ use super::{
 fn global_from_values(mut raw: GlobalArgs, config: ConfigValues) -> Result<GlobalArgs, String> {
     raw.format = Some(raw.format.unwrap_or_default());
     raw.color = Some(raw.color.unwrap_or_default());
-    raw.offline = raw.frozen || raw.offline;
+    raw.offline = raw.offline_requested();
     raw.locked = raw.frozen || raw.locked;
     raw.require_signature = raw.require_signature || config.require_signature.unwrap_or(false);
     raw.deny_yanked = raw.deny_yanked || config.deny_yanked.unwrap_or(false);
@@ -50,31 +50,6 @@ fn global_from_values(mut raw: GlobalArgs, config: ConfigValues) -> Result<Globa
     raw.cache_dir = raw.cache_dir.or(config.cache_dir);
     raw.target_dir = raw.target_dir.or(config.target_dir);
     Ok(raw)
-}
-
-#[test]
-fn offline_registry_commands_allow_local_checks_but_not_publication_or_yank() {
-    for mode in ["--offline", "--frozen"] {
-        for (args, allowed) in [
-            (vec!["publish"], false),
-            (vec!["publish", "--dry-run"], true),
-            (vec!["yank", "acme/core", "--version", "1.2.3"], false),
-            (
-                vec!["yank", "acme/core", "--version", "1.2.3", "--undo"],
-                false,
-            ),
-            (vec!["package"], true),
-            (vec!["update"], true),
-        ] {
-            let cli = Cli::try_parse_from(["gugu", mode].into_iter().chain(args.iter().copied()))
-                .unwrap();
-            let command = cli.command.unwrap();
-            let options = global_from_values(cli.global, ConfigValues::default()).unwrap();
-            let result = super::registry_cmds::validate_mode(&command, options.offline);
-            assert_eq!(result.is_ok(), allowed, "{args:?} {mode}");
-            assert!(super::registry_cmds::validate_mode(&command, false).is_ok());
-        }
-    }
 }
 
 #[test]

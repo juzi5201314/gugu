@@ -2,6 +2,51 @@ use super::{Cli, Command};
 use clap::Parser;
 
 #[test]
+fn offline_registry_commands_allow_local_checks_but_not_publication_or_yank() {
+    for mode in ["--offline", "--frozen"] {
+        for (args, allowed) in [
+            (vec!["publish"], false),
+            (vec!["publish", "--dry-run"], true),
+            (vec!["yank", "acme/core", "--version", "1.2.3"], false),
+            (
+                vec!["yank", "acme/core", "--version", "1.2.3", "--undo"],
+                false,
+            ),
+            (vec!["package"], true),
+            (vec!["update"], true),
+            (vec!["login", "team", "--token-stdin"], true),
+        ] {
+            let cli = Cli::try_parse_from(["gugu", mode].into_iter().chain(args.iter().copied()))
+                .unwrap();
+            let command = cli.command.unwrap();
+            let result =
+                super::registry_cmds::validate_mode(&command, cli.global.offline_requested());
+            assert_eq!(result.is_ok(), allowed, "{args:?} {mode}");
+            assert!(super::registry_cmds::validate_mode(&command, false).is_ok());
+        }
+    }
+}
+
+#[test]
+fn registry_help_explains_offline_preflight_and_version_recovery() {
+    for (command, terms) in [
+        ("publish", ["--dry-run", "--offline", "不上传"]),
+        ("yank", ["--undo", "--version", "需要联网"]),
+        (
+            "login",
+            ["--token-stdin", "GUGU_REGISTRY_TOKEN", "标准输入"],
+        ),
+    ] {
+        let help = Cli::try_parse_from(["gugu", command, "--help"])
+            .unwrap_err()
+            .to_string();
+        for term in terms {
+            assert!(help.contains(term), "{command}: {term}");
+        }
+    }
+}
+
+#[test]
 fn named_help_matches_direct_help_for_every_subcommand() {
     let mut root = super::help_tree();
     for topic in root.get_subcommands_mut() {

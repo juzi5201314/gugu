@@ -351,27 +351,35 @@ pub(crate) enum Command {
         #[arg(long)]
         list: bool,
     },
-    /// 发布 package。
+    /// 发布 package；离线模式只允许 --dry-run。
     Publish {
+        /// 只做发布预检，不上传。需要完全离线时同时指定 --offline。
         #[arg(long)]
         dry_run: bool,
+        /// 选择已配置的 registry；默认使用 registry.default。
         #[arg(long)]
         registry: Option<String>,
+        /// 使用指定的密钥文件签名后再上传。
         #[arg(long)]
         sign: Option<PathBuf>,
     },
-    /// 撤回 registry 中的精确版本。
+    /// 撤回 registry 中的精确版本；撤回和恢复都需要联网。
     Yank {
+        /// 要操作的包，格式为 owner/name。
         #[arg(value_name = "package")]
         package_name: String,
+        /// 要撤回或恢复的精确版本号。
         #[arg(long)]
         version: String,
+        /// 恢复已撤回的版本。
         #[arg(long)]
         undo: bool,
     },
     /// 保存 registry 凭据。
     Login {
+        /// 已配置的 registry 名称。
         registry: String,
+        /// 从标准输入读取 token，而不是从 GUGU_REGISTRY_TOKEN 读取。
         #[arg(long)]
         token_stdin: bool,
     },
@@ -609,6 +617,12 @@ fn apply_permission_options(options: &mut GlobalArgs, config: &ConfigValues) {
     }
 }
 
+impl GlobalArgs {
+    fn offline_requested(&self) -> bool {
+        self.frozen || self.offline
+    }
+}
+
 fn resolve_global(raw: &GlobalArgs) -> Result<GlobalArgs, String> {
     let (config, config_files) = load_config(&raw.config)?;
     let mut options = raw.clone();
@@ -617,10 +631,9 @@ fn resolve_global(raw: &GlobalArgs) -> Result<GlobalArgs, String> {
     let environment_target = environment_text("GUGU_BUILD_TARGET")?;
     let environment_cache_dir = environment_path("GUGU_CACHE_DIR");
     let environment_target_dir = environment_path("GUGU_TARGET_DIR");
-    let frozen = raw.frozen;
 
-    options.offline = frozen || raw.offline || environment_flag("GUGU_OFFLINE");
-    options.locked = frozen || raw.locked || environment_flag("GUGU_LOCKED");
+    options.offline = raw.offline_requested() || environment_flag("GUGU_OFFLINE");
+    options.locked = raw.frozen || raw.locked || environment_flag("GUGU_LOCKED");
     options.require_signature = raw.require_signature
         || environment_flag("GUGU_REGISTRY_REQUIRE_SIGNATURE")
         || config.require_signature.unwrap_or(false);
