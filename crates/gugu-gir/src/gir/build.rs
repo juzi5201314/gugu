@@ -172,11 +172,15 @@ impl<'a> Builder<'a> {
         for (index, scope) in builder.source_scopes.iter_mut().enumerate() {
             scope.hir_scope = hir::ScopeId(index as u32);
         }
-        builder.allocate_locals()?;
+        let parameters = builder.allocate_locals();
         let entry = builder.fresh(false);
         builder.current = entry;
         builder.return_block = builder.fresh(false);
         builder.live_entry_locals();
+        for (argument, pattern) in parameters {
+            builder.start_pattern_storage(pattern);
+            builder.bind_pattern(Place::local(argument), pattern)?;
+        }
         Ok(builder)
     }
 
@@ -244,8 +248,7 @@ impl<'a> Builder<'a> {
             .owner
             .parameters
             .iter()
-            .flat_map(|&pattern| binds(self.owner, pattern))
-            .map(|local| self.owner.locals[local.index()].ty)
+            .map(|pattern| self.owner.patterns[pattern.index()].ty)
             .collect();
         let effects = self
             .owner
@@ -283,24 +286,26 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn allocate_locals(&mut self) -> Result<(), Diagnostic> {
+    fn allocate_locals(&mut self) -> Vec<(LocalId, hir::PatternId)> {
         let result = self.result_ty();
         self.return_local = self.push_local(result, LocalKind::Return, false, None, false);
-        let args = self
-            .owner
-            .parameters
-            .iter()
-            .flat_map(|&pattern| binds(self.owner, pattern))
-            .collect::<Vec<_>>();
-        self.hir_to_gir = vec![LocalId(0); self.owner.locals.len()];
-        for local in &args {
-            self.hir_to_gir[local.index()] = self.user_local(*local, LocalKind::Argument);
+        // 参数按声明位置占槽，不能按模式绑定个数展开。单个名字仍直接使用实参槽。
+        let mut destructure = Vec::new();
+        self.hir_to_gir = vec![self.return_local; self.owner.locals.len()];
+        for &pattern in &self.owner.parameters {
+            let node = &self.owner.patterns[pattern.index()];
+            if let hir::PatternKind::Bind(local) = node.kind {
+                self.hir_to_gir[local.index()] = self.user_local(local, LocalKind::Argument);
+            } else {
+                let argument = self.push_local(node.ty, LocalKind::Argument, false, None, false);
+                destructure.push((argument, pattern));
+            }
         }
         for index in 0..self.owner.locals.len() {
-            if args.iter().any(|arg| arg.index() == index) {
-                continue;
+            if self.hir_to_gir[index] == self.return_local {
+                self.hir_to_gir[index] =
+                    self.user_local(hir::LocalId(index as u32), LocalKind::User);
             }
-            self.hir_to_gir[index] = self.user_local(hir::LocalId(index as u32), LocalKind::User);
         }
         for (index, cleanup) in self.owner.cleanup.iter().enumerate() {
             if cleanup.registration == hir::Registration::Flag {
@@ -330,7 +335,7 @@ impl<'a> Builder<'a> {
                 }
             }
         }
-        Ok(())
+        destructure
     }
 
     fn user_local(&mut self, hir_local: hir::LocalId, kind: LocalKind) -> LocalId {

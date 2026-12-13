@@ -9,6 +9,14 @@ fn check_order(source: &str, expected: &[u8]) {
 }
 
 #[test]
+fn parameter_patterns_keep_argument_positions_and_bind_on_entry() {
+    check_order(
+        include_str!("fixtures/parameter_patterns.gg"),
+        b"2:2:26:4\n16:11:tea\n",
+    );
+}
+
+#[test]
 fn operands_and_call_targets_capture_values_before_later_arguments() {
     check_order(
         include_str!("fixtures/operand_order.gg"),

@@ -1,0 +1,30 @@
+//! 每个参数只传一个实参；先按顺序求值，再在函数入口解构。
+use std.io.{println}
+
+fn observe(count: &int) int {
+    *count += 1
+    *count
+}
+
+fn choose(_: int, value: int) int = value
+
+fn combine(first: int, [x, middle @ .., y]: [int; 4], last: int) int {
+    middle[0] += 1
+    first + x + middle[0] + middle[1] + y + last
+}
+
+fn capture((x, _, y): (int, int, int)) fn() int = fn() int = x + y
+
+struct Item { code: int, name: string }
+fn label(Item { name, .. }: Item) string = name
+
+fn main() {
+    let count = 0
+    let second = choose(observe(&count), observe(&count))
+    let values = [1, 4, 6, 9]
+    let total = combine(2, values, 3)
+    let saved = capture((7, 8, 9))
+    let last = fn((_, value): (int, int)) int = value
+    println(second, ":", count, ":", total, ":", values[1])
+    println(saved(), ":", last((5, 11)), ":", label(Item { code: 4, name: "tea" }))
+}
