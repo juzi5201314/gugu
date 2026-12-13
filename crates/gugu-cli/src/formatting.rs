@@ -52,21 +52,18 @@ pub(crate) fn run(check: bool, all: bool, options: &GlobalArgs) -> i32 {
         }
     };
     let ignored = generated_directories(&project, options);
-    let mut changed = false;
+    let mut files = Vec::new();
     for package in packages {
-        let mut files = Vec::new();
+        let start = files.len();
         if let Err(error) = collect_gg(package.root(), &ignored, &mut files) {
             emit_cli_error(format, &error);
             return 1;
         }
-        files.sort();
-        for path in files {
-            match format_file(&path, project.workspace().root(), check, options) {
-                Ok(differs) => changed |= differs,
-                Err(()) => return 1,
-            }
-        }
+        files[start..].sort();
     }
+    let Ok(changed) = format_files(&files, project.workspace().root(), check, options) else {
+        return 1;
+    };
     if format == OutputFormat::Json {
         let result = format_event("fmt-result", json!({ "changed": changed, "check": check }));
         println!("{result}");
@@ -89,7 +86,76 @@ fn read_source(path: &Path, relative: &Path) -> Result<String, String> {
     })
 }
 
-fn format_file(path: &Path, root: &Path, check: bool, options: &GlobalArgs) -> Result<bool, ()> {
+struct FormatEdit<'a> {
+    path: &'a Path,
+    relative: &'a Path,
+    source: String,
+    rendered: String,
+    position: (usize, usize),
+}
+
+impl FormatEdit<'_> {
+    fn report(&self, format: OutputFormat, check: bool) {
+        if let Some(report) = difference_report(format, self.relative, self.position, check) {
+            println!("{report}");
+        }
+    }
+
+    fn apply(self, format: OutputFormat) -> Result<(), ()> {
+        let write_error =
+            |error| emit_cli_error(format, &source_io_error(self.relative, "写回", error));
+        let temporary = prepare_replacement(self.path, &self.rendered).map_err(write_error)?;
+        // 预检整个工作区可能耗时。先准备好临时文件，到替换前再核对原文。
+        let current = fs::read(self.path).map_err(|error| {
+            emit_cli_error(format, &source_io_error(self.relative, "读取", error))
+        })?;
+        if current != self.source.as_bytes() {
+            let path = self.relative.to_string_lossy().replace('\\', "/");
+            emit_cli_error(
+                format,
+                &format!("源文件 `{path}` 在格式化期间已更改，请重新运行 gugu fmt"),
+            );
+            return Err(());
+        }
+        temporary
+            .persist(self.path)
+            .map_err(|error| write_error(error.error))?;
+        self.report(format, false);
+        Ok(())
+    }
+}
+
+fn format_files(
+    files: &[PathBuf],
+    root: &Path,
+    check: bool,
+    options: &GlobalArgs,
+) -> Result<bool, ()> {
+    let format = options.format.unwrap_or_default();
+    let mut changed = false;
+    let mut edits = Vec::new();
+    for path in files {
+        let Some(edit) = plan_edit(path, root, options)? else {
+            continue;
+        };
+        changed = true;
+        if check {
+            edit.report(format, true);
+        } else {
+            edits.push(edit);
+        }
+    }
+    for edit in edits {
+        edit.apply(format)?;
+    }
+    Ok(changed)
+}
+
+fn plan_edit<'a>(
+    path: &'a Path,
+    root: &Path,
+    options: &GlobalArgs,
+) -> Result<Option<FormatEdit<'a>>, ()> {
     let format = options.format.unwrap_or_default();
     let relative = path
         .strip_prefix(root)
@@ -105,20 +171,18 @@ fn format_file(path: &Path, root: &Path, check: bool, options: &GlobalArgs) -> R
             emit_cli_error(format, &error.message());
         }
     })?;
-    let Some(position) = first_difference(&source, &rendered) else {
-        return Ok(false);
-    };
-    if !check {
-        replace_source(path, &rendered)
-            .map_err(|error| emit_cli_error(format, &source_io_error(relative, "写回", error)))?;
-    }
-    if let Some(report) = difference_report(format, relative, position, check) {
-        println!("{report}");
-    }
-    Ok(true)
+    Ok(
+        first_difference(&source, &rendered).map(|position| FormatEdit {
+            path,
+            relative,
+            source,
+            rendered,
+            position,
+        }),
+    )
 }
 
-fn replace_source(path: &Path, rendered: &str) -> io::Result<()> {
+fn prepare_replacement(path: &Path, rendered: &str) -> io::Result<tempfile::NamedTempFile> {
     let directory = path.parent().expect("源码文件必须位于目录中");
     let mut temporary = tempfile::NamedTempFile::new_in(directory)?;
     temporary.write_all(rendered.as_bytes())?;
@@ -132,8 +196,7 @@ fn replace_source(path: &Path, rendered: &str) -> io::Result<()> {
             .as_file()
             .set_permissions(fs::Permissions::from_mode(mode))?;
     }
-    temporary.persist(path).map_err(|error| error.error)?;
-    Ok(())
+    Ok(temporary)
 }
 
 fn machine_diagnostic(format: OutputFormat, error: &FormatError) -> Option<&Diagnostic> {
@@ -401,6 +464,55 @@ mod tests {
         assert!(!generated_directories(&project, &overlap).contains(&root.join("src")));
     }
 
+    #[test]
+    fn writeback_checks_all_selected_files_before_the_first_replacement() {
+        let workspace = formatter_workspace();
+        let root = workspace.path();
+        let files = [
+            root.join("src/main.gg"),
+            root.join("packages/util/src/lib.gg"),
+        ];
+        let options = GlobalArgs {
+            format: Some(OutputFormat::JsonDiagnosticShort),
+            ..GlobalArgs::default()
+        };
+        let first = "fn main() {}";
+        fs::write(&files[0], first).unwrap();
+        for invalid in [b"fn broken( {".as_slice(), b"\xff"] {
+            fs::write(&files[1], invalid).unwrap();
+            assert!(format_files(&files, root, false, &options).is_err());
+            assert_eq!(fs::read_to_string(&files[0]).unwrap(), first);
+            assert_eq!(fs::read(&files[1]).unwrap(), invalid);
+        }
+        fs::write(&files[1], "fn count() int = 1").unwrap();
+        assert!(format_files(&files, root, true, &options).unwrap());
+        assert_eq!(fs::read_to_string(&files[0]).unwrap(), first);
+        assert!(format_files(&files, root, false, &options).unwrap());
+        assert_eq!(fs::read_to_string(&files[0]).unwrap(), "fn main() {}\n");
+        assert_eq!(
+            fs::read_to_string(&files[1]).unwrap(),
+            "fn count() int = 1\n"
+        );
+        assert!(!format_files(&files, root, true, &options).unwrap());
+    }
+
+    #[test]
+    fn writeback_keeps_an_edit_saved_after_preflight() {
+        let dir = formatter_workspace();
+        let path = dir.path().join("src/main.gg");
+        fs::write(&path, "fn main() {}").unwrap();
+        let edit = plan_edit(&path, dir.path(), &GlobalArgs::default())
+            .unwrap()
+            .unwrap();
+        let saved = "fn main() { /* saved */ }\n";
+        fs::write(&path, saved).unwrap();
+        let entries = || fs::read_dir(path.parent().unwrap()).unwrap().count();
+        let before = entries();
+        assert!(edit.apply(OutputFormat::JsonDiagnosticShort).is_err());
+        assert_eq!(entries(), before, "跳过写回后应清理临时文件");
+        assert_eq!(fs::read_to_string(&path).unwrap(), saved);
+    }
+
     #[cfg(unix)]
     #[test]
     fn writeback_preserves_source_mode_and_skips_unchanged_files() {
@@ -417,13 +529,14 @@ mod tests {
             fs::write(&path, "fn main() {}").unwrap();
             fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
             let before = fs::metadata(&path).unwrap();
-            assert!(format_file(&path, root, true, &options).unwrap());
+            let files = std::slice::from_ref(&path);
+            assert!(format_files(files, root, true, &options).unwrap());
             assert_eq!(fs::metadata(&path).unwrap().ino(), before.ino());
-            assert!(format_file(&path, root, false, &options).unwrap());
+            assert!(format_files(files, root, false, &options).unwrap());
             assert!(fs::read_to_string(&path).unwrap().ends_with('\n'));
             let after = fs::metadata(&path).unwrap();
             assert_eq!(after.mode() & 0o777, mode);
-            assert!(!format_file(&path, root, false, &options).unwrap());
+            assert!(!format_files(files, root, false, &options).unwrap());
             assert_eq!(fs::metadata(&path).unwrap().ino(), after.ino());
             assert_eq!(fs::read_dir(root).unwrap().count(), 1);
         }
