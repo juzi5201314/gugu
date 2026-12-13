@@ -1,0 +1,21 @@
+//! 文档测试入口。
+
+/// 文本和注释都不是入口。
+/// ```gugu
+/// let text = "fn main()"
+/// // fn main() {}
+/// if text != "fn main()" { panic("string") }
+/// ```
+/// 由测试运行器处理 Result。
+/// ```gugu
+/// // fn main() 的示例
+/// fn    main() Result[(), int] = Ok(())
+/// ```
+/// 不重写程序内对 main 的调用。
+/// ```
+/// fn main() {
+///     if inc(1) != 2 { panic("body") }
+/// }
+/// pub fn call_main() = main()
+/// ```
+pub fn inc(n: int) int = n + 1

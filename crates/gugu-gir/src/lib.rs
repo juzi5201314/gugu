@@ -498,7 +498,7 @@ fn check_sources(
         .enumerate()
         .find(|(_, module)| module.file.source == entry_file)
         .and_then(|(module, parsed)| {
-            active_main(parsed).map(|function| semantics::model::CallableId {
+            active_main(parsed).map(|(_, function)| semantics::model::CallableId {
                 module,
                 function: function.0,
             })
@@ -863,7 +863,7 @@ fn frontend_output(
         lints,
     }
 }
-fn active_main(module: &ParsedModule) -> Option<ast::FnId> {
+fn active_main(module: &ParsedModule) -> Option<(ast::ItemId, ast::FnId)> {
     module
         .file
         .items
@@ -878,7 +878,7 @@ fn active_main(module: &ParsedModule) -> Option<ast::FnId> {
                     .name
                     .is_some_and(|name| module.tokens.intern.get_str(name) == "main")
                     && matches!(declaration.body, ast::FnBody::Block(_) | ast::FnBody::Eq(_)))
-                .then_some(function)
+                .then_some((item, function))
             }
             _ => None,
         })

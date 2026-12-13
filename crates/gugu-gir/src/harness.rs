@@ -42,8 +42,6 @@ struct Doctest {
     code: String,
     /// 围栏起始 ` ``` ` 文档行 span；诊断重锚定的调用点。
     fence: Span,
-    /// `fn main` 独立程序：Some(主体源码) 时生成 `fn __gugu_dt_prog`。
-    program: bool,
 }
 
 /// 收集标记项与 doctest，生成 manifest 与 doctest 模块；返回入口应指向的文件 ID。
@@ -87,34 +85,17 @@ pub fn apply(
             &mut diagnostics,
         );
     }
-    let mut doctest_sources = Vec::new();
-    // doctest 只属于测试域：bench 构建中 `#[test]` 项被 harness_domain 裁除，
-    // 生成的 doctest 模块若继续生成，manifest 会引用不存在的函数。
-    if cfg.test() {
-        for (index, doctest) in doctests.iter().enumerate() {
-            doctest_sources.push((
-                doctest_source(&modules[doctest.module], doctest),
-                format!("__gugu_doctest_{index}"),
-            ));
-            cases.push(Case {
-                module: format!("__gugu_doctest_{index}"),
-                name: "__gugu_dt_case".to_owned(),
-                identity: format!(
-                    "doctest:{}:{}:{}",
-                    modules[doctest.module].path, doctest.line, doctest.index
-                ),
-                flags: 0,
-                expect: String::new(),
-                returns_result: false,
-            });
-        }
-    }
     if !diagnostics.is_empty() {
         return Err(diagnostics);
     }
-    for ((source, path), doctest) in doctest_sources.into_iter().zip(&doctests) {
-        let module = push_doctest(source_map, &path, &source, cfg, doctest)?;
-        modules.push(module);
+    // bench 域的 #[test] 项会被裁除，不能让 manifest 引用它们。
+    if cfg.test() {
+        for (index, doctest) in doctests.iter().enumerate() {
+            let (module, case) =
+                build_doctest(&modules[doctest.module], source_map, cfg, doctest, index)?;
+            cases.push(case);
+            modules.push(module);
+        }
     }
     // 收集顺序确定：按身份排序后生成表。
     cases.sort_by(|left, right| left.identity.cmp(&right.identity));
@@ -551,7 +532,6 @@ fn collect_doctests(
                 module: module_index,
                 line: span.line(),
                 index: *doc_index,
-                program: code.contains("fn main"),
                 code,
                 fence: span.clone(),
             });
@@ -560,8 +540,71 @@ fn collect_doctests(
     }
 }
 
-/// doctest 模块源码：pub 项入作用域，`fn main` 围栏改独立程序名 + `#[test]` 适配器。
-fn doctest_source(module: &ParsedModule, doctest: &Doctest) -> String {
+/// 仅在可能有入口时按普通模块预解析；注释、字面量和同名前缀不能改变包装方式。
+fn has_doctest_main(code: &str, cfg: &CfgContext) -> bool {
+    if !code.contains("fn") || !code.contains("main") {
+        return false;
+    }
+    let Ok(snapshot) = SourceSnapshot::from_str("doctest.gg", code) else {
+        return false;
+    };
+    let sources = SourceMap::new(vec![snapshot]).expect("单个文档片段的路径唯一");
+    let file = sources.file_id("doctest.gg").expect("文档片段已登记");
+    parse_module(
+        sources.snapshot(file).expect("文档片段已登记"),
+        &sources,
+        file,
+        "doctest".to_owned(),
+        cfg,
+        false,
+    )
+    .is_ok_and(|parsed| crate::active_main(&parsed).is_some())
+}
+
+/// 独立程序直接从生成模块导入 main，保留程序内对它的引用。复用普通测试的
+/// 签名校验和 Result 适配器，错误仍经该模块的展开记录锚定到围栏。
+fn build_doctest(
+    owner: &ParsedModule,
+    source_map: &mut SourceMap,
+    cfg: &CfgContext,
+    doctest: &Doctest,
+    index: usize,
+) -> Result<(ParsedModule, Case), Vec<Diagnostic>> {
+    let path = format!("__gugu_doctest_{index}");
+    let source = doctest_source(owner, doctest, cfg);
+    let mut module = push_doctest(source_map, &path, &source, cfg, doctest)?;
+    let (name, returns_result) = if let Some((item, function)) = crate::active_main(&module) {
+        let attributes = module.arena.items[item.0 as usize].attributes;
+        let mut diagnostics = Vec::new();
+        let Some((_, _, result)) = validate_test(
+            &module,
+            &module.arena.fns[function.0 as usize],
+            &marks(&module, &source, attributes),
+            &source,
+            "main",
+            &mut diagnostics,
+        ) else {
+            return Err(diagnostics);
+        };
+        module.arena.items[item.0 as usize].visibility = Visibility::Pub;
+        ("main", result)
+    } else {
+        ("__gugu_dt_case", false)
+    };
+    let case = Case {
+        module: path,
+        name: name.to_owned(),
+        identity: format!("doctest:{}:{}:{}", owner.path, doctest.line, doctest.index),
+        flags: 0,
+        expect: String::new(),
+        returns_result,
+    };
+    Ok((module, case))
+}
+
+/// 文档测试共享当前模块的公开项；独立程序使用自身的 main。
+fn doctest_source(module: &ParsedModule, doctest: &Doctest, cfg: &CfgContext) -> String {
+    let program = has_doctest_main(&doctest.code, cfg);
     let mut out = String::from("//! doctest 生成模块\n#![allow(missing_docs)]\n");
     let pubs: Vec<String> = module
         .file
@@ -576,34 +619,17 @@ fn doctest_source(module: &ParsedModule, doctest: &Doctest) -> String {
                 .and(item.name)
                 .map(|name| module.tokens.intern.get_str(name).to_owned())
         })
+        .filter(|name| !program || name != "main")
         .collect();
     if !pubs.is_empty() {
-        out.push_str(&format!("use {}.{{{}}}\n", module.path, pubs.join(", ")));
+        out.push_str(&format!(
+            "#[allow(unused)]\nuse {}.{{{}}}\n",
+            module.path,
+            pubs.join(", ")
+        ));
     }
-    if doctest.program {
-        let renamed = doctest.code.replacen("fn main", "fn __gugu_dt_prog", 1);
-        let result_main = renamed
-            .find("fn __gugu_dt_prog")
-            .map(|at| {
-                let tail = &renamed[at..];
-                let end = tail
-                    .find('{')
-                    .or_else(|| tail.find('='))
-                    .unwrap_or(tail.len());
-                tail[..end].contains("Result")
-            })
-            .unwrap_or(false);
-        out.push_str(&renamed);
-        if !renamed.ends_with('\n') {
-            out.push('\n');
-        }
-        if result_main {
-            out.push_str(
-                "#[test]\nfn __gugu_dt_case() {\n    match __gugu_dt_prog() {\n        Ok(()) => (),\n        Err(_) => panic(\"doctest main 返回 Err\"),\n    }\n}\n",
-            );
-        } else {
-            out.push_str("#[test]\npub fn __gugu_dt_case() = __gugu_dt_prog()\n");
-        }
+    if program {
+        out.push_str(&doctest.code);
     } else {
         out.push_str("#[test]\npub fn __gugu_dt_case() {\n");
         out.push_str(&doctest.code);

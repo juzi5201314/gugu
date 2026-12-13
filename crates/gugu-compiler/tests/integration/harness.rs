@@ -67,7 +67,7 @@ fn test_domain_collects_sorts_and_wires_runner() {
     assert!(manifest.contains("__run_tests"));
     assert!(!manifest.contains("+ __run_bench("));
 
-    // doctest 模块生成：gugu 围栏包装为测试，独立程序围栏保留 fn main 重命名。
+    // doctest 模块生成：gugu 围栏包装为测试，独立程序直接使用自身的 main。
     let doctest = generated(&output, "__gugu_doctest_");
     assert!(doctest.contains("fn __gugu_dt_case"), "{doctest}");
 
@@ -104,6 +104,36 @@ fn doctests_collect_module_and_item_fences_without_compiling_illustrations() {
             "doctest:main:9:1",
         ]
     );
+}
+
+#[test]
+fn doctest_programs_use_their_real_main_and_the_test_result_adapter() {
+    let request = CompileRequest::single_file_test(
+        "main.gg",
+        include_str!("../fixtures/harness_doc_main.gg"),
+        TargetName::X86_64Linux,
+    );
+    let output = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS).compile_sema_for_test(request);
+    assert!(output.is_success(), "{:?}", output.diagnostics().items());
+    assert!(
+        !output
+            .diagnostics()
+            .items()
+            .iter()
+            .any(|diag| diag.code().to_string() == "E0064")
+    );
+    let manifest = generated(&output, "__gugu_harness");
+    assert_eq!(
+        names_table(&manifest),
+        ["doctest:main:10:1", "doctest:main:15:2", "doctest:main:4:0"]
+    );
+    let snippet = generated(&output, "__gugu_doctest_0");
+    assert!(snippet.contains("fn __gugu_dt_case()"));
+    assert!(snippet.contains(r#"let text = "fn main()""#));
+    assert!(manifest.contains("use __gugu_doctest_1.{main as __gugu_t_0}"));
+    assert!(manifest.contains("match __gugu_t_0()"));
+    assert!(manifest.contains("use __gugu_doctest_2.{main as __gugu_t_1}"));
+    assert!(generated(&output, "__gugu_doctest_2").contains("fn call_main() = main()"));
 }
 
 #[test]
