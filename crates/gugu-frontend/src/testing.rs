@@ -4,6 +4,39 @@ pub(crate) use gugu_gir::testing::{provider, resources};
 
 use crate::Compilation;
 
+/// GIR dump 的 owner 是短名；同名时不应依赖内建库与用户函数的排列顺序。
+pub(crate) fn gir_body_named<'a>(dump: &'a str, owner: &str) -> &'a str {
+    let mut bodies = dump
+        .split("\nbody owner=")
+        .skip(1)
+        .filter(|body| body.split_once(' ').is_some_and(|(name, _)| name == owner));
+    let body = bodies
+        .next()
+        .unwrap_or_else(|| panic!("缺少 GIR body：{owner}"));
+    assert!(bodies.next().is_none(), "GIR body 名称不唯一：{owner}");
+    body.split_once("\nplacement schema ")
+        .map_or(body, |(body, _)| body)
+}
+
+#[test]
+fn gir_body_lookup_uses_whole_owner_and_stops_at_the_next_section() {
+    let dump = "gir-revision 1\nbody owner=main_error kind=Function\n  log\nbody owner=main kind=Function\n  copy\nbody owner=main_tail kind=Function\n  end\nplacement schema 2";
+    assert_eq!(gir_body_named(dump, "main"), "main kind=Function\n  copy");
+    assert_eq!(
+        gir_body_named(dump, "main_tail"),
+        "main_tail kind=Function\n  end"
+    );
+}
+
+#[test]
+#[should_panic(expected = "GIR body 名称不唯一：peek")]
+fn gir_body_lookup_rejects_ambiguous_short_names() {
+    gir_body_named(
+        "gir-revision 1\nbody owner=peek kind=Method\nbody owner=peek kind=Function",
+        "peek",
+    );
+}
+
 /// 断言会话源码表恰由给定用户源码、内建库源及其展开组成。
 ///
 /// 探针源只在入口本身是探针程序时安装，因此期望集合按安装规则从 artifact 源表派生，

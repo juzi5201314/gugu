@@ -521,6 +521,8 @@ llvm: not-used
 | `dump-lir` | `text`：在编译摘要前向 stdout 打印已通过结构 verifier 的 LIR 稳定 dump。`json`：发布 `lir-dump` 事件，payload 含 dump 文本与指纹。`json-diagnostic-short` 不 dump。 |
 | `dump-runtime` | `text`：打印 runtime raw 契约（size class、消息字段、grace、账本、协程 record offset、stack arena/cache、context 片段入口、调度容量与需求视图、等待源/wait-node/select scratch 契约）的稳定 dump。`json`：发布 `runtime-dump` 事件，payload 含 dump 文本与契约指纹。`json-diagnostic-short` 不 dump。 |
 
+GIR 的每个函数体以独占一行的 `body owner=<名称> kind=...` 开头。`owner` 是定义的短名，不保证跨模块或方法唯一。读取 dump 时应匹配完整的名称字段，不能用 `main` 的前缀匹配 `main_error`，也不能靠输出顺序区分同名定义。
+
 dump 文本由 compiler 在进程内生成，不依赖真实子进程，也不含地址、宿主绝对路径或线程编号。
 
 ## 与语言规范的交叉引用

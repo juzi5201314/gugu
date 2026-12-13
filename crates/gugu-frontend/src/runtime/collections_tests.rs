@@ -12,26 +12,22 @@ fn compile(source: &str) -> crate::Compilation {
 
 #[test]
 fn collection_views_and_handle_copies_lower_in_generic_gir() {
-    let compilation = compile(
-        "use std.collections.{HashMap, BTreeMap}\nfn peek(map: HashMap[int, int]) Option[int] {\n let key = 1\n map.with_ref(&key, fn(value: &int) int = 0) }\nfn walk(map: BTreeMap[int, int]) {\n map.for_each_ref(fn(key: &int, value: &int) {}) }\nfn share(map: HashMap[int, int]) {\n let alias = map\n _ = alias }\nfn main() {}",
+    let compilation = compile(include_str!("fixtures/gir_collection_views.gg"));
+    assert!(
+        compilation.is_success(),
+        "{:?}",
+        compilation.diagnostics().items()
     );
-    assert!(compilation.is_success());
     let dump = compilation.dump_gir().expect("GIR");
-    let body = |owner: &str| {
-        dump.split("body owner=")
-            .find(|body| body.starts_with(&format!("{owner} ")))
-            .unwrap_or_else(|| panic!("缺少 {owner}"))
-            .to_owned()
-    };
-    for owner in ["peek", "walk"] {
-        let body = body(owner);
+    for owner in ["inspect_map_value", "walk_map_entries"] {
+        let body = crate::testing::gir_body_named(&dump, owner);
         assert!(
             body.contains("ScopedViewBegin ScopedRead")
                 && body.matches("ScopedViewEnd").count() == 2,
             "{owner} 必须在接收者的 ScopedRead view 内调用，且正常与展开路径都闭合：{body}"
         );
     }
-    let share = body("share");
+    let share = crate::testing::gir_body_named(&dump, "copy_map_handle");
     assert!(
         !share.contains("cow_snapshot") && share.contains("= copy _1"),
         "集合复制只复制共享身份句柄：{share}"

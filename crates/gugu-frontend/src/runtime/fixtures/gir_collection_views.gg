@@ -1,0 +1,21 @@
+//! 验证集合访问视图的正常和展开出口，并检查共享句柄复制。
+use std.collections.{HashMap, BTreeMap}
+
+#[used]
+fn inspect_map_value(map: HashMap[int, int]) Option[int] {
+    let key = 1
+    map.with_ref(&key, fn (_value: &int) int = 0)
+}
+
+#[used]
+fn walk_map_entries(map: BTreeMap[int, int]) {
+    map.for_each_ref(fn (_key: &int, _value: &int) {})
+}
+
+#[used]
+fn copy_map_handle(map: HashMap[int, int]) {
+    let alias = map
+    _ = alias
+}
+
+fn main() {}

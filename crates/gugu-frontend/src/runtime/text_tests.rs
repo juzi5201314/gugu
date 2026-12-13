@@ -130,10 +130,7 @@ fn bytes_and_byte_buffer_copies_seal_in_generic_gir() {
     assert!(compilation.is_success());
     let dump = compilation.dump_gir().expect("GIR");
     for owner in ["share_bytes", "share_buffer"] {
-        let body = dump
-            .split("body owner=")
-            .find(|body| body.starts_with(owner))
-            .unwrap_or_else(|| panic!("缺少 {owner}"));
+        let body = crate::testing::gir_body_named(&dump, owner);
         assert!(
             body.contains("cow_snapshot"),
             "{owner} 复制必须封存：{body}"
