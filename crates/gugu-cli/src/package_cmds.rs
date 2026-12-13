@@ -523,6 +523,34 @@ fn split_dependency(package: &str) -> (String, String) {
     }
 }
 
+fn dependency_flags(
+    options: &GlobalArgs,
+    default_features: bool,
+    optional: bool,
+) -> Result<toml::map::Map<String, toml::Value>, &'static str> {
+    if default_features && options.no_default_features {
+        return Err("`--default-features` 与 `--no-default-features` 互斥");
+    }
+    let mut entry = toml::map::Map::new();
+    let features = crate::merge_explicit_features(options, Vec::new());
+    if !features.is_empty() {
+        entry.insert(
+            "features".to_owned(),
+            toml::Value::Array(features.into_iter().map(toml::Value::String).collect()),
+        );
+    }
+    if default_features || options.no_default_features {
+        entry.insert(
+            "default-features".to_owned(),
+            toml::Value::Boolean(default_features),
+        );
+    }
+    if optional {
+        entry.insert("optional".to_owned(), toml::Value::Boolean(true));
+    }
+    Ok(entry)
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "add 的标志集合与 clap 声明一一对应"
@@ -551,6 +579,10 @@ pub(crate) fn run_add(
     if usize::from(rev.is_some()) + usize::from(branch.is_some()) + usize::from(tag.is_some()) > 1 {
         return fail(format, 2, "`--rev`、`--branch`、`--tag` 最多设置一个");
     }
+    let mut entry = match dependency_flags(options, default_features, optional) {
+        Ok(entry) => entry,
+        Err(message) => return fail(format, 2, message),
+    };
     let manifest = match manifest_path(options) {
         Ok(path) => path,
         Err(code) => return code,
@@ -576,7 +608,6 @@ pub(crate) fn run_add(
         }
     };
     let (alias, version) = split_dependency(package);
-    let mut entry = toml::map::Map::new();
     if let Some(path) = path {
         entry.insert(
             "path".to_owned(),
@@ -591,12 +622,6 @@ pub(crate) fn run_add(
         }
     } else {
         entry.insert("version".to_owned(), toml::Value::String(version));
-    }
-    if default_features {
-        entry.insert("default-features".to_owned(), toml::Value::Boolean(true));
-    }
-    if optional {
-        entry.insert("optional".to_owned(), toml::Value::Boolean(true));
     }
     let table = nested_table(
         root.as_table_mut().expect("manifest 根必须是 table"),
@@ -682,6 +707,49 @@ mod tests {
         assert_eq!(deps_table_name(true, false).unwrap(), "test-dependencies");
         assert_eq!(deps_table_name(false, true).unwrap(), "build.dependencies");
         assert!(deps_table_name(true, true).is_err());
+    }
+
+    #[test]
+    fn add_writes_only_explicit_features_and_dependency_flags() {
+        let options = GlobalArgs {
+            features: Some("yaml, simd, ,simd, yaml".to_owned()),
+            no_default_features: true,
+            ..GlobalArgs::default()
+        };
+        let entry = dependency_flags(&options, false, true).unwrap();
+        assert_eq!(
+            entry["features"],
+            toml::Value::Array(vec![
+                toml::Value::String("simd".to_owned()),
+                toml::Value::String("yaml".to_owned()),
+            ])
+        );
+        assert_eq!(entry["default-features"], toml::Value::Boolean(false));
+        assert_eq!(entry["optional"], toml::Value::Boolean(true));
+        assert!(dependency_flags(&options, true, false).is_err());
+    }
+
+    #[test]
+    fn add_does_not_inject_root_defaults_into_dependency_features() {
+        let options = GlobalArgs::default();
+        assert!(dependency_flags(&options, false, false).unwrap().is_empty());
+        let enabled = dependency_flags(&options, true, false).unwrap();
+        assert_eq!(enabled.len(), 1);
+        assert_eq!(enabled["default-features"], toml::Value::Boolean(true));
+        let explicit = GlobalArgs {
+            features: Some("simd,simd".to_owned()),
+            ..GlobalArgs::default()
+        };
+        let flags = dependency_flags(&explicit, false, false).unwrap();
+        assert_eq!(flags.len(), 1);
+        assert_eq!(
+            flags["features"],
+            toml::Value::Array(vec![toml::Value::String("simd".to_owned())])
+        );
+        assert_eq!(
+            crate::merge_explicit_features(&explicit, vec!["default".to_owned()]),
+            ["default", "simd"]
+        );
     }
 
     #[test]

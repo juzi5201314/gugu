@@ -8,12 +8,23 @@
 
 ## 依赖
 
+假设相邻目录 `../core` 是名为 `core` 的包，声明了 `simd` 这个 feature。只想启用 `simd`，不需要它的默认 feature 时，在当前包目录执行：
+
 ```text
-gugu add owner/name          # 解析版本、写入清单并更新锁文件
-gugu remove owner/name
-gugu update                  # 按清单约束重新解析
-gugu update --precise 1.2.3  # 单包精确升降
-gugu tree                    # 显示依赖图
+gugu add core --path ../core --features simd --no-default-features
+gugu update
+gugu tree --depth 1
+```
+
+第一条命令把 `path`、`features = ["simd"]` 和 `default-features = false` 写入 `gugu.toml` 中的 `core` 依赖项。第二条命令按清单更新锁文件，第三条命令显示各根的直接依赖。要启用多个 feature，用逗号分隔，例如 `--features simd,yaml`。
+
+registry 依赖用 `owner/name` 指定包名。以下命令分别演示添加、指定版本和移除依赖：
+
+```text
+gugu add owner/name@1.2                   # 写入版本约束
+gugu update -p owner/name --precise 1.2.3 # 锁定满足约束的指定版本
+gugu remove owner/name                    # 从清单移除依赖
+gugu update                               # 按当前清单刷新锁文件
 ```
 
 解析产物写 `gugu.lock`；`--locked` 要求锁文件已最新、`--frozen` 等价 `--locked --offline`、`--offline` 只用本地缓存与 vendor。CI 上建议 `gugu build --frozen`。

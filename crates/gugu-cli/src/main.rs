@@ -269,17 +269,21 @@ pub(crate) enum Command {
         #[arg(long)]
         all: bool,
     },
-    /// 添加依赖。
+    /// 把依赖写入 gugu.toml，使用 --features 指定依赖的 feature。
     Add {
         /// 依赖名（位置参数；与全局 -p/--package 区分）。
         #[arg(value_name = "package")]
         package_name: String,
+        /// 写入 [test-dependencies]。
         #[arg(long)]
         dev: bool,
+        /// 写入 [build.dependencies]。
         #[arg(long)]
         build: bool,
+        /// 显式启用依赖的默认 feature，与 --no-default-features 互斥。
         #[arg(long)]
         default_features: bool,
+        /// 标记为可选依赖。
         #[arg(long)]
         optional: bool,
         #[arg(long)]
@@ -300,6 +304,7 @@ pub(crate) enum Command {
     },
     /// 更新锁文件。
     Update {
+        /// 与 -p 一起使用，将指定包的版本收窄到这个精确版本。
         #[arg(long)]
         precise: Option<String>,
     },
@@ -804,13 +809,18 @@ pub(crate) fn target_selection(options: &GlobalArgs) -> TargetSelection {
 /// 返回值按名称排序去重；`--all-features` 启用全部声明，
 /// `default` 在未禁用默认 feature 时启用，`--features` 追加显式名称。
 pub(crate) fn enabled_features(options: &GlobalArgs, package: &Package) -> Vec<String> {
-    let mut features = if options.all_features {
+    let features = if options.all_features {
         package.declared_features().to_vec()
     } else if options.no_default_features {
         Vec::new()
     } else {
         vec!["default".to_owned()]
     };
+    merge_explicit_features(options, features)
+}
+
+/// 在调用方的初始集合上合并命令行显式指定的 feature，不隐式添加 default。
+fn merge_explicit_features(options: &GlobalArgs, mut features: Vec<String>) -> Vec<String> {
     if let Some(list) = options.features.as_deref() {
         for name in list.split(',') {
             let name = name.trim();
