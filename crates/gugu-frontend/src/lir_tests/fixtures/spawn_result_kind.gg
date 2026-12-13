@@ -1,0 +1,31 @@
+//! 协程可直接返回标量或函数；捕获的环境在 wait 之后仍可用。
+use std.io.{println}
+
+fn number() int = 7
+fn plain() fn (int) int = fn (x: int) int = x + 1
+fn captured(n: int) fn (int) int = fn (x: int) int = x + n
+
+fn scalar_result() int {
+    let child = async number()
+    match child.wait() {
+        Ok(n) => n, Err(_) => -1
+    }
+}
+
+fn plain_result() int {
+    let child = async plain()
+    match child.wait() {
+        Ok(f) => f(41), Err(_) => -1
+    }
+}
+
+fn captured_result() int {
+    let child = async captured(41)
+    match child.wait() {
+        Ok(f) => f(2), Err(_) => -1
+    }
+}
+
+fn main() {
+    println(scalar_result(), ":", plain_result(), ":", captured_result())
+}

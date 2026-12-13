@@ -464,25 +464,29 @@ fn panic_invoke_carries_original_source_location() {
     assert_eq!(constants, [7, 2, 5]);
 }
 
-/// spawn 第四参（结果字里根的 lane map 编码）必须由**结果载荷类型**的根车道决定。
-///
-/// 结果字在 ABI 上是一个字：标量结果内联，含根车道的结果是指向载荷对象的引用。分类必须复用
-/// 帧存储那套 `Builder::roots`，并且要用 `n + 1` 编码——Direct 的判别值是 0，直接写判别值会
-/// 与「不含根」混淆。
+/// 直接返回函数值时，代码字不是根；环境字占第二条车道，即使函数不捕获变量。
 #[test]
 fn spawn_result_kind_matches_the_payload_roots() {
-    let scalar =
-        compile("fn child() int { 42 }\nfn main() {\n let handle = async child()\n _ = handle\n}");
-    let managed = compile(
-        "fn child() fn(int) int { fn(x: int) int = x + 1 }\nfn main() {\n let handle = async child()\n _ = handle\n}",
+    let compilation = compile(include_str!("fixtures/spawn_result_kind.gg"));
+    assert_eq!(
+        spawn_result_kind(&compilation, "scalar_result"),
+        0,
+        "标量结果不含根"
     );
-    assert_eq!(spawn_result_kind(&scalar), 0, "标量结果字不含根");
-    assert_eq!(spawn_result_kind(&managed), 1, "闭包载荷的根车道是 Direct");
+    let environment = crate::runtime::coroutine_pack_trace_code(0)
+        << crate::runtime::COROUTINE_RESULT_SECOND_SHIFT;
+    for name in ["plain_result", "captured_result"] {
+        assert_eq!(
+            spawn_result_kind(&compilation, name),
+            environment,
+            "{name} 只应在第二字登记 Direct 环境根"
+        );
+    }
 }
 
-/// 取 `main` 里 spawn 调用的第四参常量。
-fn spawn_result_kind(compilation: &Compilation) -> u64 {
-    let body = named(compilation, "main");
+/// 提取指定函数中 spawn 的第四参 result_kind。
+fn spawn_result_kind(compilation: &Compilation, name: &str) -> u64 {
+    let body = named(compilation, name);
     for instruction in &body.instructions {
         let Op::Call(call) = &instruction.op else {
             continue;
@@ -493,8 +497,9 @@ fn spawn_result_kind(compilation: &Compilation) -> u64 {
         ) {
             continue;
         }
-        let arguments = body.args(&instruction.arguments);
-        let operand = *arguments.last().expect("spawn 至少四参");
+        let [_, _, _, operand] = body.args(&instruction.arguments) else {
+            panic!("spawn 必须恰有四个参数");
+        };
         let body::Definition::Instruction { instruction, .. } =
             body.values[operand.index()].definition
         else {

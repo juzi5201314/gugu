@@ -263,6 +263,8 @@ Range 原生循环按迭代对象的类型识别，不依赖 HIR 是否仍是区
 
 协程参数包按内部 ABI 独立推进整数与浮点车道。浮点值按原类型写入 16 字节槽的低位，槽内剩余字节保持零；禁止把 `f32` 数值升宽为 `f64`。直接返回浮点标量时，`spawn` 的 `result_kind` 携带 `COROUTINE_RESULT_FLOAT`，供调度器读取浮点返回寄存器的原始位。
 
+直接返回的两个整数车道按实际位置分别编码根种类，不跳过非根车道。函数值的第一字是代码地址，不登记为根；第二字是环境，`result_kind` 将 Direct 编码左移 `COROUTINE_RESULT_SECOND_SHIFT`。即使函数没有捕获变量，车道位置也不变。
+
 `spawn_argument` 从已准备的实参副本交接。间接 ABI 的按值参数用与 sret 相同的 `spawn_payload` 路径按实际类型分配，由参数包直接根保活，不能把调用方临时地址交给异步入口。包含资源的载荷使用 `Resource` placement；`ValueTransfer` 发布并搬运资源，`ValueForget` 清空已移交的源槽。入口复制到参数槽后同样清空中转载荷的资源字段，不重复取得或释放租约。
 
 LIR query/world schema 为 49、body revision 为 45，包含逐根动态字节地址、C 聚合自然对齐、零大小 dyn 载荷分配、scoped callback 的 view 参数车道、函数句柄入口适配及协程 sret 参数包定位，以及按协程定位的 static、切片模式下标、整数 repr 判别值、受管静态槽的根登记调用、通道结果的分支构造及 Panic 记录字段投影、Any 类型查询与恢复的直接降级。
