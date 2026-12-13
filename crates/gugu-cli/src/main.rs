@@ -2,6 +2,7 @@
 // SharedHeap 段落追加后键数继续增长，因此上界同步调高。
 #![recursion_limit = "1024"]
 
+mod arguments;
 mod build_task;
 mod cache;
 mod commands;
@@ -22,7 +23,8 @@ mod args_tests;
 #[path = "main_tests.rs"]
 mod tests;
 
-use clap::{ArgAction, Args, CommandFactory, FromArgMatches, Parser, Subcommand, error::ErrorKind};
+use arguments::parse_arguments;
+use clap::{ArgAction, Args, CommandFactory, Parser, Subcommand, error::ErrorKind};
 use gugu_compiler::{
     CachePolicy, CompileRequest, Compiler, DependencyCache, DependencyInput, EMBEDDED_ARTIFACTS,
     LockGraph, OptimizationGoal, Package, Project, TargetKind, TargetName, TargetSelection,
@@ -517,72 +519,6 @@ fn run_process() -> i32 {
             exit_code
         }
     }
-}
-
-/// `-Os` 是一个完整的优化选项；分隔符之后是程序实参，必须逐字保留。
-fn parse_arguments(arguments: impl IntoIterator<Item = OsString>) -> Result<Cli, clap::Error> {
-    let mut program_args = false;
-    let mut optimization_selected = false;
-    let mut normalized = Vec::new();
-    for argument in arguments {
-        if argument == "--" {
-            program_args = true;
-        }
-        if !program_args
-            && (argument == "-O"
-                || argument == "-Os"
-                || argument == "--opt-level"
-                || argument
-                    .to_str()
-                    .is_some_and(|text| text.starts_with("--opt-level=")))
-        {
-            if optimization_selected {
-                return Err(clap::Error::raw(
-                    clap::error::ErrorKind::ArgumentConflict,
-                    "优化档位只能指定一次",
-                ));
-            }
-            optimization_selected = true;
-        }
-        normalized.push(if !program_args && argument == "-O" {
-            OsString::from("--opt-level=speed")
-        } else if !program_args && argument == "-Os" {
-            OsString::from("--opt-level=size")
-        } else {
-            argument
-        });
-    }
-    let mut command = Cli::command();
-    let mut matches = command.try_get_matches_from_mut(normalized)?;
-    validate_global_conflicts(&command, &matches)?;
-    Cli::from_arg_matches_mut(&mut matches).map_err(|error| error.format(&mut command))
-}
-
-// clap 在各层分别校验冲突，之后才合并全局参数。复用原有声明检查合并结果，
-// 避免子命令两侧的互斥选项同时生效；默认值和分隔符后的程序实参不参与。
-fn validate_global_conflicts(
-    command: &clap::Command,
-    matches: &clap::ArgMatches,
-) -> Result<(), clap::Error> {
-    let explicit = |arg: &clap::Arg| {
-        matches.value_source(arg.get_id().as_str()) == Some(clap::parser::ValueSource::CommandLine)
-    };
-    for arg in command
-        .get_arguments()
-        .filter(|arg| arg.is_global_set() && explicit(arg))
-    {
-        if let Some(other) = command
-            .get_arg_conflicts_with(arg)
-            .into_iter()
-            .find(|other| explicit(other))
-        {
-            return Err(clap::Error::raw(
-                ErrorKind::ArgumentConflict,
-                format!("{arg} 与 {other} 不能同时使用\n"),
-            ));
-        }
-    }
-    Ok(())
 }
 
 fn format_hint(arguments: &[OsString]) -> OutputFormat {

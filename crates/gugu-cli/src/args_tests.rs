@@ -378,6 +378,52 @@ fn global_conflicts_apply_across_subcommand_boundaries() {
 }
 
 #[test]
+fn single_value_globals_do_not_overwrite_each_other_across_commands() {
+    use super::parse_arguments;
+    let parse = |args: &[&str]| parse_arguments(args.iter().map(std::ffi::OsString::from));
+    for args in [
+        &["gugu", "-p", "left", "fmt", "--package=right"][..],
+        &["gugu", "-qpleft", "fmt", "-pright"],
+        &["gugu", "--package=left", "fmt", "-p", "left"],
+        &["gugu", "--bin=first", "run", "--bin", "second"],
+        &["gugu", "--features=a", "build", "--features=b"],
+        &["gugu", "--target=one", "check", "--target=two"],
+        &["gugu", "--format=json", "cache", "dir", "--format=text"],
+        &["gugu", "cache", "--cache-dir=one", "dir", "--cache-dir=two"],
+    ] {
+        let error = parse(args).unwrap_err();
+        assert_eq!(
+            error.kind(),
+            clap::error::ErrorKind::ArgumentConflict,
+            "{args:?}"
+        );
+        assert!(
+            error.to_string().contains("只能指定一次"),
+            "{args:?}: {error}"
+        );
+    }
+
+    let cli = parse(&[
+        "gugu",
+        "-qppoppy",
+        "run",
+        "--bin=app",
+        "--",
+        "-pleft",
+        "--bin=x",
+    ])
+    .unwrap();
+    assert_eq!(cli.global.package.as_deref(), Some("poppy"));
+    assert!(cli.global.quiet);
+    let Some(Command::Run { args, .. }) = cli.command else {
+        panic!("expected run")
+    };
+    assert_eq!(args, ["-pleft", "--bin=x"]);
+    assert!(parse(&["gugu", "fmt", "--config=one", "--config=two", "-pleft"]).is_ok());
+    assert!(parse(&["gugu", "--config=--package=x", "check", "--package=y"]).is_ok());
+}
+
+#[test]
 fn optimization_aliases_and_conflicts() {
     use super::{OptimizationGoal, parse_arguments};
     let parse = |args: &[&str]| parse_arguments(args.iter().map(std::ffi::OsString::from));

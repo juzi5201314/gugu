@@ -1,0 +1,100 @@
+//! 统一处理分隔符前的优化别名和跨子命令层级的全局参数约束。
+use super::Cli;
+use clap::{ArgAction, CommandFactory, FromArgMatches, error::ErrorKind};
+use std::{collections::BTreeSet, ffi::OsString};
+
+pub(super) fn parse_arguments(
+    arguments: impl IntoIterator<Item = OsString>,
+) -> Result<Cli, clap::Error> {
+    let mut normalized: Vec<_> = arguments.into_iter().collect();
+    for arg in normalized.iter_mut().skip(1) {
+        if arg == "--" {
+            break;
+        }
+        if arg == "-O" {
+            *arg = "--opt-level=speed".into();
+        } else if arg == "-Os" {
+            *arg = "--opt-level=size".into();
+        }
+    }
+    let mut command = Cli::command();
+    let mut matches = command.try_get_matches_from_mut(&normalized)?;
+    validate_single_values(&command, &normalized)?;
+    validate_global_conflicts(&command, &matches)?;
+    Cli::from_arg_matches_mut(&mut matches).map_err(|error| error.format(&mut command))
+}
+
+// clap 合并全局参数时只保留较深层的值，不能靠合并后的 ArgMatches 发现同名覆盖。
+// 语法已经由 clap 验证；这里只按声明识别选项名，不解析选项值或程序实参。
+fn validate_single_values(
+    command: &clap::Command,
+    arguments: &[OsString],
+) -> Result<(), clap::Error> {
+    let mut seen = BTreeSet::new();
+    let mut record = |arg: &clap::Arg| {
+        if arg.is_global_set()
+            && matches!(arg.get_action(), ArgAction::Set)
+            && !seen.insert(arg.get_id().clone())
+        {
+            return Err(clap::Error::raw(
+                ErrorKind::ArgumentConflict,
+                format!("{arg} 只能指定一次\n"),
+            ));
+        }
+        Ok(())
+    };
+    for argument in arguments.iter().skip(1).take_while(|arg| *arg != "--") {
+        let token = argument.to_string_lossy();
+        if let Some(long) = token.strip_prefix("--") {
+            let name = long.split_once('=').map_or(long, |(name, _)| name);
+            if let Some(arg) = command
+                .get_arguments()
+                .find(|arg| arg.get_long() == Some(name))
+            {
+                record(arg)?;
+            }
+        } else if let Some(short) = token.strip_prefix('-') {
+            for flag in short.chars() {
+                let Some(arg) = command
+                    .get_arguments()
+                    .find(|arg| arg.get_short() == Some(flag))
+                else {
+                    break;
+                };
+                record(arg)?;
+                // -qpleft 中 p 之后的部分是包名，不是其它短选项。
+                if arg.get_action().takes_values() {
+                    break;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+// clap 在各层分别校验冲突，之后才合并全局参数。复用原有声明检查合并结果，
+// 避免子命令两侧的互斥选项同时生效；默认值和分隔符后的程序实参不参与。
+fn validate_global_conflicts(
+    command: &clap::Command,
+    matches: &clap::ArgMatches,
+) -> Result<(), clap::Error> {
+    let explicit = |arg: &clap::Arg| {
+        matches.value_source(arg.get_id().as_str()) == Some(clap::parser::ValueSource::CommandLine)
+    };
+    for arg in command
+        .get_arguments()
+        .filter(|arg| arg.is_global_set() && explicit(arg))
+    {
+        if let Some(other) = command
+            .get_arg_conflicts_with(arg)
+            .into_iter()
+            .find(|other| explicit(other))
+        {
+            return Err(clap::Error::raw(
+                ErrorKind::ArgumentConflict,
+                format!("{arg} 与 {other} 不能同时使用\n"),
+            ));
+        }
+    }
+    Ok(())
+}
