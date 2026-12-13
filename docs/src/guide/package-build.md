@@ -56,6 +56,8 @@ gugu tree --workspace --depth 1
 
 `gugu.toml` 用 `members`/`exclude` 声明 workspace；`-p owner/name` 选单包、`--workspace` 选全部。收集式命令（`test`/`bench`/`--all-targets`/`--lib`）跳过没有对应 target 的成员。
 
+新建工作区把根目录下的普通子目录当作成员，默认排除 `target`、`vendor` 和以点开头的目录。如果旧工作区在初始化 Git 后提示 `.git` 不是合法成员，可在根清单的 `[workspace]` 下把 `".*"` 加到 `exclude`。自定义输出目录也要排除，例如用 `--target-dir out` 时可以写 `exclude = ["target", "vendor", ".*", "out"]`。
+
 想看工作区中的 `app` 直接依赖了谁，运行 `gugu tree -p app --depth 1`。反过来，想看整个工作区中谁直接依赖 `core`，运行 `gugu tree --workspace --invert core --depth 1`。只想检查是否同时引入了多个版本时，运行 `gugu tree --workspace --duplicates --depth 0`。
 
 ## build.gg 与权限门

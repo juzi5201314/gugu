@@ -168,10 +168,10 @@ fn scaffold(dir: &Path, options: &GlobalArgs) -> Result<Vec<PathBuf>, String> {
     let Some(name) = scaffold_package_name(dir, options)? else {
         fs::create_dir_all(dir).map_err(|e| format!("创建 `{}` 失败：{e}", dir.display()))?;
         let manifest = dir.join("gugu.toml");
-        // `*` 会匹配 target/ 与 vendor/ 子目录，必须显式排除。
+        // `*` 也匹配 Git 元数据、本地配置和构建输出目录。
         write_new(
             &manifest,
-            "# Gugu workspace\n[workspace]\nmembers = [\"*\"]\nexclude = [\"target\", \"vendor\"]\n",
+            "# Gugu workspace\n[workspace]\nmembers = [\"*\"]\nexclude = [\"target\", \"vendor\", \".*\"]\n",
         )?;
         written.push(manifest);
         return Ok(written);
@@ -853,6 +853,30 @@ mod tests {
         ] {
             assert!(scaffold_package_name(root, &options).is_err());
         }
+    }
+
+    #[test]
+    fn workspace_scaffold_keeps_metadata_out_of_member_discovery() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir(root.join(".git")).unwrap();
+        let workspace = GlobalArgs {
+            workspace: true,
+            ..GlobalArgs::default()
+        };
+        scaffold(root, &workspace).unwrap();
+        scaffold(&root.join("app"), &GlobalArgs::default()).unwrap();
+        for dir in [".github", ".gugu", ".vscode", "target", "vendor"] {
+            fs::create_dir(root.join(dir)).unwrap();
+        }
+        let project = Project::discover(root).unwrap();
+        let members = project.select_packages(None, true).unwrap();
+        assert_eq!(members.len(), 1);
+        assert_eq!(members[0].name(), "app");
+
+        // 普通子目录仍需有清单，避免误吞拼错的成员路径。
+        fs::create_dir(root.join("notes")).unwrap();
+        assert!(Project::discover(root).is_err());
     }
 
     #[test]
