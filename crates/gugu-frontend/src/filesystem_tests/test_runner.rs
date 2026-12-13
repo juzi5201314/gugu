@@ -86,6 +86,7 @@ fn built_in_runner_filters_by_substring_or_exact_identity() {
 const SPAWNED: u64 = 512;
 const RESULT_BYTES: u64 = 520;
 const RESULTS: u64 = 640;
+const PANIC: u64 = 832;
 
 fn runner_scheduler(
     h: &mut Harness<'_>,
@@ -98,12 +99,15 @@ fn runner_scheduler(
             Some(("std/env.gg", "args")) => {
                 Some(h.invoke("reports.gg", "runner_args", &[], memory))
             }
-            Some(("std/runtime/scheduler.gg", "subtree_group_new")) => Some(vec![1]),
+            Some(("std/runtime/scheduler.gg", "subtree_group_new")) => {
+                Some(vec![word(memory, SPAWNED) + 1])
+            }
             Some(("std/runtime/scheduler.gg", "subtree_group_attach")) => Some(vec![]),
-            Some((
-                "std/runtime/scheduler.gg",
-                "subtree_group_pending" | "subtree_group_panics",
-            )) => Some(vec![0]),
+            Some(("std/runtime/scheduler.gg", "subtree_group_pending")) => Some(vec![0]),
+            Some(("std/runtime/scheduler.gg", "subtree_group_panics")) => {
+                // 只有 zeta 的分离后代失败，顶层消息本身符合预期。
+                Some(vec![u64::from(args[0] == 6)])
+            }
             _ => None,
         },
         CallTarget::Runtime(RuntimeCall::Spawn) => {
@@ -112,12 +116,17 @@ fn runner_scheduler(
             Some(vec![id])
         }
         CallTarget::Runtime(RuntimeCall::JoinWait) => {
-            assert_eq!(word(memory, SPAWNED), 3);
+            assert_eq!(word(memory, SPAWNED), 6);
+            if matches!(args[0], 4 | 6) {
+                // epsilon 和 zeta 的 panic 由调度替身返回，不在测试进程内展开。
+                return Some(vec![2]);
+            }
             let slot = RESULTS + (args[0] - 1) * 16;
             let end = slot + word(memory, RESULT_BYTES);
             memory.copy_within(slot as usize..end as usize, args[1] as usize);
             Some(vec![1])
         }
+        CallTarget::Runtime(RuntimeCall::JoinPanic) => Some(vec![PANIC]),
         _ => None,
     }
 }
@@ -133,9 +142,13 @@ fn result_details_follow_test_names_even_when_workers_finish_out_of_order() {
     let mut h = Harness::new(&output);
     let mut memory = vec![0; 262144];
     h.machine_hook = Some(capture);
-    // 先逆序完成三个真实包装器，再让调度器替身在 join 时按 id 交回结果。
+    put(&mut memory, PANIC, PANIC + 16);
+    put(&mut memory, PANIC + 8, 6);
+    memory[(PANIC + 16) as usize..(PANIC + 22) as usize].copy_from_slice(b"actual");
+    // 先逆序完成四个正常返回的包装器，再让调度器替身在 join 时按 id 交回结果。
     for (slot, wrapper) in [
-        (2, "__gugu_wrap_3"),
+        (4, "__gugu_wrap_5"),
+        (2, "__gugu_wrap_2"),
         (1, "__gugu_wrap_1"),
         (0, "__gugu_wrap_0"),
     ] {
@@ -150,16 +163,21 @@ fn result_details_follow_test_names_even_when_workers_finish_out_of_order() {
     h.call_hook = Some(runner_scheduler);
     assert_eq!(
         h.invoke("__gugu_harness.gg", "main", &[], &mut memory),
-        [1, 2]
+        [1, 5]
     );
     assert_eq!(
         captured_stdout(&h),
         concat!(
             "test reports.alpha ... FAILED\n    returned Err: one\n",
             "test reports.beta ... ok\n",
+            "test reports.delta ... FAILED\n",
+            "    expected panic, but none occurred\n    expected: wanted\n",
+            "test reports.epsilon ... FAILED\n",
+            "    panic message mismatch\n    expected: wanted\n    panic: actual\n",
             "test reports.gamma ... ignored\n",
             "test reports.omega ... FAILED\n    returned Err: \n",
-            "test result: FAILED. 1 passed; 2 failed; 1 ignored\n",
+            "test reports.zeta ... FAILED\n    未处理的分离协程 panic: 1\n",
+            "test result: FAILED. 1 passed; 5 failed; 1 ignored\n",
         )
     );
 }

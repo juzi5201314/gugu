@@ -1,7 +1,10 @@
 test sp.exact ... ok
 test sp.ignored_one ... ignored
 test sp.mismatch ... FAILED
+    panic message mismatch
+    expected: expected
     panic: unexpected
 test sp.must_panic ... ok
 test sp.wrongly_passes ... FAILED
+    expected panic, but none occurred
 test result: FAILED. 2 passed; 2 failed; 1 ignored

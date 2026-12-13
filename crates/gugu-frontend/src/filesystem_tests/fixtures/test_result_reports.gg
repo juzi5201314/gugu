@@ -11,8 +11,25 @@ fn alpha() Result[(), string] = Err("one")
 fn beta() {}
 
 #[test]
+#[should_panic(eq = "wanted")]
+fn delta() {}
+
+#[test]
+#[should_panic(eq = "wanted")]
+fn epsilon() { panic("actual") }
+
+#[test]
 #[ignore]
 fn gamma() {}
 
 #[test]
 fn omega() Result[(), string] = Err("")
+
+/// 顶层符合预期，但仍有单独失败的后代。
+#[test]
+#[should_panic(eq = "actual")]
+fn zeta() {
+    let child: Join[int] = async { panic("child") }
+    _ = child
+    panic("actual")
+}

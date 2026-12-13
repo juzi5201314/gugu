@@ -283,6 +283,26 @@ fn report_test_err(text: string) {
     write_str(1, "\n")
 }
 
+// 只解释当前测试自身的失败；已满足的 panic 预期不因后代失败而变成消息不符。
+fn test_failure(flags: uint, expected: string, failure: Option[Panic], detail: Option[&string]) {
+    if let Some(text) = detail { report_test_err(*text) }
+    if (flags & FLAG_SHOULD_PANIC) != 0 {
+        if failure.is_none() {
+            write_str(1, "    expected panic, but none occurred\n")
+        } else {
+            write_str(1, "    panic message mismatch\n")
+        }
+        if (flags & FLAG_EXPECT) != 0 {
+            write_str(1, "    expected: ")
+            write_str(1, if expected == "" { "\"\"" } else { expected })
+            write_str(1, "\n")
+        }
+    }
+    if let Some(p) = failure {
+        if p.message == "" { write_str(1, "    panic: \"\"\n") } else { panic_message(p.message) }
+    }
+}
+
 // 成功没有详情；只有 Err 需要托管字符串。空字符串也必须保留 Some。
 enum TestCase { Ignored(uint), Running(uint, uint, Join[Option[&string]]) }
 /// 测试 runner：并行 spawn 选中用例，按收集顺序 join 判定并报告。返回失败数。
@@ -342,8 +362,9 @@ pub fn __run_tests(
                 }
                 while subtree_group_pending(group) != uint(0) { yield_now() }
                 let descendants = subtree_group_panics(group)
+                let expected = if (f & FLAG_EXPECT) != 0 { expect(id) } else { "" }
                 let case_ok = match failure {
-                    Some(p) => (f & FLAG_SHOULD_PANIC) != 0 && ((f & FLAG_EXPECT) == 0 || p.message == expect(id)),
+                    Some(p) => (f & FLAG_SHOULD_PANIC) != 0 && ((f & FLAG_EXPECT) == 0 || p.message == expected),
                     None => returned_err.is_none() && (f & FLAG_SHOULD_PANIC) == 0,
                 }
                 let ok = case_ok && descendants == uint(0)
@@ -352,8 +373,7 @@ pub fn __run_tests(
                     report_case(nm, "ok")
                 } else {
                     report_case(nm, "FAILED")
-                    if let Some(detail) = returned_err { report_test_err(*detail) }
-                    if let Some(p) = failure { panic_message(p.message) }
+                    if !case_ok { test_failure(f, expected, failure, returned_err) }
                     if descendants != uint(0) {
                         write_str(1, "    未处理的分离协程 panic: ")
                         write_uint(1, descendants)
