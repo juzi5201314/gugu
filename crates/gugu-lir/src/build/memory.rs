@@ -247,6 +247,8 @@ impl Builder<'_> {
                     let base = address.ok_or_else(|| invalid("聚合字段没有 storage"))?;
                     address = Some(self.offset(base, field.offset));
                     ty = field.ty;
+                    // Downcast 只选择本层枚举载荷；后续字段属于新的聚合类型。
+                    variant = 0;
                 }
                 Projection::Index(local) => {
                     let index = self.local_values(*local)?[0];

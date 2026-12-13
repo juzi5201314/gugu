@@ -32,3 +32,13 @@ fn enum_discriminants_preserve_representation_and_match_variants() {
         );
     }
 }
+
+#[test]
+fn enum_payload_fields_use_the_inner_layout_after_each_variant() {
+    let output: Vec<_> =
+        super::printing::output(include_str!("fixtures/enum_payload_fields.gg"), &[])
+            .into_iter()
+            .flat_map(|(_, bytes)| bytes)
+            .collect();
+    assert_eq!(output, b"ready:waiting:later\nbad:ok:later\n");
+}

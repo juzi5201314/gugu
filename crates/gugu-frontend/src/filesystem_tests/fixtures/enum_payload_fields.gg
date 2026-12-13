@@ -1,0 +1,52 @@
+//! 变体选择只作用于本层载荷，不改变其中结构体与元组的字段布局。
+use std.io.{println}
+
+struct Entry {
+    label: string
+}
+struct Packet {
+    code: int,
+    entry: Entry
+}
+enum Reply {
+    Ready(Entry),
+    Waiting(Entry),
+    Later(Packet)
+}
+
+fn title(reply: Reply) string {
+    match reply {
+        Reply.Ready(item) => item.label,
+        Reply.Waiting(item) => item.label,
+        Reply.Later(packet) => packet.entry.label,
+    }
+}
+
+fn detail(answer: Result[int, (int, Entry)]) string {
+    match answer {
+        Ok(_) => "ok",
+        Err(pair) => pair.1.label,
+    }
+}
+
+fn main() {
+    let ready = Reply.Ready(Entry {
+        label: "ready"
+    })
+    let waiting = Reply.Waiting(Entry {
+        label: "waiting"
+    })
+    let packet = Packet {
+        code: 42, entry: Entry {
+            label: "later"
+        }
+    }
+    println(title(ready), ":", title(waiting), ":", title(Reply.Later(packet)))
+
+    let failure: Result[int, Entry] = Err(Entry {
+        label: "bad"
+    })
+    if let Err(item) = failure {
+        println(item.label, ":", detail(Ok(1)), ":", detail(Err((packet.code, packet.entry))))
+    }
+}

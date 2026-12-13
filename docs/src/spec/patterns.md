@@ -4,6 +4,8 @@
 
 模式出现在 `match`、`if let`、`while let`、`let` / `let-else`、函数与闭包参数里。匹配成功时字段与元素按[传递](passing.md)规则产生语义副本（与读 `p.x` 相同），不是自动变成 `&T`。没有 `ref` / `ref mut`。
 
+枚举的变体只决定本层匹配哪个载荷。`match` 或 `if let` 从 `Err(item)` 绑定结构体后，`item.label` 仍按该结构体的定义读取；元组字段与嵌套字段也一样，不受变体声明顺序影响。
+
 ## 可驳与不可驳
 
 - **不可驳：** 对目标类型的任何值都成功。例如 `let (a, b) = t`、`let Point { x, y } = p`、`let Meters(n) = m`。
