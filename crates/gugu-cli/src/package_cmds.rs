@@ -153,7 +153,7 @@ pub(crate) fn run_vendor(options: &GlobalArgs) -> i32 {
 
 pub(crate) fn run_package(list: bool, options: &GlobalArgs) -> i32 {
     let format = format_of(options);
-    let (_project, packages) = match discover(options) {
+    let (project, packages) = match discover(options) {
         Ok(value) => value,
         Err(code) => return code,
     };
@@ -164,7 +164,7 @@ pub(crate) fn run_package(list: bool, options: &GlobalArgs) -> i32 {
             "gugu package 需要唯一 package；workspace 请用 -p 指定",
         );
     }
-    match package_report(&packages[0], list, options) {
+    match package_report(&project, &packages[0], list, options) {
         Ok(Some(report)) => println!("{report}"),
         Ok(None) => {}
         Err(message) => return fail(format, 1, message),
@@ -173,6 +173,7 @@ pub(crate) fn run_package(list: bool, options: &GlobalArgs) -> i32 {
 }
 
 fn package_report(
+    project: &Project,
     package: &gugu_compiler::Package,
     list: bool,
     options: &GlobalArgs,
@@ -199,7 +200,7 @@ fn package_report(
     let out_dir = options
         .target_dir
         .clone()
-        .unwrap_or_else(|| package.root().join("target"))
+        .unwrap_or_else(|| project.workspace().root().join("target"))
         .join("package");
     fs::create_dir_all(&out_dir)
         .map_err(|error| format!("创建 `{}` 失败：{error}", out_dir.display()))?;
@@ -857,6 +858,23 @@ mod tests {
     }
 
     #[test]
+    fn member_archive_uses_the_workspace_target_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let member = root.join("core");
+        fs::create_dir_all(member.join("src")).unwrap();
+        let workspace = "[workspace]\nmembers = [\"core\"]\n";
+        fs::write(root.join("gugu.toml"), workspace).unwrap();
+        fs::write(member.join("gugu.toml"), "[package]\nname = \"core\"\n").unwrap();
+        fs::write(member.join("src/lib.gg"), "").unwrap();
+        let project = Project::discover(&member).unwrap();
+        let package = project.current_package().unwrap();
+        package_report(&project, package, false, &GlobalArgs::default()).unwrap();
+        assert!(root.join("target/package/core-0.0.0.tar.gz").is_file());
+        assert!(!member.join("target").exists());
+    }
+
+    #[test]
     fn package_list_matches_archive_contents_without_writing_the_archive() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
@@ -873,6 +891,7 @@ mod tests {
         let package = project.current_package().unwrap();
         let report = |list, format| {
             package_report(
+                &project,
                 package,
                 list,
                 &GlobalArgs {

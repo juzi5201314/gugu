@@ -378,6 +378,8 @@ target/
 │   ├── tests/
 │   ├── benches/
 │   └── examples/
+├── package/
+├── doc/
 ├── generated/
 └── build-logs/
 ```

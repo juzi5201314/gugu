@@ -36,6 +36,8 @@ gugu yank owner/name             # 撤回已发布版本
 
 在工作区里用 `gugu package -p core --list` 查看 `core` 会打包哪些文件。列表中的路径相对于包根目录。要在脚本里读取列表，加上 `--format json`，读取 `payload.files`。确认内容后，去掉 `--list` 再生成归档。
 
+在工作区根目录执行 `gugu package -p core`，或进入 `core` 目录执行 `gugu package`，归档默认都写到工作区根目录的 `target/package/`。归档文件名不含 owner；若要保留短名和版本都相同的不同成员归档，用 `--target-dir` 分别指定输出目录。
+
 归档遵守清单的 `include`/`exclude`，并默认排除凭据、临时文件与锁文件。签名要求、策略字段与 deny-yanked 语义见[发布与生态](../spec/publishing-ecosystem.md)。
 
 ## 运行时旋钮
