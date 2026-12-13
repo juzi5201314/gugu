@@ -144,6 +144,8 @@ runtime 契约签名的记录目录不计入 executable mono/GIR/LIR body 数量
 
 `gugu test -- --skip slow` 和 `gugu bench -- --skip slow` 会排除完整名称包含 `slow` 的用例。可多次指定 `--skip`；与 `--exact` 合用时，每个排除词也是完整名称。`--list` 可预览筛选结果。只有内建运行器解析这些参数，`harness = false` 的目标仍然收到原始实参。
 
+在 `--` 后给内建运行器传 `-h` 或 `--help`，例如 `gugu test -- --help` 和 `gugu bench -- --help`，只显示运行器用法，不执行用例。它们仍编译所选目标；若只想看工具选项，使用 `gugu test --help` 或 `gugu bench --help`。内建运行器遇到未知选项时报告失败，不会忽略拼写错误后执行整套用例。测试专用的 `--ignored`、`--include-ignored` 不能用于基准。
+
 ### `gugu bench`
 
 使用内建运行器时，`gugu bench -- --list` 只列出基准，不运行测量。默认按名称子串筛选，也可用 `gugu bench --lib -- --exact lib.measured` 按完整身份选择。`--list` 与筛选可一起使用。对 `harness = false` 的目标，工具仍会运行自定义入口并原样传递这些参数。

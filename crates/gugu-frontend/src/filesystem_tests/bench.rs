@@ -10,6 +10,7 @@ const GROUP: u64 = 640;
 const PANIC: u64 = 768;
 const CASE_STATE: u64 = 896;
 const ARG_MODE: u64 = 960;
+const USAGE: &str = "usage: <bench> [FILTER] [--list] [--exact] [--skip FILTER]... [-h | --help]\n";
 
 fn scheduler(
     h: &mut Harness<'_>,
@@ -118,6 +119,8 @@ fn benchmark_samples_use_direct_results_and_preserve_reports() {
         (5, ""),
         (6, "bench result: ok. 0 measured; 0 failed\n"),
         (7, "bench.measured: bench\n"),
+        (8, USAGE),
+        (12, USAGE),
     ] {
         h.reset_for_next_call(&mut memory);
         put(&mut memory, ARG_MODE, mode);
@@ -127,4 +130,23 @@ fn benchmark_samples_use_direct_results_and_preserve_reports() {
         );
         assert_eq!(captured_stdout(&h), expected, "mode {mode}");
     }
+    super::test_runner::check_argument_errors(
+        &mut h,
+        &mut memory,
+        ARG_MODE,
+        &[
+            (
+                9,
+                "error: unrecognized harness option `--ignored`; try --help\n",
+            ),
+            (
+                10,
+                "error: unrecognized harness option `--include-ignored`; try --help\n",
+            ),
+            (
+                11,
+                "error: unrecognized harness option `--lsit`; try --help\n",
+            ),
+        ],
+    );
 }

@@ -12,6 +12,14 @@ fn argument(value: string) OsString {
 fn benchmark_args(mode: int) Vec[OsString] {
     let args = Vec[OsString]::new()
     args.push(argument("bench"))
+    if mode >= 8 {
+        if mode == 8 { args.push(argument("--help")) }
+        if mode == 9 { args.push(argument("--ignored")) }
+        if mode == 10 { args.push(argument("--include-ignored")) }
+        if mode == 11 { args.push(argument("--lsit")) }
+        if mode == 12 { args.push(argument("-h")) }
+        return args
+    }
     if mode >= 5 {
         if mode != 6 { args.push(argument("--list")) }
         args.push(argument("--skip=measured"))

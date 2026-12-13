@@ -6,6 +6,7 @@ use super::{
 use crate::lir::body::CallTarget;
 
 const ARG_MODE: u64 = 512;
+const USAGE: &str = "usage: <test> [FILTER] [--list] [--exact] [--skip FILTER]... [--ignored | --include-ignored] [-h | --help]\n";
 
 #[test]
 fn built_in_runner_filters_by_substring_or_exact_identity() {
@@ -53,6 +54,8 @@ fn built_in_runner_filters_by_substring_or_exact_identity() {
             17,
             "basic.advances: test\nbasic.advances_twice: test\nbasic.other: test\n",
         ),
+        (18, USAGE),
+        (20, USAGE),
     ] {
         harness.reset_for_next_call(&mut memory);
         put(&mut memory, ARG_MODE, mode);
@@ -62,17 +65,35 @@ fn built_in_runner_filters_by_substring_or_exact_identity() {
         );
         assert_eq!(captured_stdout(&harness), expected, "mode {mode}");
     }
-    for (mode, message) in [
-        (11, "error: --skip requires a non-empty filter\n"),
-        (
-            16,
-            "error: --ignored and --include-ignored cannot be used together\n",
-        ),
-    ] {
-        harness.reset_for_next_call(&mut memory);
-        put(&mut memory, ARG_MODE, mode);
+    check_argument_errors(
+        &mut harness,
+        &mut memory,
+        ARG_MODE,
+        &[
+            (11, "error: --skip requires a non-empty filter\n"),
+            (
+                16,
+                "error: --ignored and --include-ignored cannot be used together\n",
+            ),
+            (
+                19,
+                "error: unrecognized harness option `--lsit`; try --help\n",
+            ),
+        ],
+    );
+}
+
+pub(super) fn check_argument_errors(
+    harness: &mut Harness<'_>,
+    memory: &mut Vec<u8>,
+    mode_slot: u64,
+    cases: &[(u64, &str)],
+) {
+    for &(mode, message) in cases {
+        harness.reset_for_next_call(memory);
+        put(memory, mode_slot, mode);
         assert_eq!(
-            harness.invoke("__gugu_harness.gg", "main", &[], &mut memory),
+            harness.invoke("__gugu_harness.gg", "main", &[], memory),
             [1, 1]
         );
         assert_eq!(harness.calls.len(), 1);

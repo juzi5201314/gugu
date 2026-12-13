@@ -96,7 +96,9 @@ gugu bench -- --list      # 内建运行器只列出基准，不预热或测量
 gugu bench --test basic   # 只运行 tests/basic.gg 里的基准，不运行其中的测试
 ```
 
-`--list` 和 `--exact` 由内建运行器处理。若目标设置了 `harness = false`，传 `--list` 也会运行它的 `main`，具体行为由该入口决定。
+用 `gugu test --help` 查看如何选包和编译目标；用 `gugu test -- --help` 或 `gugu bench -- --help` 查看内建运行器支持的筛选选项。若误写成 `--lsit`，运行器会报错而不会执行整组用例。
+
+分隔符 `--` 之后的 `--help`、`--list` 和 `--exact` 由内建运行器处理。若目标设置了 `harness = false`，传 `--help` 或 `--list` 也会运行它的 `main`，具体行为由该入口决定。
 
 `test` 和 `bench` 只能在宿主目标上执行。包与目标的选择规则见[包、依赖与构建模型](../spec/packages-builds.md)。
 

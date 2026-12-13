@@ -203,6 +203,7 @@ fn write_uint(fd: uint, value: uint) {
 struct HarnessArgs {
     filter: string,
     excluded: Vec[string],
+    help: bool,
     list: bool,
     only_ignored: bool,
     include_ignored: bool,
@@ -223,48 +224,53 @@ impl HarnessArgs {
     }
 }
 
-fn __args() Option[HarnessArgs] {
+fn __args(bench: bool) Result[HarnessArgs, string] {
+    let missing_skip = "error: --skip requires a non-empty filter\n"
     let argv = env.args()
     let args = HarnessArgs {
-        filter: "", excluded: Vec[string]::new(), list: false,
+        filter: "", excluded: Vec[string]::new(), help: false, list: false,
         only_ignored: false, include_ignored: false, exact: false,
     }
     let i = 1
     while i < argv.len() {
-        let arg = argv.get(i)?
+        let arg = argv.get(i).ok_or("error: missing harness argument\n")?
         let text = arg.to_string_lossy()
         i += 1
+        if text == "--help" || text == "-h" {
+            args.help = true
+            return Ok(args)
+        }
         if text == "--skip" {
-            let next = argv.get(i)?
+            let next = argv.get(i).ok_or(missing_skip)?
             let pattern = next.to_string_lossy()
-            if pattern.is_empty() || pattern.starts_with("--") { return None }
+            if pattern.is_empty() || pattern.starts_with("-") { return Err(missing_skip) }
             args.excluded.push(pattern)
             i += 1
             continue
         }
         if let Some(pattern) = text.strip_prefix("--skip=") {
-            if pattern.is_empty() { return None }
+            if pattern.is_empty() { return Err(missing_skip) }
             args.excluded.push(pattern)
             continue
         }
-        if text == "--ignored" {
+        if !bench && text == "--ignored" {
             args.only_ignored = true
-        } else if text == "--include-ignored" {
+        } else if !bench && text == "--include-ignored" {
             args.include_ignored = true
         } else if text == "--list" {
             args.list = true
         } else if text == "--exact" {
             args.exact = true
-        } else if !text.starts_with("--") && args.filter.is_empty() {
+        } else if text.starts_with("-") {
+            return Err("error: unrecognized harness option `" + text + "`; try --help\n")
+        } else if args.filter.is_empty() {
             args.filter = text
         }
     }
-    Some(args)
-}
-
-fn invalid_skip() uint {
-    write_str(2, "error: --skip requires a non-empty filter\n")
-    1
+    if args.only_ignored && args.include_ignored {
+        return Err("error: --ignored and --include-ignored cannot be used together\n")
+    }
+    Ok(args)
 }
 
 fn report_case(name: string, verdict: string) {
@@ -294,10 +300,13 @@ pub fn __run_tests(
     flags: fn(uint) uint,
     expect: fn(uint) string,
 ) uint {
-    let args = match __args() { Some(args) => args, None => return invalid_skip() }
-    if args.only_ignored && args.include_ignored {
-        write_str(2, "error: --ignored and --include-ignored cannot be used together\n")
-        return 1
+    let args = match __args(false) {
+        Ok(value) => value,
+        Err(message) => { write_str(2, message); return 1 },
+    }
+    if args.help {
+        write_str(1, "usage: <test> [FILTER] [--list] [--exact] [--skip FILTER]... [--ignored | --include-ignored] [-h | --help]\n")
+        return 0
     }
     let cases = Vec[TestCase]::new()
     for i in 0..int(count) {
@@ -404,7 +413,14 @@ pub fn __run_bench(
     spawn: fn(uint) Join[&BenchSample],
     name: fn(uint) string,
 ) uint {
-    let args = match __args() { Some(args) => args, None => return invalid_skip() }
+    let args = match __args(true) {
+        Ok(value) => value,
+        Err(message) => { write_str(2, message); return 1 },
+    }
+    if args.help {
+        write_str(1, "usage: <bench> [FILTER] [--list] [--exact] [--skip FILTER]... [-h | --help]\n")
+        return 0
+    }
     let failures: uint = uint(0)
     let matched = false
     for i in 0..int(count) {
