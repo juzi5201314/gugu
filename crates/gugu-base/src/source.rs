@@ -827,6 +827,15 @@ impl SourceMap {
         &self.expansions
     }
 
+    /// 从本表已登记的范围沿展开链回到宿主源码；普通范围原样返回。
+    pub fn outermost_call<'a>(&'a self, span: &'a Span) -> &'a Span {
+        let mut origin = span;
+        while origin.expansion() != ExpansionId::ROOT {
+            origin = self.expansions[origin.expansion().index() - 1].macro_call();
+        }
+        origin
+    }
+
     fn validate_expansion(&self, input: &ExpansionInput) -> Result<(), SourceMapError> {
         if input.parent != ExpansionId::ROOT && input.parent.index() > self.expansions.len() {
             return Err(SourceMapError::UnknownExpansion(input.parent));
@@ -1348,6 +1357,9 @@ mod tests {
             .expect("child expansion registers");
         assert_eq!(map.expansions()[2].parent(), ids[0]);
         assert_eq!(child.index(), 3);
+        let generated = map.span(one, 0, 1, child).expect("nested source");
+        assert_eq!(map.outermost_call(&generated), &call);
+        assert_eq!(map.outermost_call(&call), &call);
 
         // 未知父展开必须被拒绝。
         assert!(

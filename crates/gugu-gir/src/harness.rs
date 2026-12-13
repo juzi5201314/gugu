@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use gugu_base::{
     diagnostics::{Diagnostic, DiagnosticCode},
     source::{
-        ExpansionInput, SourceFileId, SourceMap, SourceSlot, SourceSnapshot, Span,
+        ExpansionId, ExpansionInput, SourceFileId, SourceMap, SourceSlot, SourceSnapshot, Span,
         target_owns_module,
     },
 };
@@ -28,11 +28,13 @@ const MANIFEST_PATH: &str = "__gugu_harness.gg";
 const FLAG_IGNORE: u64 = 1;
 const FLAG_SHOULD_PANIC: u64 = 2;
 const FLAG_EXPECT: u64 = 4;
+const FLAG_ANCHOR: u64 = 8;
 
 struct Case {
     module: String,
     name: String,
     identity: String,
+    origin: Span,
     flags: u64,
     expected_literal: Option<String>,
     returns_result: bool,
@@ -104,7 +106,7 @@ pub fn apply(
     // 收集顺序确定：按身份排序后生成表。
     cases.sort_by(|left, right| left.identity.cmp(&right.identity));
     benches.sort_by(|left, right| left.identity.cmp(&right.identity));
-    let manifest = manifest_source(&cases, &benches, cfg.test());
+    let manifest = manifest_source(&cases, &benches, cfg.test(), source_map);
     let module = push_generated(source_map, MANIFEST_PATH, &manifest, cfg)?;
     let entry = module.file.source;
     modules.push(module);
@@ -242,6 +244,7 @@ fn collect_module(
             ));
             continue;
         };
+        let origin = item.name_span.as_ref().unwrap_or(&item.span).clone();
         let declaration = &module.arena.fns[function.0 as usize];
         let name = declaration
             .name
@@ -268,6 +271,7 @@ fn collect_module(
                 module: module.path.clone(),
                 name: name.clone(),
                 identity: identity.clone(),
+                origin: origin.clone(),
                 flags,
                 expected_literal,
                 returns_result,
@@ -280,6 +284,7 @@ fn collect_module(
                 module: module.path.clone(),
                 name,
                 identity,
+                origin,
                 flags: 0,
                 expected_literal: None,
                 returns_result: false,
@@ -637,7 +642,8 @@ fn build_doctest(
         module: path,
         name: name.to_owned(),
         identity: format!("doctest:{}:{}:{}", owner.path, doctest.line, doctest.index),
-        flags: 0,
+        origin: doctest.fence.clone(),
+        flags: FLAG_ANCHOR,
         expected_literal: None,
         returns_result,
     };
@@ -696,8 +702,19 @@ fn gugu_string(text: &str) -> String {
     out
 }
 
+/// 生成源码中的用例应回到用户可见的宏调用处。文档测试已记录开栏注释。
+fn case_origin(case: &Case, sources: &SourceMap) -> String {
+    let origin = sources.outermost_call(&case.origin);
+    gugu_string(&format!(
+        "{}:{}:{}",
+        origin.path().display(),
+        origin.line(),
+        origin.column(),
+    ))
+}
+
 /// `__gugu_harness` 模块：use 别名 + per-case 包装 + 调度表 + `fn main`。
-fn manifest_source(cases: &[Case], benches: &[Case], test: bool) -> String {
+fn manifest_source(cases: &[Case], benches: &[Case], test: bool, sources: &SourceMap) -> String {
     let mut out = String::from(
         "//! 测试/bench harness 入口（生成）。\n#![allow(missing_docs)]\nuse std.test.{__run_tests, __run_bench, __bench_run, BenchSample}\n",
     );
@@ -752,7 +769,19 @@ fn manifest_source(cases: &[Case], benches: &[Case], test: bool) -> String {
     emit_table(
         &mut out,
         "__gugu_test_flags",
-        cases.iter().map(|case| format!("uint({})", case.flags)),
+        cases.iter().map(|case| {
+            let flags = if case.origin.expansion() == ExpansionId::ROOT {
+                case.flags
+            } else {
+                case.flags | FLAG_ANCHOR
+            };
+            format!("uint({flags})")
+        }),
+    );
+    emit_table(
+        &mut out,
+        "__gugu_test_origin",
+        cases.iter().map(|case| case_origin(case, sources)),
     );
     emit_table(
         &mut out,
@@ -783,7 +812,7 @@ fn manifest_source(cases: &[Case], benches: &[Case], test: bool) -> String {
     );
     out.push_str("fn main() Result[(), uint] {\n    let failed = ");
     out.push_str(if test {
-        "__run_tests(__gugu_test_count(), __gugu_test_spawn, __gugu_test_name, __gugu_test_flags, __gugu_test_expect)"
+        "__run_tests(__gugu_test_count(), __gugu_test_spawn, __gugu_test_name, __gugu_test_flags, __gugu_test_expect, __gugu_test_origin)"
     } else {
         "__run_bench(__gugu_bench_count(), __gugu_bench_spawn, __gugu_bench_name)"
     });

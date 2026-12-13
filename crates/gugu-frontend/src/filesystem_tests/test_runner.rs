@@ -142,9 +142,10 @@ fn result_details_follow_test_names_even_when_workers_finish_out_of_order() {
     let mut h = Harness::new(&output);
     let mut memory = vec![0; 262144];
     h.machine_hook = Some(capture);
-    put(&mut memory, PANIC, PANIC + 16);
+    // 调度替身不提供调用点，留空整个 Location，验证声明位置回退。
+    put(&mut memory, PANIC, PANIC + 64);
     put(&mut memory, PANIC + 8, 6);
-    memory[(PANIC + 16) as usize..(PANIC + 22) as usize].copy_from_slice(b"actual");
+    memory[(PANIC + 64) as usize..(PANIC + 70) as usize].copy_from_slice(b"actual");
     // 先逆序完成四个正常返回的包装器，再让调度器替身在 join 时按 id 交回结果。
     for (slot, wrapper) in [
         (4, "__gugu_wrap_5"),
@@ -169,14 +170,19 @@ fn result_details_follow_test_names_even_when_workers_finish_out_of_order() {
         captured_stdout(&h),
         concat!(
             "test reports.alpha ... FAILED\n    returned Err: one\n",
+            "    at: reports.gg:8:4\n",
             "test reports.beta ... ok\n",
             "test reports.delta ... FAILED\n",
             "    expected panic, but none occurred\n    expected: wanted\n",
+            "    at: reports.gg:15:4\n",
             "test reports.epsilon ... FAILED\n",
             "    panic message mismatch\n    expected: wanted\n    panic: actual\n",
+            "    at: reports.gg:19:4\n",
             "test reports.gamma ... ignored\n",
             "test reports.omega ... FAILED\n    returned Err: \n",
+            "    at: reports.gg:26:4\n",
             "test reports.zeta ... FAILED\n    未处理的分离协程 panic: 1\n",
+            "    at: reports.gg:31:4\n",
             "test result: FAILED. 1 passed; 5 failed; 1 ignored\n",
         )
     );

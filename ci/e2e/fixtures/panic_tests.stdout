@@ -4,7 +4,9 @@ test sp.mismatch ... FAILED
     panic message mismatch
     expected: expected
     panic: unexpected
+    at: tests/sp.gg:21:17
 test sp.must_panic ... ok
 test sp.wrongly_passes ... FAILED
     expected panic, but none occurred
+    at: tests/sp.gg:11:4
 test result: FAILED. 2 passed; 2 failed; 1 ignored

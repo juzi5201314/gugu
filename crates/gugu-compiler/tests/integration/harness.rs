@@ -60,7 +60,7 @@ fn test_domain_collects_sorts_and_wires_runner() {
     assert!(names.iter().any(|n| n == "main.zulu"));
     assert!(names.iter().any(|n| n == "main.alpha_ignored"));
     assert!(names.iter().any(|n| n.starts_with("doctest:")));
-    // flags 位：ignore=1、should_panic=2、expect=4。
+    // flags 位：ignore=1、should_panic=2、expect=4、anchor=8。
     assert!(manifest.contains("__gugu_test_flags"));
     assert!(manifest.contains("__gugu_test_expect"));
     assert!(manifest.contains("Join[Option[&string]]"));
@@ -80,6 +80,7 @@ fn test_domain_collects_sorts_and_wires_runner() {
         "__gugu_test_name",
         "__gugu_test_flags",
         "__gugu_test_expect",
+        "__gugu_test_origin",
         "join_panic",
         "__gugu_dt_case",
     ] {
@@ -97,8 +98,22 @@ fn doctests_collect_module_and_item_fences_without_compiling_illustrations() {
     );
     let output = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS).compile_sema_for_test(request);
     assert!(output.is_success(), "{:?}", output.diagnostics().items());
+    let manifest = generated(&output, "__gugu_harness");
+    let origin = manifest
+        .split("pub fn __gugu_test_origin")
+        .nth(1)
+        .unwrap()
+        .split("pub fn __gugu_test_expect")
+        .next()
+        .unwrap();
+    for (index, line) in [27, 2, 30, 9].into_iter().enumerate() {
+        assert!(
+            origin.contains(&format!(r#"{index} => "main.gg:{line}:1","#)),
+            "{origin}"
+        );
+    }
     assert_eq!(
-        names_table(&generated(&output, "__gugu_harness")),
+        names_table(&manifest),
         [
             "doctest:main:27:2",
             "doctest:main:2:0",
@@ -182,7 +197,8 @@ fn generated_cases_use_their_own_attributes_signature_and_docs() {
     );
     assert!(manifest.contains("match __gugu_t_1()"));
     assert!(manifest.contains(r#"2 => "茶\n水","#));
-    assert!(manifest.contains("4 => uint(1),"));
+    assert!(manifest.contains("4 => uint(9),"));
+    assert!(manifest.contains(r#"4 => "main.gg:2:1","#));
     assert!(generated(&tests, "__gugu_doctest_0").contains("twice(2)"));
     let sources = tests.source_map();
     let doctest = sources.file_id("__gugu_doctest_0").unwrap();

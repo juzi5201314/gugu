@@ -5,7 +5,7 @@
 use super::GirWorldV1;
 use super::body::LargeCopySite;
 use crate::hir::{self, Location, TypeId};
-use crate::source::{ExpansionId, SourceMap};
+use crate::source::SourceMap;
 use crate::{Diagnostic, DiagnosticCode, Severity};
 use crate::{ParsedModule, attr};
 use serde::{Deserialize, Serialize};
@@ -500,10 +500,7 @@ fn lint_site(
     site: &LargeCopySite,
 ) -> Option<Diagnostic> {
     let span = site.location.span(sources);
-    let mut origin = &span;
-    while origin.expansion() != ExpansionId::ROOT {
-        origin = sources.expansions()[origin.expansion().index() - 1].macro_call();
-    }
+    let origin = sources.outermost_call(&span);
     let parsed = modules
         .iter()
         .find(|module| module.file.source == origin.file())?;
