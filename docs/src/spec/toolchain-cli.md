@@ -194,6 +194,8 @@ runtime 契约签名的记录目录不计入 executable mono/GIR/LIR body 数量
 
 `--no-deps` 只为所选包生成文档，不额外生成依赖包页面。例如 `gugu doc -p core --no-deps` 只生成 `core` 的文档，`gugu doc --workspace --no-deps` 则保留所有选中的工作区成员。`--open` 在生成后用系统浏览器打开文档总览。
 
+文本模式下，`gugu doc -q` 直接写出文档，不显示所选包和依赖包的中间检查摘要、机器统计或生成路径。警告和错误仍显示在标准错误流；独立运行 `gugu check -q` 时，检查摘要仍是命令结果。
+
 总览写入成功后，`--format json` 额外输出一条 `doc-generated` 事件。`payload.dir` 是文档目录，`payload.packages` 按总览顺序列出本次生成的包。`--quiet` 不省略这条 JSON 结果；`json-diagnostic-short` 只保留诊断，不输出 `doc-generated`。
 
 文档编译照常输出诊断（含 `missing_docs` lint，见[格式化与代码风格](format-style.md)）。所选包和需要生成文档的依赖包全部编译成功后才写出页面，最后写入总览。任一包编译出错时退出码非 0，不新建文档页，也不覆盖上次成功生成的页面和总览。警告不阻止文档生成。生成模块（`__gugu_` 前缀）不视为对外 API，不参与 `missing_docs`。

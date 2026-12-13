@@ -973,7 +973,7 @@ pub(crate) fn compile_package(
     selection: &TargetSelection,
     domain: RunDomain,
 ) -> Result<i32, ()> {
-    let check_only = report == CompilationReport::Check;
+    let check_only = report.check_only();
     let resolved = RootResolution::new(lock, project_root, package, options, domain);
     let selected = match resolved.targets(selection) {
         Ok(selected) => selected,

@@ -84,12 +84,13 @@ pub(crate) fn emit_event(reason: &str, payload: Value) {
     println!("{envelope}");
 }
 
-/// 独立构建的摘要是命令结果；执行前的构建只属于中间步骤。
+/// 独立构建与检查的摘要是命令结果；执行或生成文档前的编译只是中间步骤。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum CompilationReport {
     Build,
     Check,
     BeforeExecution,
+    BeforeDocumentation,
 }
 
 impl CompilationReport {
@@ -97,8 +98,12 @@ impl CompilationReport {
         if check_only { Self::Check } else { Self::Build }
     }
 
+    pub(crate) fn check_only(self) -> bool {
+        matches!(self, Self::Check | Self::BeforeDocumentation)
+    }
+
     fn show_text_summary(self, quiet: bool) -> bool {
-        !quiet || self != Self::BeforeExecution
+        !quiet || matches!(self, Self::Build | Self::Check)
     }
 }
 
@@ -121,7 +126,7 @@ pub(crate) fn print_with_output(
     write: impl FnOnce() -> Result<(), ()>,
 ) -> Result<(), ()> {
     let format = options.format.unwrap_or_default();
-    let check_only = report == CompilationReport::Check;
+    let check_only = report.check_only();
     let command = if check_only { "check" } else { "build" };
     match format {
         OutputFormat::Text => print_compilation_text(compilation, options, target),
@@ -233,7 +238,7 @@ fn print_text_summary(
     if !report.show_text_summary(quiet) {
         return;
     }
-    let check_only = report == CompilationReport::Check;
+    let check_only = report.check_only();
     if !success {
         println!("{} failed", if check_only { "check" } else { "build" });
     } else if let Some(plan) = compilation.image_plan() {
@@ -894,12 +899,18 @@ mod tests {
     fn quiet_text_keeps_the_final_result_but_not_an_intermediate_build() {
         for check_only in [true, false] {
             let standalone = CompilationReport::standalone(check_only);
-            assert_eq!(standalone == CompilationReport::Check, check_only);
+            assert_eq!(standalone.check_only(), check_only);
             assert!(standalone.show_text_summary(true));
             assert!(standalone.show_text_summary(false));
         }
-        assert!(!CompilationReport::BeforeExecution.show_text_summary(true));
-        assert!(CompilationReport::BeforeExecution.show_text_summary(false));
+        for (report, check_only) in [
+            (CompilationReport::BeforeExecution, false),
+            (CompilationReport::BeforeDocumentation, true),
+        ] {
+            assert_eq!(report.check_only(), check_only);
+            assert!(!report.show_text_summary(true));
+            assert!(report.show_text_summary(false));
+        }
     }
 
     #[test]

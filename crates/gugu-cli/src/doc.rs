@@ -103,7 +103,12 @@ pub(crate) fn run(options: &GlobalArgs, open: bool, no_deps: bool) -> i32 {
             reason = "gugu doc 需要完整编译诊断和 package action 结果"
         )]
         let compilation = compiler.compile(request);
-        print_compilation(&compilation, CompilationReport::Check, options, target);
+        print_compilation(
+            &compilation,
+            CompilationReport::BeforeDocumentation,
+            options,
+            target,
+        );
         let name = package.package_name();
         let relative = PathBuf::from(sanitize(&name));
         if let Err(error) = output.collect(name, relative, &compilation) {
@@ -304,7 +309,12 @@ fn render_dependencies(
             reason = "依赖文档生成需要完整编译诊断和 package action 结果"
         )]
         let compilation = compiler.compile(request);
-        print_compilation(&compilation, CompilationReport::Check, options, target);
+        print_compilation(
+            &compilation,
+            CompilationReport::BeforeDocumentation,
+            options,
+            target,
+        );
         if compilation.exit_code() != 0 {
             dep_error = true;
             break;
