@@ -286,14 +286,19 @@ pub(crate) enum Command {
         /// 标记为可选依赖。
         #[arg(long)]
         optional: bool,
+        /// 使用本地相对路径，与 --git 互斥。
         #[arg(long)]
         path: Option<PathBuf>,
+        /// 使用 Git 仓库，最多指定一个提交、分支或标签。
         #[arg(long)]
         git: Option<String>,
+        /// 指定 Git 提交，必须和 --git 一起使用。
         #[arg(long)]
         rev: Option<String>,
+        /// 指定 Git 分支，必须和 --git 一起使用。
         #[arg(long)]
         branch: Option<String>,
+        /// 指定 Git 标签，必须和 --git 一起使用。
         #[arg(long)]
         tag: Option<String>,
     },

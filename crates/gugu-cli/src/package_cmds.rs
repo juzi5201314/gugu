@@ -528,6 +528,25 @@ fn split_dependency<'a>(
     }
 }
 
+fn git_reference<'a>(
+    git: Option<&str>,
+    rev: Option<&'a str>,
+    branch: Option<&'a str>,
+    tag: Option<&'a str>,
+) -> Result<Option<(&'static str, &'a str)>, &'static str> {
+    let reference = match (rev, branch, tag) {
+        (None, None, None) => return Ok(None),
+        (Some(value), None, None) => ("rev", value),
+        (None, Some(value), None) => ("branch", value),
+        (None, None, Some(value)) => ("tag", value),
+        _ => return Err("`--rev`、`--branch`、`--tag` 最多设置一个"),
+    };
+    if git.is_none() {
+        return Err("`--rev`、`--branch`、`--tag` 只能与 `--git` 一起使用");
+    }
+    Ok(Some(reference))
+}
+
 fn dependency_flags(
     options: &GlobalArgs,
     default_features: bool,
@@ -581,9 +600,10 @@ pub(crate) fn run_add(
     if path.is_some() && git.is_some() {
         return fail(format, 2, "`--path` 与 `--git` 互斥");
     }
-    if usize::from(rev.is_some()) + usize::from(branch.is_some()) + usize::from(tag.is_some()) > 1 {
-        return fail(format, 2, "`--rev`、`--branch`、`--tag` 最多设置一个");
-    }
+    let reference = match git_reference(git, rev, branch, tag) {
+        Ok(reference) => reference,
+        Err(message) => return fail(format, 2, message),
+    };
     let mut entry = match dependency_flags(options, default_features, optional) {
         Ok(entry) => entry,
         Err(message) => return fail(format, 2, message),
@@ -626,10 +646,8 @@ pub(crate) fn run_add(
         );
     } else if let Some(url) = git {
         entry.insert("git".to_owned(), toml::Value::String(url.to_owned()));
-        for (key, value) in [("rev", rev), ("branch", branch), ("tag", tag)] {
-            if let Some(value) = value {
-                entry.insert(key.to_owned(), toml::Value::String(value.to_owned()));
-            }
+        if let Some((key, value)) = reference {
+            entry.insert(key.to_owned(), toml::Value::String(value.to_owned()));
         }
     }
     let table = nested_table(
@@ -716,6 +734,34 @@ mod tests {
         assert_eq!(deps_table_name(true, false).unwrap(), "test-dependencies");
         assert_eq!(deps_table_name(false, true).unwrap(), "build.dependencies");
         assert!(deps_table_name(true, true).is_err());
+    }
+
+    #[test]
+    fn git_selectors_require_a_git_source_and_preserve_the_selected_field() {
+        let git = Some("https://example.invalid/acme/core");
+        assert_eq!(git_reference(None, None, None, None).unwrap(), None);
+        assert_eq!(git_reference(git, None, None, None).unwrap(), None);
+        for (rev, branch, tag, expected) in [
+            (Some("abc"), None, None, ("rev", "abc")),
+            (None, Some("main"), None, ("branch", "main")),
+            (None, None, Some("v1"), ("tag", "v1")),
+        ] {
+            let error = git_reference(None, rev, branch, tag).unwrap_err();
+            assert!(error.contains("--git"));
+            assert_eq!(
+                git_reference(git, rev, branch, tag).unwrap(),
+                Some(expected)
+            );
+        }
+        let value = Some("x");
+        for (rev, branch, tag) in [
+            (value, value, None),
+            (value, None, value),
+            (None, value, value),
+            (value, value, value),
+        ] {
+            assert!(git_reference(git, rev, branch, tag).is_err());
+        }
     }
 
     #[test]
