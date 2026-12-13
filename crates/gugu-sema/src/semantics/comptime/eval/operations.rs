@@ -17,7 +17,7 @@ pub fn integer_panic(op: BinOp, span: Option<crate::Span>) -> Diagnostic {
 }
 
 /// 两个常量阶段都按实际类型检查完整 128 位乘积或和、差，不按保存位型的类型判断溢出。
-pub fn wide_arithmetic(op: BinOp, [a, b]: [u128; 2], signed: bool) -> Option<u128> {
+fn wide_arithmetic(op: BinOp, [a, b]: [u128; 2], signed: bool) -> Option<u128> {
     if signed {
         let (a, b) = (a as i128, b as i128);
         return match op {
@@ -36,6 +36,20 @@ pub fn wide_arithmetic(op: BinOp, [a, b]: [u128; 2], signed: bool) -> Option<u12
     }
 }
 
+/// 先在操作数的整数域中解释位型，再在 128 位中检查运算和回到原位宽时的溢出。
+pub fn integer_arithmetic(op: BinOp, operands: [u128; 2], width: shift::Width) -> Option<u128> {
+    let extend = 128 - width.bits;
+    let normalize = |raw: u128| {
+        if width.signed {
+            (((raw << extend) as i128) >> extend) as u128
+        } else {
+            (raw << extend) >> extend
+        }
+    };
+    let result = wide_arithmetic(op, operands.map(normalize), width.signed)?;
+    (normalize(result) == result).then_some(result)
+}
+
 pub fn integer_overflow(span: Option<crate::Span>) -> Diagnostic {
     Diagnostic::error(
         DiagnosticCode::ComptimePanic,
@@ -51,27 +65,24 @@ impl Model<'_> {
         operands: [ExprId; 2],
         op: BinOp,
         values: [ConstantValue; 2],
-        state: &EvalState,
+        state: &mut EvalState,
         hint: Hint<'_>,
     ) -> EvalResult<Option<ConstantValue>> {
-        // 普通非负 int 的和、积在 i128 中可精确表示。跨越最高位时按实际类型
-        // 判断溢出；u128 的有符号存储位型本身不表示数学上的负数。
         if matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul)
             && let [ConstantValue::Int(a), ConstantValue::Int(b)] = &values
-            && (*a < 0
-                || *b < 0
-                || *a > i128::from(i64::MAX)
-                || *b > i128::from(i64::MAX)
-                || (op == BinOp::Sub && a < b))
-            && let Some(Ty::Int { signed, bits: 128 }) =
-                self.integer_type(module, operands, state, hint)
+            && let Some(width) = self.arithmetic_width(module, operands, state, hint)
         {
-            let result =
-                wide_arithmetic(op, [*a as u128, *b as u128], signed).ok_or_else(|| {
-                    let span = &self.modules[module].arena.exprs[operands[1].0 as usize].span;
-                    integer_overflow(Some(span.clone()))
-                })?;
-            return Ok(Some(ConstantValue::Int(result as i128)));
+            if let Some(result) = integer_arithmetic(op, [*a as u128, *b as u128], width) {
+                return Ok(Some(ConstantValue::Int(result as i128)));
+            }
+            if operands
+                .iter()
+                .any(|&id| self.invalid_integer_operand(module, id, width))
+            {
+                return Ok(None);
+            }
+            let span = &self.modules[module].arena.exprs[operands[1].0 as usize].span;
+            return Err(integer_overflow(Some(span.clone())).into());
         }
         // 先按实际位宽求值，不能把设置了最高位的无符号移位量误判成负数。
         let can_trap = matches!(
@@ -98,6 +109,67 @@ impl Model<'_> {
             return Err(integer_panic(op, Some(span.clone())).into());
         }
         Ok(result)
+    }
+
+    // 算术溢出不应抢先掩盖越界字面量。仅在本次计算失败时复用类型检查的范围判断。
+    fn invalid_integer_operand(&self, module: usize, mut id: ExprId, width: shift::Width) -> bool {
+        let arena = &self.modules[module].arena;
+        while let ExprKind::Paren(inner) = arena.exprs[id.0 as usize].kind {
+            id = inner;
+        }
+        let (literal, negative) = match arena.exprs[id.0 as usize].kind {
+            ExprKind::Literal(lit @ LitKind::Int { .. }) => (lit, false),
+            ExprKind::Unary {
+                op: UnOp::Neg,
+                expr,
+            } => {
+                let ExprKind::Literal(lit @ LitKind::Int { .. }) =
+                    arena.exprs[expr.0 as usize].kind
+                else {
+                    return false;
+                };
+                (lit, true)
+            }
+            _ => return false,
+        };
+        let ty = Ty::Int {
+            signed: width.signed,
+            bits: width.bits,
+        };
+        numeric::literal_ordinal(arena, literal, negative, &ty).is_none()
+    }
+
+    fn arithmetic_width(
+        &self,
+        module: usize,
+        operands: [ExprId; 2],
+        state: &mut EvalState,
+        hint: Hint<'_>,
+    ) -> Option<shift::Width> {
+        // 同一词法位置的内建整数运算位宽固定。循环中只查一次声明，不缓存值或失败。
+        let key = (module, operands[0].0, operands[1].0);
+        if let Some(&width) = state.arithmetic_widths.get(&key) {
+            return Some(width);
+        }
+        let Ty::Int { signed, bits } = self.integer_type(module, operands, state, hint)? else {
+            return None;
+        };
+        if signed
+            && bits == 64
+            && matches!(
+                hint,
+                Hint::Declared(None) | Hint::Element(..) | Hint::Group(..)
+            )
+            && hint.resolve(self, module, state).is_none()
+            && operands
+                .iter()
+                .all(|&id| self.unconstrained_integer(module, id))
+        {
+            return None;
+        }
+        let width = shift::Width { signed, bits };
+        state.arithmetic_widths.insert(key, width);
+        Some(width)
     }
 
     fn integer_type(

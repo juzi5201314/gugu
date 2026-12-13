@@ -30,7 +30,7 @@ mod hint;
 mod operations;
 pub mod shift;
 use hint::Hint;
-pub use operations::{integer_overflow, integer_panic, wide_arithmetic};
+pub use operations::{integer_arithmetic, integer_overflow, integer_panic};
 #[cfg(test)]
 mod source_tests;
 #[cfg(test)]
@@ -176,6 +176,7 @@ pub(super) struct EvalState<'a> {
     calls: Vec<String>,
     const_stack: Vec<DefRef>,
     frames: Vec<Vec<(String, ConstantValue)>>,
+    arithmetic_widths: BTreeMap<(usize, u32, u32), shift::Width>,
     /// 函数与常量初始化只访问自身词法帧，不可读取调用者局部槽。
     frame_bases: Vec<usize>,
     const_arguments: Vec<BTreeMap<String, Option<ConstantValue>>>,
@@ -207,6 +208,7 @@ impl<'a> EvalState<'a> {
             calls: Vec::new(),
             const_stack: Vec::new(),
             frames: Vec::new(),
+            arithmetic_widths: BTreeMap::new(),
             frame_bases: Vec::new(),
             const_arguments: Vec::new(),
             runtime_parameters: Vec::new(),
@@ -896,10 +898,25 @@ impl Model<'_> {
                     {
                         Err(self.fail(module, expression, "负号要求有符号整数或浮点数"))
                     }
-                    (UnOp::Neg, ConstantValue::Int(value)) => value
-                        .checked_neg()
-                        .map(ConstantValue::Int)
-                        .ok_or_else(|| integer_overflow(Some(span.clone())).into()),
+                    (UnOp::Neg, ConstantValue::Int(value)) => {
+                        if value < 0 && value.unsigned_abs().is_power_of_two() {
+                            let expected = if hint::untyped(self, module, expr) {
+                                hint.resolve(self, module, state)
+                            } else {
+                                None
+                            };
+                            if let Some(Ty::Int { signed: true, bits }) = expected
+                                .or_else(|| Hint::Operand(expr).resolve(self, module, state))
+                                && value == i128::MIN >> (128 - bits)
+                            {
+                                return Err(integer_overflow(Some(span.clone())).into());
+                            }
+                        }
+                        value
+                            .checked_neg()
+                            .map(ConstantValue::Int)
+                            .ok_or_else(|| integer_overflow(Some(span.clone())).into())
+                    }
                     (UnOp::BitNot, ConstantValue::Int(value)) => Ok(ConstantValue::Int(!value)),
                     (UnOp::Neg, ConstantValue::Float(bits)) => {
                         Ok(ConstantValue::Float((-f64::from_bits(bits)).to_bits()))

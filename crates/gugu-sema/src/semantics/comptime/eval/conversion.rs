@@ -163,6 +163,32 @@ impl Model<'_> {
         Ok(None)
     }
 
+    // 形如 `let n = 1; let x = n + 9223372036854775807; x` 的初始化表达式
+    // 可能由后面的使用点约束为更宽的整数。不能把字面量的默认 int 当成显式声明。
+    pub(super) fn unconstrained_integer(&self, module: usize, mut expr: ExprId) -> bool {
+        let arena = &self.modules[module].arena;
+        loop {
+            match arena.exprs[expr.0 as usize].kind {
+                ExprKind::Paren(inner) => expr = inner,
+                ExprKind::Path(path) if arena.paths[path.0 as usize].segments.len == 1 => {
+                    let Some(name) = self.plain_root_name(module, path) else {
+                        return false;
+                    };
+                    let Ok(Some((pat, BindingType::Inferred(init)))) =
+                        self.lexical_constant_binding(module, expr, name)
+                    else {
+                        return false;
+                    };
+                    if !matches!(arena.pats[pat.0 as usize].kind, PatKind::Ident(_)) {
+                        return false;
+                    }
+                    expr = init;
+                }
+                _ => return hint::untyped(self, module, expr),
+            }
+        }
+    }
+
     fn constant_pattern_binds(
         &self,
         module: usize,

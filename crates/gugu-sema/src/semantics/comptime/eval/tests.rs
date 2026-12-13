@@ -245,6 +245,65 @@ fn constant_wide_arithmetic_reports_overflow_in_the_declared_domain() {
 }
 
 #[test]
+fn integer_overflow_is_checked_before_conversion_or_reuse() {
+    for (ty, body) in [
+        ("i8", "127 + 1"),
+        ("byte", "1 - 2"),
+        ("i8", "-(-128)"),
+        ("int", "int(i8(127) + 1)"),
+        ("int", "{ let n = byte(255); let k = n + 1; int(k) }"),
+        ("byte", "{ let a: [byte; 1] = [255]; a[0] += 1; a[0] }"),
+        ("i16", "i16(-32768) - 1"),
+        ("u16", "u16(32768) * 2"),
+        ("i32", "i32(2147483647) + 1"),
+        ("u32", "u32(0) - 1"),
+        ("int", "9223372036854775807 + 1"),
+        ("uint", "uint(-1) * 2"),
+    ] {
+        let source = format!("fn compute() {ty} = {body}\nconst OUTPUT: {ty} = compute()");
+        let error = evaluate_last_constant(&source).unwrap_err();
+        assert_eq!(error.code(), DiagnosticCode::ComptimePanic, "{source}");
+        assert!(error.span().is_some(), "{source}");
+    }
+}
+
+#[test]
+fn representable_integer_operations_keep_their_source_width() {
+    for (ty, body, expected) in [
+        ("i8", "-128", -128),
+        ("byte", "byte(256)", 0),
+        ("byte", "~byte(0) - 255", 0),
+        ("i8", "{ let n: i8 = -128; n / -1 }", -128),
+        ("int", "if false && (i8(127) + 1 == 0) { 0 } else { 7 }", 7),
+        ("int", "{ let n = 0; for i in 0..256 { n += i }; n }", 32640),
+    ] {
+        let source = format!("fn compute() {ty} = {body}\nconst OUTPUT: {ty} = compute()");
+        assert_eq!(
+            evaluate_last_constant(&source).unwrap(),
+            ConstantValue::Int(expected),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn implicit_local_integer_width_is_not_an_explicit_int_declaration() {
+    for body in [
+        "let n = 9223372036854775807 + 1; n",
+        "let n = 9223372036854775807; let x = n + 1; x",
+        "let n = 1; let x = n + 9223372036854775807; x",
+        "let n = [9223372036854775807 + 1, 0]; n[0]",
+    ] {
+        let source = format!("fn compute() u128 {{ {body} }}\nconst OUTPUT = compute()");
+        assert_eq!(
+            evaluate_last_constant(&source).unwrap(),
+            ConstantValue::Int(1 << 63),
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn shifts_use_the_left_integer_width_and_check_only_negative_counts() {
     for (ty, expression, expected) in [
         ("int", "1 << 64", 1),

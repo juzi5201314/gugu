@@ -235,6 +235,50 @@ fn invalid_wide_operands_keep_type_errors_instead_of_overflow() {
 }
 
 #[test]
+fn narrow_integer_overflow_does_not_wrap_in_either_constant_phase() {
+    for (ty, expression) in [
+        ("i8", "127 + 1"),
+        ("byte", "{ let n: byte = 0; n -= 1; n }"),
+        ("i16", "{ let n: i16 = -32768; -n }"),
+        ("u32", "{ let n: u32 = 2147483648; n *= 2; n }"),
+        ("int", "9223372036854775807 + 1"),
+        ("uint", "18446744073709551615 + 1"),
+    ] {
+        for suffix in ["", " + type_id_count() - type_id_count()"] {
+            let source = format!(
+                "fn compute() {ty} = {expression}\nfn score() int {{ if compute() == 0 {{ 1 }} else {{ 2 }} }}\nconst OUTPUT: int = score(){suffix}\nfn main() {{ _ = OUTPUT }}"
+            );
+            assert_eq!(
+                diagnostics_of(&source),
+                [DiagnosticCode::ComptimePanic],
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn out_of_range_literal_is_not_an_arithmetic_overflow() {
+    for (ty, expression) in [
+        ("i8", "i8(-128) + 128"),
+        ("byte", "byte(255) + 257"),
+        ("uint", "uint(-1) + 18446744073709551617"),
+        ("i8", "i8(-128) + (-257)"),
+    ] {
+        let source = format!("const OUTPUT: {ty} = {expression}\nfn main() {{ _ = OUTPUT }}");
+        let codes = diagnostics_of(&source);
+        assert!(
+            codes.contains(&DiagnosticCode::InvalidExpression),
+            "{source}: {codes:?}"
+        );
+        assert!(
+            !codes.contains(&DiagnosticCode::ComptimePanic),
+            "{source}: {codes:?}"
+        );
+    }
+}
+
+#[test]
 fn budget_exhaustion_is_deterministic() {
     let output = frontend(
         &[(

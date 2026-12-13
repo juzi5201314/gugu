@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     Diagnostic, DiagnosticCode,
-    semantics::comptime::eval::{integer_overflow, integer_panic, shift, wide_arithmetic},
+    semantics::comptime::eval::{integer_arithmetic, integer_overflow, integer_panic, shift},
 };
 use crate::{
     ast::{AssignOp, BinOp, UnOp},
@@ -224,14 +224,10 @@ impl<'p, 'a> Evaluator<'p, 'a> {
             ExprKind::Unary { operation, value } => match (operation, self.value(frame, *value)?) {
                 (UnOp::Not, Value::Bool(v)) => Ok(Value::Bool(!v)),
                 (UnOp::Neg, Value::Integer(v)) => {
-                    if v == 1_u128 << 127
-                        && matches!(
-                            self.integer_width(frame.instance, owner.expression_types[id.index()]),
-                            Some(shift::Width {
-                                signed: true,
-                                bits: 128
-                            })
-                        )
+                    if v.is_power_of_two()
+                        && let Some(shift::Width { signed: true, bits }) =
+                            self.integer_width(frame.instance, owner.expression_types[id.index()])
+                        && v == 1_u128 << (bits - 1)
                         && !matches!(
                             owner.expressions[value.index()].kind,
                             ExprKind::Literal(hir::Literal::Integer(_))
@@ -631,12 +627,9 @@ impl<'p, 'a> Evaluator<'p, 'a> {
                 let shift::Width { signed, bits } = lhs;
                 let sign = |v| ((v << (128 - bits)) as i128) >> (128 - bits);
                 let result = match op {
-                    BinOp::Add | BinOp::Sub | BinOp::Mul if bits == 128 => {
-                        wide_arithmetic(op, [a, b], signed).ok_or_else(|| integer_overflow(None))?
+                    BinOp::Add | BinOp::Sub | BinOp::Mul => {
+                        integer_arithmetic(op, [a, b], lhs).ok_or_else(|| integer_overflow(None))?
                     }
-                    BinOp::Add => a.wrapping_add(b),
-                    BinOp::Sub => a.wrapping_sub(b),
-                    BinOp::Mul => a.wrapping_mul(b),
                     BinOp::Div | BinOp::Rem if b == 0 => return Err(integer_panic(op, None)),
                     BinOp::Div if signed => sign(a).wrapping_div(sign(b)) as u128,
                     BinOp::Rem if signed => sign(a).wrapping_rem(sign(b)) as u128,
