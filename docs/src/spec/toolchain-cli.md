@@ -142,7 +142,7 @@ runtime 契约签名的记录目录不计入 executable mono/GIR/LIR body 数量
 
 在源码页点顶部的模块名可返回对应 API 页，点包名可返回包目录。包目录保留 `index.html`；名为 `index` 的模块使用 `mod-index.html`，与包目录分开。每个包目录的“所有包”链接都指向本次生成的文档总览。链接使用相对路径，工作区成员和 `deps/` 下的依赖包都可离线浏览。
 
-文档始终由锁定的真实源码编译得到，不读取 `target/` 或缓存中此前生成的文档副本。默认同时生成锁图中非 workspace 成员的依赖 package 文档（写入 `deps/`）：依赖输入与 build/check 走同一条校验路径（缓存、vendor、本地 path），并按锁图记录的特性编译依赖的 lib target。
+文档始终由锁定的真实源码编译得到，不读取 `target/` 或缓存中此前生成的文档副本。默认同时生成锁图中非 workspace 成员的依赖 package 文档（写入 `deps/`）。未选中的 workspace 成员仍可参与编译，但不作为外部依赖生成页面。成员与依赖编译共用本次解析已校验的依赖输入（缓存、vendor、本地 path），并按锁图记录的特性编译依赖的 lib target。
 
 `--no-deps` 只为所选包生成文档，不额外生成依赖包页面。例如 `gugu doc -p core --no-deps` 只生成 `core` 的文档，`gugu doc --workspace --no-deps` 则保留所有选中的工作区成员。`--open` 在生成后用系统浏览器打开文档总览。
 

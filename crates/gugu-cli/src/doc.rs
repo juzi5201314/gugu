@@ -10,10 +10,9 @@ use std::path::{Path, PathBuf};
 
 use gugu_compiler::docs::{DocItem, DocModule, DocWorld};
 use gugu_compiler::{
-    CachePolicy, Compilation, CompileRequest, Compiler, DependencyCache, DependencyDomain,
-    EMBEDDED_ARTIFACTS, LockGraph, Package, PackageFiles, PackageSource, Project, Target,
-    TargetArtifact, TargetName, TargetSelection, TargetView, default_cache_root,
-    prepare_dependency_inputs,
+    Compilation, CompileRequest, Compiler, DependencyDomain, DependencyInput, EMBEDDED_ARTIFACTS,
+    LockGraph, LockedPackage, Package, PackageFiles, PackageSource, Project, Target,
+    TargetArtifact, TargetName, TargetSelection, TargetView,
 };
 use serde_json::json;
 
@@ -68,10 +67,6 @@ pub(crate) fn run(options: &GlobalArgs, open: bool, no_deps: bool) -> i32 {
         .unwrap_or_else(|| workspace_root.join("target"));
     let compiler = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS);
     let mut output = DocOutput::default();
-    let member_roots: BTreeSet<PathBuf> = packages
-        .iter()
-        .map(|package| package.root().to_path_buf())
-        .collect();
     for package in &packages {
         let features = enabled_features(options, package);
         let Some(target_ref) = doc_target(package, &features) else {
@@ -110,9 +105,9 @@ pub(crate) fn run(options: &GlobalArgs, open: bool, no_deps: bool) -> i32 {
     }
     if !no_deps
         && render_dependencies(
+            &project,
             &lock,
-            &workspace_root,
-            &member_roots,
+            &inputs,
             &mut output,
             &compiler,
             options,
@@ -169,43 +164,49 @@ fn doc_target<'a>(package: &'a Package, features: &[String]) -> Option<&'a Targe
         .next()
 }
 
+/// 成员选择只决定要编译的工作区页面，不改变依赖属于工作区还是外部的判断。
+fn external_doc_inputs<'a>(
+    project: &Project,
+    lock: &'a LockGraph,
+    inputs: &'a [DependencyInput],
+) -> Result<Vec<(&'a LockedPackage, &'a PackageFiles)>, String> {
+    let root = project.workspace().root();
+    let members: BTreeSet<_> = project.packages().iter().map(Package::root).collect();
+    let verified: BTreeMap<_, _> = inputs
+        .iter()
+        .map(|input| (input.package(), input.files()))
+        .collect();
+    let mut external = Vec::new();
+    for locked in &lock.packages {
+        if matches!(locked.id.source(), PackageSource::Path { path }
+            if members.contains(root.join(path).as_path()))
+        {
+            continue;
+        }
+        let Some(&files) = verified.get(&locked.id) else {
+            return Err(format!("依赖 `{}` 缺少已校验的锁定输入", locked.id));
+        };
+        external.push((locked, files));
+    }
+    Ok(external)
+}
+
 /// 渲染锁图中非 workspace 成员的依赖 package 文档。
 fn render_dependencies(
+    project: &Project,
     lock: &LockGraph,
-    workspace_root: &Path,
-    member_roots: &BTreeSet<PathBuf>,
+    dependency_inputs: &[DependencyInput],
     output: &mut DocOutput,
     compiler: &Compiler,
     options: &GlobalArgs,
     target: TargetName,
 ) -> Result<(), ()> {
     let format = options.format.unwrap_or_default();
-    let cache = DependencyCache::new(options.cache_dir.clone().unwrap_or_else(default_cache_root));
-    // 与 build/check 同一条依赖输入路径：离线、locked 与 --vendor 在此统一处理，
-    // 文档始终由校验过的锁定源码生成，不读取任何此前生成的文档或 target 产物。
-    let policy = CachePolicy {
-        offline: options.offline,
-        locked: options.locked,
-        vendor: options.vendor,
-    };
-    let inputs = match prepare_dependency_inputs(
-        lock,
-        &cache,
-        workspace_root,
-        &workspace_root.join("vendor"),
-        policy,
-    ) {
-        Ok(inputs) => inputs,
-        Err(error) => {
-            emit_cli_error(format, &error.to_string());
-            return Err(());
-        }
-    };
-    let dependency_inputs = inputs;
-    let inputs: BTreeMap<String, PackageFiles> = dependency_inputs
-        .iter()
-        .map(|input| (input.package().to_string(), input.files().clone()))
-        .collect();
+    let dependencies = external_doc_inputs(project, lock, dependency_inputs)
+        .map_err(|message| emit_cli_error(format, &message))?;
+    if dependencies.is_empty() {
+        return Ok(());
+    }
     // pid + 纳秒随机后缀：共享 /tmp 上其他本地用户无法预建或冒充固定目录。
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -215,21 +216,7 @@ fn render_dependencies(
         std::env::temp_dir().join(format!("gugu-doc-src-{}-{nonce:x}", std::process::id()));
     // 失败也要清理临时依赖源码：把 return Err(()) 改为 dep_error + break。
     let mut dep_error = false;
-    for locked in &lock.packages {
-        // workspace 成员的文档由上层 package 循环生成，这里跳过。
-        if matches!(locked.id.source(), PackageSource::Path { path }
-            if member_roots.contains(&workspace_root.join(path)))
-        {
-            continue;
-        }
-        let Some(files) = inputs.get(&locked.id.to_string()) else {
-            emit_cli_error(
-                format,
-                &format!("依赖 `{}` 缺少已校验的锁定输入", locked.id),
-            );
-            dep_error = true;
-            break;
-        };
+    for (locked, files) in dependencies {
         // 物化到本次运行唯一的临时目录而非 doc 输出目录：放在工作区内会让
         // find_workspace_manifest 把依赖清单归进宿主 workspace，导致非成员错误；
         // 共享固定目录则会让并行的 gugu doc 互相清空依赖源码。
@@ -287,7 +274,7 @@ fn render_dependencies(
             features,
             external,
         )
-        .with_dependencies(lock, &dependency_inputs);
+        .with_dependencies(lock, dependency_inputs);
         #[expect(
             clippy::disallowed_methods,
             reason = "依赖文档生成需要完整编译诊断和 package action 结果"
@@ -628,6 +615,63 @@ fn open_browser(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dependency_pages_skip_unselected_members_and_match_the_full_package_id() {
+        use gugu_compiler::{PackageId, Version};
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::write(
+            root.join("gugu.toml"),
+            "[workspace]\nmembers = [\"app\", \"core\"]\n",
+        )
+        .unwrap();
+        for member in ["app", "core"] {
+            let dir = root.join(member);
+            fs::create_dir_all(dir.join("src")).unwrap();
+            fs::write(
+                dir.join("gugu.toml"),
+                format!("[package]\nname = \"{member}\"\n"),
+            )
+            .unwrap();
+            fs::write(dir.join("src/lib.gg"), "").unwrap();
+        }
+        let project = Project::discover(root.join("app")).unwrap();
+        let locked = |source| LockedPackage {
+            id: PackageId::new("core", Version::new(1, 0, 0), source),
+            checksum: None,
+            dependencies: Vec::new(),
+            features: BTreeMap::new(),
+        };
+        let member = locked(PackageSource::Path {
+            path: "core".into(),
+        });
+        let remote = locked(PackageSource::Registry {
+            registry: "public".into(),
+        });
+        let local = locked(PackageSource::Path {
+            path: "../core".into(),
+        });
+        let lock = LockGraph {
+            version: 1,
+            packages: vec![member, remote, local],
+        };
+        let input = |index: usize, bytes: &[u8]| {
+            let files =
+                PackageFiles::new(BTreeMap::from([("src/lib.gg".into(), bytes.to_vec())])).unwrap();
+            DependencyInput::new(lock.packages[index].id.clone(), files)
+        };
+        let inputs = [
+            input(2, b"local"),
+            input(1, b"registry"),
+            input(0, b"member"),
+        ];
+        let pages = external_doc_inputs(&project, &lock, &inputs).unwrap();
+        assert_eq!(pages.len(), 2);
+        assert_eq!(pages[0].1.files()["src/lib.gg"], b"registry");
+        assert_eq!(pages[1].1.files()["src/lib.gg"], b"local");
+        assert!(external_doc_inputs(&project, &lock, &inputs[1..]).is_err());
+    }
 
     #[test]
     fn failed_package_keeps_previous_pages_and_creates_no_new_ones() {
