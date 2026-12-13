@@ -138,6 +138,48 @@ fn workspace_dependencies_reject_local_source_and_version_overrides() {
 }
 
 #[test]
+fn malformed_build_and_conditional_tables_report_the_full_field_even_when_inactive() {
+    let root = TempDir::new().unwrap();
+    let condition = r#"'cfg(target_os = "windows")'"#;
+    for (key, value) in [
+        ("target".to_owned(), "1"),
+        ("build.dependencies".to_owned(), "false"),
+        ("build.target".to_owned(), r#""linux""#),
+        (format!("target.{condition}"), "[]"),
+        (format!("target.{condition}.dependencies"), "3"),
+        (format!("target.{condition}.test-dependencies"), "[]"),
+        (
+            format!("build.target.{condition}.dependencies"),
+            r#""core""#,
+        ),
+    ] {
+        let app = package(
+            &root,
+            "app",
+            &format!("{key} = {value}\n[package]\nname = \"app\"\n"),
+            &[("src/lib.gg", "")],
+        );
+        let error = Project::discover(app).unwrap_err().to_string();
+        assert!(error.contains(&key) && error.contains("TOML 表"), "{error}");
+    }
+    let app = package(
+        &root,
+        "app",
+        &format!(
+            "[package]\nname = \"app\"\n[build.dependencies]\n[target.{condition}.dependencies]\n"
+        ),
+        &[("src/lib.gg", "")],
+    );
+    assert!(
+        Project::discover(app)
+            .unwrap()
+            .dependency_specs()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
 fn invalid_dependency_values_are_never_treated_as_unconstrained() {
     for value in [
         r#""""#,

@@ -74,11 +74,8 @@ fn visit_declarations(
         }
     }
     let build = raw.build.as_ref().and_then(toml::Value::as_table);
-    if let Some(table) = build
-        .and_then(|build| build.get("dependencies"))
-        .and_then(toml::Value::as_table)
-    {
-        for (alias, entry) in table {
+    if let Some(table) = build.and_then(|build| build.get("dependencies")) {
+        for (alias, entry) in required_table(table, "build.dependencies", path)? {
             visit(alias, entry, Build, None)?;
         }
     }
@@ -98,6 +95,16 @@ fn visit_declarations(
     )
 }
 
+fn required_table<'a>(
+    value: &'a toml::Value,
+    label: &str,
+    path: &Path,
+) -> Result<&'a toml::Table, ProjectError> {
+    value
+        .as_table()
+        .ok_or_else(|| invalid_manifest(path, format!("`{label}` 必须是 TOML 表")))
+}
+
 fn visit_conditional(
     target: Option<&toml::Value>,
     label: &str,
@@ -110,15 +117,17 @@ fn visit_conditional(
         Option<&TargetCondition>,
     ) -> Result<(), ProjectError>,
 ) -> Result<(), ProjectError> {
-    for (condition, scope) in target.and_then(toml::Value::as_table).into_iter().flatten() {
+    let Some(target) = target else {
+        return Ok(());
+    };
+    for (condition, scope) in required_table(target, label, path)? {
         let condition =
             TargetCondition::parse(condition).map_err(|error| invalid_manifest(path, error))?;
-        let scope = scope
-            .as_table()
-            .ok_or_else(|| invalid_manifest(path, format!("{label} 条件表必须是 TOML table")))?;
+        let prefix = format!("{label}.'{condition}'");
+        let scope = required_table(scope, &prefix, path)?;
         for &(key, domain) in keys {
-            if let Some(table) = scope.get(key).and_then(toml::Value::as_table) {
-                for (alias, entry) in table {
+            if let Some(table) = scope.get(key) {
+                for (alias, entry) in required_table(table, &format!("{prefix}.{key}"), path)? {
                     visit(alias, entry, domain, Some(&condition))?;
                 }
             }

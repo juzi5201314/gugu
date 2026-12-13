@@ -153,6 +153,8 @@ workspace 共享根目录的 `gugu.lock` 和 `target/`。在根执行命令时�
 
 目标条件依赖写在 `[target.'cfg(...)'.dependencies]` 和 `[target.'cfg(...)'.test-dependencies]`；build task 的宿主条件依赖写在 `[build.target.'cfg(...)'.dependencies]`。前两者按目标名求值，最后一项按宿主目标名求值。条件中的 cfg 名称必须来自规范目标键，不能由同一 package 的 build.gg 反向改变依赖解析。
 
+`target`、`build.target`、各条件对应的条目及其中的依赖表，以及 `build.dependencies`，一旦声明就必须是 TOML 表。空表合法；字符串、数组等不能当作空表跳过。检查清单结构时不按当前平台过滤条件，错误指出对应的完整字段路径，并在更新锁文件前报告。
+
 依赖表中的 `package`、`registry`、`path`、`git`、`rev`、`branch`、`tag` 应为字符串；`default-features`、`optional`、`workspace` 应为布尔值；`features` 应为字符串数组。类型错误必须定位到依赖名和字段，不得当作字段缺失而改选 registry 或套用默认值。继承时也检查根条目，不能通过成员覆盖掩盖类型错误。
 
 Registry 依赖：
