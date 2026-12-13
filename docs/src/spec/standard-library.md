@@ -190,12 +190,17 @@ fn starts_with(self: &Self, prefix: string) bool
 fn ends_with(self: &Self, suffix: string) bool
 fn strip_prefix(self: &Self, prefix: string) Option[string]
 fn strip_suffix(self: &Self, suffix: string) Option[string]
+fn trim(self: &Self) string
+fn trim_start(self: &Self) string
+fn trim_end(self: &Self) string
 fn chars(self: &Self) impl IntoIter
 fn bytes_view(self: &Self) Bytes
 fn normalize(self: &Self, form: NormalizationForm) string
 ```
 
 `len`、capacity、range 与修改位置都按 byte 计。`char_at` 按 Unicode scalar 计并允许线性复杂度；需要全量处理时使用 `chars()`。`cap()` 不小于 `len()`；`with_capacity`、`reserve` 与 `shrink_to_fit` 只是容量提示，不改变内容。负 capacity、负 additional 或负索引 panic。`insert`、`remove`、`truncate`、`replace_range` 和 string range 的端点必须在范围内且位于 UTF-8 scalar 边界，否则 panic。
+
+`trim_start`、`trim_end` 和 `trim` 分别去掉开头、末尾和两端连续的 Unicode `White_Space` 标量，按 [Unicode 17.0.0 属性表](https://www.unicode.org/Public/17.0.0/ucd/PropList.txt) 判定。它们返回文本快照，不修改接收者或中间的空白。空串或全为空白的输入返回空串。U+00A0 和 U+3000 是空白；U+200B 和 U+FEFF 不是。
 
 `byte_at` 返回对应 UTF-8 byte，不要求索引位于 scalar 边界；`char_at` 返回对应的完整 Unicode scalar。非负索引达到或超过各自长度时返回 `None`，空字符串的任何非负索引也返回 `None`。两者的负索引始终 panic，包括空字符串；不修改接收者。
 

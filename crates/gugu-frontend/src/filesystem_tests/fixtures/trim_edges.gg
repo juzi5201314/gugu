@@ -1,0 +1,32 @@
+//! 每个 White_Space 标量都能单独去除，只操作字符串两端。
+use std.io.{println}
+
+fn spaces() int {
+    let white = "\u{9}\u{a}\u{b}\u{c}\u{d}\u{20}\u{85}\u{a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}"
+    let count = 0
+    for ch in white.chars() {
+        let edge = string::new()
+        edge.push(ch)
+        let word = edge + "茶🍵" + edge
+        if word.trim_start() != "茶🍵" + edge { return -1 }
+        if word.trim_end() != edge + "茶🍵" { return -2 }
+        if word.trim() != "茶🍵" { return -3 }
+        count += 1
+    }
+    if !white.trim().is_empty() || !"".trim().is_empty() { return -4 }
+    count
+}
+
+fn main() {
+    println(spaces())
+    let text = "\u{a0} \t🍵 茶\r\n茶\u{3000}"
+    let snapshot = text.trim()
+    text.clear()
+    println(snapshot == "🍵 茶\r\n茶", ":", text.is_empty())
+    let kept = "\u{200b}\u{feff}\u{180e}\u{1f}"
+    println(kept.trim() == kept, ":", (" " + kept + " ").trim() == kept)
+    println("e\u{301} ".trim_end() == "e\u{301}", ":", "🍵".trim_start() == "🍵")
+    let number = " 42\u{a0}"
+    if let Err(_) = int::parse(number, 10) { println("strict") }
+    if let Ok(value) = int::parse(number.trim(), 10) { println(value) }
+}

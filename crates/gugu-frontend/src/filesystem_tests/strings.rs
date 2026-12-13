@@ -211,6 +211,24 @@ fn substring_search_returns_the_first_byte_offset_in_the_current_view() {
 }
 
 #[test]
+fn trim_returns_snapshots_of_unicode_whitespace_boundaries() {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/trim_edges.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    assert_eq!(
+        run_case(&compiled, "main"),
+        "25\ntrue:true\ntrue:true\ntrue:true\nstrict\n42\n"
+    );
+}
+
+#[test]
 fn string_affixes_check_bytes_before_slicing_and_keep_snapshots() {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",
