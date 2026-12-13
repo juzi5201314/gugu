@@ -327,6 +327,72 @@ fn optimization_aliases_and_conflicts() {
 }
 
 #[test]
+fn suite_filters_do_not_swallow_later_tool_options() {
+    use super::{OptimizationGoal, OutputFormat, parse_arguments};
+
+    for command in ["test", "bench"] {
+        let cli = parse_arguments(
+            [
+                "gugu",
+                command,
+                "chosen",
+                "--test",
+                "suite",
+                "-p",
+                "app",
+                "--format",
+                "json",
+                "-Os",
+                "--",
+                "--test",
+                "forwarded",
+                "--format",
+                "text",
+                "-O",
+            ]
+            .into_iter()
+            .map(std::ffi::OsString::from),
+        )
+        .unwrap();
+        assert_eq!(cli.global.test.as_deref(), Some("suite"));
+        assert_eq!(cli.global.package.as_deref(), Some("app"));
+        assert_eq!(cli.global.format, Some(OutputFormat::Json));
+        assert_eq!(cli.global.opt_level, Some(OptimizationGoal::Size));
+        let Some(Command::Test { args } | Command::Bench { args }) = cli.command else {
+            panic!("应解析为测试或基准命令");
+        };
+        assert_eq!(
+            args,
+            ["chosen", "--test", "forwarded", "--format", "text", "-O"]
+        );
+        for flag in ["--test", "--format", "--unknown"] {
+            assert!(Cli::try_parse_from(["gugu", command, "chosen", flag]).is_err());
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn suite_separator_preserves_non_utf8_arguments() {
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+
+    let raw = OsString::from_vec(vec![0xff, b'a']);
+    for command in ["test", "bench"] {
+        let cli = Cli::try_parse_from([
+            OsString::from("gugu"),
+            OsString::from(command),
+            OsString::from("--"),
+            raw.clone(),
+        ])
+        .unwrap();
+        let Some(Command::Test { args } | Command::Bench { args }) = cli.command else {
+            panic!("应解析为测试或基准命令");
+        };
+        assert_eq!(args.as_slice(), std::slice::from_ref(&raw));
+    }
+}
+
+#[test]
 fn run_separator_keeps_program_arguments_out_of_target_selection() {
     for (arguments, expected_target, expected_args) in [
         (vec!["gugu", "run"], None, vec![]),

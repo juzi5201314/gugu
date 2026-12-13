@@ -62,6 +62,8 @@ test result: ok. 3 passed; 0 failed; 1 ignored
 
 `--test basic` 选的是文件对应的测试目标；单独的 `--` 把后面的参数交给测试运行器。
 
+例如 `gugu test advances --test basic` 也能只筛选 `basic` 里的 `advances`。要传入 `--list` 这样的运行器选项，请像下面这样写在 `--` 后面。
+
 ```text
 gugu test --test basic -- --list
 gugu test --test basic -- advances

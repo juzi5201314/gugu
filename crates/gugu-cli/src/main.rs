@@ -254,11 +254,15 @@ pub(crate) enum Command {
         args: Vec<OsString>,
     },
     /// 运行测试，可用 --lib、--test <name> 或 --all-targets。
-    #[command(trailing_var_arg = true)]
-    Test { args: Vec<OsString> },
+    Test {
+        /// 名称筛选词。用 `--` 分隔测试运行器选项，例如 `-- --list`。
+        args: Vec<OsString>,
+    },
     /// 运行基准，可用 --lib、--test <name>、--bench <name> 或 --all-targets。
-    #[command(trailing_var_arg = true)]
-    Bench { args: Vec<OsString> },
+    Bench {
+        /// 运行器实参。以 `-` 开头的实参须放在 `--` 之后。
+        args: Vec<OsString>,
+    },
     /// 默认格式化当前包；-p 选择成员，--all 或 --workspace 选择全部成员。
     Fmt {
         /// 只检查，不写回；发现格式差异时退出码为 1。
