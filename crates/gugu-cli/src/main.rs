@@ -221,30 +221,57 @@ struct Cli {
     command: Option<Command>,
 }
 
-// clap 把全局选项传给子命令后，再为骨架命令收窄 --bin，避免吞掉 new 的路径。
-fn scaffold_options(mut command: clap::Command) -> clap::Command {
-    for id in [
-        "package",
-        "test",
-        "bench",
-        "example",
-        "all_targets",
-        "features",
-        "no_default_features",
-        "all_features",
-    ] {
+// 保留不兼容参数的解析与诊断，只从对应子命令的帮助中移除。
+fn hide_options(mut command: clap::Command, ids: &[&str]) -> clap::Command {
+    for &id in ids {
         command = command.mut_arg(id, |arg| arg.hide(true));
     }
     command
-        .mut_arg("bin", |arg| {
-            arg.num_args(0)
-                .value_name(None)
-                .help("创建可执行包（默认），不接收目标名。")
-        })
-        .mut_arg("lib", |arg| arg.help("创建库包。"))
-        .mut_arg("workspace", |arg| {
-            arg.help("创建工作区根目录，不能与 --lib 或 --bin 同用。")
-        })
+}
+
+fn execution_options(command: clap::Command) -> clap::Command {
+    match command.get_name() {
+        "run" => hide_options(command, &["lib", "test", "bench", "all_targets"])
+            .mut_arg("bin", |arg| {
+                arg.help("选择要运行的 bin target，可省略名称。")
+            }),
+        "test" => hide_options(command, &["bin", "bench", "example"])
+            .mut_arg("all_targets", |arg| {
+                arg.help("编译所有 target，只运行库和 test 的测试。")
+            }),
+        "bench" => hide_options(command, &["bin", "example"])
+            .mut_arg("test", |arg| arg.help("只运行指定 test target 中的基准。"))
+            .mut_arg("all_targets", |arg| {
+                arg.help("编译所有 target，只运行库、test 和 bench 的基准。")
+            }),
+        _ => command,
+    }
+}
+
+// clap 把全局选项传给子命令后，再为骨架命令收窄 --bin，避免吞掉 new 的路径。
+fn scaffold_options(command: clap::Command) -> clap::Command {
+    hide_options(
+        command,
+        &[
+            "package",
+            "test",
+            "bench",
+            "example",
+            "all_targets",
+            "features",
+            "no_default_features",
+            "all_features",
+        ],
+    )
+    .mut_arg("bin", |arg| {
+        arg.num_args(0)
+            .value_name(None)
+            .help("创建可执行包（默认），不接收目标名。")
+    })
+    .mut_arg("lib", |arg| arg.help("创建库包。"))
+    .mut_arg("workspace", |arg| {
+        arg.help("创建工作区根目录，不能与 --lib 或 --bin 同用。")
+    })
 }
 
 #[derive(Debug, Subcommand)]
@@ -260,6 +287,7 @@ pub(crate) enum Command {
     /// 执行编译检查但不准备镜像计划。
     Check { file: Option<PathBuf> },
     /// 编译并运行 bin target；--example <name> 运行指定示例。
+    #[command(defer = execution_options)]
     Run {
         #[arg(value_name = "target")]
         target_name: Option<String>,
@@ -268,12 +296,14 @@ pub(crate) enum Command {
         args: Vec<OsString>,
     },
     /// 运行测试，可用 --lib、--test <name> 或 --all-targets。
+    #[command(defer = execution_options)]
     Test {
         /// 名称筛选词。用 `--` 分隔运行器选项，如 `-- --list` 或 `-- --exact basic.advances`。
         /// `--ignored` 只运行忽略用例；`--include-ignored` 连同普通用例一起运行。
         args: Vec<OsString>,
     },
     /// 运行基准，可用 --lib、--test <name>、--bench <name> 或 --all-targets。
+    #[command(defer = execution_options)]
     Bench {
         /// 内建运行器用 `-- --list` 只列出，`-- --exact lib.measured` 按完整身份筛选。
         args: Vec<OsString>,

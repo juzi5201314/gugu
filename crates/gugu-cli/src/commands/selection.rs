@@ -133,6 +133,34 @@ mod tests {
     }
 
     #[test]
+    fn execution_help_lists_exactly_the_supported_target_selectors() {
+        for command in ["run", "test", "bench"] {
+            let help = crate::Cli::try_parse_from(["gugu", command, "--help"])
+                .unwrap_err()
+                .to_string();
+            for args in [
+                &["--lib"][..],
+                &["--bin", "app"],
+                &["--test", "unit"],
+                &["--bench", "speed"],
+                &["--example", "demo"],
+                &["--all-targets"],
+            ] {
+                let opts = options(command, args);
+                let accepted = if command == "run" {
+                    RunSelector::parse(None, &opts).is_ok()
+                } else {
+                    SuiteSelection::parse(command == "test", &opts).is_ok()
+                };
+                let listed = help
+                    .lines()
+                    .any(|line| line.split_whitespace().next() == Some(args[0]));
+                assert_eq!(listed, accepted, "{command}: {args:?}");
+            }
+        }
+    }
+
+    #[test]
     fn incompatible_execution_selectors_do_not_fall_back_to_default_targets() {
         for args in [
             &["--lib"][..],
