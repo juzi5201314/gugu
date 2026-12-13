@@ -224,6 +224,8 @@ runtime 契约签名的记录目录不计入 executable mono/GIR/LIR body 数量
 
 ### `gugu publish`
 
+实际发布和 `--dry-run` 都检查本次归档中的 `gugu.toml`，要求 `[package]` 显式声明 `owner`、`name` 和完整的 SemVer `version`，且与所选包身份一致。本地省略版本时的默认值 `0.0.0` 不能代替声明；显式填写 `version = "0.0.0"` 是合法的。缺少发布身份不妨碍本地 `package --list` 预览。
+
 离线模式（`--offline`、`--frozen` 或 `GUGU_OFFLINE=1`）只允许 `publish --dry-run`。请求实际发布会在生成归档或更新锁文件之前以退出码 `2` 拒绝。
 
 发布到 registry。清单要求 `[package] publish = true`；path 依赖必须同时声明 registry `version` 回退，Git 依赖必须锁定 `rev`。`--dry-run` 只执行本地和归档视图检查，不上传；`--registry <name>` 选择 registry；`--sign <key>` 读取 base64url 32 字节私钥并按 Protocol v1 消息格式生成发布者签名，随 `X-Gugu-Package-Signature` 头提交。bearer token 取自 `GUGU_REGISTRY_TOKEN` 或用户配置 `registries.<name>.token`，缺失时报 `registry-auth`。发布成功后输出 `publish-result`。

@@ -5,6 +5,9 @@
 mod report;
 use report::Report;
 
+#[cfg(test)]
+mod manifest_tests;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
@@ -559,9 +562,10 @@ pub(crate) fn run_publish(
         Ok(files) => files,
         Err(message) => return fail(format, 1, message),
     };
-    if let Err(message) = validate_publish_manifest(package) {
-        return fail(format, 1, message);
-    }
+    let package_id = match validate_publish_manifest(package, &files) {
+        Ok(id) => id,
+        Err(message) => return fail(format, 1, message),
+    };
     // 规范步骤 5：以 --locked 等价解析检查清单与锁图一致。
     let target = match parse_target_or_exit(options) {
         Ok(target) => target,
@@ -589,10 +593,6 @@ pub(crate) fn run_publish(
     let (name, identity) = match session.resolve_logical(logical) {
         Ok(value) => value,
         Err(error) => return registry_fail(format, error),
-    };
-    let package_id = match package.owner() {
-        Some(owner) => format!("{owner}/{}@{}", package.name(), package.version()),
-        None => format!("{}@{}", package.name(), package.version()),
     };
     if dry_run {
         Report::Publish {
@@ -667,21 +667,47 @@ fn sign_archive(
         .map_err(|error| RegistryError::new(RegistryErrorKind::Protocol, error.to_string()))
 }
 
-/// 清单发布约束：`publish = true`，path 依赖必须同时声明 version 回退，
-/// Git 依赖必须锁定 `rev`。
-fn validate_publish_manifest(package: &Package) -> Result<(), String> {
-    let text = fs::read_to_string(package.manifest())
-        .map_err(|error| format!("读取清单 `{}` 失败：{error}", package.manifest().display()))?;
+/// 从本次归档的清单读取发布身份；不重新读取可能已被修改的源文件。
+fn validate_publish_manifest(
+    package: &Package,
+    files: &gugu_compiler::PackageFiles,
+) -> Result<String, String> {
+    let bytes = files
+        .files()
+        .get("gugu.toml")
+        .ok_or("发布归档缺少 gugu.toml")?;
+    let text =
+        std::str::from_utf8(bytes).map_err(|error| format!("归档清单不是 UTF-8：{error}"))?;
     let value: toml::Table = text
         .parse()
-        .map_err(|error| format!("解析清单失败：{error}"))?;
-    let package_table = value
+        .map_err(|error| format!("解析归档清单失败：{error}"))?;
+    let fields = value
         .get("package")
-        .and_then(|table| table.as_table())
-        .ok_or_else(|| "清单缺少 [package]".to_owned())?;
-    if package_table.get("publish").and_then(|v| v.as_bool()) != Some(true) {
+        .and_then(toml::Value::as_table)
+        .ok_or("归档清单缺少 [package]")?;
+    if fields.get("publish").and_then(toml::Value::as_bool) != Some(true) {
         return Err("发布要求 [package] 设置 `publish = true`".to_owned());
     }
+    let required = |key: &str| {
+        fields
+            .get(key)
+            .and_then(toml::Value::as_str)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| format!("发布要求显式填写 [package].{key}"))
+    };
+    let owner = required("owner")?;
+    let name = required("name")?;
+    let version = required("version")?;
+    gugu_compiler::Version::parse(version)
+        .map_err(|error| format!("发布要求 [package].version 是完整的 SemVer：{error}"))?;
+    if package.owner() != Some(owner) || package.name() != name || package.version() != version {
+        return Err("归档清单与所选 package 身份不一致，请重新打包".to_owned());
+    }
+    validate_publish_sources(&value)?;
+    Ok(format!("{owner}/{name}@{version}"))
+}
+
+fn validate_publish_sources(value: &toml::Table) -> Result<(), String> {
     // 与清单解析一致的依赖表：`build` 是子表、`target.<cond>` 是条件表。
     let mut tables: Vec<(String, &toml::Table)> = Vec::new();
     for (label, deps) in [
