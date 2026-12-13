@@ -217,11 +217,25 @@ struct Cli {
     command: Option<Command>,
 }
 
+// clap 把全局选项传给子命令后，再为骨架命令收窄 --bin，避免吞掉 new 的路径。
+fn scaffold_options(command: clap::Command) -> clap::Command {
+    command
+        .mut_arg("bin", |arg| {
+            arg.num_args(0)
+                .value_name(None)
+                .help("创建可执行包（默认），不接收目标名。")
+        })
+        .mut_arg("lib", |arg| arg.help("创建库包。"))
+        .mut_arg("workspace", |arg| arg.help("创建工作区根目录。"))
+}
+
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
     /// 创建新 package 或 workspace。
+    #[command(defer = scaffold_options)]
     New { path: PathBuf },
     /// 在当前目录初始化 package 或 workspace。
+    #[command(defer = scaffold_options)]
     Init,
     /// 编译一个单文件入口或空 package。
     Build { file: Option<PathBuf> },

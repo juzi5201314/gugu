@@ -14,6 +14,49 @@ fn named_help_matches_direct_help_for_every_subcommand() {
 }
 
 #[test]
+fn scaffold_bin_is_a_flag_without_a_target_name() {
+    for arguments in [
+        ["gugu", "new", "--bin", "demo"],
+        ["gugu", "new", "demo", "--bin"],
+    ] {
+        let cli = Cli::try_parse_from(arguments).unwrap();
+        assert!(cli.global.bin.is_some());
+        assert!(
+            matches!(cli.command, Some(Command::New { path }) if path == std::path::Path::new("demo"))
+        );
+    }
+    let init = Cli::try_parse_from(["gugu", "init", "--bin"]).unwrap();
+    assert!(init.global.bin.is_some());
+    assert!(matches!(init.command, Some(Command::Init)));
+    for args in [
+        vec!["gugu", "new", "--bin"],
+        vec!["gugu", "new", "--bin", "one", "two"],
+        vec!["gugu", "new", "--bin=worker", "demo"],
+        vec!["gugu", "init", "--bin=worker"],
+        vec!["gugu", "new", "--lib", "--bin", "demo"],
+    ] {
+        assert!(Cli::try_parse_from(args).is_err());
+    }
+    let build = Cli::try_parse_from(["gugu", "build", "--bin", "worker"]).unwrap();
+    assert_eq!(build.global.bin, Some(Some("worker".to_owned())));
+    let run = Cli::try_parse_from(["gugu", "run", "--bin", "new"]).unwrap();
+    assert_eq!(run.global.bin, Some(Some("new".to_owned())));
+}
+
+#[test]
+fn scaffolding_help_describes_package_types_instead_of_target_selection() {
+    let mut root = super::help_tree();
+    for name in ["new", "init"] {
+        let command = root.find_subcommand_mut(name).unwrap();
+        let help = command.render_help().to_string();
+        assert!(help.contains("创建可执行包"));
+        assert!(help.contains("创建库包"));
+        assert!(help.contains("创建工作区根目录"));
+        assert!(!help.contains("--bin [<name>]"));
+    }
+}
+
+#[test]
 fn fmt_help_explains_read_only_check_and_workspace_selection() {
     let mut root = super::help_tree();
     let fmt = root.find_subcommand_mut("fmt").unwrap();

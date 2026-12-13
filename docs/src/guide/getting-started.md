@@ -9,7 +9,7 @@ gugu new hello
 cd hello
 ```
 
-`gugu new` 生成 `gugu.toml` 清单和 `src/main.gg` 入口。`gugu init` 在已有目录里补同样的骨架，不会覆盖已存在的入口文件。
+`gugu new hello` 默认创建可执行包，写入 `gugu.toml` 清单和 `src/main.gg` 入口。写成 `gugu new --bin hello` 也一样。想创建库包时用 `gugu new --lib hello`，入口是 `src/lib.gg`。已有目录可以用 `gugu init` 初始化，不会覆盖已有入口文件。
 
 ## 第一个程序
 
