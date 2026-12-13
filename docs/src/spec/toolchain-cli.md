@@ -91,6 +91,8 @@
 
 Unix 宿主写出可执行产物后，按落盘文件的属主、组和其它用户读权限分别补对应的执行位，不额外扩大读写权限；通常的 `0644` 变为 `0755`，受 umask 限制的 `0600` 变为 `0700`。该规则同时适用于单文件和项目构建，以及 `--strip` 输出；覆盖已有单文件产物时也必须重新补执行位。权限设置失败必须报错，不能报告构建成功。非 Unix 宿主不设置 Unix 权限位。
 
+构建成功摘要在本目标所需的产物和构建日志都写出后才显示。写出失败时报告具体错误并返回退出码 `2`，不能同时显示 `build succeeded`。编译诊断仍先于写出阶段报告。
+
 ### `gugu check`
 
 只执行解析、类型检查与代码生成前的全部检查，不生成最终镜像。比 `build` 快，用于 IDE 与快速反馈。target 选择规则同 `build`。
@@ -380,7 +382,7 @@ NDJSON，每行一个 JSON 对象。信封：
 - `cli-error`：命令行解析或配置诊断
 - `scaffold`：`new` 或 `init` 成功创建项目骨架
 - `compiler-artifact`：生成物路径
-- `build-start` / `build-finish`：构建阶段
+- `build-start` / `build-finish`：构建阶段。`build-finish.payload.success` 同时反映本目标的编译和所需写出操作；写出失败时先发 `cli-error`，再发一次 `success: false` 的 `build-finish`。此时已有的 `image-plan` 仍可用于查看编译计划，不代表产物已写出。
 - `test-start` / `test-result` / `test-finish`：测试事件
 - `bench-result`：bench 测量
 - `package-resolve`：依赖解析结果

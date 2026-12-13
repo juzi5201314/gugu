@@ -829,19 +829,21 @@ fn run_compile(file: Option<PathBuf>, options: &GlobalArgs, check_only: bool) ->
         CompileRequest::single_file_path(source.clone(), target)
             .with_optimization_goal(options.opt_level.unwrap_or_default()),
     );
-    print_compilation(
+    if output::print_with_output(
         &compilation,
         CompilationReport::standalone(check_only),
         options,
         target,
-    );
-    if materialize::materialize_single_file(
-        &source,
-        &compilation,
-        options,
-        target,
-        check_only,
-        format,
+        || {
+            materialize::materialize_single_file(
+                &source,
+                &compilation,
+                options,
+                target,
+                check_only,
+                format,
+            )
+        },
     )
     .is_err()
     {
@@ -1035,21 +1037,18 @@ pub(crate) fn compile_package(
                 package_target.kind()
             );
         }
-        print_compilation(&compilation, report, options, target);
-        if materialize::materialize_target(
-            project_root,
-            package_target,
-            &compilation,
-            options,
-            target,
-            check_only,
-            format,
-            written,
-        )
-        .is_err()
-        {
-            return Err(());
-        }
+        output::print_with_output(&compilation, report, options, target, || {
+            materialize::materialize_target(
+                project_root,
+                package_target,
+                &compilation,
+                options,
+                target,
+                check_only,
+                format,
+                written,
+            )
+        })?;
         exit_code = exit_code.max(compilation.exit_code());
     }
     Ok(exit_code)

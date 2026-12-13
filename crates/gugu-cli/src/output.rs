@@ -108,20 +108,55 @@ pub(crate) fn print_compilation(
     options: &GlobalArgs,
     target: TargetName,
 ) {
-    match options.format.unwrap_or_default() {
-        OutputFormat::Text => print_compilation_text(compilation, report, options, target),
-        OutputFormat::Json => print_compilation_json(
-            compilation,
-            report == CompilationReport::Check,
-            options,
-            target,
-        ),
+    print_with_output(compilation, report, options, target, || Ok(()))
+        .expect("仅报告编译结果时不写出产物");
+}
+
+/// 先发诊断和阶段信息，再写产物，最后只报告一次终态。
+pub(crate) fn print_with_output(
+    compilation: &Compilation,
+    report: CompilationReport,
+    options: &GlobalArgs,
+    target: TargetName,
+    write: impl FnOnce() -> Result<(), ()>,
+) -> Result<(), ()> {
+    let format = options.format.unwrap_or_default();
+    let check_only = report == CompilationReport::Check;
+    let command = if check_only { "check" } else { "build" };
+    match format {
+        OutputFormat::Text => print_compilation_text(compilation, options, target),
+        OutputFormat::Json => print_compilation_json(compilation, command, options, target),
         OutputFormat::JsonDiagnosticShort => {
             for diagnostic in compilation.diagnostics().items() {
                 emit_diagnostic(diagnostic, OutputFormat::JsonDiagnosticShort);
             }
         }
     }
+    finish_after_output(compilation.is_success(), write, |success| match format {
+        OutputFormat::Text => print_text_summary(compilation, report, options.quiet, success),
+        OutputFormat::Json => emit_event(
+            "build-finish",
+            json!({
+                "command": command,
+                "target": target.to_string(),
+                "success": success,
+                "check-only": check_only,
+                "image-plan": compilation.image_plan().map(image_plan_payload)
+            }),
+        ),
+        OutputFormat::JsonDiagnosticShort => {}
+    })
+}
+
+fn finish_after_output(
+    compiled: bool,
+    write: impl FnOnce() -> Result<(), ()>,
+    finish: impl FnOnce(bool),
+) -> Result<(), ()> {
+    // 编译错误由调用方按编译器退出码返回；只有写出失败属于 CLI 错误。
+    let result = if compiled { write() } else { Ok(()) };
+    finish(compiled && result.is_ok());
+    result
 }
 
 fn wants_dump_gir(options: &GlobalArgs) -> bool {
@@ -143,12 +178,7 @@ fn machine_stats_label(target: TargetName) -> &'static str {
     }
 }
 
-pub(crate) fn print_compilation_text(
-    compilation: &Compilation,
-    report: CompilationReport,
-    options: &GlobalArgs,
-    target: TargetName,
-) {
+fn print_compilation_text(compilation: &Compilation, options: &GlobalArgs, target: TargetName) {
     if wants_dump_gir(options)
         && let Some(dump) = compilation.dump_gir()
     {
@@ -192,11 +222,21 @@ pub(crate) fn print_compilation_text(
     if !blocks.is_empty() {
         eprintln!("{}", blocks.join("\n\n"));
     }
-    if !report.show_text_summary(options.quiet) {
+}
+
+fn print_text_summary(
+    compilation: &Compilation,
+    report: CompilationReport,
+    quiet: bool,
+    success: bool,
+) {
+    if !report.show_text_summary(quiet) {
         return;
     }
     let check_only = report == CompilationReport::Check;
-    if let Some(plan) = compilation.image_plan() {
+    if !success {
+        println!("{} failed", if check_only { "check" } else { "build" });
+    } else if let Some(plan) = compilation.image_plan() {
         if check_only {
             println!("check succeeded: {}", plan.target());
         } else {
@@ -214,9 +254,7 @@ pub(crate) fn print_compilation_text(
             plan.x64_encoded_bytes(),
             plan.x64_relocation_count()
         );
-    } else if compilation.diagnostics().has_errors() {
-        println!("{} failed", if check_only { "check" } else { "build" });
-    } else if options.quiet {
+    } else if quiet {
         println!(
             "{} succeeded: no executable entry",
             if check_only { "check" } else { "build" }
@@ -224,13 +262,12 @@ pub(crate) fn print_compilation_text(
     }
 }
 
-pub(crate) fn print_compilation_json(
+fn print_compilation_json(
     compilation: &Compilation,
-    check_only: bool,
+    command: &str,
     options: &GlobalArgs,
     target: TargetName,
 ) {
-    let command = if check_only { "check" } else { "build" };
     if !options.quiet {
         emit_event(
             "build-start",
@@ -284,17 +321,6 @@ pub(crate) fn print_compilation_json(
             }),
         );
     }
-    let image_plan = compilation.image_plan().map(image_plan_payload);
-    emit_event(
-        "build-finish",
-        json!({
-            "command": command,
-            "target": target.to_string(),
-            "success": compilation.is_success(),
-            "check-only": check_only,
-            "image-plan": image_plan
-        }),
-    );
 }
 
 /// image-plan 的 JSON 视图；与 `-Zdump-runtime` 的文本视图保持同一字段口径。
@@ -834,6 +860,33 @@ mod tests {
         for format in [OutputFormat::Json, OutputFormat::JsonDiagnosticShort] {
             let text = cli_error_message(format, "从 /tmp/project 向父目录未找到 gugu.toml", cwd);
             assert_eq!(text, "从 . 向父目录未找到 gugu.toml");
+        }
+    }
+
+    #[test]
+    fn build_completion_waits_for_output_and_distinguishes_write_errors() {
+        use std::cell::RefCell;
+
+        for (compiled, written, expected, status) in [
+            (true, true, vec!["write", "success"], Ok(())),
+            (true, false, vec!["write", "failed"], Err(())),
+            (false, false, vec!["failed"], Ok(())),
+        ] {
+            let events = RefCell::new(Vec::new());
+            let result = finish_after_output(
+                compiled,
+                || {
+                    events.borrow_mut().push("write");
+                    if written { Ok(()) } else { Err(()) }
+                },
+                |success| {
+                    events
+                        .borrow_mut()
+                        .push(if success { "success" } else { "failed" })
+                },
+            );
+            assert_eq!(result, status);
+            assert_eq!(events.into_inner(), expected);
         }
     }
 
