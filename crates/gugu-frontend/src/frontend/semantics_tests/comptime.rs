@@ -199,6 +199,37 @@ fn registered_capability_rejects_wrong_domain() {
 }
 
 #[test]
+fn module_initializers_report_evaluation_failures_before_gir_materialization() {
+    for (source, target) in [
+        (
+            "static INPUT: int = 7\nconst OUTPUT: int = INPUT\nfn main() { _ = OUTPUT }",
+            "INPUT",
+        ),
+        (
+            "fn bump(x: int) int = x + 1\nconst CALLBACK: fn(int) int = bump\nconst ALSO: fn(int) int = CALLBACK\nfn main() { _ = ALSO(2) }",
+            "bump",
+        ),
+    ] {
+        let compilation = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+            "main.gg",
+            source,
+            TargetName::X86_64Linux,
+        ));
+        let [error] = compilation.diagnostics().items() else {
+            panic!("{source}: {:?}", compilation.diagnostics().items());
+        };
+        assert_eq!(error.code(), DiagnosticCode::InvalidExpression);
+        let span = error.span().expect("编译期错误定位到初始值");
+        let start = source.rfind(target).unwrap();
+        assert_eq!(span.start() as usize, start);
+        assert_eq!(span.end() as usize, start + target.len());
+    }
+    assert!(accepts(
+        "static INPUT: int = 7\nstatic OUTPUT: int = INPUT\nfn main() { _ = OUTPUT }"
+    ));
+}
+
+#[test]
 fn comptime_panic_is_compile_error() {
     let codes = diagnostics_of("const X: int = panic(\"boom\")\nfn main() {}");
     assert!(codes.contains(&DiagnosticCode::ComptimePanic));

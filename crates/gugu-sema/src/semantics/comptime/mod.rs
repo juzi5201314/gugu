@@ -265,9 +265,12 @@ fn collect(
                     DiagnosticCode::ComptimeCapability
                         | DiagnosticCode::ComptimeBudget
                         | DiagnosticCode::ComptimePanic
-                ) =>
+                ) || is_module_constant(model, body.definition) =>
             {
-                errors.push(error);
+                // 多个常量依赖同一失败初始化器时，只报告一次相同诊断。
+                if !errors.contains(&error) {
+                    errors.push(error);
+                }
                 continue;
             }
             _ => {}
@@ -299,6 +302,20 @@ fn collect(
         registry_summary: registry::summary(),
         constants,
     })
+}
+
+// 模块 const 没有运行时初始化退路。不能把求值错误吞成一条缺失的表项，
+// 让 GIR 再把合法的用户诊断误报为内部错误。static 和关联项保留原有路径。
+fn is_module_constant(model: &Model<'_>, def: super::DefRef) -> bool {
+    let parsed = &model.modules[def.module];
+    matches!(
+        parsed.arena.items[def.item.0 as usize].kind,
+        ItemKind::Const { .. }
+    ) && parsed
+        .file
+        .items
+        .as_slice(&parsed.arena.item_ids)
+        .contains(&def.item)
 }
 
 fn initial_value(

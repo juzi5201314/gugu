@@ -324,6 +324,21 @@ fn floating_groups_distinguish_untyped_literals_from_explicit_binary64() {
 }
 
 #[test]
+fn early_static_reads_report_the_use_instead_of_the_declaration() {
+    for source in [
+        "static INPUT: int = 7\nconst OUTPUT: int = INPUT",
+        "static INPUT: int = 7\nfn read() int = INPUT\nconst OUTPUT: int = read()",
+    ] {
+        let error = evaluate_last_constant(source).unwrap_err();
+        assert_eq!(error.code(), DiagnosticCode::InvalidExpression);
+        let span = error.span().expect("编译期诊断保留读取位置");
+        let start = source.rfind("INPUT").unwrap();
+        assert_eq!(span.start() as usize, start);
+        assert_eq!(span.end() as usize, start + "INPUT".len());
+    }
+}
+
+#[test]
 fn inferred_constant_types_combine_arms_and_keep_comparison_results_boolean() {
     for (expression, expected) in [
         ("if true { u128(-1) } else { 0 }", ConstantValue::Int(-1)),

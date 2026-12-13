@@ -1692,11 +1692,18 @@ impl Model<'_> {
         let (def, offset) = self
             .constant_path_root(module, path, &segments)
             .map_err(|_| self.fail(module, expression, "未解析的编译期名称"))?;
-        if matches!(
-            self.modules[def.module].arena.items[def.item.0 as usize].kind,
-            ItemKind::Function(_)
-        ) {
-            return Err(self.fail(module, expression, "函数值不是可物化的编译期常量"));
+        match self.modules[def.module].arena.items[def.item.0 as usize].kind {
+            ItemKind::Function(_) => {
+                return Err(self.fail(module, expression, "函数值不是可物化的编译期常量"));
+            }
+            ItemKind::Static { .. } => {
+                return Err(self.fail(
+                    module,
+                    expression,
+                    "当前编译期表达式无法读取这个 static 的值",
+                ));
+            }
+            _ => {}
         }
         let root = self.item_const_value(def, state)?;
         self.project_constant_fields(module, expression, root, &segments[offset..])
