@@ -506,19 +506,32 @@ fn integer_cases(cases: &mut Vec<X64Case>, baseline: CpuBaseline) -> Result<(), 
             .expected(narrow(64, a.wrapping_add(b)))
             .build(baseline)?,
     );
-    let (wide_a, wide_b) = (0x1234_5678_9ABC_DEF0_u128, 0x0FED_CBA9_8765_4321_u128);
-    let product = bits_of_int(sign_extend(64, wide_a).wrapping_mul(sign_extend(64, wide_b)));
-    cases.push(
-        CaseBuilder::new("int_mul_wide", Op::Integer(IntOp::MulWide))
-            .operand(Type::I64, wide_a)
-            .operand(Type::I64, wide_b)
-            .result(Type::I64)
-            .result(Type::I64)
-            .output(0)
-            .extra_result(1, product >> 64)
-            .expected(narrow(64, product))
-            .build(baseline)?,
-    );
+    for (name, wide_a, wide_b) in [
+        (
+            "int_mul_wide",
+            0x1234_5678_9ABC_DEF0_u128,
+            0x0FED_CBA9_8765_4321_u128,
+        ),
+        ("int_mul_wide_bit63", 1_u128 << 63, 2),
+        (
+            "int_mul_wide_max",
+            u128::from(u64::MAX),
+            u128::from(u64::MAX),
+        ),
+    ] {
+        let product = wide_a * wide_b;
+        cases.push(
+            CaseBuilder::new(name, Op::Integer(IntOp::MulWide))
+                .operand(Type::I64, wide_a)
+                .operand(Type::I64, wide_b)
+                .result(Type::I64)
+                .result(Type::I64)
+                .output(0)
+                .extra_result(1, product >> 64)
+                .expected(narrow(64, product))
+                .build(baseline)?,
+        );
+    }
     Ok(())
 }
 

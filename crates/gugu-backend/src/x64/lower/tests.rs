@@ -591,12 +591,17 @@ fn carry_chain_ors_both_carry_outs() {
     );
     assert_eq!(mnemonics(&borrow)[1], "sub");
     assert_eq!(mnemonics(&borrow)[4], "sub");
+}
+
+#[test]
+fn wide_product_uses_unsigned_low_words() {
     let wide = checked(
         &Op::Integer(IntOp::MulWide),
         &[Type::I64; 2],
         &[Type::I64; 2],
     );
-    assert_eq!(mnemonics(&wide), ["mov", "imul", "mov", "mov"]);
+    assert_eq!(mnemonics(&wide), ["mov", "mul", "mov", "mov"]);
+    assert!(wide.clobbers.contains_gpr(Gpr::Rax), "宽乘法必须登记 rax");
     assert!(wide.clobbers.contains_gpr(Gpr::Rdx), "宽乘法必须登记 rdx");
 }
 

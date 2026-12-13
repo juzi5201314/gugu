@@ -248,6 +248,7 @@ pub enum IntOp {
     Mul,
     AddCarry,
     SubBorrow,
+    /// 两个无符号 I64 的完整乘积，结果依次为低、高两个 I64。
     MulWide,
     DivSigned,
     DivUnsigned,

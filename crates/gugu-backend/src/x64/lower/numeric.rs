@@ -661,7 +661,8 @@ fn multiply_wide(
         Access::Write,
         vec![reg(gpr(Gpr::Rax)), reg(left.reg)],
     );
-    builder.emit("imul", RM64, Access::Read, vec![reg(right.reg)]);
+    // 即使整个值是 i128，低字也只是无符号的 64 位分量。imul 会把第 63 位扩展到高字。
+    builder.emit("mul", RM64, Access::Read, vec![reg(right.reg)]);
     builder.emit(
         "mov",
         RM64_R64,
