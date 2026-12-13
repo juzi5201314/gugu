@@ -345,6 +345,16 @@ fn optimization_aliases_and_conflicts() {
 }
 
 #[test]
+fn test_help_distinguishes_ignored_only_from_including_ignored() {
+    let help = Cli::try_parse_from(["gugu", "test", "--help"])
+        .unwrap_err()
+        .to_string();
+    for term in ["--ignored", "--include-ignored", "--exact", "--list"] {
+        assert!(help.contains(term), "{term}: {help}");
+    }
+}
+
+#[test]
 fn suite_filters_do_not_swallow_later_tool_options() {
     use super::{OptimizationGoal, OutputFormat, parse_arguments};
 

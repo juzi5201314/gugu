@@ -45,6 +45,14 @@ fn built_in_runner_filters_by_substring_or_exact_identity() {
         (8, "basic.advances: test\n"),
         (9, "basic.advances_twice: test\nbasic.other: test\n"),
         (10, "test result: ok. 0 passed; 0 failed; 0 ignored\n"),
+        (12, "basic.advances_twice: test\n"),
+        (13, ""),
+        (14, ""),
+        (15, "test result: ok. 0 passed; 0 failed; 0 ignored\n"),
+        (
+            17,
+            "basic.advances: test\nbasic.advances_twice: test\nbasic.other: test\n",
+        ),
     ] {
         harness.reset_for_next_call(&mut memory);
         put(&mut memory, ARG_MODE, mode);
@@ -54,20 +62,24 @@ fn built_in_runner_filters_by_substring_or_exact_identity() {
         );
         assert_eq!(captured_stdout(&harness), expected, "mode {mode}");
     }
-    harness.reset_for_next_call(&mut memory);
-    put(&mut memory, ARG_MODE, 11);
-    assert_eq!(
-        harness.invoke("__gugu_harness.gg", "main", &[], &mut memory),
-        [1, 1]
-    );
-    assert_eq!(harness.calls.len(), 1);
-    assert_eq!(harness.calls[0].0, 2);
-    assert_eq!(
-        harness.calls[0].1,
-        b"error: --skip requires a non-empty filter\n"
-            .iter()
-            .copied()
-            .map(u64::from)
-            .collect::<Vec<_>>()
-    );
+    for (mode, message) in [
+        (11, "error: --skip requires a non-empty filter\n"),
+        (
+            16,
+            "error: --ignored and --include-ignored cannot be used together\n",
+        ),
+    ] {
+        harness.reset_for_next_call(&mut memory);
+        put(&mut memory, ARG_MODE, mode);
+        assert_eq!(
+            harness.invoke("__gugu_harness.gg", "main", &[], &mut memory),
+            [1, 1]
+        );
+        assert_eq!(harness.calls.len(), 1);
+        assert_eq!(harness.calls[0].0, 2);
+        assert_eq!(
+            harness.calls[0].1,
+            message.bytes().map(u64::from).collect::<Vec<_>>()
+        );
+    }
 }

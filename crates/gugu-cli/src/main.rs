@@ -270,6 +270,7 @@ pub(crate) enum Command {
     /// 运行测试，可用 --lib、--test <name> 或 --all-targets。
     Test {
         /// 名称筛选词。用 `--` 分隔运行器选项，如 `-- --list` 或 `-- --exact basic.advances`。
+        /// `--ignored` 只运行忽略用例；`--include-ignored` 连同普通用例一起运行。
         args: Vec<OsString>,
     },
     /// 运行基准，可用 --lib、--test <name>、--bench <name> 或 --all-targets。

@@ -200,7 +200,14 @@ fn write_uint(fd: uint, value: uint) {
     unsafe { _ = std.runtime.report_write(fd, std.ptr.addr_of(buffer[cursor]), uint(20 - cursor)) }
 }
 
-struct HarnessArgs { filter: string, excluded: Vec[string], list: bool, ignored: bool, exact: bool }
+struct HarnessArgs {
+    filter: string,
+    excluded: Vec[string],
+    list: bool,
+    only_ignored: bool,
+    include_ignored: bool,
+    exact: bool,
+}
 
 impl HarnessArgs {
     fn matches(self: &Self, name: string, pattern: string) bool {
@@ -218,7 +225,10 @@ impl HarnessArgs {
 
 fn __args() Option[HarnessArgs] {
     let argv = env.args()
-    let args = HarnessArgs { filter: "", excluded: Vec[string]::new(), list: false, ignored: false, exact: false }
+    let args = HarnessArgs {
+        filter: "", excluded: Vec[string]::new(), list: false,
+        only_ignored: false, include_ignored: false, exact: false,
+    }
     let i = 1
     while i < argv.len() {
         let arg = argv.get(i)?
@@ -237,8 +247,10 @@ fn __args() Option[HarnessArgs] {
             args.excluded.push(pattern)
             continue
         }
-        if text == "--ignored" || text == "--include-ignored" {
-            args.ignored = true
+        if text == "--ignored" {
+            args.only_ignored = true
+        } else if text == "--include-ignored" {
+            args.include_ignored = true
         } else if text == "--list" {
             args.list = true
         } else if text == "--exact" {
@@ -283,15 +295,21 @@ pub fn __run_tests(
     expect: fn(uint) string,
 ) uint {
     let args = match __args() { Some(args) => args, None => return invalid_skip() }
+    if args.only_ignored && args.include_ignored {
+        write_str(2, "error: --ignored and --include-ignored cannot be used together\n")
+        return 1
+    }
     let cases = Vec[TestCase]::new()
     for i in 0..int(count) {
         let id = uint(i)
         let nm = name(id)
         if !args.accepts(nm) { continue }
+        let ignored = (flags(id) & FLAG_IGNORE) != 0
+        if args.only_ignored && !ignored { continue }
         if args.list {
             write_str(1, nm)
             write_str(1, ": test\n")
-        } else if (flags(id) & FLAG_IGNORE) != 0 && !args.ignored {
+        } else if ignored && !args.include_ignored && !args.only_ignored {
             cases.push(TestCase::Ignored(id))
         } else {
             let group = subtree_group_new()

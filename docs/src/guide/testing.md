@@ -69,12 +69,14 @@ gugu test --test basic -- --list
 gugu test --test basic -- advances
 gugu test --test basic -- rejects_zero
 gugu test --test basic -- --include-ignored
+gugu test --test basic -- --ignored
 ```
 
 1. `--list` 只列出测试，包含被忽略的用例。这里能看到 `basic.advances` 和 `basic.advances_twice` 等完整名称。
 2. `advances` 按名称子串筛选，匹配两个测试，其中 `advances_twice` 仍然跳过。
 3. `rejects_zero` 在这个文件中只匹配一个测试，适合单独检查页码 0 的处理。
 4. `--include-ignored` 连同默认忽略的用例一起执行，这次应有 4 个测试通过。
+5. `--ignored` 只运行 `advances_twice`。想先检查会选中哪些测试，可以加 `--list`。
 
 只想运行 `advances`，又不想把 `advances_twice` 算进来时，从 `--list` 复制完整名称，运行 `gugu test --test basic -- --exact basic.advances`。省略 `basic.` 会匹配不到。加上 `--list` 可只预览精确匹配，不执行测试。
 
