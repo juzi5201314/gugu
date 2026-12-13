@@ -1,0 +1,23 @@
+//! 数组前后缀和具名中段可从冻结的类型计数读取，改写中段不影响输入。
+const N: int = type_id_count()
+
+fn delta([first, middle @ .., last]: [int; 4]) int {
+    let [x, y] = middle
+    last - first + y - x
+}
+
+const EDGES: int = delta([N, N + 1, N + 3, N + 4])
+const VALUES: [int; 2] = comptime {
+    let data = [N, N + 1, N + 2, N + 3]
+    let [_, middle @ .., _] = data
+    middle[0] += 7
+    match data {
+        [0, ..] => [0, 0],
+        [a, b, .., d] if b - a == 1 => [middle[0] - b, d - a],
+        _ => [1, 1],
+    }
+}
+
+fn main() {
+    _ = (EDGES, VALUES)
+}

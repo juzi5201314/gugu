@@ -117,6 +117,19 @@ fn late_values_cannot_feed_early_shapes_or_macros() {
 }
 
 #[test]
+fn late_array_parameters_and_bindings_keep_order_and_value_semantics() {
+    let source = include_str!("fixtures/fixed_array_patterns.gg");
+    let queries = crate::QueryEngine::new();
+    let output = compile(source, &queries).unwrap();
+    assert_eq!(constant(&output, "EDGES"), &Value::Integer(6));
+    assert_eq!(
+        constant(&output, "VALUES"),
+        &Value::Aggregate(vec![Value::Integer(7), Value::Integer(3)])
+    );
+    assert_eq!(output.mono, compile(source, &queries).unwrap().mono);
+}
+
+#[test]
 fn late_aggregates_have_fixed_shape_and_forbidden_leaves_fail() {
     let output = compile("const VALUES: (int, [int; 2]) = (type_id_count(), [type_id_count(); 2])\nfn main() { _ = VALUES }", &crate::QueryEngine::new()).unwrap();
     let n = Value::Integer(output.mono.universe.records.len() as u128);

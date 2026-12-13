@@ -392,13 +392,16 @@ impl<'p, 'a> Evaluator<'p, 'a> {
     }
 
     fn bind(
-        &self,
+        &mut self,
         frame: &mut Frame,
         id: hir::PatternId,
         value: &Value,
     ) -> Result<bool, Diagnostic> {
         let owner = self.program.owner(frame.instance)?;
         let pattern = &owner.patterns[id.index()];
+        let patterns = |range: &std::ops::Range<u32>| {
+            &owner.pattern_ids[range.start as usize..range.end as usize]
+        };
         let test = |op, literal| {
             self.compare(
                 frame.instance,
@@ -419,20 +422,21 @@ impl<'p, 'a> Evaluator<'p, 'a> {
                 Ok(test(BinOp::Ge, start)? && test(BinOp::Lt, end)?)
             }
             PatternKind::Tuple(range) => {
-                let Value::Aggregate(values) = value else {
-                    return Ok(false);
-                };
-                let patterns = &owner.pattern_ids[range.start as usize..range.end as usize];
-                if values.len() != patterns.len() {
-                    return Ok(false);
-                }
-                for (pattern, value) in patterns.iter().zip(values) {
-                    if !self.bind(frame, *pattern, value)? {
-                        return Ok(false);
-                    }
-                }
-                Ok(true)
+                self.bind_sequence(frame, value, patterns(range), None, false, &[])
             }
+            PatternKind::Array {
+                prefix,
+                rest,
+                has_rest,
+                suffix,
+            } => self.bind_sequence(
+                frame,
+                value,
+                patterns(prefix),
+                *rest,
+                *has_rest,
+                patterns(suffix),
+            ),
             PatternKind::Construct { fields, .. } => {
                 let Value::Aggregate(values) = value else {
                     return Ok(false);
@@ -449,15 +453,49 @@ impl<'p, 'a> Evaluator<'p, 'a> {
                 self.bind(frame, *pattern, value)
             }
             PatternKind::Or(range) => {
-                for id in &owner.pattern_ids[range.start as usize..range.end as usize] {
+                for id in patterns(range) {
                     if self.bind(frame, *id, value)? {
                         return Ok(true);
                     }
                 }
                 Ok(false)
             }
-            _ => Err(invalid("late 模式不是固定标量聚合")),
+            PatternKind::Ref(_) => Err(invalid("late 模式不是固定标量聚合")),
         }
+    }
+
+    fn bind_sequence(
+        &mut self,
+        frame: &mut Frame,
+        value: &Value,
+        prefix: &[hir::PatternId],
+        rest: Option<hir::LocalId>,
+        has_rest: bool,
+        suffix: &[hir::PatternId],
+    ) -> Result<bool, Diagnostic> {
+        let Value::Aggregate(values) = value else {
+            return Ok(false);
+        };
+        let fixed = prefix.len() + suffix.len();
+        if values.len() < fixed || (!has_rest && values.len() != fixed) {
+            return Ok(false);
+        }
+        let end = values.len() - suffix.len();
+        for (&pattern, element) in prefix
+            .iter()
+            .zip(values)
+            .chain(suffix.iter().zip(&values[end..]))
+        {
+            if !self.bind(frame, pattern, element)? {
+                return Ok(false);
+            }
+        }
+        if let Some(local) = rest {
+            let middle = &values[prefix.len()..end];
+            self.allocate(middle.len())?;
+            frame.locals[local.index()] = Some(Value::Aggregate(middle.to_vec()));
+        }
+        Ok(true)
     }
 
     fn condition(&mut self, frame: &mut Frame, expr: ExprId) -> EvalResult<bool> {

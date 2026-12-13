@@ -2,7 +2,9 @@
 use std.io.{println}
 
 fn width() int {
-    match [7, 2, 3, 4] { [_, middle @ .., _] => middle.len() }
+    match [7, 2, 3, 4] {
+        [_, middle @ .., _] => middle.len()
+    }
 }
 
 fn endpoints([first, .., last]: [int; 4]) int = first + last
@@ -29,8 +31,9 @@ fn copy_middle() int {
 const EARLY: int = score()
 const SUM: int = endpoints([2, 3, 5, 7])
 const COPY: int = copy_middle()
+const LATE: int = score() + type_id_count() - type_id_count()
 
 fn main() {
     let slots: [byte; width()] = [0; width()]
-    println(EARLY, ":", score(), ":", SUM, ":", COPY, ":", slots.len(), ":", width())
+    println(EARLY, ":", LATE, ":", score(), ":", SUM, ":", COPY, ":", slots.len(), ":", width())
 }

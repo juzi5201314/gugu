@@ -153,10 +153,10 @@ fn shifts_agree_across_constant_evaluation_specialization_and_runtime() {
 }
 
 #[test]
-fn fixed_array_patterns_bind_remaining_values_in_early_constants() {
+fn fixed_array_patterns_agree_in_early_late_and_runtime_evaluation() {
     check_order(
         include_str!("fixtures/constant_array_patterns.gg"),
-        b"44:44:9:43:2:2\n",
+        b"44:44:44:9:43:2:2\n",
     );
 }
 

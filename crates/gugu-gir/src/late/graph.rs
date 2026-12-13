@@ -267,6 +267,24 @@ fn mark_pattern(owner: &hir::Owner, pattern: hir::PatternId, locals: &mut [bool]
             locals[local.index()] = true;
             mark_pattern(owner, *pattern, locals);
         }
+        hir::PatternKind::Array {
+            prefix,
+            rest,
+            suffix,
+            ..
+        } => {
+            for index in prefix.clone().chain(suffix.clone()) {
+                mark_pattern(owner, owner.pattern_ids[index as usize], locals);
+            }
+            if let Some(local) = rest {
+                locals[local.index()] = true;
+            }
+        }
+        hir::PatternKind::Construct { fields, .. } => {
+            for field in &owner.pattern_fields[fields.start as usize..fields.end as usize] {
+                mark_pattern(owner, field.pattern, locals);
+            }
+        }
         hir::PatternKind::Tuple(range) | hir::PatternKind::Or(range) => {
             for p in &owner.pattern_ids[range.start as usize..range.end as usize] {
                 mark_pattern(owner, *p, locals);
