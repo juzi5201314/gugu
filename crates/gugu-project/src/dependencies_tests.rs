@@ -48,6 +48,121 @@ fn semver_supports_caret_wildcards_relational_and_prerelease() {
 }
 
 #[test]
+fn shorthand_and_table_requirements_resolve_the_same_compatible_version() {
+    for declaration in [r#""1.2""#, r#"{ version = "1.2" }"#] {
+        let root = TempDir::new().unwrap();
+        let app = package(
+            &root,
+            "app",
+            &format!("[package]\nname = \"app\"\n[dependencies]\n\"acme/core\" = {declaration}\n"),
+            &[("src/lib.gg", "")],
+        );
+        let project = Project::discover(app).unwrap();
+        let graph = project
+            .resolve_dependencies(ResolveOptions {
+                default_registry: "public".into(),
+                registry_packages: vec![
+                    registry_candidate("acme/core", "1.1.0"),
+                    registry_candidate("acme/core", "1.8.2"),
+                    registry_candidate("acme/core", "2.0.0"),
+                ],
+                ..ResolveOptions::default()
+            })
+            .unwrap();
+        let core = graph
+            .packages
+            .iter()
+            .find(|entry| entry.id.name() == "acme/core")
+            .unwrap();
+        assert_eq!(core.id.version(), &Version::new(1, 8, 2));
+    }
+}
+
+#[test]
+fn workspace_shorthand_keeps_member_features_and_default_policy() {
+    let root = TempDir::new().unwrap();
+    let app = package(
+        &root,
+        "app",
+        "[package]\nname = \"app\"\n[test-dependencies]\ncore = { workspace = true, features = [\"json\"], default-features = false }\n",
+        &[("src/lib.gg", "")],
+    );
+    std::fs::write(
+        root.path().join("gugu.toml"),
+        "[workspace]\nmembers = [\"app\"]\n[workspace.dependencies]\ncore = \"~1.2\"\n",
+    )
+    .unwrap();
+    let specs = Project::discover(app).unwrap().dependency_specs().unwrap();
+    assert_eq!(specs.len(), 1);
+    assert_eq!(specs[0].domain, DependencyDomain::Test);
+    assert_eq!(specs[0].version, VersionReq::parse("~1.2").unwrap());
+    assert_eq!(specs[0].features, ["json"]);
+    assert!(!specs[0].default_features);
+}
+
+#[test]
+fn workspace_dependencies_reject_local_source_and_version_overrides() {
+    let root = TempDir::new().unwrap();
+    for inherited in [r#""1.2""#, r#"{ version = "1.2" }"#] {
+        std::fs::write(
+            root.path().join("gugu.toml"),
+            format!(
+                "[workspace]\nmembers = [\"app\"]\n[workspace.dependencies]\ncore = {inherited}\n"
+            ),
+        )
+        .unwrap();
+        for (key, local) in [
+            ("version", "2"),
+            ("path", "../other"),
+            ("package", "acme/other"),
+        ] {
+            let app = package(
+                &root,
+                "app",
+                &format!(
+                    "[package]\nname = \"app\"\n[dependencies]\ncore = {{ workspace = true, {key} = \"{local}\" }}\n"
+                ),
+                &[("src/lib.gg", "")],
+            );
+            let error = Project::discover(app)
+                .unwrap()
+                .dependency_specs()
+                .unwrap_err();
+            let message = error.to_string();
+            assert!(
+                message.contains("`core`") && message.contains(key),
+                "{message}"
+            );
+        }
+    }
+}
+
+#[test]
+fn invalid_dependency_values_are_never_treated_as_unconstrained() {
+    for value in [
+        r#""""#,
+        r#""wrong""#,
+        "true",
+        "23",
+        r#"["1.0"]"#,
+        "{ version = 23 }",
+    ] {
+        let root = TempDir::new().unwrap();
+        let app = package(
+            &root,
+            "app",
+            &format!("[package]\nname = \"app\"\n[build.dependencies]\ncore = {value}\n"),
+            &[("src/lib.gg", "")],
+        );
+        let error = Project::discover(app)
+            .unwrap()
+            .dependency_specs()
+            .unwrap_err();
+        assert!(error.to_string().contains("`core`"), "{value}: {error}");
+    }
+}
+
+#[test]
 fn target_conditions_only_activate_matching_target() {
     let linux = TargetCondition::parse("cfg(all(target_os = \"linux\", target_arch = \"x86_64\"))")
         .expect("condition parses");

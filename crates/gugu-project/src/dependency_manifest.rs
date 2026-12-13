@@ -204,13 +204,30 @@ fn inherited_value(
             format!("workspace dependency `{alias}` 不存在"),
         )
     })?;
-    let Some(inherited_table) = inherited.as_table() else {
-        return Ok(inherited.clone());
+    let mut merged = match inherited {
+        toml::Value::Table(table) => table.clone(),
+        toml::Value::String(_) => {
+            toml::map::Map::from_iter([("version".to_owned(), inherited.clone())])
+        }
+        _ => {
+            return Err(invalid_manifest(
+                manifest_path,
+                format!("workspace 依赖 `{alias}` 必须是版本字符串或表"),
+            ));
+        }
     };
-    let mut merged = inherited_table.clone();
     for (key, local) in table {
         if key == "workspace" {
             continue;
+        }
+        if matches!(
+            key.as_str(),
+            "package" | "version" | "registry" | "path" | "git" | "rev" | "tag" | "branch"
+        ) {
+            return Err(invalid_manifest(
+                manifest_path,
+                format!("继承 workspace 依赖 `{alias}` 时不能覆盖 `{key}`"),
+            ));
         }
         if key == "features"
             && let (Some(base), Some(extra)) = (
@@ -224,6 +241,37 @@ fn inherited_value(
         merged.insert(key.clone(), local.clone());
     }
     Ok(toml::Value::Table(merged))
+}
+
+fn dependency_version(
+    alias: &str,
+    value: &toml::Value,
+    manifest_path: &Path,
+) -> Result<VersionReq, ProjectError> {
+    let requirement = match value {
+        toml::Value::String(version) => version.as_str(),
+        toml::Value::Table(entry) => match entry.get("version") {
+            None => "*",
+            Some(version) => version.as_str().ok_or_else(|| {
+                invalid_manifest(
+                    manifest_path,
+                    format!("依赖 `{alias}` 的 version 必须是字符串"),
+                )
+            })?,
+        },
+        _ => {
+            return Err(invalid_manifest(
+                manifest_path,
+                format!("依赖 `{alias}` 必须是版本字符串或表"),
+            ));
+        }
+    };
+    VersionReq::parse(requirement).map_err(|message| {
+        invalid_manifest(
+            manifest_path,
+            format!("依赖 `{alias}` 的版本约束无效：{message}"),
+        )
+    })
 }
 
 fn parse_dependency(
@@ -262,18 +310,7 @@ fn parse_dependency(
         .and_then(toml::Value::as_str)
         .unwrap_or(alias)
         .to_owned();
-    let version = VersionReq::parse(
-        table
-            .and_then(|table| table.get("version"))
-            .and_then(toml::Value::as_str)
-            .unwrap_or("*"),
-    )
-    .map_err(|message| {
-        invalid_manifest(
-            manifest_path,
-            format!("依赖 `{alias}` 的版本约束无效：{message}"),
-        )
-    })?;
+    let version = dependency_version(alias, value, manifest_path)?;
     let path = table
         .and_then(|table| table.get("path"))
         .and_then(toml::Value::as_str);

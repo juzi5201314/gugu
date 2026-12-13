@@ -182,6 +182,8 @@ package 依赖图、host build graph 和 target graph 都禁止循环。测试�
 
 ## SemVer Resolver
 
+依赖声明 `"acme/core" = "1.2"` 与 `"acme/core" = { version = "1.2" }` 等价。普通、测试、构建和按目标条件声明的依赖，以及从 `workspace.dependencies` 继承的依赖都遵循这条规则。继承字符串简写时，成员附加的 `features` 等字段仍然生效；与继承表写法一样，成员不能另行指定包名、来源或版本要求。空字符串、非法版本要求、非字符串的 `version` 或者既不是字符串也不是表的依赖声明都是清单错误，不能按 `*` 解析。
+
 版本要求采用 Cargo 风格的 SemVer：
 
 - `1.2.3` 等价 caret `^1.2.3`。
