@@ -24,6 +24,10 @@
 
 `Option`、`Result`、`Vec`、`HashMap`、`HashSet` 等在 Prelude 中免导入；其它标准库项必须显式 `use`。Prelude 是封闭兼容面，新增公开类型不会自动进入。
 
+## 集合：缩短与清空
+
+要把已有 `Vec` 或 `SmallVec` 缩短到最多五项，调用 `values.truncate(5)`；一项都不留则用 `values.clear()`。两个方法都会影响同一集合的所有别名。若只想读取前五项，不改动集合，用 `values.iter().take(5)`。
+
 ## 迭代器：判断与查找
 
 假设 `values` 是依次包含 2、3、4 的 `Vec[int]`。只想判断是否有匹配项时用 `any`，需要知道是哪一个时用 `find`：

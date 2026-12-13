@@ -72,13 +72,42 @@ impl[T] Vec[T] {
         self.state.length = self.state.length + 1
     }
     pub fn pop(self: &Self) Option[T] {
-        if self.state.length == 0 { return None }
-        let index = self.state.length - 1
+        if self.is_empty() { return None }
+        let index = self.len() - 1
         let value = self.get(index)
-        self.state.root = clear(self.state.root, self.state.level, uint(index))
-        self.state.length = index
+        self.truncate(index)
         value
     }
+    /// 保留前 n 个元素；不扩展长度，不影响已经创建的迭代快照。
+    pub fn truncate(self: &Self, n: int) {
+        if n < 0 { panic("negative truncate length") }
+        let length = self.len()
+        if n >= length { return }
+        if n == 0 {
+            self.state.root = empty_page::[T](0)
+            self.state.level = 0
+        } else {
+            // 根只保留最浅的必要层级。缩到首个完整子页时，直接让它成为新根。
+            let root = self.state.root
+            let level = self.state.level
+            let old = uint(length)
+            while level > 0 && (uint(n - 1) >> (level * 3)) == 0 {
+                let child = match *root {
+                    VecPage::Branch(branches) => branches[0],
+                    _ => None,
+                }
+                if let Some(page) = child { root = page } else { panic("Vec missing first page") }
+                old = uint(1) << (level * 3)
+                level -= 1
+            }
+            if uint(n) < old { root = retain_prefix(root, level, uint(n), old) }
+            self.state.root = root
+            self.state.level = level
+        }
+        self.state.length = n
+    }
+    /// 清空所有别名可见的元素；已有迭代器仍可读取旧根。
+    pub fn clear(self: &Self) { self.truncate(0) }
     pub fn iter(self: &Self) VecIter[T] = VecIter {
         root: self.state.root, level: self.state.level, index: 0, length: self.state.length,
     }
@@ -105,16 +134,29 @@ fn pack[T](values: &[T], level: uint) &VecPage[T] {
         &page
     }
 }
-fn clear[T](root: &VecPage[T], level: uint, index: uint) &VecPage[T] {
+// 0 < kept < old。只复制分界路径；完整保留的子树直接共享，整段删除的只断开父槽。
+fn retain_prefix[T](root: &VecPage[T], level: uint, kept: uint, old: uint) &VecPage[T] {
     match *root {
         VecPage::Leaf(values) => {
-            values[int(index & uint(7))] = None
+            for i in int(kept)..int(old) { values[i] = None }
             let page: VecPage[T] = VecPage::Leaf(values)
             &page
         },
         VecPage::Branch(branches) => {
-            let slot = int(index >> (level * 3) & uint(7))
-            if let Some(child) = branches[slot] { branches[slot] = Some(clear(child, level - 1, index)) }
+            let shift = level * 3
+            let width = uint(1) << shift
+            let first = kept >> shift
+            let partial = kept & (width - 1)
+            if partial > 0 {
+                let previous = old - first * width
+                if previous > width { previous = width }
+                if let Some(child) = branches[int(first)] {
+                    branches[int(first)] = Some(retain_prefix(child, level - 1, partial, previous))
+                }
+                first += 1
+            }
+            let occupied = ((old - 1) >> shift) + 1
+            for i in int(first)..int(occupied) { branches[i] = None }
             let page: VecPage[T] = VecPage::Branch(branches)
             &page
         },

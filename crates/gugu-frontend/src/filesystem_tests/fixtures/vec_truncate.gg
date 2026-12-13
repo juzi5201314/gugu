@@ -1,0 +1,78 @@
+//! 保留前缀、清空和重新增长都不会改变已有快照。
+use std.collections.{SmallVec}
+use std.io.{println}
+
+fn pages() int {
+    let values = Vec[int]::new()
+    for n in 0..19 { values.push(n) }
+    let alias = values
+    let old = values.iter()
+    alias.truncate(20)
+    if values.len() != 19 { return -1 }
+    values.truncate(9)
+    if alias.get(9) != None || alias.pop() != Some(8) { return -2 }
+    alias.push(80)
+    if values.get(8) != Some(80) || values.get(7) != Some(7) { return -3 }
+    let middle = values.iter()
+    alias.truncate(3)
+    alias.clear()
+    if !values.is_empty() || values.pop() != None { return -4 }
+    values.push(44)
+    if old.next_back() != Some(18) || middle.next_back() != Some(80) { return -5 }
+    if old.next() != Some(0) || alias.get(0) != Some(44) { return -6 }
+    44
+}
+
+fn collapse() int {
+    let data: [byte; 64] = [0; 64]
+    for i in 0..64 { data[i] = byte(i) }
+    let values = Vec[byte]::from_slice(&data)
+    values.push(65)
+    let saved = values.iter()
+    values.truncate(64)
+    if values.get(63) != Some(byte(63)) || values.get(64) != None { return -1 }
+    values.push(72)
+    let again = values.iter()
+    values.truncate(8)
+    if values.len() != 8 || values[7] != 7 { return -2 }
+    values.push(23)
+    if saved.next_back() != Some(byte(65)) || again.next_back() != Some(byte(72)) { return -3 }
+    if again.next_back() != Some(byte(63)) { return -4 }
+    int(values[8])
+}
+
+fn small() int {
+    let a = SmallVec[string, 2]::new()
+    let b = a
+    a.push("A")
+    a.push("B")
+    let inline = a.iter()
+    b.truncate(1)
+    if a.get(1) != None { return -1 }
+    a.push("茶")
+    a.push("🍵")
+    let spilled = b.iter()
+    a.truncate(1)
+    if b.len() != 1 || b.get(0) != Some("A") { return -2 }
+    b.clear()
+    if !a.is_empty() || inline.next_back() != Some("B") { return -3 }
+    if spilled.next_back() != Some("🍵") || spilled.next_back() != Some("茶") { return -4 }
+    b.push("ok")
+    if a.pop() != Some("ok") { return -5 }
+    let zero = SmallVec[Option[int], 0]::new()
+    zero.clear()
+    zero.push(None)
+    let prior = zero.iter()
+    zero.truncate(0)
+    if !zero.is_empty() || prior.next() != Some(None) { return -6 }
+    2
+}
+
+#[used]
+fn negative_vec() { Vec[int]::new().truncate(-1) }
+#[used]
+fn negative_small() { SmallVec[int, 0]::new().truncate(-1) }
+
+fn main() {
+    println(pages(), ":", small(), ":", collapse())
+}

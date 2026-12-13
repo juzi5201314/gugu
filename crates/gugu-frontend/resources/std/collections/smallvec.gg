@@ -44,16 +44,25 @@ impl[T, comptime N: int] SmallVec[T, N] {
     }
     pub fn pop(self: &Self) Option[T] {
         if self.is_empty() { return None }
-        self.state.length -= 1
+        let index = self.len() - 1
+        let value = self.get(index)
+        self.truncate(index)
+        value
+    }
+    /// 按当前存储方式缩短前缀，不使溢出的集合重新迁回内联槽。
+    pub fn truncate(self: &Self, n: int) {
+        if n < 0 { panic("negative truncate length") }
+        if n >= self.len() { return }
         match self.state.heap {
-            Some(values) => values.pop(),
+            Some(values) => values.truncate(n),
             None => {
-                let value = self.state.slots[self.len()]
-                self.state.slots[self.len()] = None
-                value
+                for i in n..self.len() { self.state.slots[i] = None }
             },
         }
+        self.state.length = n
     }
+    /// 清空集合，保留旧迭代快照。
+    pub fn clear(self: &Self) { self.truncate(0) }
     pub fn iter(self: &Self) VecIter[T] {
         match self.state.heap {
             Some(values) => values.iter(),

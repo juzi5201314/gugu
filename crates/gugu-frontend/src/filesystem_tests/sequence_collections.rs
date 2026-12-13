@@ -93,11 +93,23 @@ fn check_iterator_cases(source: &str, cases: &[(&str, u64)], panics: &[(&str, &s
         let error = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             harness.invoke("main.gg", entry, &[], &mut memory);
         }))
-        .expect_err("负数必须在创建适配器时 panic");
+        .expect_err("负数必须在调用相应方法时 panic");
         let message = error.downcast_ref::<String>().expect("运行时 panic 诊断");
         assert!(message.contains("Runtime(Panic)"), "{entry}: {message}");
         assert!(message.contains(expected), "{entry}: {message}");
     }
+}
+
+#[test]
+fn vec_and_smallvec_truncate_shared_contents_but_not_existing_snapshots() {
+    check_iterator_cases(
+        include_str!("fixtures/vec_truncate.gg"),
+        &[("pages", 44), ("small", 2), ("collapse", 23)],
+        &[
+            ("negative_vec", "negative truncate length"),
+            ("negative_small", "negative truncate length"),
+        ],
+    );
 }
 
 #[test]
