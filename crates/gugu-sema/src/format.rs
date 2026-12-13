@@ -239,6 +239,11 @@ fn inline_import(output: &str, tokens: &[Token], trivia: &[Trivia]) -> bool {
     false
 }
 
+struct LayoutGroup {
+    open: TokenKind,
+    outer_indent: usize,
+}
+
 fn render(
     source: &str,
     tokens: &[Token],
@@ -249,31 +254,44 @@ fn render(
 ) -> String {
     let mut output = String::with_capacity(source.len() + 16);
     let mut indent = 0usize;
-    let mut groups = Vec::new();
+    let mut groups: Vec<LayoutGroup> = Vec::new();
     let mut previous = None;
     let mut after_prefix = false;
     for (mut token, remaining) in layout_tokens(tokens) {
+        let parent = groups.last().map(|group| group.open);
         // 单行导入沿用方括号列表的间隔和分组规则，输出仍取源文件中的花括号。
         if token.kind == TokenKind::LBrace
             && previous == Some(TokenKind::Dot)
             && inline_import(&output, remaining, trivia)
         {
             token.kind = TokenKind::LBracket;
-        } else if token.kind == TokenKind::RBrace && groups.last() == Some(&TokenKind::LBracket) {
+        } else if token.kind == TokenKind::RBrace && parent == Some(TokenKind::LBracket) {
             token.kind = TokenKind::RBracket;
         }
         let leading = leading_trivia(&token, trivia);
+        // 当前层直接换行才增加一级。行内调用带有块实参时，块内的换行不影响外层。
+        if let Some(group) = groups.last()
+            && indent == group.outer_indent
+            && leading.iter().any(|item| item.kind == TriviaKind::Newline)
+        {
+            indent += 1;
+        }
         let mut line_start =
             write_leading(&mut output, source, leading, indent, previous, token.kind);
         if token.kind == TokenKind::Eof {
             break;
         }
-        if token.kind == TokenKind::RBrace {
-            indent = indent.saturating_sub(1);
+        // 右括号前的注释属于组内，右括号本身对齐外层。
+        if matches!(
+            token.kind,
+            TokenKind::RParen | TokenKind::RBracket | TokenKind::RBrace
+        ) && let Some(group) = groups.pop()
+        {
+            indent = group.outer_indent;
         }
         // 方括号里的分号分隔数组长度，但数组元素的块内仍可包含语句。
         let after_statement =
-            previous == Some(TokenKind::Semi) && groups.last() != Some(&TokenKind::LBracket);
+            previous == Some(TokenKind::Semi) && parent != Some(TokenKind::LBracket);
         if !line_start && (after_statement || attr_lines.binary_search(&token.start).is_ok()) {
             output.push('\n');
             line_start = true;
@@ -288,16 +306,17 @@ fn render(
         }
         write_indent(&mut output, indent, line_start);
         output.push_str(token.text(source));
-        match token.kind {
-            TokenKind::LBracket => groups.push(token.kind),
-            TokenKind::LBrace => {
-                groups.push(token.kind);
+        if matches!(
+            token.kind,
+            TokenKind::LParen | TokenKind::LBracket | TokenKind::LBrace
+        ) {
+            groups.push(LayoutGroup {
+                open: token.kind,
+                outer_indent: indent,
+            });
+            if token.kind == TokenKind::LBrace {
                 indent += 1;
             }
-            TokenKind::RBracket | TokenKind::RBrace => {
-                groups.pop();
-            }
-            _ => {}
         }
         previous = Some(token.kind);
         after_prefix = is_prefix(&token, prefixes);
@@ -675,7 +694,7 @@ mod tests {
             ),
             (
                 "fn main(){let xs=[1; // count\n4];_=xs}",
-                "fn main() {\n    let xs = [1; // count\n    4];\n    _ = xs\n}\n",
+                "fn main() {\n    let xs = [1; // count\n        4];\n    _ = xs\n}\n",
             ),
             (
                 "fn main(){let a=[f\"{1};\";2];_=a}",
@@ -726,6 +745,40 @@ mod tests {
             (
                 "fn main(){let Point{x,..}=p;_=x}",
                 "fn main() {\n    let Point {\n        x, ..\n    } = p;\n    _ = x\n}\n",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn multiline_delimiters_indent_only_their_own_continuations() {
+        assert_formats(&[
+            (
+                "fn main(){\nlet pair =(1,\n2,\n)\nlet array = [1,\n2, 3]\n_ = pair\n_ = array\n}\n",
+                "fn main() {\n    let pair = (1,\n        2,\n    )\n    let array = [1,\n        2, 3]\n    _ = pair\n    _ = array\n}\n",
+            ),
+            (
+                "fn main(){\nlet a = [\n// one\n1,\n\n/* two */ 2,\n// end\n]\n_ = a\n}\n",
+                "fn main() {\n    let a = [\n        // one\n        1,\n\n        /* two */ 2,\n        // end\n    ]\n    _ = a\n}\n",
+            ),
+            (
+                "fn main(){let grid: [\n[int; 2];\n2\n]=[\n[\n1,\n2,\n],\n[3,4],\n]\n_ = grid}\n",
+                "fn main() {\n    let grid: [\n        [int; 2];\n        2\n    ] = [\n        [\n            1,\n            2,\n        ],\n        [3, 4],\n    ]\n    _ = grid\n}\n",
+            ),
+            (
+                "fn main() {\nlet f = apply(fn(x:int) int {\nx+1\n})\nlet g = apply(\nfn(x:int) int {\nx+2\n},\n)\n_ = f\n_ = g\n}\n",
+                "fn main() {\n    let f = apply(fn(x: int) int {\n        x + 1\n    })\n    let g = apply(\n        fn(x: int) int {\n            x + 2\n        },\n    )\n    _ = f\n    _ = g\n}\n",
+            ),
+            (
+                "#[allow(\nlarge_copy,\n)]\nfn take(\nvalue:(\nint,\nint,\n),\n) (\nint,\nint,\n)=value\n",
+                "#[allow(\n    large_copy,\n)]\nfn take(\n    value: (\n        int,\n        int,\n    ),\n) (\n    int,\n    int,\n) = value\n",
+            ),
+            (
+                "fn f(\r\n\tfoo:int, // notes\r\n\tbar:int,\r\n) int = foo + bar\r\n",
+                "fn f(\n    foo: int, // notes\n    bar: int,\n) int = foo + bar\n",
+            ),
+            (
+                "fn f(\n// no parameters\n) {}\nfn main(){ f(\n) }\n",
+                "fn f(\n    // no parameters\n) {}\nfn main() {\n    f(\n    )\n}\n",
             ),
         ]);
     }
