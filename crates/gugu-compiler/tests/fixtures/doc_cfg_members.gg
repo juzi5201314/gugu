@@ -1,0 +1,38 @@
+//! 配置后可见的公共 API。
+#![deny(missing_docs)]
+
+/// 点。
+#[cfg(not(test))]
+pub struct Point {
+    /// 保留横坐标。
+    #[cfg(not(test))]
+    pub kept: int,
+    #[cfg(test)]
+    pub removed: int,
+    /// 保留纵坐标。
+    pub another: int,
+}
+
+/// 颜色。
+pub enum Shade {
+    /// 亮色。
+    #[cfg(not(test))]
+    Bright,
+    #[cfg(test)]
+    Dark,
+    /// 暖色。
+    Warm,
+}
+
+/// 原始值。
+pub union Word {
+    /// 正常成员。
+    #[cfg(not(test))]
+    pub kept_word: int,
+    #[cfg(test)]
+    pub removed_word: int,
+    /// 另一个成员。
+    pub another_word: int,
+}
+
+fn main() {}

@@ -6,7 +6,7 @@
 
 use crate::ParsedModule;
 use crate::ast::{
-    AstRange, AttrKind, Attribute, Field, Item, ItemId, ItemKind, StructBody, Visibility,
+    AstRange, AttrKind, Attribute, Field, Item, ItemId, ItemKind, StructBody, Variant, Visibility,
 };
 use crate::attr::{self, LintLevel};
 use crate::diagnostics::{Diagnostic, DiagnosticCode, Severity};
@@ -220,13 +220,18 @@ fn item_doc(
         ItemKind::Function(_) => ("function", Vec::new()),
         ItemKind::Struct { body, .. } => (
             "struct",
-            field_members(module, source_map, source_path, body),
+            match body {
+                StructBody::Newtype(field) => field_doc(module, source_map, source_path, field)
+                    .into_iter()
+                    .collect(),
+                StructBody::Record(fields) => {
+                    field_members(module, source_map, source_path, *fields)
+                }
+            },
         ),
         ItemKind::Enum { variants, .. } => (
             "enum",
-            variants
-                .as_slice(&module.arena.variants)
-                .iter()
+            active_variants(module, *variants)
                 .map(|variant| DocItem {
                     name: module.tokens.intern.get_str(variant.name).to_owned(),
                     kind: "variant",
@@ -234,19 +239,14 @@ fn item_doc(
                     docs: doc_text(source_map, variant.attributes, &module.arena.attrs)
                         .unwrap_or_default(),
                     source_path: source_path.to_owned(),
-                    line: variant.span.line(),
+                    line: variant.name_span.line(),
                     members: Vec::new(),
                 })
                 .collect(),
         ),
         ItemKind::Union { fields, .. } => (
             "union",
-            fields
-                .as_slice(&module.arena.fields)
-                .iter()
-                .filter(|field| field.visibility == Visibility::Pub)
-                .filter_map(|field| field_doc(module, source_map, source_path, field))
-                .collect(),
+            field_members(module, source_map, source_path, *fields),
         ),
         ItemKind::TypeAlias { .. } => ("type", Vec::new()),
         ItemKind::Const { .. } => ("const", Vec::new()),
@@ -277,7 +277,7 @@ fn item_doc(
                         docs: doc_text(source_map, member.attributes, &module.arena.attrs)
                             .unwrap_or_default(),
                         source_path: source_path.to_owned(),
-                        line: member.span.line(),
+                        line: member.name_span.as_ref().unwrap_or(&member.span).line(),
                         members: Vec::new(),
                     })
                 })
@@ -292,7 +292,7 @@ fn item_doc(
         signature: signature_text(source_map, &item.span),
         docs: doc_text(source_map, item.attributes, &module.arena.attrs).unwrap_or_default(),
         source_path: source_path.to_owned(),
-        line: item.span.line(),
+        line: item.name_span.as_ref().unwrap_or(&item.span).line(),
         members,
     })
 }
@@ -301,32 +301,63 @@ fn field_doc(
     module: &ParsedModule,
     source_map: &SourceMap,
     source_path: &str,
-    field: &crate::ast::Field,
+    field: &Field,
 ) -> Option<DocItem> {
+    if field.visibility != Visibility::Pub {
+        return None;
+    }
     Some(DocItem {
         name: module.tokens.intern.get_str(field.name?).to_owned(),
         kind: "field",
         signature: signature_text(source_map, &field.span),
         docs: doc_text(source_map, field.attributes, &module.arena.attrs).unwrap_or_default(),
         source_path: source_path.to_owned(),
-        line: field.span.line(),
+        line: field.name_span.as_ref().unwrap_or(&field.span).line(),
         members: Vec::new(),
     })
+}
+
+/// 字段的 cfg 位以整个 arena 的下标登记，不能从当前声明的第一个字段重新计数。
+pub fn active_fields(
+    module: &ParsedModule,
+    fields: AstRange<Field>,
+) -> impl Iterator<Item = &Field> {
+    fields
+        .as_slice(&module.arena.fields)
+        .iter()
+        .enumerate()
+        .filter_map(move |(offset, field)| {
+            module
+                .configured
+                .field_active(fields.start as usize + offset)
+                .then_some(field)
+        })
+}
+
+/// 只遍历当前配置保留的变体，维持声明顺序。
+pub fn active_variants(
+    module: &ParsedModule,
+    variants: AstRange<Variant>,
+) -> impl Iterator<Item = &Variant> {
+    variants
+        .as_slice(&module.arena.variants)
+        .iter()
+        .enumerate()
+        .filter_map(move |(offset, variant)| {
+            module
+                .configured
+                .variant_active(variants.start as usize + offset)
+                .then_some(variant)
+        })
 }
 
 fn field_members(
     module: &ParsedModule,
     source_map: &SourceMap,
     source_path: &str,
-    body: &StructBody,
+    fields: AstRange<Field>,
 ) -> Vec<DocItem> {
-    let fields: &[crate::ast::Field] = match body {
-        StructBody::Newtype(field) => std::slice::from_ref(field),
-        StructBody::Record(fields) => fields.as_slice(&module.arena.fields),
-    };
-    fields
-        .iter()
-        .filter(|field| field.visibility == Visibility::Pub)
+    active_fields(module, fields)
         .filter_map(|field| field_doc(module, source_map, source_path, field))
         .collect()
 }
@@ -349,7 +380,7 @@ fn trait_member_doc(
         signature: signature_text(source_map, &member.span),
         docs: doc_text(source_map, member.attributes, &module.arena.attrs).unwrap_or_default(),
         source_path: source_path.to_owned(),
-        line: member.span.line(),
+        line: member.name_span.as_ref().unwrap_or(&member.span).line(),
         members: Vec::new(),
     })
 }
@@ -416,7 +447,12 @@ fn lint_item(
     let kind: &str = match &item.kind {
         ItemKind::Function(_) => "函数",
         ItemKind::Struct { body, .. } => {
-            lint_fields(module, source_map, body, diagnostics);
+            match body {
+                StructBody::Newtype(field) => lint_field(module, source_map, field, diagnostics),
+                StructBody::Record(fields) => {
+                    lint_field_range(module, source_map, *fields, diagnostics)
+                }
+            }
             "类型"
         }
         ItemKind::Enum { .. } => "类型",
@@ -488,28 +524,13 @@ fn lint_item(
     );
 }
 
-fn lint_fields(
-    module: &ParsedModule,
-    source_map: &SourceMap,
-    body: &StructBody,
-    diagnostics: &mut Vec<Diagnostic>,
-) {
-    let fields: &[Field] = match body {
-        StructBody::Newtype(field) => std::slice::from_ref(field),
-        StructBody::Record(fields) => fields.as_slice(&module.arena.fields),
-    };
-    for field in fields {
-        lint_field(module, source_map, field, diagnostics);
-    }
-}
-
 fn lint_field_range(
     module: &ParsedModule,
     source_map: &SourceMap,
     fields: AstRange<Field>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    for field in fields.as_slice(&module.arena.fields) {
+    for field in active_fields(module, fields) {
         lint_field(module, source_map, field, diagnostics);
     }
 }

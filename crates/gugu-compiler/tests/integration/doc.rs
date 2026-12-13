@@ -12,6 +12,49 @@ fn single_file(compiler: &Compiler, source: &str) -> gugu_compiler::Compilation 
 }
 
 #[test]
+fn documentation_and_missing_docs_filter_members_using_their_arena_indices() {
+    let compiler = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS);
+    let source = include_str!("../fixtures/doc_cfg_members.gg");
+    let output = single_file(&compiler, source);
+    assert!(output.is_success(), "{:?}", output.diagnostics().items());
+    let world = output.docs().expect("缺少文档");
+    let module = world.modules.iter().find(|m| m.path == "main").unwrap();
+    for (name, expected) in [
+        ("Point", ["kept", "another"]),
+        ("Shade", ["Bright", "Warm"]),
+        ("Word", ["kept_word", "another_word"]),
+    ] {
+        let item = module.items.iter().find(|item| item.name == name).unwrap();
+        let members: Vec<_> = item
+            .members
+            .iter()
+            .map(|field| field.name.as_str())
+            .collect();
+        assert_eq!(members, expected);
+        for declaration in std::iter::once(item).chain(&item.members) {
+            let line = source.lines().nth(declaration.line as usize - 1).unwrap();
+            assert!(
+                line.contains(&declaration.name),
+                "{line:?} 缺少 {}",
+                declaration.name
+            );
+        }
+    }
+    let enabled = single_file(&compiler, &source.replace("cfg(test)", "cfg(not(test))"));
+    assert!(!enabled.is_success());
+    let errors: Vec<_> = enabled
+        .diagnostics()
+        .items()
+        .iter()
+        .filter(|diag| diag.code().to_string() == "E0063")
+        .map(|diag| diag.message().to_owned())
+        .collect();
+    assert_eq!(errors.len(), 2);
+    assert!(errors.iter().any(|msg| msg.contains("`removed`")));
+    assert!(errors.iter().any(|msg| msg.contains("`removed_word`")));
+}
+
+#[test]
 fn doc_world_and_missing_docs_contracts() {
     let compiler = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS);
 

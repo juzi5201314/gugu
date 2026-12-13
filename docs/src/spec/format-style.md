@@ -186,6 +186,8 @@ pub fn add(left: Point, right: Point) Point = Point {
 
 公共模块、公共函数、公共类型、公共字段、公共 trait、公共 trait 方法和公共常量应有有意义的 `///` 文档。编译器通过 `missing_docs` lint 报告缺失文档；生成模块和明确不对外承诺的内部项可以在其模块范围调整 lint 级别。
 
+`missing_docs` 只检查当前配置启用的声明。结构体和 union 中由 `cfg` 排除的公共字段不触发该 lint；切换配置后启用的字段重新参与检查。
+
 ## 命名与 API 风格
 
 ### 标识符命名
