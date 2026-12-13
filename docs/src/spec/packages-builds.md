@@ -139,6 +139,8 @@ workspace 共享根目录的 `gugu.lock` 和 `target/`。在根执行命令时�
 
 ## 依赖声明与别名
 
+依赖声明中的包名同样遵循 package 的短名和 `owner/name` 规则；用 `package` 指定包名时，声明的键作为别名。派生别名也不能是 `std`，包括测试、构建和按目标条件选择的依赖。
+
 依赖有三种语义范围：
 
 - `[dependencies]`：普通 target graph，可传递进入依赖闭世界。

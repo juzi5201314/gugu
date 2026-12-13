@@ -13,7 +13,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use gugu_compiler::{DependencyInput, DiagnosticCode, Project};
+use gugu_compiler::{DependencyInput, DependencySpec, DiagnosticCode, Project};
 use serde_json::json;
 
 use crate::{
@@ -533,29 +533,26 @@ fn deps_table_name(dev: bool, build: bool) -> Result<&'static str, String> {
     }
 }
 
-fn nested_table<'a>(
-    root: &'a mut toml::map::Map<String, toml::Value>,
-    dotted: &str,
-) -> &'a mut toml::map::Map<String, toml::Value> {
-    let mut current = root;
-    for (index, key) in dotted.split('.').enumerate() {
-        let _ = index;
-        let entry = current
+fn insert_dependency(
+    root: &mut toml::Value,
+    manifest: &Path,
+    section: &str,
+    alias: &str,
+    entry: toml::map::Map<String, toml::Value>,
+) -> Result<(), String> {
+    let value = toml::Value::Table(entry);
+    DependencySpec::validate_manifest_entry(alias, &value, manifest)
+        .map_err(|error| error.to_string())?;
+    let mut table = root.as_table_mut().ok_or("manifest 根必须是 table")?;
+    for key in section.split('.') {
+        table = table
             .entry(key.to_owned())
-            .or_insert_with(|| toml::Value::Table(toml::map::Map::new()));
-        let next = match entry {
-            toml::Value::Table(table) => table,
-            _ => {
-                *entry = toml::Value::Table(toml::map::Map::new());
-                match entry {
-                    toml::Value::Table(table) => table,
-                    _ => unreachable!(),
-                }
-            }
-        };
-        current = next;
+            .or_insert_with(|| toml::Value::Table(toml::map::Map::new()))
+            .as_table_mut()
+            .ok_or_else(|| format!("无法写入 [{section}]：已有字段 `{key}` 不是表"))?;
     }
-    current
+    table.insert(alias.to_owned(), value);
+    Ok(())
 }
 
 /// 按点分路径返回已存在的子表；任何一段缺失返回 None（不创建）。
@@ -694,21 +691,24 @@ pub(crate) fn run_add(
         );
     }
     if let Some(path) = path {
-        entry.insert(
-            "path".to_owned(),
-            toml::Value::String(path.display().to_string()),
-        );
+        let Some(path) = path.to_str() else {
+            return fail(format, 2, "依赖路径必须为 UTF-8");
+        };
+        let path = if cfg!(windows) {
+            path.replace('\\', "/")
+        } else {
+            path.to_owned()
+        };
+        entry.insert("path".to_owned(), toml::Value::String(path));
     } else if let Some(url) = git {
         entry.insert("git".to_owned(), toml::Value::String(url.to_owned()));
         if let Some((key, value)) = reference {
             entry.insert(key.to_owned(), toml::Value::String(value.to_owned()));
         }
     }
-    let table = nested_table(
-        root.as_table_mut().expect("manifest 根必须是 table"),
-        table_name,
-    );
-    table.insert(alias.to_owned(), toml::Value::Table(entry));
+    if let Err(error) = insert_dependency(&mut root, &manifest, table_name, alias, entry) {
+        return fail(format, 2, error);
+    }
     if let Err(code) = write_manifest(&manifest, &root, format) {
         return code;
     }
@@ -788,6 +788,51 @@ mod tests {
         assert_eq!(deps_table_name(true, false).unwrap(), "test-dependencies");
         assert_eq!(deps_table_name(false, true).unwrap(), "build.dependencies");
         assert!(deps_table_name(true, true).is_err());
+    }
+
+    #[test]
+    fn invalid_add_preserves_original_entries_and_non_table_fields() {
+        let manifest = Path::new("gugu.toml");
+        for (key, requirement, section) in [
+            ("std", "*", "dependencies"),
+            ("owner/std", "^1", "test-dependencies"),
+            ("broken/owner/pkg", "1", "dependencies"),
+            ("core", "oops", "dependencies"),
+            ("core", "1.2", "build.dependencies"),
+        ] {
+            let original: toml::Value =
+                toml::from_str("build = false\n[dependencies]\ncore = \"1\"").unwrap();
+            let mut root = original.clone();
+            let entry = toml::map::Map::from_iter([(
+                "version".into(),
+                toml::Value::String(requirement.into()),
+            )]);
+            assert!(
+                insert_dependency(&mut root, manifest, section, key, entry).is_err(),
+                "{key}"
+            );
+            assert_eq!(root, original);
+        }
+    }
+
+    #[test]
+    fn valid_add_creates_the_selected_section_only() {
+        let mut root: toml::Value = toml::from_str("[package]\nname = \"app\"").unwrap();
+        let entry =
+            toml::map::Map::from_iter([("version".into(), toml::Value::String("~1.2".into()))]);
+        insert_dependency(
+            &mut root,
+            Path::new("gugu.toml"),
+            "build.dependencies",
+            "owner/my-lib",
+            entry,
+        )
+        .unwrap();
+        assert_eq!(
+            root["build"]["dependencies"]["owner/my-lib"]["version"].as_str(),
+            Some("~1.2")
+        );
+        assert!(root.get("dependencies").is_none());
     }
 
     #[test]

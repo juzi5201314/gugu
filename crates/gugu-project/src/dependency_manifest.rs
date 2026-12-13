@@ -30,17 +30,10 @@ pub(super) fn package_metadata(
             path: relative_path(workspace_root, package.root()),
         },
     );
-    parse_manifest_metadata(
-        package.root(),
-        package.manifest(),
-        &raw,
-        id,
-        workspace_dependencies,
-    )
+    parse_manifest_metadata(package.manifest(), &raw, id, workspace_dependencies)
 }
 
 fn parse_manifest_metadata(
-    package_root: &Path,
     manifest_path: &Path,
     raw: &RawManifest,
     id: PackageId,
@@ -54,7 +47,6 @@ fn parse_manifest_metadata(
         raw.dependencies.as_ref(),
         DependencyDomain::Normal,
         None,
-        package_root,
         manifest_path,
         workspace_dependencies,
     )?;
@@ -63,7 +55,6 @@ fn parse_manifest_metadata(
         raw.test_dependencies.as_ref(),
         DependencyDomain::Test,
         None,
-        package_root,
         manifest_path,
         workspace_dependencies,
     )?;
@@ -79,7 +70,6 @@ fn parse_manifest_metadata(
                 table.get("dependencies").and_then(toml::Value::as_table),
                 DependencyDomain::Normal,
                 Some(condition.clone()),
-                package_root,
                 manifest_path,
                 workspace_dependencies,
             )?;
@@ -90,7 +80,6 @@ fn parse_manifest_metadata(
                     .and_then(toml::Value::as_table),
                 DependencyDomain::Test,
                 Some(condition),
-                package_root,
                 manifest_path,
                 workspace_dependencies,
             )?;
@@ -102,7 +91,6 @@ fn parse_manifest_metadata(
             build.get("dependencies").and_then(toml::Value::as_table),
             DependencyDomain::Build,
             None,
-            package_root,
             manifest_path,
             workspace_dependencies,
         )?;
@@ -118,7 +106,6 @@ fn parse_manifest_metadata(
                     table.get("dependencies").and_then(toml::Value::as_table),
                     DependencyDomain::Build,
                     Some(condition),
-                    package_root,
                     manifest_path,
                     workspace_dependencies,
                 )?;
@@ -135,7 +122,6 @@ fn parse_table<T>(
     table: Option<&T>,
     domain: DependencyDomain,
     target: Option<TargetCondition>,
-    package_root: &Path,
     manifest_path: &Path,
     workspace_dependencies: &BTreeMap<String, toml::Value>,
 ) -> Result<(), ProjectError>
@@ -145,37 +131,13 @@ where
     let Some(table) = table else {
         return Ok(());
     };
-    parse_entries(
-        output,
-        table,
-        domain,
-        target,
-        package_root,
-        manifest_path,
-        workspace_dependencies,
-    )
-}
-
-fn parse_entries<'entry, Entries>(
-    output: &mut Vec<DependencySpec>,
-    entries: Entries,
-    domain: DependencyDomain,
-    target: Option<TargetCondition>,
-    package_root: &Path,
-    manifest_path: &Path,
-    workspace_dependencies: &BTreeMap<String, toml::Value>,
-) -> Result<(), ProjectError>
-where
-    Entries: IntoIterator<Item = (&'entry String, &'entry toml::Value)>,
-{
-    for (alias, raw_value) in entries {
+    for (alias, raw_value) in table {
         let value = inherited_value(alias, raw_value, workspace_dependencies, manifest_path)?;
         output.push(parse_dependency(
             alias,
             &value,
             domain,
             target.clone(),
-            package_root,
             manifest_path,
         )?);
     }
@@ -274,12 +236,23 @@ fn dependency_version(
     })
 }
 
+impl DependencySpec {
+    /// 复用清单解析器校验待写入的独立依赖项。不展开 workspace 继承，也不访问磁盘或 registry。
+    pub fn validate_manifest_entry(
+        alias: &str,
+        value: &toml::Value,
+        manifest_path: &Path,
+    ) -> Result<(), ProjectError> {
+        // 声明域和目标条件只标记来源，不改变条目语法。
+        parse_dependency(alias, value, DependencyDomain::Normal, None, manifest_path).map(|_| ())
+    }
+}
+
 fn parse_dependency(
     alias: &str,
     value: &toml::Value,
     domain: DependencyDomain,
     target: Option<TargetCondition>,
-    _package_root: &Path,
     manifest_path: &Path,
 ) -> Result<DependencySpec, ProjectError> {
     let table = value.as_table();
@@ -310,6 +283,12 @@ fn parse_dependency(
         .and_then(toml::Value::as_str)
         .unwrap_or(alias)
         .to_owned();
+    let (owner, name) = package
+        .split_once('/')
+        .map_or((None, package.as_str()), |(owner, name)| {
+            (Some(owner), name)
+        });
+    manifest::validate_package_identity(owner, name, manifest_path)?;
     let version = dependency_version(alias, value, manifest_path)?;
     let path = table
         .and_then(|table| table.get("path"))
@@ -418,6 +397,12 @@ fn parse_dependency(
 
 fn normalize_alias(alias: &str, manifest_path: &Path) -> Result<String, ProjectError> {
     let alias = alias.rsplit('/').next().unwrap_or(alias).replace('-', "_");
+    if alias == "std" {
+        return Err(invalid_manifest(
+            manifest_path,
+            "package 不能声明保留依赖别名 `std`",
+        ));
+    }
     let mut bytes = alias.bytes();
     if !alias.is_empty()
         && (alias.starts_with('_') || bytes.next().is_some_and(|byte| byte.is_ascii_alphabetic()))
@@ -503,7 +488,6 @@ fn dependency_paths_reject_drive_prefixes_on_every_host() {
             &value,
             DependencyDomain::Normal,
             None,
-            Path::new("."),
             Path::new("gugu.toml"),
         );
         if valid {
@@ -518,5 +502,27 @@ fn dependency_paths_reject_drive_prefixes_on_every_host() {
                 "{path}",
             );
         }
+    }
+}
+
+#[test]
+fn dependency_alias_and_package_name_are_checked_independently() {
+    let manifest = Path::new("gugu.toml");
+    let entry: toml::Value =
+        toml::from_str("package = \"acme/json-lib\"\nversion = \"1.2\"").unwrap();
+    DependencySpec::validate_manifest_entry("json_v1", &entry, manifest).unwrap();
+    assert!(DependencySpec::validate_manifest_entry("std", &entry, manifest).is_err());
+    let version = toml::Value::String("1.2".to_owned());
+    for invalid in [
+        "owner/std",
+        "bad.owner/lib",
+        "acme/lib/extra",
+        "name-",
+        "9bad",
+    ] {
+        assert!(
+            DependencySpec::validate_manifest_entry(invalid, &version, manifest).is_err(),
+            "{invalid}"
+        );
     }
 }

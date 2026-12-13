@@ -178,16 +178,7 @@ pub(crate) fn build_package(manifest: &Path) -> Result<Package, ProjectError> {
             message: "[package].name 是必填字段".to_owned(),
         })?
         .clone();
-    validate_package_component(&name, "package.name", manifest)?;
-    if name == "std" {
-        return Err(ProjectError::InvalidManifest {
-            path: manifest.to_path_buf(),
-            message: "package 名 `std` 是保留名称".to_owned(),
-        });
-    }
-    if let Some(owner) = package.owner.as_deref() {
-        validate_package_component(owner, "package.owner", manifest)?;
-    }
+    validate_package_identity(package.owner.as_deref(), &name, manifest)?;
     reject_std_dependency(&raw, manifest)?;
     let root = manifest.parent().expect("manifest has a parent");
     let root = fs::canonicalize(root).map_err(|error| ProjectError::Io {
@@ -217,6 +208,24 @@ pub(crate) fn build_package(manifest: &Path) -> Result<Package, ProjectError> {
         declared_features,
         targets,
     ))
+}
+
+pub(crate) fn validate_package_identity(
+    owner: Option<&str>,
+    name: &str,
+    manifest: &Path,
+) -> Result<(), ProjectError> {
+    validate_package_component(name, "package.name", manifest)?;
+    if name == "std" {
+        return Err(ProjectError::InvalidManifest {
+            path: manifest.to_path_buf(),
+            message: "package 名 `std` 是保留名称".to_owned(),
+        });
+    }
+    if let Some(owner) = owner {
+        validate_package_component(owner, "package.owner", manifest)?;
+    }
+    Ok(())
 }
 
 fn validate_package_component(
