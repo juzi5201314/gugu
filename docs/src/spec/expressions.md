@@ -7,6 +7,8 @@
 
 控制流头部的最外层 `{` 开始其 body，因此直接在 `if`/`while` 条件、`match` 被匹配值或 `for` 迭代值中使用记录构造时，需要用括号消歧，例如 `for x in (Counter {}) { ... }`。括号、调用实参和下标等嵌套分隔范围内没有这一歧义，允许正常书写记录构造。
 
+例如 `if flags[i] { ... }`、`if prefix == text[..end] { ... }` 和 `for n in values[start..] { ... }` 中，紧邻块的方括号仍是下标或切片，不是泛型实参。下一行另起的块也不会把前一行的下标改成泛型实参。
+
 ```gugu
 use std.io.{print}
 use std.io as io2

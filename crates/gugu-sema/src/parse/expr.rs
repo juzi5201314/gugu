@@ -6,7 +6,7 @@ use super::super::ast::{
     SelectArmKind, Stmt, StmtId, StmtKind, UnOp,
 };
 use super::super::intern::Symbol;
-use super::super::token::TokenKind;
+use super::super::token::{Token, TokenKind};
 use super::{Mark, Parser, finish_extend};
 
 enum SelectCall {
@@ -635,13 +635,17 @@ impl Parser<'_> {
         } else {
             self.parse_path()
         };
-        if self.allow_struct && self.at(TokenKind::LBrace) && !self.newline_before_current() {
+        if self.starts_record_literal(self.current()) {
             self.bump();
             let fields = self.parse_field_expr_list();
             self.expect(TokenKind::RBrace, "结构体字面量需要 `}`");
             return self.push_expr(mark, ExprKind::Struct { path, fields });
         }
         self.push_expr(mark, ExprKind::Path(path))
+    }
+
+    fn starts_record_literal(&self, token: Token) -> bool {
+        self.allow_struct && token.kind == TokenKind::LBrace && !self.leading_newline(token)
     }
 
     fn looks_like_type_path_generics(&self) -> bool {
@@ -670,13 +674,13 @@ impl Parser<'_> {
                             TokenKind::RBracket => {
                                 depth = depth.saturating_sub(1);
                                 if depth == 0 {
-                                    return matches!(
-                                        self.tokens.get(index + offset + 1).map(|next| next.kind),
-                                        Some(
-                                            TokenKind::PathSep
-                                                | TokenKind::LBrace
-                                                | TokenKind::LParen
-                                        )
+                                    return self.tokens.get(index + offset + 1).is_some_and(
+                                        |next| {
+                                            matches!(
+                                                next.kind,
+                                                TokenKind::PathSep | TokenKind::LParen
+                                            ) || self.starts_record_literal(*next)
+                                        },
                                     );
                                 }
                             }

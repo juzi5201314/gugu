@@ -126,6 +126,15 @@ fn check_sequence_order(target: TargetName) {
 }
 
 #[test]
+fn control_headers_keep_indices_and_slices_before_the_body() {
+    check_iteration_output(
+        TargetName::X86_64Linux,
+        include_str!("fixtures/control_header_index.gg"),
+        "prefix\nsuffix\n1:50\n4\nrecord\nnested\n茶\n".as_bytes(),
+    );
+}
+
+#[test]
 fn ranges_slices_and_iteration_capture_inputs_on_x64() {
     check_sequence_order(TargetName::X86_64Linux);
 }

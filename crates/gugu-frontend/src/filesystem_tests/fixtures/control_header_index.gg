@@ -1,0 +1,28 @@
+//! 控制流的块不能把前面的下标误判为记录构造的泛型实参。
+
+use std.io.{println}
+
+struct Marker[T] { value: T }
+
+fn main() {
+    let words = "茶abc"
+    let boundary = 3
+    if "茶" == words[..boundary] { println("prefix") }
+    if "abc" == words[boundary..] { println("suffix") }
+    let flags = [true, false]
+    let index = 0
+    while flags[index] { index += 1 }
+    let values = [10, 20, 30]
+    let sum = 0
+    for n in values[index..] { sum += n }
+    match values[index + 1] {
+        30 => println(index, ":", sum),
+        _ => println("miss"),
+    }
+    let options = [Some(4), None]
+    if let Some(n) = options[0] { println(n) }
+    if (Marker[bool] { value: true }).value { println("record") }
+    if flags[Marker[int] { value: 0 }.value] { println("nested") }
+    let prefix = words[..boundary]
+    { println(prefix) }
+}
