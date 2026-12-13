@@ -269,6 +269,8 @@ runtime 契约签名的记录目录不计入 executable mono/GIR/LIR body 数量
 
 `gugu cache dir` 返回实际使用的编译缓存目录，而不是 `--cache-dir` 指定的上层目录。文本模式打印路径；`--format json` 输出一条 `cache-dir` 事件，`payload.dir` 是同一路径。`--quiet` 保留查询结果，`json-diagnostic-short` 不输出成功结果。
 
+`--format json` 下，`cache clean` 报告 `freed_bytes`，`cache gc` 报告 `evicted`、`freed_bytes` 和 `remaining_bytes`，`cache verify` 报告 `checked` 和 `quarantined`。计数与字节数都用整数，`--quiet` 不省略这些事件。校验发现并隔离损坏条目时仍报告统计，退出码为 `1`。`json-diagnostic-short` 不报告统计，隔离条目时改报一条 `cli-error`。
+
 ### `gugu explain <code>`
 
 解释诊断码或 lint 名。每个已登记诊断码和 lint 都必须提供非空的触发条件与修复建议；编译器内部不变量错误应指引用户报告最小复现。查询不区分大小写，lint 名 `large_copy`、`unused_must_use`、`missing_docs` 分别解析到 `E0056`、`E0061`、`E0063`；其余已登记 lint 使用原名称作为 `code` 和 `name`。
@@ -339,6 +341,7 @@ NDJSON，每行一个 JSON 对象。信封：
 - `fmt-diff` / `fmt-result`：格式化检查与结果
 - `doc-generated`：API 文档目录和包列表
 - `cache-dir`：编译缓存目录
+- `cache-clean` / `cache-gc` / `cache-verify`：编译缓存清空、回收和校验统计
 - `package-tree`：依赖树结果
 - `package-list`：归档文件列表
 - `publish-result`：package 发布结果

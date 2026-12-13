@@ -70,46 +70,90 @@ pub(crate) fn run_clean(
 pub(crate) fn run_cache(options: &crate::GlobalArgs, command: &CacheCommand) -> i32 {
     let format = options.format.unwrap_or_default();
     let store = ActionStore::new(cache_root(options));
-    match command {
+    let summary = match command {
         CacheCommand::Dir => {
             if let Some(result) = cache_dir_report(store.root(), format) {
                 println!("{result}");
             }
-            0
+            return 0;
         }
-        CacheCommand::Clean => match store.clean() {
-            Ok(freed) => {
-                if format == OutputFormat::Text && !options.quiet {
-                    println!("cleaned compile cache（{freed} bytes）");
+        CacheCommand::Clean => store
+            .clean()
+            .map(|freed_bytes| CacheSummary::Clean { freed_bytes }),
+        CacheCommand::Gc => store
+            .gc(ActionStore::capacity())
+            .map(|gc| CacheSummary::Gc {
+                evicted: gc.evicted,
+                freed_bytes: gc.freed_bytes,
+                remaining_bytes: gc.remaining_bytes,
+            }),
+        CacheCommand::Verify => store.verify().map(|verify| CacheSummary::Verify {
+            checked: verify.checked,
+            quarantined: verify.quarantined,
+        }),
+    };
+    let summary = match summary {
+        Ok(summary) => summary,
+        Err(error) => return report(format, &error),
+    };
+    if let Some(result) = summary.render(format, options.quiet) {
+        println!("{result}");
+    }
+    if let CacheSummary::Verify { quarantined, .. } = summary
+        && quarantined > 0
+    {
+        if format == OutputFormat::JsonDiagnosticShort {
+            emit_cli_error(
+                format,
+                &format!("编译缓存校验失败，已隔离 {quarantined} 条记录"),
+            );
+        }
+        return 1;
+    }
+    0
+}
+
+#[derive(Clone, Copy, serde::Serialize)]
+#[serde(tag = "reason", content = "payload")]
+enum CacheSummary {
+    #[serde(rename = "cache-clean")]
+    Clean { freed_bytes: u64 },
+    #[serde(rename = "cache-gc")]
+    Gc {
+        evicted: u32,
+        freed_bytes: u64,
+        remaining_bytes: u64,
+    },
+    #[serde(rename = "cache-verify")]
+    Verify { checked: u32, quarantined: u32 },
+}
+
+impl CacheSummary {
+    fn render(self, format: OutputFormat, quiet: bool) -> Option<String> {
+        use serde_json::json;
+        match format {
+            OutputFormat::JsonDiagnosticShort => None,
+            OutputFormat::Text if quiet => None,
+            OutputFormat::Text => Some(match self {
+                Self::Clean { freed_bytes } => {
+                    format!("cleaned compile cache（{freed_bytes} bytes）")
                 }
-                0
-            }
-            Err(error) => report(format, &error),
-        },
-        CacheCommand::Gc => match store.gc(ActionStore::capacity()) {
-            Ok(report) => {
-                if format == OutputFormat::Text && !options.quiet {
-                    println!(
-                        "gc: evicted {} entries（{} bytes），remaining {} bytes",
-                        report.evicted, report.freed_bytes, report.remaining_bytes
-                    );
+                Self::Gc {
+                    evicted,
+                    freed_bytes,
+                    remaining_bytes,
+                } => format!(
+                    "gc: evicted {evicted} entries（{freed_bytes} bytes），remaining {remaining_bytes} bytes"
+                ),
+                Self::Verify {
+                    checked,
+                    quarantined,
+                } => {
+                    format!("verify: checked {checked} entries，quarantined {quarantined}")
                 }
-                0
-            }
-            Err(error) => report(format, &error),
-        },
-        CacheCommand::Verify => match store.verify() {
-            Ok(report) => {
-                if format == OutputFormat::Text && !options.quiet {
-                    println!(
-                        "verify: checked {} entries，quarantined {}",
-                        report.checked, report.quarantined
-                    );
-                }
-                (report.quarantined > 0) as i32
-            }
-            Err(error) => report(format, &error),
-        },
+            }),
+            OutputFormat::Json => Some(json!(self).to_string()),
+        }
     }
 }
 
@@ -206,6 +250,49 @@ pub(crate) fn cache_root(options: &crate::GlobalArgs) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cache_maintenance_emits_one_numeric_summary_only_in_full_json() {
+        use serde_json::{Value, json};
+        for (summary, reason, payload) in [
+            (
+                CacheSummary::Clean { freed_bytes: 15 },
+                "cache-clean",
+                json!({"freed_bytes":15}),
+            ),
+            (
+                CacheSummary::Gc {
+                    evicted: 2,
+                    freed_bytes: 19,
+                    remaining_bytes: 5,
+                },
+                "cache-gc",
+                json!({"evicted":2,"freed_bytes":19,"remaining_bytes":5}),
+            ),
+            (
+                CacheSummary::Verify {
+                    checked: 7,
+                    quarantined: 1,
+                },
+                "cache-verify",
+                json!({"checked":7,"quarantined":1}),
+            ),
+        ] {
+            for quiet in [true, false] {
+                let event = summary.render(OutputFormat::Json, quiet).unwrap();
+                assert_eq!(
+                    serde_json::from_str::<Value>(&event).unwrap(),
+                    json!({"reason":reason,"payload":payload})
+                );
+                assert!(
+                    summary
+                        .render(OutputFormat::JsonDiagnosticShort, quiet)
+                        .is_none()
+                );
+                assert_eq!(summary.render(OutputFormat::Text, quiet).is_some(), !quiet);
+            }
+        }
+    }
 
     #[test]
     fn cache_dir_reports_the_effective_store_path_only_in_full_formats() {
