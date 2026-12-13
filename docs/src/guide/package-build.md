@@ -83,6 +83,44 @@ license = "MIT"
 
 如果包的说明文件不在默认位置，在 `[package]` 中设置 `readme = "docs/说明.md"`。即使只用 `include = ["src/**"]`，`gugu package --list` 仍应列出这份说明，但不会因此把 `docs/` 下的草稿一起收进来。
 
+## 按需启用依赖
+
+沿用上面的 `123-team`，在工作区根给 `app` 加一个可选的库：
+
+```text
+gugu new --lib codec
+gugu add -p app codec --path ../codec --optional
+gugu tree -p app --depth 1
+gugu tree -p app --depth 1 --features codec
+```
+
+第一次只会看到 `app → core`。第二次还会看到 `app → codec`，因为可选依赖自动提供了同名 feature。这里用 `-p app`，而不用 `--workspace`，是为了只看 `app` 引入了谁。`codec` 本身也是工作区成员。
+
+如果想让 `app` 的用户只选择功能，不必知道依赖名，在 `codec/gugu.toml` 末尾加上：
+
+```toml
+[features]
+simd = []
+```
+
+再在 `app/gugu.toml` 末尾加上：
+
+```toml
+[features]
+fast = ["codec/simd"]
+manual = ["dep:codec"]
+```
+
+```text
+gugu tree -p app --depth 1 --features fast
+gugu check -p app --features fast --frozen
+gugu tree -p app --depth 1 --features manual
+```
+
+`fast` 同时启用 `codec` 和它的 `simd`。第一条命令更新锁文件，第二条用相同的 feature 离线检查，不改写锁。换成 `manual` 后，依然有 `codec`，但不再请求 `simd`。对比两次 `tree` 后 `gugu.lock` 中 `codec` 的 `features.normal` 就能看出差别。
+
+只要清单里出现了 `dep:codec`，隐式的 `codec` 名称就不再可用。此时再传 `--features codec` 会报错，应改用 `--features fast` 或 `--features manual`。完整规则见[包、依赖与构建模型](../spec/packages-builds.md)。
+
 ## build.gg 与权限门
 
 包可以提供 `build.gg` 构建脚本生成源码模块（`emit_module` 的产物进编译闭包）。权限门默认关闭：构建脚本可直接读写宿主文件系统，需显式传 `--permission` 启用检查，再按 `--*-allows` 预授权：

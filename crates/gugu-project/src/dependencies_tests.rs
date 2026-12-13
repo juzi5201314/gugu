@@ -335,6 +335,70 @@ bundle = ["{reference}"]
 }
 
 #[test]
+fn forwarding_features_activates_the_optional_dependency_in_its_domain() {
+    let root = TempDir::new().unwrap();
+    let app = package(
+        &root,
+        "app",
+        r#"
+[package]
+name = "app"
+[test-dependencies]
+engine = { package = "acme/codec", version = "1", optional = true, default-features = false, features = ["base"] }
+[features]
+manual = ["dep:engine"]
+fast = ["engine/simd"]
+bundle = ["fast", "engine/portable"]
+broken = ["engine/missing"]
+"#,
+        &[("src/lib.gg", "")],
+    );
+    let project = Project::discover(app).unwrap();
+    let resolve = |feature: &str| {
+        let mut codec = registry_candidate("acme/codec", "1.0.0");
+        for name in ["base", "simd", "portable"] {
+            codec.features.insert(name.into(), Vec::new());
+        }
+        project.resolve_dependencies(ResolveOptions {
+            default_registry: "public".into(),
+            registry_packages: vec![codec],
+            root_features: [("app".into(), vec![feature.into()])].into(),
+            ..ResolveOptions::default()
+        })
+    };
+    assert_eq!(resolve("default").unwrap().packages.len(), 1);
+    assert!(
+        resolve("broken")
+            .unwrap_err()
+            .to_string()
+            .contains("missing")
+    );
+    let graph = resolve("bundle").unwrap();
+    let codec = graph
+        .packages
+        .iter()
+        .find(|pkg| pkg.id.name() == "acme/codec")
+        .unwrap();
+    assert_eq!(codec.features.len(), 1);
+    assert_eq!(
+        codec.features[&DependencyDomain::Test],
+        ["base", "portable", "simd"]
+    );
+    let app = graph
+        .packages
+        .iter()
+        .find(|pkg| pkg.id.name() == "app")
+        .unwrap();
+    assert_eq!(app.dependencies.len(), 1);
+    assert_eq!(app.dependencies[0].alias, "engine");
+    assert_eq!(app.dependencies[0].features, ["base", "portable", "simd"]);
+    assert_eq!(
+        app.features[&DependencyDomain::Test],
+        ["bundle", "default", "fast"]
+    );
+}
+
+#[test]
 fn explicit_feature_does_not_activate_a_dependency_just_because_the_names_match() {
     let root = TempDir::new().unwrap();
     let app = package(

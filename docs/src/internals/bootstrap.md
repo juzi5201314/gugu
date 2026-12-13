@@ -88,6 +88,8 @@ CLI 的 build/check、run/test/bench、doc 与 build task 把 `resolve_project_l
 
 解析上下文固定分为 target 普通图、target 测试图和 host build 图。普通依赖可由测试图和 build 图读取，test 依赖不传播给消费者，build 依赖只在 host 图激活；target 条件在 target 名上求值，build 条件在 host 名上求值。根 package 的 feature 请求、依赖 feature、`dep:` optional 引用和默认 feature 在各域内做并集，未声明 feature、source 候选缺失、版本无解和图循环都在进入 frontend 前报错。
 
+解析器按依赖别名收集 `alias/feature` 请求。在当前域与目标条件均匹配后，这些请求既使可选边生效，又与边上声明的 feature 取并集；不会把子包的 feature 名加入父包。
+
 每个解析节点第一次激活时都要检查依赖边，不能把空 feature 集当成已经完成解析。再次访问同一节点时，只有新增 feature 才需要重新展开；在处理依赖边前先标记节点已激活，循环由最终图检查统一报告。
 
 `RootResolution` 以包名、版本和工作区相对路径匹配当前根的锁记录。目标预选、编译、执行和文档生成使用解析后的 feature 集，而不是只看命令行列出的名称。普通目标读取 normal 域，测试、基准和示例读取 test 域，构建任务读取 build 域。`--all-targets` 中各目标仍各自检查 `required-features`。

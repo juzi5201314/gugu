@@ -621,6 +621,7 @@ fn refresh_edges(
     let mut dependencies = state.nodes[node_index].metadata.dependencies.clone();
     dependencies.sort();
     for dependency in dependencies {
+        let forwarded = dependency_features.get(&dependency.alias);
         if !active_declaration(domain, root, dependency.domain)
             || dependency.target.as_ref().is_some_and(|condition| {
                 !condition.matches(if domain == DependencyDomain::Build {
@@ -629,7 +630,7 @@ fn refresh_edges(
                     &context.target
                 })
             })
-            || (dependency.optional && !optional.contains(&dependency.alias))
+            || (dependency.optional && !optional.contains(&dependency.alias) && forwarded.is_none())
         {
             continue;
         }
@@ -637,7 +638,7 @@ fn refresh_edges(
         if dependency.default_features {
             child_features.insert("default".to_owned());
         }
-        if let Some(requested) = dependency_features.get(&dependency.alias) {
+        if let Some(requested) = forwarded {
             child_features.extend(requested.iter().cloned());
         }
         let edge = state.edges.iter().position(|edge| {
