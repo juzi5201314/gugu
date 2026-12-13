@@ -375,8 +375,11 @@ pub(crate) enum Command {
     Explain { code: String },
     /// 打印版本信息。
     Version,
-    /// 打印帮助。
-    Help { command: Option<String> },
+    /// 按命令路径显示帮助，例如 gugu help cache dir。
+    Help {
+        #[arg(value_name = "COMMAND")]
+        path: Vec<String>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -514,11 +517,11 @@ fn execute(cli: Cli, internal: bool) -> i32 {
         return 0;
     }
     let Some(command) = cli.command else {
-        return print_help(None);
+        return print_help(&[], &cli.global);
     };
 
     match command {
-        Command::Help { command } => return print_help(command.as_deref()),
+        Command::Help { path } => return print_help(&path, &cli.global),
         Command::Version => {
             let format = match resolve_format(&cli.global) {
                 Ok(format) => format,
@@ -653,20 +656,30 @@ fn help_tree() -> clap::Command {
     root
 }
 
-fn print_help(command_name: Option<&str>) -> i32 {
+fn help_topic<'a>(
+    mut command: &'a mut clap::Command,
+    path: &[String],
+) -> Result<&'a mut clap::Command, String> {
+    for name in path {
+        command = command
+            .find_subcommand_mut(name)
+            .ok_or_else(|| format!("未知帮助主题 `{}`", path.join(" ")))?;
+    }
+    Ok(command)
+}
+
+fn print_help(path: &[String], options: &GlobalArgs) -> i32 {
     let mut root = help_tree();
-    let command = if let Some(name) = command_name {
-        let Some(subcommand) = root.find_subcommand_mut(name) else {
-            emit_cli_error(OutputFormat::Text, &format!("未知帮助主题 `{name}`"));
-            return 2;
-        };
-        subcommand
-    } else {
-        &mut root
+    let command = match help_topic(&mut root, path) {
+        Ok(command) => command,
+        Err(error) => return commands::fail(resolve_format(options).unwrap_or_default(), 2, error),
     };
     if command.print_help().is_err() {
-        eprintln!("无法输出帮助");
-        return 101;
+        return commands::fail(
+            resolve_format(options).unwrap_or_default(),
+            101,
+            "无法输出帮助",
+        );
     }
     0
 }

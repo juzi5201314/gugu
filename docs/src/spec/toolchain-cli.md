@@ -239,7 +239,9 @@ runtime 契约签名的记录目录不计入 executable mono/GIR/LIR body 数量
 
 ### `gugu help [command]`
 
-`gugu help <command>` 与 `gugu <command> --help` 显示同一份帮助，包含完整的 `gugu <command>` 用法、子命令参数和继承的全局选项。例如，`gugu help fmt` 说明 `--check` 只检查不写回、发现差异时退出码为 `1`，以及 `--all` 选择工作区全部成员。查看帮助无需进入项目目录，也不会执行对应命令。未知帮助主题返回退出码 `2`。
+`gugu help <command>` 与 `gugu <command> --help` 显示同一份帮助，包含完整的 `gugu <command>` 用法、子命令参数和继承的全局选项。例如，`gugu help fmt` 说明 `--check` 只检查不写回、发现差异时退出码为 `1`，以及 `--all` 选择工作区全部成员。查看帮助无需进入项目目录，也不会执行对应命令。
+
+命令有下一级时，可继续写子命令名。例如 `gugu help cache dir` 等同于 `gugu cache dir --help`；`gugu help cache clean` 只显示用法，不会清理缓存。成功查询始终显示帮助文本。未知主题返回退出码 `2`，错误中包含完整查询路径。`--format json` 和 `--format json-diagnostic-short` 下，未知主题以 `cli-error` 事件报告。
 
 ## 单文件编译模式
 

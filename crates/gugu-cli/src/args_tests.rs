@@ -14,6 +14,42 @@ fn named_help_matches_direct_help_for_every_subcommand() {
 }
 
 #[test]
+fn nested_help_uses_the_same_command_and_global_options_as_direct_help() {
+    let mut root = super::help_tree();
+    for leaf in ["clean", "gc", "verify", "dir"] {
+        let cli = Cli::try_parse_from(["gugu", "help", "cache", leaf]).unwrap();
+        let Some(Command::Help { path }) = cli.command else {
+            panic!("帮助查询不应分发到缓存操作");
+        };
+        assert_eq!(path, ["cache", leaf]);
+        let topic = super::help_topic(&mut root, &path).unwrap();
+        let named = topic.render_help().to_string();
+        let direct = Cli::try_parse_from(["gugu", "cache", leaf, "--help"]).unwrap_err();
+        assert_eq!(direct.kind(), clap::error::ErrorKind::DisplayHelp);
+        assert_eq!(named, direct.to_string());
+        assert!(named.contains(&format!("Usage: gugu cache {leaf}")));
+        assert!(named.contains("--format"));
+    }
+}
+
+#[test]
+fn help_reports_the_entire_unknown_topic_instead_of_falling_back_to_an_ancestor() {
+    let mut root = super::help_tree();
+    assert_eq!(
+        super::help_topic(&mut root, &[]).unwrap().get_name(),
+        "gugu"
+    );
+    for invalid in ["unknown", "cache unknown", "cache dir extra", "fmt extra"] {
+        let path = invalid
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let error = super::help_topic(&mut root, &path).unwrap_err();
+        assert_eq!(error, format!("未知帮助主题 `{invalid}`"));
+    }
+}
+
+#[test]
 fn scaffold_bin_is_a_flag_without_a_target_name() {
     for arguments in [
         ["gugu", "new", "--bin", "demo"],
