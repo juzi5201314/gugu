@@ -209,6 +209,7 @@ impl Bytes {
 
     pub fn len(self: &Self) int = self.data.len()
     pub fn is_empty(self: &Self) bool = self.data.len() == 0
+    pub fn is_ascii(self: &Self) bool = ascii_bytes(self.data)
     pub fn thaw(self: &Self) ByteBuffer {
         if self.is_empty() { return ByteBuffer::new() }
         ByteBuffer { sealed: true, data: self.data, length: self.len() }
@@ -504,6 +505,7 @@ impl string {
     pub fn len(self: &Self) int = string_data(*self).len()
     pub fn cap(self: &Self) int = string_data(*self).len()
     pub fn is_empty(self: &Self) bool = string_data(*self).len() == 0
+    pub fn is_ascii(self: &Self) bool = ascii_bytes(string_data(*self))
     pub fn clear(self: &Self) { *self = "" }
 
     pub fn reserve(self: &Self, additional: int) {
@@ -714,7 +716,7 @@ const LV_STRIDE: uint = V_COUNT * T_COUNT
 const HANGUL_COUNT: uint = L_COUNT * LV_STRIDE
 
 fn normalize_text(text: string, form: NormalizationForm) string {
-    if is_ascii(text) { return text }
+    if text.is_ascii() { return text }
 
     let (compatible, compose) = match form {
         NormalizationForm::NFC => (false, true),
@@ -730,8 +732,7 @@ fn normalize_text(text: string, form: NormalizationForm) string {
     encode(&buffer)
 }
 
-fn is_ascii(text: string) bool {
-    let bytes = string_data(text)
+fn ascii_bytes(bytes: &[byte]) bool {
     for index in 0..bytes.len() {
         if bytes[index] >= 128 { return false }
     }

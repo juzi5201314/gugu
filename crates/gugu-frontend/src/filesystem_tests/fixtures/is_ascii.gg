@@ -1,0 +1,16 @@
+//! 按当前视图判断字符串和原始字节是否是 ASCII。
+use std.io.{println}
+use std.text.{Bytes, NormalizationForm}
+
+fn main() {
+    let text = "éA\0\u{7f}茶"
+    let part = text[2..5]
+    let view = text.bytes_view().slice(2..5)
+    text.clear()
+    println(text.is_ascii(), ":", part.is_ascii(), ":", view.is_ascii())
+    println("茶".is_ascii(), ":", "aé".is_ascii(), ":", "A🍵".bytes_view().is_ascii())
+    let data: [byte; 4] = [byte(0xff), byte(0), byte(127), byte(128)]
+    let raw = Bytes::copy_from(&data)
+    println(raw.is_ascii(), ":", raw.slice(1..3).is_ascii(), ":", raw.slice(2..2).is_ascii())
+    println(Bytes::new().is_ascii(), ":", part.normalize(NormalizationForm.NFKC) == part)
+}

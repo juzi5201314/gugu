@@ -183,6 +183,7 @@ fn with_capacity(capacity: int) string
 fn len(self: &Self) int
 fn cap(self: &Self) int
 fn is_empty(self: &Self) bool
+fn is_ascii(self: &Self) bool
 fn clear(self: &Self)
 fn reserve(self: &Self, additional: int)
 fn shrink_to_fit(self: &Self)
@@ -212,6 +213,8 @@ fn normalize(self: &Self, form: NormalizationForm) string
 ```
 
 `len`、capacity、range 与修改位置都按 byte 计。`char_at` 按 Unicode scalar 计并允许线性复杂度；需要全量处理时使用 `chars()`。`cap()` 不小于 `len()`；`with_capacity`、`reserve` 与 `shrink_to_fit` 只是容量提示，不改变内容。负 capacity、负 additional 或用于访问元素的负索引 panic。`insert`、`remove`、`truncate`、`replace_range` 和 string range 的端点必须在范围内且位于 UTF-8 scalar 边界，否则 panic。
+
+`string.is_ascii()` 与 `Bytes.is_ascii()` 只检查当前视图：所有字节都小于 128 时返回 `true`，空视图也返回 `true`。NUL 和 DEL 都属于 ASCII；原始字节不要求是合法 UTF-8。检查最多线性扫描一次，遇到首个非 ASCII 字节即可返回，无须分配或复制内容。
 
 `is_char_boundary(i)` 在常数时间内判断 `i` 能否作为当前字符串的 UTF-8 切片端点。0 和 `len()` 均为合法端点；负数、超过长度的偏移和落在续字节上的位置均返回 `false`，不触发 panic。
 
@@ -268,6 +271,7 @@ fn new() Bytes
 fn copy_from(source: &[byte]) Bytes
 fn len(self: &Self) int
 fn is_empty(self: &Self) bool
+fn is_ascii(self: &Self) bool
 fn get(self: &Self, index: int) Option[byte]
 fn slice(self: &Self, range: Range) Bytes
 fn split_at(self: &Self, index: int) (Bytes, Bytes)

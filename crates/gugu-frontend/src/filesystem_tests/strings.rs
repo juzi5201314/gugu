@@ -184,6 +184,24 @@ fn byte_string_literals_form_byte_arrays() {
 }
 
 #[test]
+fn is_ascii_uses_only_the_current_string_or_byte_view() {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/is_ascii.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    assert_eq!(
+        run_case(&compiled, "main"),
+        "true:true:true\nfalse:false:false\nfalse:true:true\ntrue:true\n",
+    );
+}
+
+#[test]
 fn char_indices_and_boundary_queries_use_the_current_utf8_snapshot() {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",
