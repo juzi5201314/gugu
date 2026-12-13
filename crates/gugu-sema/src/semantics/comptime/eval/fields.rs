@@ -64,7 +64,7 @@ impl Model<'_> {
     ) -> Result<Ty, Diagnostic> {
         let span = &self.modules[module].arena.exprs[expr.0 as usize].span;
         let names = self.path(module, path);
-        let (mut ty, offset) =
+        let (ty, offset) =
             if let Some(root) = self.local_root_type(module, expr, path, stack, locals, lexical)? {
                 (root, 1)
             } else {
@@ -81,7 +81,53 @@ impl Model<'_> {
                 };
                 (self.declared_constant_type(def, span, stack)?, end)
             };
-        for field in &names[offset..] {
+        self.project_constant_field_type(module, span, ty, &names[offset..])
+    }
+
+    // 路径末段是方法名，只投影接收者的字段；不能把同名的自由函数或普通方法当作反射。
+    pub(in super::super) fn type_id_method_path(
+        &self,
+        module: usize,
+        callee: ExprId,
+        path: PathId,
+        stack: &mut Vec<DefRef>,
+        locals: &[(Symbol, Ty)],
+        lexical: bool,
+    ) -> bool {
+        let parts = self.path(module, path);
+        let Some((_, names)) = parts.split_last() else {
+            return false;
+        };
+        if names.is_empty() || self.plain_root_name(module, path).is_none() {
+            return false;
+        }
+        let span = &self.modules[module].arena.exprs[callee.0 as usize].span;
+        let (ty, offset) = match self.local_root_type(module, callee, path, stack, locals, lexical)
+        {
+            Ok(Some(ty)) => (ty, 1),
+            Ok(None) => {
+                let Some((def, end)) = self.constant_receiver_definition(module, names) else {
+                    return false;
+                };
+                let Ok(ty) = self.declared_constant_type(def, span, stack) else {
+                    return false;
+                };
+                (ty, end)
+            }
+            Err(_) => return false,
+        };
+        self.project_constant_field_type(module, span, ty, &names[offset..])
+            .is_ok_and(|ty| ty.strip_refs() == &Ty::TypeId)
+    }
+
+    fn project_constant_field_type(
+        &self,
+        module: usize,
+        span: &crate::Span,
+        mut ty: Ty,
+        fields: &[&str],
+    ) -> Result<Ty, Diagnostic> {
+        for field in fields {
             let Some((_, field_ty, public)) = self.find_field(&ty, field) else {
                 return Err(self.error_at(span, "常量类型没有该字段"));
             };

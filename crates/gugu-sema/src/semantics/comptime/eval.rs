@@ -430,6 +430,22 @@ impl Model<'_> {
         self.constant_type_scoped(module, expr, stack, &mut Vec::new(), false)
     }
 
+    // 阶段扫描不持有求值帧，必须从词法上下文恢复形参和局部绑定的类型。
+    pub(super) fn phase_operand_type(
+        &self,
+        module: usize,
+        expr: ExprId,
+        const_stack: &[DefRef],
+    ) -> Result<Ty, Diagnostic> {
+        self.constant_type_scoped(
+            module,
+            expr,
+            &mut const_stack.to_vec(),
+            &mut Vec::new(),
+            true,
+        )
+    }
+
     fn constant_type_scoped(
         &self,
         module: usize,
@@ -599,6 +615,11 @@ impl Model<'_> {
                                 Box::new(byte),
                                 ArrayLength::Known(bytes.len() as u64),
                             ));
+                        }
+                        if let Some(method @ ("name" | "as_int")) = segments.last().copied()
+                            && self.type_id_method_path(module, callee, path, stack, locals, lexical)
+                        {
+                            return Ok(if method == "name" { Ty::String } else { Ty::int() });
                         }
                         if segments.len() >= 2
                             && segments[segments.len() - 1] == "len"
@@ -1769,21 +1790,43 @@ impl Model<'_> {
         receiver: &ConstantValue,
         name: &str,
         arguments: &[ConstantValue],
-    ) -> EvalResult<Option<ConstantValue>> {
-        if name != "len" {
-            return Ok(None);
+    ) -> EvalResult<ConstantValue> {
+        if let ConstantValue::Type(ty) = receiver {
+            if !arguments.is_empty() {
+                return Err(self.fail(module, expression, "TypeId 方法不接收参数"));
+            }
+            return match name {
+                "name" => Ok(ConstantValue::String(self.describe(ty))),
+                "as_int" => Err(Diagnostic::error(
+                    DiagnosticCode::LateComptime,
+                    "TypeId.as_int 只能在类型集合冻结后求值",
+                    Some(
+                        self.modules[module].arena.exprs[expression.0 as usize]
+                            .span
+                            .clone(),
+                    ),
+                )
+                .into()),
+                _ => Err(self.fail(module, expression, "未知 TypeId 方法")),
+            };
         }
+        let len = match (name, receiver) {
+            ("len", ConstantValue::String(text)) => text.len(),
+            ("len", ConstantValue::Array(values)) => values.len(),
+            _ => {
+                return Err(self.fail(
+                    module,
+                    expression,
+                    &format!("无法在编译期调用方法 `{name}`"),
+                ));
+            }
+        };
         if !arguments.is_empty() {
             return Err(self.fail(module, expression, "len 方法不接收参数"));
         }
-        let len = match receiver {
-            ConstantValue::String(text) => text.len(),
-            ConstantValue::Array(values) => values.len(),
-            _ => return Ok(None),
-        };
-        Ok(Some(ConstantValue::Int(i128::try_from(len).map_err(
-            |_| self.fail(module, expression, "comptime 长度超出 int 可表示范围"),
-        )?)))
+        Ok(ConstantValue::Int(i128::try_from(len).map_err(|_| {
+            self.fail(module, expression, "comptime 长度超出 int 可表示范围")
+        })?))
     }
 
     fn call_value(
@@ -1833,30 +1876,8 @@ impl Model<'_> {
         if let ExprKind::Field { base, name } = arena.exprs[callee.0 as usize].kind {
             let method = self.name(module, name);
             let receiver = self.value(module, base, state)?;
-            if method == "len" {
-                let arguments = self.value_list(module, args, state)?;
-                if let Some(value) =
-                    self.builtin_method_value(module, expression, &receiver, method, &arguments)?
-                {
-                    return Ok(value);
-                }
-            }
-            if args.len != 0 {
-                return Err(self.fail(module, expression, "TypeId 方法不接收参数"));
-            }
-            let ConstantValue::Type(ty) = receiver else {
-                return Err(self.fail(module, expression, "comptime 方法要求 TypeId"));
-            };
-            return match method {
-                "name" => Ok(ConstantValue::String(self.describe(&ty))),
-                "as_int" => Err(Diagnostic::error(
-                    DiagnosticCode::LateComptime,
-                    "TypeId.as_int 只能在类型集合冻结后求值",
-                    Some(span),
-                )
-                .into()),
-                _ => Err(self.fail(module, expression, "未知 TypeId 方法")),
-            };
+            let arguments = self.value_list(module, args, state)?;
+            return self.builtin_method_value(module, expression, &receiver, method, &arguments);
         }
         let ExprKind::Path(path) = arena.exprs[callee.0 as usize].kind else {
             return Err(self.fail(module, expression, "comptime 只支持直接路径调用"));
@@ -1876,12 +1897,8 @@ impl Model<'_> {
             if let Some(receiver) = receiver {
                 let method = segments[segments.len() - 1];
                 let arguments = self.value_list(module, args, state)?;
-                if let Some(value) =
-                    self.builtin_method_value(module, expression, &receiver, method, &arguments)?
-                {
-                    return Ok(value);
-                }
-                return Err(self.fail(module, expression, "无法在编译期解析被调函数"));
+                return self
+                    .builtin_method_value(module, expression, &receiver, method, &arguments);
             }
         }
         if segments == ["panic"] {

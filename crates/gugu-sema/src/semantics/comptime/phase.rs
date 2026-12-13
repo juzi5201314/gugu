@@ -62,14 +62,27 @@ impl Model<'_> {
                 match arena.exprs[base.0 as usize].kind {
                     ExprKind::Field { base, name } if self.name(module, name) == "as_int" => {
                         if self
-                            .constant_type_inner(module, base, &mut const_stack.to_vec())
-                            .map_or(true, |ty| ty == super::super::Ty::TypeId)
+                            .phase_operand_type(module, base, const_stack)
+                            .map_or(true, |ty| ty.strip_refs() == &super::super::Ty::TypeId)
                         {
                             return true;
                         }
                     }
                     ExprKind::Path(path) => {
-                        if let Ok(def) = self.resolve(module, &self.path(module, path))
+                        let segments = self.path(module, path);
+                        if segments.last() == Some(&"as_int")
+                            && self.type_id_method_path(
+                                module,
+                                base,
+                                path,
+                                &mut const_stack.to_vec(),
+                                &[],
+                                true,
+                            )
+                        {
+                            return true;
+                        }
+                        if let Ok(def) = self.resolve(module, &segments)
                             && let ItemKind::Function(function) =
                                 self.modules[def.module].arena.items[def.item.0 as usize].kind
                             && let FnBody::Block(body) | FnBody::Eq(body) =
@@ -86,7 +99,7 @@ impl Model<'_> {
             ExprKind::Binary { lhs, rhs, op } => {
                 if matches!(op, BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge)
                     && self
-                        .constant_type_inner(module, lhs, &mut const_stack.to_vec())
+                        .phase_operand_type(module, lhs, const_stack)
                         .is_ok_and(|ty| ty == super::super::Ty::TypeId)
                 {
                     return true;

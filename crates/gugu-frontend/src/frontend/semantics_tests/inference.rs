@@ -58,6 +58,58 @@ fn constant_local_paths_reject_unknown_fields_and_invalid_length_queries() {
 }
 
 #[test]
+fn type_id_numbers_in_unselected_branches_are_not_early_lengths() {
+    for call in [
+        "ID.as_int()",
+        "(ID).as_int()",
+        "number(ID)",
+        "{ let id = ID; if id < type_id[bool]() { 1 } else { 2 } }",
+    ] {
+        let source = format!(
+            "fn number(id: TypeId) int = id.as_int()\n\
+             const ID = type_id[int]()\n\
+             const N = if true {{ 3 }} else {{ {call} }}\n\
+             fn main() {{ let data: [byte; N] = [0; 3]; _ = data }}"
+        );
+        let errors = frontend(&[("main.gg", &source)], &QueryEngine::new()).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.code() == crate::DiagnosticCode::LateComptime),
+            "{source}: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn same_name_record_method_does_not_require_a_frozen_type_number() {
+    for target in ["value", "(value)"] {
+        let source = format!(
+            "struct Tag {{ x: int }}\n\
+             impl Tag {{ fn as_int(self: Self) int = self.x }}\n\
+             fn bound(value: Tag) int = if true {{ 3 }} else {{ {target}.as_int() }}\n\
+             fn main() {{ let a: [byte; bound(Tag {{ x: 1 }})] = [0; 3]; _ = a }}"
+        );
+        assert!(accepts(&source), "{source}");
+    }
+}
+
+#[test]
+fn unsupported_record_methods_are_not_reported_as_type_id_operations() {
+    let source = "struct Tag { value: int }\n\
+                  impl Tag { fn len(self: Self, n: int) int = self.value + n }\n\
+                  const N = (Tag { value: 3 }).len(4)\nfn main() { _ = N }";
+    let errors = frontend(&[("main.gg", source)], &QueryEngine::new()).unwrap_err();
+    assert!(
+        errors.iter().any(|error| {
+            error.code() == crate::DiagnosticCode::InvalidExpression
+                && error.message().contains("无法在编译期调用方法 `len`")
+        }),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn inferred_constant_calls_distinguish_forward_references_and_shape_conflicts() {
     fn check(source: &str, expected: Option<crate::DiagnosticCode>) {
         let errors = frontend(&[("main.gg", source)], &QueryEngine::new())

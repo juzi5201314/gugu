@@ -155,6 +155,8 @@ comptime `TypeId.as_int()` 数值结果的表达式属于 **late comptime**，�
 值的 `const`/`static` 仍必须在早期固定其类型与存储形状，只能在 late 阶段填写允许的值；
 需要早期结果的使用位置不能引用它。
 
+`TypeId` 接收者可以来自局部绑定、函数形参、模块常量或记录字段。`id.name()` 和 `(id).name()` 都能在早期取得名称；`id.as_int()` 与 `(id).as_int()` 都依赖冻结后的编号。对类型标识符做序比较也需要冻结编号，判断相等则不需要。未选中的分支也参与阶段判定，例如 `if true { 3 } else { id.as_int() }` 不能用作数组长度。其它类型的同名方法不因此成为 `TypeId` 操作。
+
 late comptime 的可发布标量固定为 `bool`、`char`、全部内建整数、`f32`/`float` 和
 `TypeId`；不包含 string、引用、raw pointer、函数值、句柄或资源。已经由早期 comptime
 固定形状的元组、数组或结构体常量可以包含这些 late 标量叶值。显式 `comptime` 块或表达式

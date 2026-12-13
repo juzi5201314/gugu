@@ -1,0 +1,29 @@
+//! TypeId 的方法对常量路径、结构体字段和函数形参一致。
+use std.io.{println}
+
+struct Meta {
+    kind: TypeId
+}
+
+fn label(id: TypeId) string = id.name()
+fn number(id: TypeId) int = id.as_int()
+
+const ID = type_id[int]()
+const ITEM = Meta {
+    kind: type_id[bool]()
+}
+const WIDTH = ID.name().len()
+const FIRST = label(ID)
+const NEXT = ITEM.kind.name()
+const LOCAL = comptime {
+    let id = type_id[string]()
+    id.name()
+}
+const DENSE = ID.as_int()
+const OTHER = number(ITEM.kind)
+
+fn main() {
+    let marks: [byte; WIDTH] = [0; 3]
+    println(FIRST, ":", NEXT, ":", LOCAL, ":", marks.len())
+    println(DENSE == type_id[int]().as_int(), ":", OTHER == type_id[bool]().as_int(), ":", DENSE != OTHER)
+}

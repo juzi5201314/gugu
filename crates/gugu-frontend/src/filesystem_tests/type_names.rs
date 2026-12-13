@@ -22,6 +22,16 @@ fn windows_runtime_type_names_resolve_to_the_image_type_section() {
 }
 
 #[test]
+fn type_id_method_paths_resolve_names_early_and_numbers_after_freeze() {
+    let output: Vec<_> =
+        super::printing::output(include_str!("fixtures/type_id_receivers.gg"), &[])
+            .into_iter()
+            .flat_map(|(_, bytes)| bytes)
+            .collect();
+    assert_eq!(output, b"int:bool:string:3\ntrue:true:true\n");
+}
+
+#[test]
 fn type_id_formatting_uses_canonical_names_in_values_and_aggregates() {
     let compiled = Compiler::shared().compile_full_for_test(CompileRequest::single_file(
         "main.gg",
