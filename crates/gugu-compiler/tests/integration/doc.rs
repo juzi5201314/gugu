@@ -12,6 +12,43 @@ fn single_file(compiler: &Compiler, source: &str) -> gugu_compiler::Compilation 
 }
 
 #[test]
+fn generated_doc_links_use_the_host_macro_but_signatures_keep_their_own_source() {
+    let compiler = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS);
+    let output = single_file(&compiler, include_str!("../fixtures/doc_macro_links.gg"));
+    assert!(output.is_success(), "{:?}", output.diagnostics().items());
+    let world = output.docs().expect("缺少文档");
+    let module = world.modules.iter().find(|m| m.path == "main").unwrap();
+    let items: Vec<_> = module
+        .items
+        .iter()
+        .flat_map(|item| std::iter::once(item).chain(&item.members))
+        .collect();
+    assert_eq!(
+        items
+            .iter()
+            .map(|item| (item.name.as_str(), item.line))
+            .collect::<Vec<_>>(),
+        [
+            ("first", 3),
+            ("Code", 5),
+            ("Point", 5),
+            ("x", 5),
+            ("State", 5),
+            ("Empty", 5),
+            ("Value", 5),
+            ("ProbeSource", 5),
+            ("Tag", 5),
+            ("read", 5),
+            ("last", 34),
+        ]
+    );
+    assert!(items.iter().all(|item| item.source_path == "main.gg"));
+    assert_eq!(items[1].signature, "pub type Code = u32");
+    assert_eq!(items[3].docs, "横坐标。");
+    assert_eq!(items[8].signature, "type Tag = u32");
+}
+
+#[test]
 fn documentation_and_missing_docs_filter_members_using_their_arena_indices() {
     let compiler = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS);
     let source = include_str!("../fixtures/doc_cfg_members.gg");

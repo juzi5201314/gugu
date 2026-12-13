@@ -1,0 +1,36 @@
+//! 展开后保留真实文档和签名；源码链接回到声明的宿主位置。
+/// 普通函数。
+pub fn first() int = 1
+
+comptime source {
+    std.syntax.parse_items(raw"""/// 别名。
+pub type Code = u32
+
+/// 记录。
+pub struct Point {
+    /// 横坐标。
+    pub x: int,
+}
+
+/// 状态。
+pub enum State {
+    /// 空。
+    Empty,
+    /// 有值。
+    Value(int),
+}
+
+/// 服务。
+pub trait ProbeSource {
+    /// 标记。
+    type Tag = u32
+    /// 查询。
+    fn read(self: &Self) int
+}
+""")
+}
+
+/// 第二个普通函数。
+pub fn last() int = 2
+
+fn main() {}

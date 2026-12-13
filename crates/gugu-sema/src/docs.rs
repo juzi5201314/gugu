@@ -252,7 +252,7 @@ fn item_doc(
                     docs: doc_text(source_map, variant.attributes, &module.arena.attrs)
                         .unwrap_or_default(),
                     source_path: source_path.to_owned(),
-                    line: variant.name_span.line(),
+                    line: source_map.outermost_call(&variant.name_span).line(),
                     members: Vec::new(),
                 })
                 .collect(),
@@ -290,7 +290,9 @@ fn item_doc(
                         docs: doc_text(source_map, member.attributes, &module.arena.attrs)
                             .unwrap_or_default(),
                         source_path: source_path.to_owned(),
-                        line: member.name_span.as_ref().unwrap_or(&member.span).line(),
+                        line: source_map
+                            .outermost_call(member.name_span.as_ref().unwrap_or(&member.span))
+                            .line(),
                         members: Vec::new(),
                     })
                 })
@@ -305,7 +307,9 @@ fn item_doc(
         signature: item_signature(module, source_map, item),
         docs: doc_text(source_map, item.attributes, &module.arena.attrs).unwrap_or_default(),
         source_path: source_path.to_owned(),
-        line: item.name_span.as_ref().unwrap_or(&item.span).line(),
+        line: source_map
+            .outermost_call(item.name_span.as_ref().unwrap_or(&item.span))
+            .line(),
         members,
     })
 }
@@ -325,7 +329,9 @@ fn field_doc(
         signature: signature_text(source_map, &field.span),
         docs: doc_text(source_map, field.attributes, &module.arena.attrs).unwrap_or_default(),
         source_path: source_path.to_owned(),
-        line: field.name_span.as_ref().unwrap_or(&field.span).line(),
+        line: source_map
+            .outermost_call(field.name_span.as_ref().unwrap_or(&field.span))
+            .line(),
         members: Vec::new(),
     })
 }
@@ -393,7 +399,9 @@ fn trait_member_doc(
         signature: item_signature(module, source_map, member),
         docs: doc_text(source_map, member.attributes, &module.arena.attrs).unwrap_or_default(),
         source_path: source_path.to_owned(),
-        line: member.name_span.as_ref().unwrap_or(&member.span).line(),
+        line: source_map
+            .outermost_call(member.name_span.as_ref().unwrap_or(&member.span))
+            .line(),
         members: Vec::new(),
     })
 }
