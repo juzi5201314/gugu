@@ -9,7 +9,7 @@ fn pick(pair: (int, int)) int {
 
 fn argument((x, 1) | (_, x): (int, int)) int = x
 
-fn once(count: &int)(int, int) {
+fn once(count: &int) (int, int) {
     *count += 1
     (1, 7)
 }

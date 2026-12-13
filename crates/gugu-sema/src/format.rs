@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use super::ast::{AstArena, AstFile, AttrKind, ExprKind, PatKind, TyKind};
+use super::ast::{AstArena, AstFile, AttrKind, BoundKind, ExprKind, PatKind, TyId, TyKind};
 use super::lex;
 use super::parse;
 use super::token::{Token, TokenKind, Trivia, TriviaKind};
@@ -69,12 +69,14 @@ pub fn format_source(path: impl AsRef<Path>, source: &str) -> Result<String, For
         });
     }
     let prefixes = prefix_positions(&parsed.arena);
+    let returns = return_delimiters(&parsed.arena, &buffer.tokens);
     let attr_lines = attribute_lines(&parsed.file, &parsed.arena, &buffer.tokens);
     Ok(render(
         snapshot.content(),
         &buffer.tokens,
         &buffer.trivia,
         &prefixes,
+        &returns,
         &attr_lines,
     ))
 }
@@ -113,6 +115,40 @@ fn prefix_positions(arena: &AstArena) -> Vec<u32> {
     for pat in &arena.pats {
         if matches!(pat.kind, PatKind::Ref(_) | PatKind::NegativeLiteral(_)) {
             positions.push(pat.span.start());
+        }
+    }
+    positions.sort_unstable();
+    positions
+}
+
+// 参数表后的 ( 和 [ 可能开始返回类型，也可能是调用或索引。只标记签名中的返回类型。
+// 单个类型外的括号不产生独立 Ty 节点，因此从类型起点回溯外层连续的左括号。
+fn return_delimiters(arena: &AstArena, tokens: &[Token]) -> Vec<u32> {
+    let mut positions = Vec::new();
+    let mut mark = |ret: Option<TyId>| {
+        let Some(ty) = ret else { return };
+        let start = arena.tys[ty.0 as usize].span.start();
+        let mut index = tokens.partition_point(|token| token.start < start);
+        while index > 0 && tokens[index - 1].kind == TokenKind::LParen {
+            index -= 1;
+        }
+        if let Some(token) = tokens.get(index)
+            && matches!(token.kind, TokenKind::LParen | TokenKind::LBracket)
+        {
+            positions.push(token.start);
+        }
+    };
+    for function in &arena.fns {
+        mark(function.return_ty);
+    }
+    for ty in &arena.tys {
+        if let TyKind::Fn { ret, .. } = ty.kind {
+            mark(ret);
+        }
+    }
+    for bound in &arena.bounds {
+        if let BoundKind::Fn { ret, .. } = bound.kind {
+            mark(ret);
         }
     }
     positions.sort_unstable();
@@ -208,6 +244,7 @@ fn render(
     tokens: &[Token],
     trivia: &[Trivia],
     prefixes: &[u32],
+    returns: &[u32],
     attr_lines: &[u32],
 ) -> String {
     let mut output = String::with_capacity(source.len() + 16);
@@ -241,7 +278,12 @@ fn render(
             output.push('\n');
             line_start = true;
         }
-        if !line_start && needs_space(previous, token.kind, after_prefix, leading) {
+        let before_result = previous == Some(TokenKind::RParen)
+            && matches!(token.kind, TokenKind::LParen | TokenKind::LBracket)
+            && returns.binary_search(&token.start).is_ok();
+        if !line_start
+            && (before_result || needs_space(previous, token.kind, after_prefix, leading))
+        {
             output.push(' ');
         }
         write_indent(&mut output, indent, line_start);
@@ -388,6 +430,9 @@ fn needs_space(
         (Some(TokenKind::Hash), TokenKind::Not) | (Some(TokenKind::Not), TokenKind::LBracket) => {
             false
         }
+        (Some(TokenKind::KwFn), TokenKind::LParen) => leading
+            .iter()
+            .any(|item| item.kind == TriviaKind::BlockComment),
         // 剩余模式中的 `..` 是独立项，保留逗号和 `@` 后的空格。
         (left, TokenKind::DotDot) => matches!(left, Some(TokenKind::Comma | TokenKind::At)),
         (
@@ -547,6 +592,60 @@ mod tests {
             (
                 &format!("use a.{{ab,{name}x}};"),
                 &format!("use a.{{\n    ab, {name}x\n}};\n"),
+            ),
+        ]);
+    }
+
+    #[test]
+    fn return_types_are_separate_but_calls_and_indices_stay_adjacent() {
+        assert_formats(&[
+            (
+                "fn values(x:int)[int;2]=[x,x+1]\nfn first()int=values(7)[0]\n",
+                "fn values(x: int) [int; 2] = [x, x + 1]\nfn first() int = values(7)[0]\n",
+            ),
+            (
+                "fn pair()(int,bool)=(3,true)\nfn zero()()=()\n",
+                "fn pair() (int, bool) = (3, true)\nfn zero() () = ()\n",
+            ),
+            (
+                "fn n()(int)=3\nfn wrap()((int,int))=(1,2)\n",
+                "fn n() (int) = 3\nfn wrap() ((int, int)) = (1, 2)\n",
+            ),
+            (
+                "type Make=fn(int)[byte;2]\ntype Pair=fn()(int,int)\ntype Nested=fn(fn()(int,int))fn()[int;2]\n",
+                "type Make = fn(int) [byte; 2]\ntype Pair = fn() (int, int)\ntype Nested = fn(fn() (int, int)) fn() [int; 2]\n",
+            ),
+            (
+                "fn convert[F:Fn(int)(int,int)](f:F)(int,int)=f(3)\n",
+                "fn convert[F: Fn(int) (int, int)](f: F) (int, int) = f(3)\n",
+            ),
+            (
+                "fn build[F:Fn()[byte;2]](f:F)[byte;2]=f()\n",
+                "fn build[F: Fn() [byte; 2]](f: F) [byte; 2] = f()\n",
+            ),
+            (
+                "fn main(){let f=fn(n:int)[int;2]=[n,n];_=f(2)[1]}\n",
+                "fn main() {\n    let f = fn(n: int) [int; 2] = [n, n];\n    _ = f(2)[1]\n}\n",
+            ),
+            (
+                "fn apply()fn(int)int=fn(n:int)int=n+1\nfn main(){_=apply()(3)}\n",
+                "fn apply() fn(int) int = fn(n: int) int = n + 1\nfn main() {\n    _ = apply()(3)\n}\n",
+            ),
+            (
+                "fn pair()/*shape*/(int,int)=(1,2)\nfn main(){_=pair().0}\n",
+                "fn pair() /*shape*/ (int, int) = (1, 2)\nfn main() {\n    _ = pair().0\n}\n",
+            ),
+            (
+                "fn main(){let a=items()[0][1];let b=make()(1)[2];_=go()?()[0]}\n",
+                "fn main() {\n    let a = items()[0][1];\n    let b = make()(1)[2];\n    _ = go()?()[0]\n}\n",
+            ),
+            (
+                "fn main(){let f=fn/*keep*/(x:int)(int,int)=(x,x);_=f(2)}\n",
+                "fn main() {\n    let f = fn /*keep*/ (x: int) (int, int) = (x, x);\n    _ = f(2)\n}\n",
+            ),
+            (
+                "fn main(){_=create()[0](3);_=choose()(fn(y:int)(int,int)=(y,y))[0]}\n",
+                "fn main() {\n    _ = create()[0](3);\n    _ = choose()(fn(y: int) (int, int) = (y, y))[0]\n}\n",
             ),
         ]);
     }

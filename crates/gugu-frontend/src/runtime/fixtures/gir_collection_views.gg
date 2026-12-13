@@ -4,12 +4,12 @@ use std.collections.{HashMap, BTreeMap}
 #[used]
 fn inspect_map_value(map: HashMap[int, int]) Option[int] {
     let key = 1
-    map.with_ref(&key, fn (_value: &int) int = 0)
+    map.with_ref(&key, fn(_value: &int) int = 0)
 }
 
 #[used]
 fn walk_map_entries(map: BTreeMap[int, int]) {
-    map.for_each_ref(fn (_key: &int, _value: &int) {})
+    map.for_each_ref(fn(_key: &int, _value: &int) {})
 }
 
 #[used]

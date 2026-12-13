@@ -2,7 +2,7 @@
 use std.io.{println}
 
 fn identity[T](value: T) T = value
-fn fill[T, comptime n: int](value: T)[T; n] = [value; n]
+fn fill[T, comptime n: int](value: T) [T; n] = [value; n]
 fn width() int = SIZE
 
 const SIZE = identity(3)

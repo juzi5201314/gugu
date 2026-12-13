@@ -2,8 +2,8 @@
 use std.io.{println}
 
 fn number() int = 7
-fn plain() fn (int) int = fn (x: int) int = x + 1
-fn captured(n: int) fn (int) int = fn (x: int) int = x + n
+fn plain() fn(int) int = fn(x: int) int = x + 1
+fn captured(n: int) fn(int) int = fn(x: int) int = x + n
 
 fn scalar_result() int {
     let child = async number()
