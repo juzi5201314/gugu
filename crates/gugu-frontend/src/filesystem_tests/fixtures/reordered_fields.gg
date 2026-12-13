@@ -1,0 +1,36 @@
+//! 初始化先按源码顺序求值，再按已解析的字段名放入正确的槽。
+use std.io.{println}
+
+struct Triple[T] { a: T, b: T, c: T }
+enum Event { Skip, Point { x: int, y: int } }
+struct Record { name: string, n: byte, valid: bool }
+
+fn tick(counter: &int) int {
+    *counter += 1
+    *counter
+}
+
+fn replace(slot: &int) int {
+    *slot = 99
+    10
+}
+
+fn swapped[T](a: T, b: T, c: T) Triple[T] = Triple { c, a, b }
+
+fn main() {
+    let seen = 0
+    let first: Triple[int] = Triple { c: tick(&seen), a: tick(&seen), b: tick(&seen) }
+    println(first.a, ":", first.b, ":", first.c, ":", seen)
+    let n = 7
+    let next: Triple[int] = Triple { b: n, c: replace(&n), a: n }
+    println(next.a, ":", next.b, ":", next.c, ":", n)
+    let fields = swapped("one", "two", "three")
+    println(fields.a, ":", fields.b, ":", fields.c)
+    let point = Event::Point { y: 23, x: 17 }
+    match point {
+        Event::Point { x, y } => println(x, ":", y),
+        Event::Skip => panic("unexpected"),
+    }
+    let record = Record { valid: true, n: 9, name: "tea" }
+    println(record.name, ":", record.n, ":", record.valid)
+}

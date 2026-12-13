@@ -17,6 +17,14 @@ fn operands_and_call_targets_capture_values_before_later_arguments() {
 }
 
 #[test]
+fn named_fields_keep_source_evaluation_order_and_declaration_slots() {
+    check_order(
+        include_str!("fixtures/reordered_fields.gg"),
+        b"2:3:1:3\n99:7:10:99\none:two:three\n17:23\ntea:9:true\n",
+    );
+}
+
+#[test]
 fn assignment_preserves_place_and_old_value_across_rhs_mutations() {
     check_order(
         include_str!("fixtures/assignment_places.gg"),

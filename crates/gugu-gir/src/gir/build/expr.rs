@@ -385,19 +385,28 @@ impl Builder<'_> {
         variant: u32,
         fields: Range<u32>,
     ) -> Result<(), Diagnostic> {
-        let mut operands = Vec::new();
-        for field in &self.owner.fields[fields.start as usize..fields.end as usize] {
+        let fields = &self.owner.fields[fields.start as usize..fields.end as usize];
+        let ty = self.expr_ty(id);
+        let union = self.is_union(ty);
+        let mut slots = vec![None; fields.len()];
+        // 按源码顺序求值并立刻保存，但 Aggregate 按声明序消费操作数。
+        for field in fields {
             let Some(local) = self.emit_expr(field.value)? else {
                 return Ok(());
             };
-            operands.push(self.pass_arg(field.value, local));
+            let index = if union { 0 } else { field.field as usize };
+            let slot = slots.get_mut(index).ok_or_else(|| {
+                self.error("构造字段编号越界", &self.source_of(field.value).location)
+            })?;
+            *slot = Some(self.pass_arg(field.value, local));
         }
-        let local = self.temp(self.expr_ty(id));
-        let ty = self.expr_ty(id);
-        let kind = if self.is_union(ty) {
-            let field = self.owner.fields[fields.start as usize..fields.end as usize]
-                .first()
-                .map_or(0, |field| field.field);
+        let operands = slots
+            .into_iter()
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| self.error("构造器缺少字段值", &self.source_of(id).location))?;
+        let local = self.temp(ty);
+        let kind = if union {
+            let field = fields.first().map_or(0, |field| field.field);
             AggregateKind::Union { ty, field }
         } else {
             AggregateKind::Adt { ty, variant }
