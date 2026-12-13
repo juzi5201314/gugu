@@ -50,6 +50,8 @@ gugu tree --workspace --depth 1
 
 `--workspace` 只创建工作区根，不能同时加 `--lib` 或 `--bin`。`-p app` 让 `add` 修改 `app/gugu.toml`，所以 `../core` 从 `app` 目录算起。最后一条命令会把两个成员都列为根，并在 `app` 下显示 `core`。
 
+现在可以试试调用库里的函数。`core/src/lib.gg` 已经提供了公开的 `answer` 函数。打开 `app/src/main.gg`，在文件开头分两行写 `//! 使用本地库。` 和 `use std.io`，在 `main` 的花括号里写 `io.println(core.answer())`。在工作区根运行 `gugu check -p app` 检查调用，运行 `gugu run -p app` 会打印 `42`。`gugu doc -p core --no-deps` 生成的 `target/doc/core/lib.html` 中也能看到 `answer` 的签名和说明。
+
 `gugu.toml` 用 `members`/`exclude` 声明 workspace；`-p owner/name` 选单包、`--workspace` 选全部。收集式命令（`test`/`bench`/`--all-targets`/`--lib`）跳过没有对应 target 的成员。
 
 想看工作区中的 `app` 直接依赖了谁，运行 `gugu tree -p app --depth 1`。反过来，想看整个工作区中谁直接依赖 `core`，运行 `gugu tree --workspace --invert core --depth 1`。只想检查是否同时引入了多个版本时，运行 `gugu tree --workspace --duplicates --depth 0`。

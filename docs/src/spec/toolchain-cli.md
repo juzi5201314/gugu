@@ -65,7 +65,7 @@
 
 `new --workspace` 和 `init --workspace` 只写工作区清单，不从根目录名推导包名，也不生成 `src/` 入口。根目录名不必是合法的包名；各成员包仍按包名规则检查。`--workspace` 不能和 `--lib`、`--bin` 同时指定；冲突时命令以退出码 `2` 拒绝，且不会创建目录或写文件。
 
-新建 bin 包的 `src/main.gg` 只包含 `fn main() {}` 和末尾换行。`new` 与 `init` 新写入的入口文件无需再排版即可通过 `gugu fmt --check`；已有入口文件不会为满足此规则而被改写。
+新建 bin 包的 `src/main.gg` 只包含 `fn main() {}` 和末尾换行。新建库包的 `src/lib.gg` 包含模块说明和带文档的公开函数 `pub fn answer() int`，返回 `42`。直接依赖此库的包可以通过依赖别名调用 `answer`。`new` 与 `init` 新写入的入口文件无需再排版即可通过 `gugu fmt --check`；已有入口文件不会为满足此规则而被改写。
 
 ### `gugu init`
 

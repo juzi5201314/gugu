@@ -185,7 +185,10 @@ fn scaffold(dir: &Path, options: &GlobalArgs) -> Result<Vec<PathBuf>, String> {
     )?;
     written.push(manifest);
     let (entry, body) = if options.lib {
-        (src.join("lib.gg"), "fn answer() int {\n    return 42\n}\n")
+        (
+            src.join("lib.gg"),
+            "//! 示例库。\n/// 返回示例值 42。\npub fn answer() int {\n    return 42\n}\n",
+        )
     } else {
         (src.join("main.gg"), "fn main() {}\n")
     };
@@ -829,6 +832,59 @@ mod tests {
         ] {
             assert!(scaffold_package_name(root, &options).is_err());
         }
+    }
+
+    #[test]
+    fn library_scaffold_exports_a_documented_function_without_warnings() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("core");
+        let options = GlobalArgs {
+            lib: true,
+            ..GlobalArgs::default()
+        };
+        scaffold(&dir, &options).unwrap();
+        let entry = fs::read_to_string(dir.join("src/lib.gg")).unwrap();
+        assert_eq!(
+            gugu_compiler::format_source("src/lib.gg", &entry).unwrap(),
+            entry
+        );
+        let project = Project::discover(&dir).unwrap();
+        let package = project.current_package().unwrap();
+        let target = package
+            .targets()
+            .iter()
+            .find(|target| target.kind() == TargetKind::Lib)
+            .unwrap();
+        let request = gugu_compiler::CompileRequest::project_target(
+            package,
+            target,
+            package.package_name(),
+            TargetName::X86_64Linux,
+            Vec::new(),
+            Default::default(),
+        );
+        let output =
+            Compiler::with_artifacts(&EMBEDDED_ARTIFACTS).compile_frontend_for_test(request);
+        let diagnostics = output.diagnostics().items();
+        assert!(
+            output.is_success() && diagnostics.is_empty(),
+            "{diagnostics:?}"
+        );
+        let module = output
+            .docs()
+            .unwrap()
+            .modules
+            .iter()
+            .find(|module| module.path == "lib")
+            .unwrap();
+        assert!(!module.docs.is_empty());
+        let answer = module
+            .items
+            .iter()
+            .find(|item| item.name == "answer")
+            .unwrap();
+        assert_eq!(answer.kind, "function");
+        assert!(answer.docs.contains("42"));
     }
 
     #[test]
