@@ -643,6 +643,14 @@ impl GlobalArgs {
     fn offline_requested(&self) -> bool {
         self.frozen || self.offline
     }
+
+    // clap 用空字符串表示未带名称的 --bin。保留外层标记，避免把它当作空名称。
+    fn normalize_bin(&mut self) {
+        self.bin = self
+            .bin
+            .take()
+            .map(|name| name.filter(|value| !value.is_empty()));
+    }
 }
 
 fn resolve_global(raw: &GlobalArgs) -> Result<GlobalArgs, String> {
@@ -665,17 +673,7 @@ fn resolve_global(raw: &GlobalArgs) -> Result<GlobalArgs, String> {
     apply_permission_options(&mut options, &config);
     options.target = raw.target.clone().or(environment_target).or(config.target);
     options.opt_level = Some(raw.opt_level.or(config.opt_level).unwrap_or_default());
-    // 保留无名的 --bin（选择全部 bin）；只把空的显式名字归一为空。
-    options.bin = raw
-        .bin
-        .as_ref()
-        .map(|value| {
-            value
-                .as_ref()
-                .filter(|name| !name.is_empty())
-                .map(String::as_str)
-        })
-        .map(|value| value.map(str::to_owned));
+    options.normalize_bin();
     options.config = config_files;
     options.cache_dir = raw
         .cache_dir

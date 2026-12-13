@@ -126,6 +126,8 @@ runtime 契约签名的记录目录不计入 executable mono/GIR/LIR body 数量
 
 编译并运行 bin target；`--example <name>` 改为编译并运行指定 example target。无 target 时按 `default-run` 或唯一 bin 选择；多个 bin 且无 `default-run` 是错误。位置 target 与 `--example` 不能同时使用。程序实参必须放在 `--` 后：`gugu run -- a1 a2` 向默认 target 传递两个实参，`gugu run app -- a1 a2` 显式选择 `app`。分隔符之后的值全部原样传给程序，包括形如工具链选项的值与非 UTF-8 OS 字符串，不再用于 target 选择或工具链选项解析。可执行镜像只能在宿主目标上运行：`--target` 不是宿主目标时按用法错误拒绝，退出码 `2`。进程透传子镜像的退出码。
 
+`gugu run app --bin other` 指定了两个不同的 bin，命令在读取项目和写锁前以退出码 `2` 拒绝。两处名称相同、`--bin` 没有附带名称，或 `--bin` 位于程序实参分隔符 `--` 之后时，不构成冲突。
+
 执行命令不会忽略不支持的目标选择器再运行默认程序。`run` 只接受 bin（位置参数或 `--bin`）和 `--example`，不接受 `--lib`、`--test`、`--bench` 或 `--all-targets`。`test`、`bench` 都不接受 `--bin` 或 `--example`；`test` 也不接受 `--bench`。这些组合在解析项目依赖、写锁或编译前以退出码 `2` 拒绝。此检查不适用于 `--` 后的程序实参。
 
 ### `gugu test`

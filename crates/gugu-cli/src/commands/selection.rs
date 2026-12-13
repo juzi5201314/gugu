@@ -19,6 +19,9 @@ impl RunSelector {
         let explicit = positional.map(str::to_owned);
         match target_selection(options) {
             TargetSelection::DefaultBuild => Ok(Self::Bin(explicit)),
+            TargetSelection::Bin(Some(name)) if positional.is_some_and(|value| value != name) => {
+                Err("gugu run 的位置目标与 --bin 指定的名称不一致")
+            }
             TargetSelection::Bin(name) => Ok(Self::Bin(explicit.or(name))),
             TargetSelection::Example(Some(name)) if explicit.is_none() => Ok(Self::Example(name)),
             TargetSelection::Example(_) => Err("gugu run 的位置 target 与 --example 不能同时使用"),
@@ -152,6 +155,36 @@ mod tests {
                 .unwrap_err()
                 .contains("--bench")
         );
+    }
+
+    #[test]
+    fn run_never_ignores_a_conflicting_named_bin() {
+        for (args, conflict) in [
+            (&["run", "app", "--bin", "other"][..], true),
+            (&["run", "--bin", "other", "app"], true),
+            (&["--bin", "other", "run", "app"], true),
+            (&["run", "app", "--bin", "app"], false),
+            (&["run", "app", "--bin"], false),
+            (&["run", "app", "--", "--bin", "other"], false),
+            (&["run", "--bin", "app"], false),
+        ] {
+            let mut cli =
+                crate::Cli::try_parse_from(["gugu"].into_iter().chain(args.iter().copied()))
+                    .unwrap();
+            cli.global.normalize_bin();
+            let Some(crate::Command::Run { target_name, .. }) = cli.command else {
+                panic!("应解析为 run 命令");
+            };
+            let selector = RunSelector::parse(target_name.as_deref(), &cli.global);
+            if conflict {
+                assert!(selector.unwrap_err().contains("--bin"), "{args:?}");
+            } else {
+                assert!(
+                    matches!(selector, Ok(RunSelector::Bin(Some(name))) if name == "app"),
+                    "{args:?}"
+                );
+            }
+        }
     }
 
     #[test]

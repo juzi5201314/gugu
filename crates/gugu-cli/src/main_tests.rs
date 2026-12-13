@@ -20,7 +20,7 @@ fn global_from_values(mut raw: GlobalArgs, config: ConfigValues) -> Result<Globa
     raw.require_signature = raw.require_signature || config.require_signature.unwrap_or(false);
     raw.deny_yanked = raw.deny_yanked || config.deny_yanked.unwrap_or(false);
     raw.target = raw.target.or(config.target);
-    raw.bin = raw.bin.map(|value| value.filter(|name| !name.is_empty()));
+    raw.normalize_bin();
     raw.permission = raw.permission || config.permission.unwrap_or(false);
     raw.read_allows = if raw.read_allows.is_empty() {
         config.read_allows
