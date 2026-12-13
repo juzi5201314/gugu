@@ -194,6 +194,8 @@ runtime 契约签名的记录目录不计入 executable mono/GIR/LIR body 数量
 
 `update --precise` 中的 `-p` 指定 registry 依赖，解析根仍是全工作区。精确更新使用与普通解析相同的 registry 别名、目标与 feature 选择；同名同版本的 path 或 Git 包不能代替目标 registry 包。离线时可从锁中选择已有候选，不能选择的版本不会改写原锁。
 
+`update --precise` 和 `yank --version`（含 `--undo`）只接受完整的 SemVer，例如 `1.2.3`、`1.2.3-rc.1+build.7`。不接受 `1.2`、`^1.2.3` 或 `1.*` 等版本约束。非法版本在参数解析阶段以退出码 `2` 拒绝，不读取锁文件、不连接 registry。
+
 `update` 和 `update --precise` 都遵守 `--locked`、`--frozen` 和非空 `GUGU_LOCKED`。只读时要求锁文件已存在且重新解析的图与原锁一致；需要新增、删除或改变锁记录时失败。即使一致也不重写文件，保留原有注释和排版。单独的 `--offline` 只禁用网络，不禁止在本地更新锁。
 
 执行型收集选择（`test`/`bench` 默认全量、`--all-targets`、`--lib`）在 workspace 中允许成员没有对应 target，该成员被跳过；显式或单 target 选择（`run`、`--test <name>`、`--bench <name>`）始终要求匹配：所需 feature 未启用、名称缺失或无任何匹配 target 时按用法错误拒绝，退出码 `2`。
@@ -252,7 +254,7 @@ runtime 契约签名的记录目录不计入 executable mono/GIR/LIR body 数量
 
 离线模式下，撤回和 `--undo` 都以退出码 `2` 拒绝，不连接 registry。
 
-撤回 registry 中的精确版本：必须提供 `--version <version>`；`--undo` 恢复可解析状态。yank 不删除归档，不改变 checksum，已有锁文件仍可使用。协议和解析语义见[发布与生态](publishing-ecosystem.md)。
+撤回 registry 中的精确版本：必须提供 `--version <version>`，版本格式与 `update --precise` 相同；`--undo` 恢复可解析状态。yank 不删除归档，不改变 checksum，已有锁文件仍可使用。协议和解析语义见[发布与生态](publishing-ecosystem.md)。
 
 ### `gugu login <registry>`
 

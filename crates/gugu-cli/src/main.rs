@@ -339,8 +339,8 @@ pub(crate) enum Command {
     },
     /// 更新锁文件。
     Update {
-        /// 与 -p 一起使用，将指定包的版本收窄到这个精确版本。
-        #[arg(long)]
+        /// 与 -p 一起使用，指定完整的 SemVer（如 1.2.3），不接受版本范围。
+        #[arg(long, value_parser = exact_version)]
         precise: Option<String>,
     },
     /// 打印依赖树。
@@ -380,8 +380,8 @@ pub(crate) enum Command {
         /// 要操作的包，格式为 owner/name。
         #[arg(value_name = "package")]
         package_name: String,
-        /// 要撤回或恢复的精确版本号。
-        #[arg(long)]
+        /// 要撤回或恢复的完整 SemVer（如 1.2.3）。
+        #[arg(long, value_parser = exact_version)]
         version: String,
         /// 恢复已撤回的版本。
         #[arg(long)]
@@ -418,6 +418,12 @@ pub(crate) enum CacheCommand {
     Verify,
     /// 打印缓存目录。
     Dir,
+}
+
+fn exact_version(input: &str) -> Result<String, String> {
+    gugu_compiler::Version::parse(input)
+        .map(|version| version.to_string())
+        .map_err(|message| format!("必须指定完整的 SemVer（如 1.2.3）：{message}"))
 }
 
 fn main() {

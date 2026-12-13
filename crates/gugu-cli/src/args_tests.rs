@@ -28,6 +28,48 @@ fn offline_registry_commands_allow_local_checks_but_not_publication_or_yank() {
 }
 
 #[test]
+fn precise_and_yank_parse_exact_semver_before_dispatch() {
+    for args in [
+        vec!["update", "-p", "acme/core", "--precise"],
+        vec!["yank", "acme/core", "--version"],
+        vec!["yank", "acme/core", "--undo", "--version"],
+    ] {
+        let parse = |version| {
+            Cli::try_parse_from(
+                ["gugu"]
+                    .into_iter()
+                    .chain(args.iter().copied())
+                    .chain([version]),
+            )
+        };
+        for version in [
+            "1",
+            "1.2",
+            "^1.2.3",
+            "1.*",
+            "01.2.3",
+            "1.2.3-pre.01",
+            "1.2.3+",
+        ] {
+            let error = parse(version).unwrap_err();
+            assert_eq!(error.kind(), clap::error::ErrorKind::ValueValidation);
+            assert!(error.to_string().contains("SemVer"));
+        }
+        for version in ["0.0.0", "1.2.3", "1.2.3-rc.1+build.01"] {
+            match parse(version).unwrap().command.unwrap() {
+                Command::Update {
+                    precise: Some(parsed),
+                }
+                | Command::Yank {
+                    version: parsed, ..
+                } => assert_eq!(parsed, version),
+                command => panic!("unexpected {command:?}"),
+            }
+        }
+    }
+}
+
+#[test]
 fn registry_help_explains_offline_preflight_and_version_recovery() {
     for (command, terms) in [
         ("publish", ["--dry-run", "--offline", "不上传"]),
