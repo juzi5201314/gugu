@@ -248,6 +248,14 @@ fn execution_options(command: clap::Command) -> clap::Command {
     }
 }
 
+fn doc_options(command: clap::Command) -> clap::Command {
+    hide_options(command, &["test", "bench", "example", "all_targets"])
+        .mut_arg("lib", |arg| arg.help("只生成所选包的库文档。"))
+        .mut_arg("bin", |arg| {
+            arg.help("生成指定 bin 的文档；省略名称时须有唯一可用的 bin。")
+        })
+}
+
 // 骨架命令和 fmt 都不按已有的目标或特性筛选源码。
 fn package_options(command: clap::Command) -> clap::Command {
     let command = hide_options(
@@ -324,6 +332,7 @@ pub(crate) enum Command {
         all: bool,
     },
     /// 生成 API 文档，默认入口为 target/doc/index.html。
+    #[command(defer = doc_options)]
     Doc {
         /// 生成后用系统浏览器打开文档总览。
         #[arg(long)]

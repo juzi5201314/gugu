@@ -1,6 +1,6 @@
 //! `gugu doc`：公共 API 文档生成。
 //!
-//! 每个 package 编译 lib target 得到 `DocWorld`，渲染为 `target/doc/<pkg>/` 下的
+//! 每个 package 编译所选 lib/bin 得到 `DocWorld`，渲染为 `target/doc/<pkg>/` 下的
 //! HTML：模块页列出公共项签名与文档，项链接到带行锚点的源码页。`--no-deps`
 //! 只生成所选 package；默认同时生成锁图中依赖 package 的文档。
 
@@ -24,6 +24,17 @@ use crate::{
 /// `gugu doc [--open] [--no-deps]` 入口。
 pub(crate) fn run(options: &GlobalArgs, open: bool, no_deps: bool) -> i32 {
     let format = options.format.unwrap_or_default();
+    let selection = crate::target_selection(options);
+    if !matches!(
+        selection,
+        TargetSelection::DefaultBuild | TargetSelection::Lib | TargetSelection::Bin(_)
+    ) {
+        emit_cli_error(
+            format,
+            "gugu doc 不支持 --test、--bench、--example 或 --all-targets；请选择 --lib 或 --bin",
+        );
+        return 2;
+    }
     let target = match options.target.as_deref() {
         Some(name) => match TargetName::parse(name) {
             Ok(target) => target,
@@ -70,15 +81,12 @@ pub(crate) fn run(options: &GlobalArgs, open: bool, no_deps: bool) -> i32 {
         let resolved =
             RootResolution::new(&lock, &workspace_root, package, options, RunDomain::Default);
         let features = resolved.features(gugu_compiler::TargetKind::Lib);
-        let Some(target_ref) = doc_target(package, features) else {
-            emit_cli_error(
-                format,
-                &format!(
-                    "package `{}` 没有 lib/bin target，无法生成文档",
-                    package.package_name()
-                ),
-            );
-            return 2;
+        let target_ref = match doc_target(package, features, &selection) {
+            Ok(target) => target,
+            Err(message) => {
+                emit_cli_error(format, &message);
+                return 2;
+            }
         };
         let (identity, external) = resolved.dependencies(target_ref.kind());
         let request = CompileRequest::project_target(
@@ -149,19 +157,34 @@ fn generated_payload(
     }
 }
 
-/// 文档只生成公开 API：lib target 优先，没有 lib 时退回默认构建目标。
-fn doc_target<'a>(package: &'a Package, features: &[String]) -> Option<&'a Target> {
-    // 无 lib target 时 select_targets_in 返回 Err：不能过早 ok()?，否则纯 bin package 永远走不到回退。
-    if let Ok(libs) = package.select_targets_in(&TargetSelection::Lib, features)
-        && let Some(target) = libs.first()
+/// 每个包只有一套页面。仅默认选择优先库；显式目标不能回退。
+fn doc_target<'a>(
+    package: &'a Package,
+    features: &[String],
+    selection: &TargetSelection,
+) -> Result<&'a Target, String> {
+    let candidates = package
+        .select_targets_in(selection, features)
+        .map_err(|error| error.to_string())?;
+    if matches!(selection, TargetSelection::DefaultBuild)
+        && let Some(lib) = candidates
+            .iter()
+            .find(|t| t.kind() == gugu_compiler::TargetKind::Lib)
     {
-        return Some(target);
+        return Ok(*lib);
     }
-    package
-        .select_targets_in(&TargetSelection::DefaultBuild, features)
-        .ok()?
-        .into_iter()
-        .next()
+    if matches!(selection, TargetSelection::Bin(None)) && candidates.len() > 1 {
+        return Err(format!(
+            "package `{}` 有多个 bin，请用 `--bin <name>` 指定文档目标",
+            package.package_name()
+        ));
+    }
+    candidates.into_iter().next().ok_or_else(|| {
+        format!(
+            "package `{}` 没有 lib/bin target，无法生成文档",
+            package.package_name()
+        )
+    })
 }
 
 /// 成员选择只决定要编译的工作区页面，不改变依赖属于工作区还是外部的判断。
@@ -257,7 +280,8 @@ fn render_dependencies(
             .get(&DependencyDomain::Normal)
             .cloned()
             .unwrap_or_default();
-        let Some(target_ref) = doc_target(dep_package, &features) else {
+        let Ok(target_ref) = doc_target(dep_package, &features, &TargetSelection::DefaultBuild)
+        else {
             continue;
         };
         let external: BTreeSet<String> = locked
@@ -646,6 +670,72 @@ fn open_browser(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_doc_targets_do_not_fall_back_or_ignore_features() {
+        use gugu_compiler::TargetKind;
+        let temp = doc_target_fixture();
+        let root = temp.path();
+        let project = Project::discover(root).unwrap();
+        let package = project.current_package().unwrap();
+        assert!(doc_target(package, &[], &TargetSelection::Lib).is_err());
+        assert_eq!(
+            doc_target(package, &[], &TargetSelection::DefaultBuild)
+                .unwrap()
+                .name(),
+            "tool"
+        );
+        fs::create_dir(root.join("src")).unwrap();
+        fs::write(root.join("src/lib.gg"), "").unwrap();
+        let project = Project::discover(root).unwrap();
+        let package = project.current_package().unwrap();
+        let requested = TargetSelection::Bin(Some("bonus".into()));
+        let all = ["extra".to_owned()];
+        assert_eq!(
+            doc_target(package, &all, &TargetSelection::DefaultBuild)
+                .unwrap()
+                .kind(),
+            TargetKind::Lib
+        );
+        assert_eq!(
+            doc_target(package, &[], &TargetSelection::Bin(None))
+                .unwrap()
+                .name(),
+            "tool"
+        );
+        assert!(doc_target(package, &[], &requested).is_err());
+        assert!(doc_target(package, &all, &TargetSelection::Bin(None)).is_err());
+        assert_eq!(
+            doc_target(package, &all, &requested).unwrap().name(),
+            "bonus"
+        );
+    }
+
+    fn doc_target_fixture() -> tempfile::TempDir {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::write(
+            root.join("gugu.toml"),
+            r#"[package]
+name = "app"
+auto-bins = false
+[features]
+extra = []
+[[bin]]
+name = "tool"
+path = "tool.gg"
+[[bin]]
+name = "bonus"
+path = "bonus.gg"
+required-features = ["extra"]
+"#,
+        )
+        .unwrap();
+        for file in ["tool.gg", "bonus.gg"] {
+            fs::write(root.join(file), "fn main() {}\n").unwrap();
+        }
+        temp
+    }
 
     #[test]
     fn dependency_pages_skip_unselected_members_and_match_the_full_package_id() {

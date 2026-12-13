@@ -12,7 +12,7 @@
 | `gugu run [target] [-- args]` | 编译并执行（宿主目标） |
 | `gugu test` / `gugu bench` | test/bench 域（宿主目标） |
 | `gugu fmt [--check] [-p <package>]` | 默认写回当前包；`--check` 只检查，`-p` 选择一个成员，`--all` 与 `--workspace` 选择整个工作区 |
-| `gugu doc [--open] [--no-deps]` | 默认入口是 `target/doc/index.html`。`--open` 在浏览器打开总览，`--no-deps` 只生成所选包的文档 |
+| `gugu doc [--lib\|--bin <name>] [--open] [--no-deps]` | 默认优先生成库文档；`--bin cli` 选择名为 `cli` 的目标。`--open` 打开 `target/doc/index.html`，`--no-deps` 只生成所选包的文档 |
 | `gugu clean` | 默认删除构建目录；`--cache` 清理编译缓存，`--registry` 清理 registry 依赖缓存，`--all` 同时处理三者 |
 | `gugu add` / `update` / `tree` / `vendor` | 依赖管理 |
 | `gugu remove <package> [--normal\|--dev\|--build]` | 按清单中的键移除依赖；不指定范围时移除普通、测试、构建表中的所有同名条目 |

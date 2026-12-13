@@ -281,6 +281,12 @@ fn doc_help_clarifies_the_index_and_selected_packages() {
     for detail in ["target/doc/index.html", "系统浏览器", "所选包", "依赖包"] {
         assert!(help.contains(detail), "缺少 {detail}：{help}");
     }
+    for flag in ["--lib", "--bin", "--features"] {
+        assert!(help.contains(flag), "{flag}: {help}");
+    }
+    for flag in ["--test", "--bench", "--example", "--all-targets"] {
+        assert!(!help.contains(flag), "{flag}: {help}");
+    }
     let cli = Cli::try_parse_from(["gugu", "doc", "--workspace", "--open", "--no-deps"]).unwrap();
     assert!(cli.global.workspace);
     assert!(matches!(
