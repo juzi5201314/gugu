@@ -1,0 +1,63 @@
+//! 晚期赋值也只定位一次字段和下标，右侧更新不能改变写入位置。
+use std.io.{println}
+
+struct Row { values: [int; 2] }
+
+fn nested() int {
+    let rows = [Row { values: [2, 3] }, Row { values: [4, 5] }]
+    let trace = 0
+    rows[{ trace = trace * 10 + 1; 0 }].values[{ trace = trace * 10 + 2; 1 }] += {
+        trace = trace * 10 + 3
+        rows = [Row { values: [8, 9] }, Row { values: [10, 11] }]
+        4
+    }
+    trace * 10000 + rows[0].values[0] * 100 + rows[0].values[1]
+}
+
+fn once() int {
+    let data = [1, 2]
+    let count = 0
+    data[{ count += 1; 0 }] += 7
+    data[0] * 10 + count
+}
+
+fn scalar() int {
+    let n = 3
+    n += { n = 7; 2 }
+    n
+}
+
+fn indexed() int {
+    let data = [1, 2]
+    let i = 0
+    data[i] = { i = 1; 9 }
+    data[0] * 3 + data[1] + i
+}
+
+fn leave(early: bool) int {
+    let data = [1]
+    data[{ if early { return 7 }; 0 }] = 4
+    data[0]
+}
+
+fn interrupted() int {
+    let values = [3, 4]
+    let count = 0
+    loop {
+        values[{ count += 1; 0 }] += { if count > 0 { break }; 9 }
+    }
+    values[0] * 10 + count
+}
+
+const LEAVE: int = leave(true) + type_id_count() - type_id_count()
+const INTERRUPTED: int = interrupted() + type_id_count() - type_id_count()
+const NESTED: int = nested() + type_id_count() - type_id_count()
+const ONCE: int = once() + type_id_count() - type_id_count()
+const SCALAR: int = scalar() + type_id_count() - type_id_count()
+const INDEXED: int = indexed() + type_id_count() - type_id_count()
+
+fn main() {
+    println(NESTED, ":", nested(), ":", ONCE, ":", once())
+    println(SCALAR, ":", scalar(), ":", INDEXED, ":", indexed())
+    println(LEAVE, ":", leave(true), ":", INTERRUPTED, ":", interrupted())
+}

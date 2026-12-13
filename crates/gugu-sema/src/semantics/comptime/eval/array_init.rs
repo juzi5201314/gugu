@@ -22,41 +22,4 @@ impl Model<'_> {
         state.alloc((count as u64).saturating_mul(64), span)?;
         Ok(ConstantValue::Array(vec![ConstantValue::Unit; count]))
     }
-
-    pub(super) fn assign_array_element(
-        &self,
-        module: usize,
-        base: ExprId,
-        index: ExprId,
-        value: ConstantValue,
-        state: &mut EvalState,
-    ) -> Result<(), Diagnostic> {
-        let arena = &self.modules[module].arena;
-        let span = &arena.exprs[base.0 as usize].span;
-        let fail = || {
-            Diagnostic::error(
-                DiagnosticCode::InvalidExpression,
-                "comptime 数组赋值要求有效的局部数组和下标",
-                Some(span.clone()),
-            )
-        };
-        let ExprKind::Path(path) = arena.exprs[base.0 as usize].kind else {
-            return Err(fail());
-        };
-        let names = self.path(module, path);
-        let [name] = names.as_slice() else {
-            return Err(fail());
-        };
-        let index = usize::try_from(
-            self.int_operand(module, index, state)
-                .map_err(|error| error.diagnostic(span))?,
-        )
-        .map_err(|_| fail())?;
-        let Some(ConstantValue::Array(elements)) = state.slot_mut(name) else {
-            return Err(fail());
-        };
-        let element = elements.get_mut(index).ok_or_else(fail)?;
-        *element = value;
-        Ok(())
-    }
 }

@@ -19,6 +19,7 @@ use crate::string;
 use crate::{Diagnostic, DiagnosticCode};
 mod arguments;
 mod array_init;
+mod assignment;
 mod conversion;
 mod fields;
 mod generics;
@@ -290,11 +291,6 @@ impl<'a> EvalState<'a> {
         };
         self.alloc(self.frames[frame][slot].1.heap_bytes(), span)?;
         Ok(Some(self.frames[frame][slot].1.clone()))
-    }
-
-    fn slot_mut(&mut self, name: &str) -> Option<&mut ConstantValue> {
-        let (frame, slot) = self.slot(name)?;
-        Some(&mut self.frames[frame][slot].1)
     }
 
     fn slot(&self, name: &str) -> Option<(usize, usize)> {
@@ -2074,11 +2070,7 @@ impl Model<'_> {
                 self.bind_pattern(module, pat, &value, state)
                     .map_err(EvalError::from)
             }
-            StmtKind::Assign { op, place, value } => {
-                let value = self.value(module, value, state)?;
-                self.assign(module, place, op, value, state)
-                    .map_err(EvalError::from)
-            }
+            StmtKind::Assign { op, place, value } => self.assign(module, place, op, value, state),
             StmtKind::Expr { expr, .. } => {
                 self.value(module, expr, state)?;
                 Ok(())
@@ -2088,70 +2080,6 @@ impl Model<'_> {
             }
             StmtKind::SourceMacro { .. } => Err(unsupported("comptime source 属于源码宏展开域")),
         }
-    }
-
-    fn assign(
-        &self,
-        module: usize,
-        place: ExprId,
-        op: AssignOp,
-        value: ConstantValue,
-        state: &mut EvalState,
-    ) -> Result<(), Diagnostic> {
-        let arena = &self.modules[module].arena;
-        let span = arena.exprs[place.0 as usize].span.clone();
-        let deny = |message: &str| {
-            Diagnostic::error(
-                DiagnosticCode::InvalidExpression,
-                message.to_owned(),
-                Some(span.clone()),
-            )
-        };
-        if let ExprKind::Index {
-            base,
-            index: IndexKind::Expr(index),
-        } = arena.exprs[place.0 as usize].kind
-            && op == AssignOp::Assign
-        {
-            return self.assign_array_element(module, base, index, value, state);
-        }
-        let ExprKind::Path(path) = arena.exprs[place.0 as usize].kind else {
-            return Err(deny("comptime 赋值目标必须是局部绑定"));
-        };
-        let segments = self.path(module, path);
-        let [name] = &segments[..] else {
-            return Err(deny("comptime 赋值目标必须是局部绑定"));
-        };
-        let Some(slot) = state.slot_mut(name) else {
-            return Err(deny("comptime 赋值只能写入局部绑定"));
-        };
-        let previous = std::mem::replace(slot, ConstantValue::Unit);
-        if op == AssignOp::Add {
-            charge_concat(BinOp::Add, &previous, &value, state, &span)?;
-        }
-        let combined = match op {
-            AssignOp::Assign => value,
-            _ => evaluate(
-                match op {
-                    AssignOp::Add => BinOp::Add,
-                    AssignOp::Sub => BinOp::Sub,
-                    AssignOp::Mul => BinOp::Mul,
-                    AssignOp::Div => BinOp::Div,
-                    AssignOp::Rem => BinOp::Rem,
-                    AssignOp::BitAnd => BinOp::BitAnd,
-                    AssignOp::BitOr => BinOp::BitOr,
-                    AssignOp::BitXor => BinOp::BitXor,
-                    AssignOp::Shl => BinOp::Shl,
-                    AssignOp::Shr => BinOp::Shr,
-                    AssignOp::Assign => unreachable!("赋值分支已处理"),
-                },
-                previous,
-                value,
-            )
-            .ok_or_else(|| deny("comptime 复合赋值操作数类型不符"))?,
-        };
-        *state.slot_mut(name).expect("赋值期间局部槽不改变") = combined;
-        Ok(())
     }
 }
 

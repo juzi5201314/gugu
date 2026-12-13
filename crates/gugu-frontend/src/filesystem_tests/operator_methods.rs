@@ -33,6 +33,22 @@ fn constant_local_records_keep_field_values_and_infer_lengths() {
 }
 
 #[test]
+fn constant_assignments_capture_the_same_place_and_old_value_as_runtime() {
+    check_order(
+        include_str!("fixtures/constant_assignment_order.gg"),
+        b"30:30:30\n129:129:57:57\n5:5:old!:old!\n7:7:4\n9:9\n",
+    );
+}
+
+#[test]
+fn late_assignments_evaluate_each_projection_once_before_rhs_mutations() {
+    check_order(
+        include_str!("fixtures/late_assignment_order.gg"),
+        b"1230807:1230807:81:81\n5:5:30:30\n7:7:31:31\n",
+    );
+}
+
+#[test]
 fn assignment_preserves_place_and_old_value_across_rhs_mutations() {
     check_order(
         include_str!("fixtures/assignment_places.gg"),

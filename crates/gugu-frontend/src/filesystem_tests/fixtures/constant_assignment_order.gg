@@ -1,0 +1,65 @@
+//! 编译期和运行期赋值都先定位，复合赋值还要先读出旧值。
+use std.io.{println}
+
+fn indexed() int {
+    let data = [1, 2]
+    let i = 0
+    data[i] = { i = 1; 9 }
+    data[0] * 3 + data[1] + i
+}
+
+fn traced() int {
+    let data = [1, 2]
+    let log = 0
+    data[{ log = log * 10 + 1; 0 }] = { log = log * 10 + 2; 9 }
+    log * 10 + data[0]
+}
+
+fn compound() int {
+    let data = [1, 2]
+    let i = 0
+    data[i] += { i = 1; data = [8, 7]; 4 }
+    data[0] * 10 + data[i]
+}
+
+fn scalar() int {
+    let n = 3
+    n += { n = 7; 2 }
+    n
+}
+
+fn concat() string {
+    let text = "old"
+    text += { text = "new"; "!" }
+    text
+}
+
+fn leave(early: bool) int {
+    let data = [1]
+    data[{ if early { return 7 }; 0 }] = 4
+    data[0]
+}
+
+fn discard() int {
+    let n = 1
+    _ = { n += 2; 17 }
+    _ = { n *= 3; n }
+    n
+}
+
+const DROPPED: int = discard()
+const WIDTH: int = indexed()
+const ORDER: int = traced()
+const COMPOUND: int = compound()
+const SCALAR: int = scalar()
+const TEXT: string = concat()
+const EARLY: int = leave(true)
+
+fn main() {
+    let items: [byte; WIDTH] = [0; WIDTH]
+    println(items.len(), ":", WIDTH, ":", indexed())
+    println(ORDER, ":", traced(), ":", COMPOUND, ":", compound())
+    println(SCALAR, ":", scalar(), ":", TEXT, ":", concat())
+    println(EARLY, ":", leave(true), ":", leave(false))
+    println(DROPPED, ":", discard())
+}

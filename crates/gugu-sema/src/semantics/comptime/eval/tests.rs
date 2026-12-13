@@ -55,6 +55,23 @@ fn evaluate_last_constant(source: &str) -> Result<ConstantValue, Diagnostic> {
 }
 
 #[test]
+fn assignment_checks_the_original_index_before_running_the_rhs() {
+    for op in ["=", "+="] {
+        for index in [-1, 2] {
+            let source = format!(
+                "fn update(i: int) int {{ let a = [1, 2]; a[i] {op} 1 / 0; a[0] }}\nconst OUTPUT: int = update({index})"
+            );
+            let error = evaluate_last_constant(&source).unwrap_err();
+            assert_eq!(error.code(), DiagnosticCode::InvalidExpression);
+            assert!(
+                error.message().contains("数组赋值要求有效的局部数组和下标"),
+                "{op} {index}: {error:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn repeat_array_len_infers_int() {
     for source in [
         "const N = [1; 3].len()\nconst OUTPUT: int = N",

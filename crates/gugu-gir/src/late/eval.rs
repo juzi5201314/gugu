@@ -9,6 +9,10 @@ use crate::{
     hir::{self, Builtin, CallTarget, ExprId, ExprKind, PatternKind, StatementKind},
 };
 
+mod assignment;
+
+const MAX_DEPTH: u32 = 128;
+
 pub(super) struct Evaluator<'p, 'a> {
     pub program: &'p Program<'a>,
     fuel: u64,
@@ -59,7 +63,7 @@ impl<'p, 'a> Evaluator<'p, 'a> {
     fn value(&mut self, frame: &mut Frame, id: ExprId) -> Result<Value, Diagnostic> {
         self.fuel = self.fuel.checked_sub(1).ok_or_else(budget)?;
         self.depth += 1;
-        if self.depth > 128 {
+        if self.depth > MAX_DEPTH {
             return Err(budget());
         }
         let result = self.expression(frame, id);
@@ -328,55 +332,9 @@ impl<'p, 'a> Evaluator<'p, 'a> {
                 operation,
                 ..
             } => {
-                let value = self.value(frame, *value)?;
-                let value = if *operation == AssignOp::Assign {
-                    value
-                } else {
-                    let old = self.value(frame, *place)?;
-                    self.binary(
-                        frame.instance,
-                        owner.expression_types[place.index()],
-                        assign_op(*operation),
-                        old,
-                        value,
-                    )?
-                };
-                self.assign(frame, *place, value)?;
+                self.assign(frame, *place, *operation, *value)?;
             }
             _ => return Err(invalid("late 不允许 static、调度或清理注册")),
-        }
-        Ok(())
-    }
-
-    fn assign(&mut self, frame: &mut Frame, place: ExprId, value: Value) -> Result<(), Diagnostic> {
-        let owner = self.program.owner(frame.instance)?;
-        match &owner.expressions[place.index()].kind {
-            ExprKind::Resolved(hir::Res::Local(local)) => {
-                frame.locals[local.index()] =
-                    Some(self.normalize(frame.instance, owner.locals[local.index()].ty, value)?);
-            }
-            ExprKind::Index { base, index, .. } => {
-                let Value::Integer(index) = self.value(frame, *index)? else {
-                    return Err(invalid("late 赋值下标不是整数"));
-                };
-                let Value::Aggregate(mut fields) = self.value(frame, *base)? else {
-                    return Err(invalid("late 赋值要求固定聚合"));
-                };
-                *fields
-                    .get_mut(usize::try_from(index).map_err(|_| invalid("late 赋值下标越界"))?)
-                    .ok_or_else(|| invalid("late 赋值下标越界"))? = value;
-                self.assign(frame, *base, Value::Aggregate(fields))?;
-            }
-            ExprKind::Field { base, index } => {
-                let Value::Aggregate(mut fields) = self.value(frame, *base)? else {
-                    return Err(invalid("late 字段赋值要求聚合"));
-                };
-                *fields
-                    .get_mut(*index as usize)
-                    .ok_or_else(|| invalid("late 字段越界"))? = value;
-                self.assign(frame, *base, Value::Aggregate(fields))?;
-            }
-            _ => return Err(invalid("late 只能修改本次求值的局部槽")),
         }
         Ok(())
     }
