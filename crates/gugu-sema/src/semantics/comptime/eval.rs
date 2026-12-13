@@ -28,6 +28,7 @@ mod hint;
 mod operations;
 pub mod shift;
 use hint::Hint;
+pub use operations::integer_panic;
 #[cfg(test)]
 mod source_tests;
 #[cfg(test)]
@@ -899,7 +900,7 @@ impl Model<'_> {
                 };
                 let right = self.hinted_value(module, rhs, state, right_hint)?;
                 charge_concat(op, &left, &right, state, &span)?;
-                self.binary_value(module, [lhs, rhs], op, [left, right], state, hint)
+                self.checked_binary_value(module, [lhs, rhs], op, [left, right], state, hint)?
                     .ok_or_else(fail)
             }
             ExprKind::Path(path) => self.path_value(module, expression, path, state),

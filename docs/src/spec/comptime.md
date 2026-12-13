@@ -15,7 +15,7 @@ comptime 宏则运行一段编译期脚本，生成源码文本，再把文本�
 - `size_of` / `align_of` / `offset_of`、`std.src.file` / `line` / `column` 必须在相应类型已知时由早期 comptime 求值。`type_id[T]()` 在 `T` 已知后先形成符号化 `TypeId`；`name()` 可早期求值，`as_int()` 与 `type_id_count()` 只能在闭世界具体类型集合冻结后的 late comptime 求值。
 - 禁止把类型当成一等 comptime 值传递：没有 `fn Foo(comptime T: type) type`，对类型抽象只用 `[T]`。禁止在 comptime 里给 `struct` 动态加字段。
 - 单态化、特化和其它需要编译期常量的语义选择都可以消费 comptime 结果；内联等纯优化只消费已经证明的事实。
-- 编译期可以 panic，效果是编译错误。comptime 里 `panic(...)` 的类型仍是 `!`。
+- 编译期可以 panic，效果是编译错误。comptime 里 `panic(...)` 的类型仍是 `!`。求值实际执行到整数除零、整数取余的除数为零或负移位量时，早期和晚期都报告 `E0047`，包括复合赋值。未选中的分支和短路跳过的操作数不触发这类错误；浮点除零仍按 IEEE 754 计算。
 - 源码宏可以生成任意**在当前插入上下文中合法的 Gugu 源码片段**，包括声明、语句、表达式、类型和模式；生成的源码仍必须经过主编译流程的全部语义检查。
 
 ## 值 comptime 语法

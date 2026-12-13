@@ -3,7 +3,10 @@ use super::{
     graph::Program,
     universe::{Shape, invalid},
 };
-use crate::{Diagnostic, DiagnosticCode, semantics::comptime::eval::shift};
+use crate::{
+    Diagnostic, DiagnosticCode,
+    semantics::comptime::eval::{integer_panic, shift},
+};
 use crate::{
     ast::{AssignOp, BinOp, UnOp},
     hir::{self, Builtin, CallTarget, ExprId, ExprKind, PatternKind, StatementKind},
@@ -612,7 +615,7 @@ impl<'p, 'a> Evaluator<'p, 'a> {
                     BinOp::Add => a.wrapping_add(b),
                     BinOp::Sub => a.wrapping_sub(b),
                     BinOp::Mul => a.wrapping_mul(b),
-                    BinOp::Div | BinOp::Rem if b == 0 => return Err(invalid("late 整数除零")),
+                    BinOp::Div | BinOp::Rem if b == 0 => return Err(integer_panic(op, None)),
                     BinOp::Div if signed => sign(a).wrapping_div(sign(b)) as u128,
                     BinOp::Rem if signed => sign(a).wrapping_rem(sign(b)) as u128,
                     BinOp::Div => a / b,
@@ -623,7 +626,7 @@ impl<'p, 'a> Evaluator<'p, 'a> {
                     BinOp::Shl | BinOp::Shr => {
                         let rhs = width(rhs_ty).ok_or_else(|| invalid("late 移位量必须是整数"))?;
                         shift::apply(op, [a, b], [lhs, rhs])
-                            .ok_or_else(|| invalid("late 移位量不能为负数"))?
+                            .ok_or_else(|| integer_panic(op, None))?
                     }
                     _ => return Err(invalid("无效 late 整数运算")),
                 };

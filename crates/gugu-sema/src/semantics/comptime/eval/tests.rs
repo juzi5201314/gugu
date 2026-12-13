@@ -100,7 +100,9 @@ fn shifts_use_the_left_integer_width_and_check_only_negative_counts() {
     }
     for expression in ["1 << -1", "-1 >> i8(-1)", "{ let n = 1; n <<= -4; n }"] {
         let source = format!("fn compute() int = {expression}\nconst OUTPUT = compute()");
-        assert!(evaluate_last_constant(&source).is_err(), "{expression}");
+        let error = evaluate_last_constant(&source).unwrap_err();
+        assert_eq!(error.code(), DiagnosticCode::ComptimePanic, "{expression}");
+        assert!(error.span().is_some(), "{expression}");
     }
 }
 
@@ -129,7 +131,9 @@ fn integer_division_uses_operand_types_before_the_next_expression() {
     }
     for expression in ["u128(-1) / 0", "u128(-1) % 0", "-5 / 0", "1 % 0"] {
         let source = format!("fn compute() int = int({expression})\nconst OUTPUT = compute()");
-        assert!(evaluate_last_constant(&source).is_err(), "{expression}");
+        let error = evaluate_last_constant(&source).unwrap_err();
+        assert_eq!(error.code(), DiagnosticCode::ComptimePanic, "{expression}");
+        assert!(error.span().is_some(), "{expression}");
     }
 }
 

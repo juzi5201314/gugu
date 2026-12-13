@@ -142,6 +142,47 @@ fn comptime_panic_is_compile_error() {
 }
 
 #[test]
+fn integer_panic_in_evaluated_constants_keeps_user_diagnostics() {
+    for expression in [
+        "7 / 0",
+        "7 % 0",
+        "1 << -1",
+        "-8 >> -1",
+        "{ let n = 7; n %= 0; n }",
+    ] {
+        let source = format!("const OUTPUT: int = {expression}\nfn main() {{ _ = OUTPUT }}");
+        assert_eq!(
+            diagnostics_of(&source),
+            [DiagnosticCode::ComptimePanic],
+            "{expression}"
+        );
+    }
+    for expression in ["7 / '\\0'", "{ let a: int = 7; let b: byte = 0; a / b }"] {
+        let source = format!("const OUTPUT: int = {expression}\nfn main() {{ _ = OUTPUT }}");
+        let codes = diagnostics_of(&source);
+        assert!(
+            codes.contains(&DiagnosticCode::InvalidExpression),
+            "{expression}: {codes:?}"
+        );
+        assert!(!codes.contains(&DiagnosticCode::ComptimePanic));
+    }
+}
+
+#[test]
+fn late_integer_panic_is_not_a_phase_mismatch() {
+    for expression in ["7 / 0", "{ let n = 7; n >>= -1; n }"] {
+        let source = format!(
+            "const OUTPUT: int = {expression} + type_id_count() - type_id_count()\nfn main() {{ _ = OUTPUT }}"
+        );
+        assert_eq!(
+            diagnostics_of(&source),
+            [DiagnosticCode::ComptimePanic],
+            "{expression}"
+        );
+    }
+}
+
+#[test]
 fn budget_exhaustion_is_deterministic() {
     let output = frontend(
         &[(
