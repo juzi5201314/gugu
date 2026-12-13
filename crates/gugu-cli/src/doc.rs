@@ -336,9 +336,11 @@ pre{background:#f6f8fa;padding:.6em;overflow-x:auto}\
 .sig{font-family:ui-monospace,monospace}\
 table{border-collapse:collapse}td,th{padding:.2em .8em .2em 0;text-align:left;vertical-align:top}\
 .kind{color:#8250df}nav a{margin-right:1em}\
-.src{white-space:pre;font-family:ui-monospace,monospace}\
+.src{white-space:pre;overflow:auto;font-family:ui-monospace,monospace}\
+.src .line{display:inline-block;min-width:100%}\
 .src .l{color:#6e7781;display:inline-block;width:4em}\
-a{color:#0969da;text-decoration:none}";
+h3:target,h4:target,.src .line:target{background:#fff3bf;scroll-margin-top:1em}\
+a{color:#0969da;text-decoration:none}a:hover,a:focus-visible{text-decoration:underline}";
 
 fn esc(text: &str) -> String {
     text.replace('&', "&amp;")
@@ -354,6 +356,53 @@ fn page(title: &str, body: &str) -> String {
     )
 }
 
+fn backtick_runs(text: &str) -> impl Iterator<Item = (usize, usize)> + Clone {
+    let mut cursor = 0;
+    std::iter::from_fn(move || {
+        let start = cursor + text[cursor..].find('`')?;
+        cursor = text.len() - text[start..].trim_start_matches('`').len();
+        Some((start, cursor - start))
+    })
+}
+
+fn inline_html(text: &str) -> String {
+    if !text.contains('`') {
+        return esc(text);
+    }
+    let mut runs = backtick_runs(text);
+    // 先标记每种长度的末次位置。孤立标记保留为正文，不吞掉后面其它长度的代码段。
+    let mut last = BTreeMap::new();
+    for (start, width) in runs.clone() {
+        last.insert(width, start);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0;
+    while let Some((start, width)) = runs.next() {
+        if last[&width] == start {
+            continue;
+        }
+        let Some((end, _)) = runs.find(|&(_, size)| size == width) else {
+            break;
+        };
+        out.push_str(&esc(&text[cursor..start]));
+        out.push_str("<code>");
+        out.push_str(&esc(&text[start + width..end]));
+        out.push_str("</code>");
+        cursor = end + width;
+    }
+    out.push_str(&esc(&text[cursor..]));
+    out
+}
+
+fn flush_paragraph(out: &mut String, paragraph: &mut String) {
+    if !paragraph.is_empty() {
+        out.push_str("<p>");
+        out.push_str(&inline_html(paragraph));
+        out.push_str("</p>");
+        paragraph.clear();
+    }
+}
+
 /// 文档文本按段落与 ` ``` ` 围栏渲染；gugu 代码块进入 `<pre><code>`。
 fn docs_html(docs: &str) -> String {
     let mut out = String::new();
@@ -365,10 +414,7 @@ fn docs_html(docs: &str) -> String {
                 out.push_str("</code></pre>");
                 in_fence = false;
             } else {
-                if !paragraph.is_empty() {
-                    out.push_str(&format!("<p>{}</p>", esc(&paragraph)));
-                    paragraph.clear();
-                }
+                flush_paragraph(&mut out, &mut paragraph);
                 out.push_str("<pre><code>");
                 in_fence = true;
             }
@@ -380,10 +426,7 @@ fn docs_html(docs: &str) -> String {
             continue;
         }
         if line.trim().is_empty() {
-            if !paragraph.is_empty() {
-                out.push_str(&format!("<p>{}</p>", esc(&paragraph)));
-                paragraph.clear();
-            }
+            flush_paragraph(&mut out, &mut paragraph);
         } else {
             if !paragraph.is_empty() {
                 paragraph.push(' ');
@@ -394,41 +437,29 @@ fn docs_html(docs: &str) -> String {
     if in_fence {
         out.push_str("</code></pre>");
     }
-    if !paragraph.is_empty() {
-        out.push_str(&format!("<p>{}</p>", esc(&paragraph)));
-    }
+    flush_paragraph(&mut out, &mut paragraph);
     out
 }
 
-fn item_html(item: &DocItem, module: &DocModule) -> String {
-    let mut out = format!(
-        "<h3 id=\"i-{}\"><span class=\"kind\">{}</span> <code>{}</code> <a href=\"src/{}.html#L{}\">[source]</a></h3>",
-        esc(&item.name),
+fn declaration_html(item: &DocItem, module: &DocModule, level: u8, name: &str) -> String {
+    let anchor = esc(name);
+    format!(
+        "<h{level} id=\"i-{anchor}\"><span class=\"kind\">{}</span> <a href=\"#i-{anchor}\"><code>{}</code></a> <a href=\"src/{}.html#L{}\">[source]</a></h{level}>\
+         <pre class=\"sig\"><code>{}</code></pre>{}",
         item.kind,
         esc(&item.name),
         esc(&module.path),
         item.line,
-    );
-    out.push_str(&format!(
-        "<pre class=\"sig\"><code>{}</code></pre>",
-        esc(&item.signature)
-    ));
-    out.push_str(&docs_html(&item.docs));
+        esc(&item.signature),
+        docs_html(&item.docs)
+    )
+}
+
+fn item_html(item: &DocItem, module: &DocModule) -> String {
+    let mut out = declaration_html(item, module, 3, &item.name);
     for member in &item.members {
-        out.push_str(&format!(
-            "<h4 id=\"i-{}.{}\"><span class=\"kind\">{}</span> <code>{}</code> <a href=\"src/{}.html#L{}\">[source]</a></h4>",
-            esc(&item.name),
-            esc(&member.name),
-            member.kind,
-            esc(&member.name),
-            esc(&module.path),
-            member.line,
-        ));
-        out.push_str(&format!(
-            "<pre class=\"sig\"><code>{}</code></pre>",
-            esc(&member.signature)
-        ));
-        out.push_str(&docs_html(&member.docs));
+        let name = format!("{}.{}", item.name, member.name);
+        out.push_str(&declaration_html(member, module, 4, &name));
     }
     out
 }
@@ -448,7 +479,7 @@ fn module_html(module: &DocModule, package: &str) -> String {
                 item.kind,
                 esc(&item.name),
                 esc(&item.name),
-                esc(item.docs.lines().next().unwrap_or("")),
+                inline_html(item.docs.lines().next().unwrap_or("")),
             ));
         }
         body.push_str("</table>");
@@ -479,7 +510,7 @@ fn index_html(package: &str, world: &DocWorld, relative: &Path) -> String {
             "<tr><td><a href=\"{}\"><code>{}</code></a></td><td>{}</td></tr>",
             esc(&module_page(&module.path)),
             esc(&module.path),
-            esc(module.docs.lines().next().unwrap_or("")),
+            inline_html(module.docs.lines().next().unwrap_or("")),
         ));
     }
     body.push_str("</table>");
@@ -496,7 +527,7 @@ fn source_html(module: &DocModule, package: &str, source: &str) -> String {
     for (index, line) in source.lines().enumerate() {
         let number = index + 1;
         body.push_str(&format!(
-            "<a id=\"L{number}\"><span class=\"l\">{number}</span></a>{}\n",
+            "<span class=\"line\" id=\"L{number}\"><a class=\"l\" href=\"#L{number}\">{number}</a>{}</span>\n",
             esc(line)
         ));
     }
@@ -773,6 +804,61 @@ mod tests {
     }
 
     #[test]
+    fn inline_code_keeps_matched_delimiters_separate_from_fenced_examples() {
+        assert_eq!(
+            docs_html("调用 `sum(a, b)`，返回 `a < b && c > d`。"),
+            "<p>调用 <code>sum(a, b)</code>，返回 <code>a &lt; b &amp;&amp; c &gt; d</code>。</p>"
+        );
+        assert_eq!(inline_html("``x`y`` 与 `z"), "<code>x`y</code> 与 `z");
+        assert_eq!(
+            inline_html("孤立 `，再用 ``x``"),
+            "孤立 `，再用 <code>x</code>"
+        );
+        assert_eq!(
+            docs_html("plain\nnext\n\n`z`"),
+            "<p>plain next</p><p><code>z</code></p>"
+        );
+        assert_eq!(
+            docs_html("```gugu\n`x`\n```"),
+            "<pre><code>`x`\n</code></pre>"
+        );
+    }
+
+    #[test]
+    fn module_and_member_headings_keep_shareable_fragment_links() {
+        let field = DocItem {
+            name: "value".to_owned(),
+            kind: "field",
+            signature: "pub value: int".to_owned(),
+            docs: "当前 `value`。".to_owned(),
+            source_path: "src/lib.gg".into(),
+            line: 3,
+            members: Vec::new(),
+        };
+        let module = DocModule {
+            path: "lib".to_owned(),
+            docs: "计数 `Count`。".to_owned(),
+            source_path: "src/lib.gg".into(),
+            items: vec![DocItem {
+                name: "Count".to_owned(),
+                kind: "struct",
+                signature: "pub struct Count".to_owned(),
+                docs: "保存 `int`。".to_owned(),
+                source_path: "src/lib.gg".into(),
+                line: 1,
+                members: vec![field],
+            }],
+        };
+        let page = module_html(&module, "math");
+        assert_eq!(page.matches("保存 <code>int</code>。").count(), 2);
+        assert!(page.contains("当前 <code>value</code>。"));
+        assert_eq!(page.matches("href=\"#i-Count\"").count(), 2);
+        assert!(page.contains("id=\"i-Count.value\""));
+        assert!(page.contains("href=\"#i-Count.value\""));
+        assert!(page.contains("href=\"src/lib.html#L3\""));
+    }
+
+    #[test]
     fn source_navigation_returns_to_the_module_and_package_above_src() {
         let module = DocModule {
             path: "math.vector".into(),
@@ -785,6 +871,9 @@ mod tests {
         assert!(source.contains(r#"href="../index.html">geometry</a>"#));
         assert!(!source.contains(r#"href="math.vector.html""#));
         assert!(source.contains(r#"id="L3""#));
+        for line in 1..=3 {
+            assert!(source.contains(&format!("href=\"#L{line}\">{line}</a>")));
+        }
     }
 
     #[test]
