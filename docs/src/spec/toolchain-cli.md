@@ -220,6 +220,8 @@ runtime 契约签名的记录目录不计入 executable mono/GIR/LIR body 数量
 
 归档内容遵守清单 `include`/`exclude`；默认排除 `target/`、`vendor/`、VCS 元数据、`gugu.lock`、编辑器临时文件、系统文件与常见凭据文件；默认排除始终生效，`include`/`exclude` 均不能恢复这些文件。`gugu.toml`、`build.gg` 与选中 target 的源码属于受保护集合：无论 `include`/`exclude` 如何配置都进入归档，保证归档可独立解析。
 
+`gugu package --list` 和实际归档都跳过嵌套的版本控制目录。例如 `docs/.svn/entries` 不会进入包，`docs/.svn-guide/index.md` 则照常应用 `include`/`exclude`。
+
 `--list` 只列出按相同规则筛选的归档文件，不创建输出目录，不写入或覆盖归档。文本模式按归档顺序逐行打印包内相对路径，使用 `/` 分隔；`--format json` 输出一条 `package-list` 事件，`payload.files` 是同序路径数组。`--quiet` 不省略文件列表。无论是否使用 `--list`，`json-diagnostic-short` 成功时都不输出。
 
 打包只收集所选 package，不递归收进带有独立 `gugu.toml` 的子包。归档清单不保留 `[workspace]`，会展开继承的依赖并移除有版本回退的本地 `path` 覆盖；`--list` 和 `publish` 使用同一份文件选择规则。

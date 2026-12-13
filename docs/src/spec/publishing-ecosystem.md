@@ -164,6 +164,8 @@ registry、index、download 和 API 的外部 URL 必须使用 HTTPS。工具可
 
 `gugu package` 生成一个自足的 package 归档。默认包含 `gugu.toml`、选中 target 源码、`build.gg`、清单声明资源、README、许可证和发布所需的文档；默认排除 `target/`、`vendor/`、VCS 元数据、`gugu.lock`、编辑器临时文件、系统文件、未声明生成物和凭据。`include` 替换普通候选集合，`exclude` 随后删减集合，但不能删掉清单、选中 target、build task 或声明资源。
 
+打包时跳过任意层级的 VCS 管理目录：`.git`、`.hg`、`.svn`、`.bzr`、`.jj`、`.pijul`、`_darcs` 和 `CVS`。`include = ["**"]` 和 target 源码保护都不改变这个边界。`.gitignore`、`.hgignore` 等规则文件和 `CVS-guide` 等普通目录仍按清单规则筛选。
+
 归档以一个 package 为边界。子目录中出现独立的 `gugu.toml` 时，整个子包不进入父包归档，包括工作区成员和未登记的嵌套包。这个边界优先于 `include` 与源码根保护；若选中 target 的入口因此不在归档内，打包失败。
 
 归档中使用可独立读取的清单副本：去掉根 `[workspace]`，展开依赖表中的 `workspace = true`，保留成员追加的 feature。当 path 依赖有显式版本回退时，清单副本移除本地 `path`，保留包名、版本和其他依赖选项。没有版本回退的 path 依赖仍不能发布。操作不会改写源清单。

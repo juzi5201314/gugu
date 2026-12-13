@@ -157,6 +157,52 @@ core = { workspace = true }
 }
 
 #[test]
+fn archive_skips_version_control_directories_without_hiding_ignore_files() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::write(
+        root.join("gugu.toml"),
+        "[package]\nname = \"app\"\ninclude = [\"**\"]\n",
+    )
+    .unwrap();
+    let omitted = [
+        ".git/index",
+        ".hg/store/data",
+        ".bzr/branch/name",
+        "docs/.svn/entries",
+        "src/.jj/repo/name.gg",
+        "src/.pijul/config",
+        "_darcs/index",
+        "pkg/CVS/Entries",
+    ];
+    let kept = [
+        ".gitignore",
+        ".hgignore",
+        "docs/.svn-guide/index.md",
+        "pkg/CVS-guide/notes",
+        "src/lib.gg",
+    ];
+    for path in omitted.iter().chain(&kept) {
+        let file = root.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "").unwrap();
+    }
+    let project = Project::discover(root).unwrap();
+    let package = project.current_package().unwrap();
+    let collect = || collect_archive_files(&project, package, &GlobalArgs::default()).unwrap();
+    let files = collect();
+    assert_eq!(files.files().len(), kept.len() + 1);
+    assert!(files.files().contains_key("gugu.toml"));
+    for path in kept {
+        assert!(files.files().contains_key(path), "{path}");
+    }
+    for path in omitted {
+        fs::write(root.join(path), "changed").unwrap();
+    }
+    assert_eq!(collect(), files);
+}
+
+#[test]
 fn member_archive_uses_the_workspace_target_directory() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();

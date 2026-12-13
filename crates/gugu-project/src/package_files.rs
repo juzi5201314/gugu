@@ -18,6 +18,14 @@ pub struct PackageFiles {
 }
 
 impl PackageFiles {
+    /// 版本控制工具的管理目录名；不含 .gitignore 等项目文件。
+    pub fn is_vcs_directory(name: &str) -> bool {
+        matches!(
+            name,
+            ".git" | ".hg" | ".svn" | ".bzr" | ".jj" | ".pijul" | "_darcs" | "CVS"
+        )
+    }
+
     /// 从规范相对路径和原始文件字节构造文件集合。
     pub fn new(files: BTreeMap<String, Vec<u8>>) -> Result<Self, CacheError> {
         for path in files.keys() {
@@ -38,7 +46,7 @@ impl PackageFiles {
     ) -> Result<Self, CacheError> {
         let root = root.as_ref();
         let mut files = BTreeMap::new();
-        collect_directory_files(root, root, &include, &mut files, false)?;
+        collect_directory_files(root, root, &include, &mut files, CollectionMode::Dependency)?;
         Self::new(files)
     }
 
@@ -50,7 +58,7 @@ impl PackageFiles {
     ) -> Result<Self, crate::ProjectError> {
         let root = package.root();
         let mut files = BTreeMap::new();
-        collect_directory_files(root, root, &include, &mut files, true)?;
+        collect_directory_files(root, root, &include, &mut files, CollectionMode::Archive)?;
         let manifest = files
             .get_mut("gugu.toml")
             .ok_or_else(|| invalid_error(root, "归档中缺少 gugu.toml"))?;
@@ -126,19 +134,25 @@ pub(super) fn parse_archive(bytes: &[u8]) -> Result<PackageFiles, CacheError> {
     PackageFiles::new(files)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CollectionMode {
+    Dependency,
+    Archive,
+}
+
 fn collect_directory_files(
     root: &Path,
     directory: &Path,
     include: &impl Fn(&str) -> bool,
     files: &mut BTreeMap<String, Vec<u8>>,
-    skip_nested_packages: bool,
+    mode: CollectionMode,
 ) -> Result<(), CacheError> {
     let entries = fs::read_dir(directory).map_err(|error| io_error(directory, error))?;
     let mut entries = entries
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| io_error(directory, error))?;
     // 在读取任何子包内容前判定边界，不能依赖 gugu.toml 在目录内的排序。
-    if skip_nested_packages
+    if mode == CollectionMode::Archive
         && directory != root
         && let Some(manifest) = entries
             .iter()
@@ -168,7 +182,10 @@ fn collect_directory_files(
             .strip_prefix(root)
             .map_err(|_| invalid_error(&path, "无法计算 package 相对路径"))?;
         if file_type.is_dir() {
-            collect_directory_files(root, &path, include, files, skip_nested_packages)?;
+            if mode == CollectionMode::Archive && PackageFiles::is_vcs_directory(name) {
+                continue;
+            }
+            collect_directory_files(root, &path, include, files, mode)?;
         } else if file_type.is_file() {
             let logical = relative
                 .to_str()
