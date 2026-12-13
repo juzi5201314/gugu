@@ -223,6 +223,8 @@ Feature 名只能含小写 ASCII 字母、数字、`_`、`-`，不能以分隔�
 
 Feature 必须 additive：启用 feature 不能删除 API、禁用依赖或改变同一 API 的类型；互斥 feature 组合是 package 设计错误，resolver 不提供“最后一个获胜”。源码用 `#[cfg(feature = "name")]` 检查当前 package feature。
 
+根包使用 `--no-default-features` 或依赖声明 `default-features = false` 时，只关闭该包的默认 feature。即使启用的 feature 集为空，仍需解析当前域和目标上生效的所有非可选依赖，包括传递依赖。未启用的可选依赖不进入解析图。
+
 同一 package ID 分三域统一 feature：目标普通依赖域、目标 test/bench/example 域、宿主 build.gg 域。每个域内对所有选择 target 取并集；三域之间不泄漏，不同目标名之间也不统一。feature 集与目标名进入编译缓存 key。
 
 ## 锁文件

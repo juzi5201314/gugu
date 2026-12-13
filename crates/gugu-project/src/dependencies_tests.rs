@@ -284,6 +284,104 @@ fn resolves_path_registry_alias_features_and_domains_deterministically() {
 }
 
 #[test]
+fn empty_root_features_still_resolve_required_edges_in_each_domain() {
+    let root = TempDir::new().unwrap();
+    let app = package(
+        &root,
+        "app",
+        r#"
+[package]
+name = "app"
+[features]
+default = ["dep:addon"]
+[dependencies]
+core = { package = "acme/core", version = "1" }
+addon = { package = "acme/addon", version = "1", optional = true }
+[test-dependencies]
+checks = { package = "acme/checks", version = "1" }
+[build.dependencies]
+builder = { package = "acme/builder", version = "1" }
+"#,
+        &[("src/lib.gg", "")],
+    );
+    let project = Project::discover(app).unwrap();
+    let graph = project
+        .resolve_dependencies(ResolveOptions {
+            root_default_features: [("app".to_owned(), false)].into(),
+            default_registry: "public".to_owned(),
+            registry_packages: ["acme/core", "acme/checks", "acme/builder"]
+                .map(|name| registry_candidate(name, "1.0.0"))
+                .into(),
+            ..ResolveOptions::default()
+        })
+        .unwrap();
+    let app = graph
+        .packages
+        .iter()
+        .find(|pkg| pkg.id.name() == "app")
+        .unwrap();
+    assert!(app.features.values().all(Vec::is_empty));
+    assert_eq!(app.dependencies.len(), 3);
+    for (alias, domain) in [
+        ("core", DependencyDomain::Normal),
+        ("checks", DependencyDomain::Test),
+        ("builder", DependencyDomain::Build),
+    ] {
+        assert!(
+            app.dependencies
+                .iter()
+                .any(|dep| dep.alias == alias && dep.domain == domain)
+        );
+    }
+}
+
+#[test]
+fn featureless_dependencies_keep_transitive_edges_and_cycle_checks() {
+    let root = TempDir::new().unwrap();
+    let link = |name: &str, child: &str| {
+        let spec = format!(
+            "[package]\nname = \"{name}\"\n[dependencies]\n{child} = {{ path = \"../{child}\", default-features = false }}\n"
+        );
+        package(&root, name, &spec, &[("src/lib.gg", "")])
+    };
+    let app = link("app", "core");
+    link("core", "leaf");
+    package(
+        &root,
+        "leaf",
+        "[package]\nname = \"leaf\"\n",
+        &[("src/lib.gg", "")],
+    );
+    std::fs::write(
+        root.path().join("gugu.toml"),
+        "[workspace]\nmembers = [\"app\", \"core\", \"leaf\"]\n",
+    )
+    .unwrap();
+    // 只选 app 为根，避免 workspace 根的默认 feature 掩盖传递依赖丢失。
+    let resolve = || {
+        Project::discover(&app)
+            .unwrap()
+            .resolve_dependencies(ResolveOptions {
+                roots: vec!["app".to_owned()],
+                ..ResolveOptions::default()
+            })
+    };
+    let graph = resolve().unwrap();
+    let core = graph
+        .packages
+        .iter()
+        .find(|pkg| pkg.id.name() == "core")
+        .unwrap();
+    assert!(core.features.values().all(Vec::is_empty));
+    assert_eq!(core.dependencies.len(), 1);
+    assert_eq!(core.dependencies[0].package.name(), "leaf");
+    assert!(!core.dependencies[0].default_features);
+    link("leaf", "core");
+    let error = resolve().unwrap_err();
+    assert!(error.to_string().contains("循环"), "{error}");
+}
+
+#[test]
 fn rejects_dependency_cycles_and_unsatisfied_versions() {
     let root = TempDir::new().expect("tempdir");
     let app = package(

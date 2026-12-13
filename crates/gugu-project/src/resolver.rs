@@ -37,6 +37,7 @@ struct ResolveNode {
     metadata: PackageMetadata,
     domain: DependencyDomain,
     root: bool,
+    activated: bool,
     features: BTreeSet<String>,
     expanded_features: BTreeSet<String>,
     optional_dependencies: BTreeSet<String>,
@@ -72,6 +73,7 @@ impl ResolveState {
             metadata,
             domain,
             root,
+            activated: false,
             features: BTreeSet::new(),
             expanded_features: BTreeSet::new(),
             optional_dependencies: BTreeSet::new(),
@@ -500,9 +502,11 @@ fn activate_node(
     for feature in requested {
         requested_changed |= node.features.insert(feature);
     }
-    if !requested_changed {
+    // 首次激活即使没有 feature 也要发现必选依赖；沿已有边回访时才可短路。
+    if node.activated && !requested_changed {
         return Ok(());
     }
+    node.activated = true;
     loop {
         let mut changed = false;
         let features = state.nodes[node_index].features.clone();
