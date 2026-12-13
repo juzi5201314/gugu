@@ -248,7 +248,7 @@ impl RegistrySession {
     }
 
     /// 按清单依赖声明做不动点索引收集：每条记录的依赖把新 package 加入前沿，
-    /// 直到闭包。返回全部候选；`offline` 时跳过网络并校验锁覆盖。
+    /// 直到闭包。离线时只检查 registry 身份，锁覆盖由实际生效的依赖边决定。
     /// `refresh`：`gugu update` 时总是抓索引提供新版本候选；
     /// 普通构建只在锁未覆盖、`--deny-yanked` 或 `--require-signature` 时抓。
     pub(crate) fn gather_candidates(
@@ -286,9 +286,11 @@ impl RegistrySession {
             for (registry, package) in pending {
                 let identity = self.identity_of(&registry)?;
                 fetched.insert((identity.clone(), package.clone()));
-                // offline 下 refresh 不取消锁覆盖：update --offline 仍能复用
-                // 锁文件与缓存，不误报 offline-missing。
-                let covered = (offline || !refresh)
+                if offline {
+                    // 未选根、未启用的可选依赖和当前目标不匹配的条件依赖不要求锁候选。
+                    continue;
+                }
+                let covered = !refresh
                     && lock_candidates.iter().any(|metadata| {
                         metadata.id.name() == package
                             && matches!(
@@ -296,19 +298,8 @@ impl RegistrySession {
                                 PackageSource::Registry { registry } if registry == &identity
                             )
                     });
-                let need_fetch = if offline {
-                    // 离线时未覆盖即 registry-offline-missing；已覆盖则不再抓索引。
-                    if !covered {
-                        return Err(offline_missing(format!(
-                            "--offline 且 package `{package}` 不在锁文件中"
-                        )));
-                    }
-                    false
-                } else {
-                    // --deny-yanked / --require-signature 需要已锁定版本的索引记录。
-                    !covered || self.deny_yanked() || self.require_signature()
-                };
-                if !need_fetch {
+                // --deny-yanked / --require-signature 需要已锁定版本的索引记录。
+                if covered && !self.deny_yanked() && !self.require_signature() {
                     continue;
                 }
                 if !covered {

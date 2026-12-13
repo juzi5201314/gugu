@@ -68,7 +68,19 @@ pub(super) fn resolve_roots<'a>(
     }
     project
         .resolve_dependencies(request)
-        .map_err(|error| error.to_string())
+        .map_err(|error| match &error {
+            gugu_compiler::ProjectError::MissingRegistryPackage { package, .. }
+                if options.offline =>
+            {
+                missing_locked_registry_package(package)
+            }
+            _ => error.to_string(),
+        })
+}
+
+pub(super) fn missing_locked_registry_package(package: &str) -> String {
+    gugu_registry::offline_missing(format!("--offline 且 package `{package}` 不在锁文件中"))
+        .to_string()
 }
 
 fn covers(locked: &LockGraph, selected: &LockGraph) -> bool {

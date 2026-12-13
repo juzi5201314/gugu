@@ -71,6 +71,13 @@ pub enum ProjectError {
         /// 稳定错误说明。
         message: String,
     },
+    /// 当前 registry 身份下没有目标包的任何候选。
+    MissingRegistryPackage {
+        /// 依赖的规范包名。
+        package: String,
+        /// 清单请求的版本约束。
+        requirement: String,
+    },
     /// 依赖 source、版本或 feature 解析失败。
     DependencyResolution {
         /// 相关 package 或锁图名称。
@@ -131,6 +138,15 @@ impl fmt::Display for ProjectError {
             }
             Self::Lockfile { path, message } => {
                 write!(formatter, "锁文件 `{}` 无效：{message}", path.display())
+            }
+            Self::MissingRegistryPackage {
+                package,
+                requirement,
+            } => {
+                write!(
+                    formatter,
+                    "package `{package}` 的依赖解析失败：source 没有满足 `{requirement}` 的候选版本"
+                )
             }
             Self::DependencyResolution { package, message } => {
                 write!(formatter, "package `{package}` 的依赖解析失败：{message}")

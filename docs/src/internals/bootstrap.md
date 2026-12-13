@@ -83,6 +83,8 @@ CLI 的 build/check、run/test/bench、doc 与 build task 把 `resolve_project_l
 
 每个依赖的身份由规范包名、精确版本和 `path`/`git`/registry source 共同决定。path source 只从已发现 package 和可递归发现的 `gugu.toml` 读取；Git 与 registry source 由 `ResolveOptions` 提供确定性候选索引，候选按版本降序和 package ID 排序，撤回版本不参与新解析。别名只影响边上的名称；同一 package ID 在同一 normal/test/build 上下文只建立一个节点，不兼容版本可以并存。
 
+离线时，索引收集只核对已声明的 registry 身份和允许列表，不按所有清单声明预判锁是否完整。resolver 在当前根、域、目标和 feature 激活依赖边后，区分来源中缺少该包与存在但版本不符。CLI 只把前者映射为 `offline-missing`。
+
 解析上下文固定分为 target 普通图、target 测试图和 host build 图。普通依赖可由测试图和 build 图读取，test 依赖不传播给消费者，build 依赖只在 host 图激活；target 条件在 target 名上求值，build 条件在 host 名上求值。根 package 的 feature 请求、依赖 feature、`dep:` optional 引用和默认 feature 在各域内做并集，未声明 feature、source 候选缺失、版本无解和图循环都在进入 frontend 前报错。
 
 每个解析节点第一次激活时都要检查依赖边，不能把空 feature 集当成已经完成解析。再次访问同一节点时，只有新增 feature 才需要重新展开；在处理依赖边前先标记节点已激活，循环由最终图检查统一报告。

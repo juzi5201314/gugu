@@ -392,6 +392,16 @@ fn candidate_choices(
         &state.nodes[pending.parent].metadata.id,
         &pending.spec,
     )?;
+    if matches!(pending.spec.source, DependencySource::Registry { .. })
+        && !candidates
+            .iter()
+            .any(|candidate| candidate.id.name() == pending.spec.package)
+    {
+        return Err(ProjectError::MissingRegistryPackage {
+            package: pending.spec.package.clone(),
+            requirement: pending.spec.version.to_string(),
+        });
+    }
     candidates.retain(|candidate| {
         candidate.id.name() == pending.spec.package
             && !candidate.yanked

@@ -44,6 +44,14 @@ pub(super) fn precise_graph(
     version: &str,
     mut request: ResolveOptions,
 ) -> Result<LockGraph, String> {
+    if options.offline
+        && !request
+            .registry_packages
+            .iter()
+            .any(|metadata| metadata.id.name() == package_name)
+    {
+        return Err(lock_scope::missing_locked_registry_package(package_name));
+    }
     request.registry_packages.retain(|metadata| {
         metadata.id.name() != package_name || metadata.id.version().to_string() == version
     });
@@ -145,6 +153,45 @@ core = { package = "acme/core", registry = "team", version = "1.2", default-feat
         assert_eq!(root.features[&DependencyDomain::Normal], ["simd"]);
         assert_eq!(root.dependencies[0].package, candidate(TEAM, 8).id);
         assert!(precise_graph(&project, &options, "acme/core", "1.6.0", request).is_err());
+    }
+
+    #[test]
+    fn offline_coverage_follows_active_edges_and_distinguishes_version_conflicts() {
+        let (_dir, project) = project(
+            r#"
+[package]
+name = "app"
+[features]
+extras = ["dep:core"]
+[dependencies]
+core = { package = "acme/core", registry = "team", version = "2", optional = true }
+"#,
+        );
+        let mut options = GlobalArgs {
+            offline: true,
+            ..GlobalArgs::default()
+        };
+        let resolve = |options: &GlobalArgs, request| {
+            lock_scope::resolve_roots(&project, project.packages(), options, request)
+        };
+        let mut missing = request();
+        // 别的 registry 有同名包也不等于当前源已有候选。
+        missing.registry_packages = vec![candidate(OTHER, 6)];
+        assert_eq!(
+            resolve(&options, missing.clone()).unwrap().packages.len(),
+            1
+        );
+        options.features = Some("extras".into());
+        let error = resolve(&options, missing).unwrap_err();
+        assert!(
+            error.contains("offline-missing") && error.contains("acme/core"),
+            "{error}"
+        );
+        let conflict = resolve(&options, request()).unwrap_err();
+        assert!(
+            conflict.contains("没有满足") && !conflict.contains("offline-missing"),
+            "{conflict}"
+        );
     }
 
     #[test]
