@@ -12,6 +12,63 @@ fn single_file(compiler: &Compiler, source: &str) -> gugu_compiler::Compilation 
 }
 
 #[test]
+fn api_docs_attach_visible_inherent_members_to_the_declared_public_type() {
+    let compiler = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS);
+    let output = single_file(&compiler, include_str!("../fixtures/doc_inherent.gg"));
+    assert!(output.is_success(), "{:?}", output.diagnostics().items());
+    let world = output.docs().expect("缺少文档");
+    let module = world.modules.iter().find(|m| m.path == "main").unwrap();
+    let names: Vec<_> = module.items.iter().map(|item| item.name.as_str()).collect();
+    assert_eq!(names, ["Point", "Cell", "Position", "Show"]);
+    let members: Vec<_> = module.items.iter().flat_map(|item| &item.members).collect();
+    assert_eq!(
+        members
+            .iter()
+            .map(|m| (m.kind, m.name.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("field", "x"),
+            ("method", "new"),
+            ("method", "x"),
+            ("method", "get"),
+            ("method", "value"),
+            ("method", "value"),
+            ("const", "ZERO"),
+            ("type", "Coordinate"),
+            ("method", "show"),
+        ]
+    );
+    assert_eq!(
+        members[1].signature,
+        "impl Point { pub fn new(x: int) Point }"
+    );
+    assert_eq!(members[1].line, 5);
+    assert_eq!(members[2].line, 18);
+    assert_eq!(members[2].docs, "读取横坐标。");
+    assert_eq!(
+        members[3].signature,
+        "impl[T] Cell[T] { pub fn get(self: &Self) T }"
+    );
+    assert_eq!(
+        members[4].signature,
+        "impl Cell[int] { pub fn value(self: &Self) int }"
+    );
+    assert_eq!(
+        members[5].signature,
+        "impl Cell[string] { pub fn value(self: &Self) string }"
+    );
+    assert_eq!(
+        members[6].signature,
+        "impl Position { pub const ZERO: int }"
+    );
+    assert_eq!(
+        members[7].signature,
+        "impl Position { pub type Coordinate = int }"
+    );
+    assert_eq!(members[8].signature, "fn show(self: &Self) int");
+}
+
+#[test]
 fn generated_doc_links_use_the_host_macro_but_signatures_keep_their_own_source() {
     let compiler = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS);
     let output = single_file(&compiler, include_str!("../fixtures/doc_macro_links.gg"));

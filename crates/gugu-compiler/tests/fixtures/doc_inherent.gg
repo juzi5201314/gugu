@@ -1,0 +1,74 @@
+//! 同一公共类型的固有方法分散在多段 impl 中。
+
+impl Point {
+    /// 创建点。
+    pub fn new(x: int) Point = Point { x }
+
+    fn helper() int = 9
+}
+
+/// 平面上的点。
+pub struct Point {
+    /// 横坐标。
+    pub x: int
+}
+
+impl Point {
+    /// 读取横坐标。
+    pub fn x(self: &Self) int = self.x
+
+    #[cfg(test)]
+    /// 当前配置排除。
+    pub fn disabled() int = 0
+}
+
+#[cfg(test)]
+impl Point {
+    /// 只有测试时存在。
+    pub fn for_tests() int = 1
+}
+
+struct Hidden {}
+impl Hidden {
+    /// 私有类型的方法。
+    pub fn secret() int = 0
+}
+
+/// 通用容器。
+pub struct Cell[T] { value: T }
+impl[T] Cell[T] {
+    /// 读取元素。
+    pub fn get(self: &Self) T = self.value
+}
+
+impl Cell[int] {
+    /// 按整数读取。
+    pub fn value(self: &Self) int = self.value
+}
+
+impl Cell[string] {
+    /// 按文本读取。
+    pub fn value(self: &Self) string = self.value
+}
+
+/// 点的别名。
+pub type Position = Point
+impl Position {
+    /// 零。
+    pub const ZERO: int = 0
+
+    /// 坐标类型。
+    pub type Coordinate = int
+}
+
+/// 能展示的值。
+pub trait Show {
+    /// 展示值。
+    fn show(self: &Self) int
+}
+
+impl Show for Point {
+    fn show(self: &Self) int = self.x
+}
+
+fn main() {}

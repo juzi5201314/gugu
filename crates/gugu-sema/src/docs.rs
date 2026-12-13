@@ -4,9 +4,12 @@
 //! 源位置保留文件 ID 与行号，供渲染层生成源位置链接。`missing_docs` lint
 //! 按 `format-style` 规范对缺少有意义 `///` 文档的对外可见项发出诊断。
 
+use std::collections::BTreeMap;
+
 use crate::ParsedModule;
 use crate::ast::{
-    AstRange, AttrKind, Attribute, Field, Item, ItemId, ItemKind, StructBody, Variant, Visibility,
+    AstRange, AttrKind, Attribute, Field, Item, ItemId, ItemKind, StructBody, TyKind, Variant,
+    Visibility,
 };
 use crate::attr::{self, LintLevel};
 use crate::diagnostics::{Diagnostic, DiagnosticCode, Severity};
@@ -47,7 +50,7 @@ pub struct DocItem {
     pub source_path: String,
     /// 1-based 行号，源位置链接的锚点。
     pub line: u32,
-    /// 公共成员：字段、变体、trait 方法。
+    /// 公共成员：字段、变体、trait 声明与固有关联项。
     pub members: Vec<DocItem>,
 }
 
@@ -207,6 +210,7 @@ pub fn world(modules: &[ParsedModule], source_map: &SourceMap) -> DocWorld {
                 items.push(doc_item);
             }
         }
+        append_inherent_members(module, source_map, &source_path, &mut items);
         result.modules.push(DocModule {
             path: module.path.clone(),
             docs,
@@ -271,31 +275,7 @@ fn item_doc(
                 .iter()
                 .filter(|id| module.configured.item_active(**id))
                 .map(|id| &module.arena.items[id.0 as usize])
-                .filter_map(|member| trait_member_doc(module, source_map, source_path, member))
-                .collect(),
-        ),
-        ItemKind::Impl { items, .. } => (
-            "impl",
-            items
-                .as_slice(&module.arena.item_ids)
-                .iter()
-                .filter(|id| module.configured.item_active(**id))
-                .map(|id| &module.arena.items[id.0 as usize])
-                .filter(|member| member.visibility == Visibility::Pub)
-                .filter_map(|member| {
-                    member.name.map(|name| DocItem {
-                        name: module.tokens.intern.get_str(name).to_owned(),
-                        kind: "function",
-                        signature: item_signature(module, source_map, member),
-                        docs: doc_text(source_map, member.attributes, &module.arena.attrs)
-                            .unwrap_or_default(),
-                        source_path: source_path.to_owned(),
-                        line: source_map
-                            .outermost_call(member.name_span.as_ref().unwrap_or(&member.span))
-                            .line(),
-                        members: Vec::new(),
-                    })
-                })
+                .filter_map(|member| associated_doc(module, source_map, source_path, member))
                 .collect(),
         ),
         _ => return None,
@@ -381,7 +361,62 @@ fn field_members(
         .collect()
 }
 
-fn trait_member_doc(
+// 固有 impl 本身没有名字和 pub 可见性。先收齐公共类型，再按实现块顺序追加公开成员，
+// 这样 impl 可以先于类型声明，字段/变体的顺序也不会改变。
+fn append_inherent_members(
+    module: &ParsedModule,
+    source_map: &SourceMap,
+    source_path: &str,
+    entries: &mut [DocItem],
+) {
+    let mut owners: BTreeMap<_, _> = entries
+        .iter_mut()
+        .filter(|entry| matches!(entry.kind, "struct" | "enum" | "union" | "type"))
+        .map(|entry| (entry.name.as_str(), &mut entry.members))
+        .collect();
+    if owners.is_empty() {
+        return;
+    }
+    for id in module.file.items.as_slice(&module.arena.item_ids) {
+        if !module.configured.item_active(*id) {
+            continue;
+        }
+        let item = &module.arena.items[id.0 as usize];
+        let ItemKind::Impl {
+            self_ty,
+            trait_ty: None,
+            negative: false,
+            items,
+            ..
+        } = item.kind
+        else {
+            continue;
+        };
+        let TyKind::Path(path) = module.arena.tys[self_ty.0 as usize].kind else {
+            continue;
+        };
+        let path = &module.arena.paths[path.0 as usize];
+        let Some(target) = path.segments.as_slice(&module.arena.segments).last() else {
+            continue;
+        };
+        let Some(members) = owners.get_mut(module.tokens.intern.get_str(target.name)) else {
+            continue;
+        };
+        let header = item_signature(module, source_map, item);
+        for id in items.as_slice(&module.arena.item_ids) {
+            let member = &module.arena.items[id.0 as usize];
+            if module.configured.item_active(*id)
+                && member.visibility == Visibility::Pub
+                && let Some(mut doc) = associated_doc(module, source_map, source_path, member)
+            {
+                doc.signature = format!("{header} {{ {} }}", doc.signature);
+                members.push(doc);
+            }
+        }
+    }
+}
+
+fn associated_doc(
     module: &ParsedModule,
     source_map: &SourceMap,
     source_path: &str,

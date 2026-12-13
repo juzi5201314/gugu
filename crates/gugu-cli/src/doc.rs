@@ -491,8 +491,15 @@ fn declaration_html(item: &DocItem, module: &DocModule, level: u8, name: &str) -
 
 fn item_html(item: &DocItem, module: &DocModule) -> String {
     let mut out = declaration_html(item, module, 3, &item.name);
+    let mut occurrences = BTreeMap::new();
     for member in &item.members {
-        let name = format!("{}.{}", item.name, member.name);
+        // 字段与方法可以同名；不同特化也可各自提供同名方法。
+        let number = occurrences.entry(&member.name).or_insert(0);
+        *number += 1;
+        let mut name = format!("{}.{}", item.name, member.name);
+        if *number > 1 {
+            name.push_str(&format!("-{number}"));
+        }
         out.push_str(&declaration_html(member, module, 4, &name));
     }
     out
@@ -955,6 +962,13 @@ required-features = ["extra"]
             line: 3,
             members: Vec::new(),
         };
+        let method = DocItem {
+            kind: "method",
+            signature: "impl Count { pub fn value(self: &Self) int }".to_owned(),
+            docs: "读取当前值。".to_owned(),
+            line: 7,
+            ..field.clone()
+        };
         let module = DocModule {
             path: "lib".to_owned(),
             docs: "计数 `Count`。".to_owned(),
@@ -966,7 +980,7 @@ required-features = ["extra"]
                 docs: "保存 `int`。".to_owned(),
                 source_path: "src/lib.gg".into(),
                 line: 1,
-                members: vec![field],
+                members: vec![field, method],
             }],
         };
         let page = module_html(&module, "math");
@@ -976,6 +990,9 @@ required-features = ["extra"]
         assert!(page.contains("id=\"i-Count.value\""));
         assert!(page.contains("href=\"#i-Count.value\""));
         assert!(page.contains("href=\"src/lib.html#L3\""));
+        assert!(page.contains("id=\"i-Count.value-2\""));
+        assert!(page.contains("href=\"#i-Count.value-2\""));
+        assert!(page.contains("href=\"src/lib.html#L7\""));
     }
 
     #[test]
