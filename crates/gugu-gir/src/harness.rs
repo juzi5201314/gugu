@@ -12,9 +12,12 @@ use gugu_base::{
 };
 use gugu_sema::{
     ParsedModule,
-    ast::{AstRange, AttrKind, Attribute, FnDecl, ItemKind, TyId, TyKind, Visibility},
+    ast::{
+        AstRange, AttrKind, Attribute, FnDecl, Item, ItemKind, StructBody, TyId, TyKind,
+        VariantKind, Visibility,
+    },
     cfg::CfgContext,
-    docs::{CodeFence, doc_line},
+    docs::{CodeFence, active_fields, active_variants, doc_line},
     modules::{parse_module, parse_module_in_expansion},
 };
 
@@ -214,14 +217,16 @@ fn collect_module(
             continue;
         }
         let item = &module.arena.items[item_id.0 as usize];
-        collect_doctests(
-            module,
-            module_index,
-            source,
-            item.attributes,
-            &mut doc_index,
-            doctests,
-        );
+        visit_item_docs(module, item, |attributes| {
+            collect_doctests(
+                module,
+                module_index,
+                source,
+                attributes,
+                &mut doc_index,
+                doctests,
+            );
+        });
         let marks = marks(module, source, item.attributes);
         if marks.test.is_none() && marks.bench.is_none() {
             continue;
@@ -496,6 +501,46 @@ fn span_text<'a>(source: &'a str, span: &Span) -> &'a str {
     source
         .get(span.start() as usize..span.end() as usize)
         .unwrap_or_default()
+}
+
+/// 成员与所属项共用文件内序号，先访问声明本身，再按源码顺序访问启用的成员。
+fn visit_item_docs(module: &ParsedModule, item: &Item, mut visit: impl FnMut(AstRange<Attribute>)) {
+    visit(item.attributes);
+    match &item.kind {
+        ItemKind::Struct {
+            body: StructBody::Newtype(field),
+            ..
+        } => visit(field.attributes),
+        ItemKind::Struct {
+            body: StructBody::Record(fields),
+            ..
+        }
+        | ItemKind::Union { fields, .. } => {
+            for field in active_fields(module, *fields) {
+                visit(field.attributes);
+            }
+        }
+        ItemKind::Enum { variants, .. } => {
+            for variant in active_variants(module, *variants) {
+                visit(variant.attributes);
+                if let VariantKind::Tuple(fields) | VariantKind::Struct(fields) = variant.kind {
+                    for field in active_fields(module, fields) {
+                        visit(field.attributes);
+                    }
+                }
+            }
+        }
+        ItemKind::Trait { items, .. }
+        | ItemKind::Impl { items, .. }
+        | ItemKind::ExternBlock { items, .. } => {
+            for &member in items.as_slice(&module.arena.item_ids) {
+                if module.configured.item_active(member) {
+                    visit(module.arena.items[member.0 as usize].attributes);
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 /// 同步消费每个围栏的全部行。非 Gugu 块的内部标记和闭栏都不能变成新测试。

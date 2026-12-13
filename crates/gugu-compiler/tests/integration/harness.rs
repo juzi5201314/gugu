@@ -139,6 +139,28 @@ fn doctest_programs_use_their_real_main_and_the_test_result_adapter() {
 }
 
 #[test]
+fn doctest_member_collection_preserves_source_order_and_skips_disabled_members() {
+    let request = CompileRequest::single_file_test(
+        "main.gg",
+        include_str!("../fixtures/harness_doc_members.gg"),
+        TargetName::X86_64Linux,
+    );
+    let output = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS).compile_sema_for_test(request);
+    assert!(output.is_success(), "{:?}", output.diagnostics().items());
+    assert_eq!(
+        names_table(&generated(&output, "__gugu_harness")),
+        [
+            "doctest:main:18:1",
+            "doctest:main:31:2",
+            "doctest:main:39:3",
+            "doctest:main:46:4",
+            "doctest:main:57:5",
+            "doctest:main:5:0",
+        ]
+    );
+}
+
+#[test]
 fn bench_domain_collects_benches() {
     let output = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS).compile_full_for_test(
         CompileRequest::single_file_bench(

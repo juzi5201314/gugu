@@ -1,0 +1,60 @@
+//! 成员文档测试。
+
+/// 坐标。
+pub struct Point {
+    /// ```gugu
+    /// if inc(1) != 2 { panic("field") }
+    /// ```
+    pub x: int,
+    /// ```gugu
+    /// excluded_field()
+    /// ```
+    #[cfg(not(test))]
+    pub other: int,
+}
+
+/// 颜色。
+pub enum Shade {
+    /// ```
+    /// if inc(2) != 3 { panic("variant") }
+    /// ```
+    Light,
+    /// ```
+    /// excluded_variant()
+    /// ```
+    #[cfg(not(test))]
+    Dark,
+}
+
+/// 原始值。
+pub union Word {
+    /// ```
+    /// if inc(3) != 4 { panic("union") }
+    /// ```
+    pub value: int,
+}
+
+/// 坐标接口。
+pub trait Coordinate {
+    /// ```gugu
+    /// if inc(4) != 5 { panic("trait") }
+    /// ```
+    fn read(self: &Self) int
+}
+
+impl Point {
+    /// ```gugu
+    /// if inc(5) != 6 { panic("method") }
+    /// ```
+    pub fn value(self: &Self) int = self.x
+    /// ```gugu
+    /// excluded_method()
+    /// ```
+    #[cfg(not(test))]
+    pub fn absent(self: &Self) int = 0
+}
+
+/// ```
+/// if inc(6) != 7 { panic("top") }
+/// ```
+pub fn inc(n: int) int = n + 1
