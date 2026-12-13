@@ -122,6 +122,15 @@ fn vec_from_slice_respects_offsets_page_boundaries_and_snapshots() {
 }
 
 #[test]
+fn vec_iter_caches_distinct_end_pages_without_sharing_cursor_progress() {
+    check_iterator_cases(
+        include_str!("fixtures/vec_iter_pages.gg"),
+        &[("edges", 73), ("handles", 15)],
+        &[],
+    );
+}
+
+#[test]
 fn vec_clone_visits_the_original_snapshot_once_and_detaches_nested_values() {
     check_iterator_cases(
         include_str!("fixtures/vec_clone_pages.gg"),

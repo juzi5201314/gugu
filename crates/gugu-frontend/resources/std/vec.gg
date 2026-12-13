@@ -9,7 +9,10 @@ enum VecPage[T] {
 }
 struct VecState[T] { root: &VecPage[T], level: uint, length: int }
 pub struct Vec[T] { state: &VecState[T] }
-pub struct VecIter[T] { root: &VecPage[T], level: uint, index: int, length: int }
+pub struct VecIter[T] {
+    root: &VecPage[T], front: &VecPage[T], back: &VecPage[T],
+    index: int, length: int, level: u8, back_ready: bool,
+}
 
 impl[T] Vec[T] {
     pub fn new() Self {
@@ -109,7 +112,9 @@ impl[T] Vec[T] {
     /// 清空所有别名可见的元素；已有迭代器仍可读取旧根。
     pub fn clear(self: &Self) { self.truncate(0) }
     pub fn iter(self: &Self) VecIter[T] = VecIter {
-        root: self.state.root, level: self.state.level, index: 0, length: self.state.length,
+        root: self.state.root, front: self.state.root, back: self.state.root,
+        // int 非负下标只需 0 到 20 层。
+        index: 0, length: self.state.length, level: u8(self.state.level), back_ready: false,
     }
 }
 // 每页只构造一次。传入的区间总是非空，且不超过当前层级的容量。
@@ -165,8 +170,29 @@ fn retain_prefix[T](root: &VecPage[T], level: uint, kept: uint, old: uint) &VecP
 impl[T] VecIter[T] {
     pub fn next_back(self: &Self) Option[T] {
         if self.index >= self.length { return None }
-        self.length = self.length - 1
-        lookup(self.root, self.level, uint(self.length))
+        self.length -= 1
+        if self.level != 0 && (!self.back_ready || (self.length & 7) == 7) {
+            self.back = leaf_for(self.root, uint(self.level), uint(self.length))
+            self.back_ready = true
+        }
+        leaf_value(self.back, self.length)
+    }
+}
+// 前后游标分别缓存当前叶页。经过一个八项边界时，才从快照根重新定位。
+fn leaf_for[T](root: &VecPage[T], level: uint, index: uint) &VecPage[T] {
+    if level == 0 { return root }
+    match *root {
+        VecPage::Branch(branches) => match branches[int(index >> (level * 3) & uint(7))] {
+            Some(child) => leaf_for(child, level - 1, index),
+            None => panic("Vec 快照缺少子页"),
+        },
+        VecPage::Leaf(_) => panic("Vec 快照层级错误"),
+    }
+}
+fn leaf_value[T](page: &VecPage[T], index: int) Option[T] {
+    match *page {
+        VecPage::Leaf(values) => values[index & 7],
+        VecPage::Branch(_) => panic("Vec 快照缺少叶页"),
     }
 }
 fn lookup[T](root: &VecPage[T], level: uint, index: uint) Option[T] {
@@ -212,8 +238,11 @@ impl[T] Iter for VecIter[T] {
     type Item = T
     fn next(self: &Self) Option[T] {
         if self.index >= self.length { return None }
-        let value = lookup(self.root, self.level, uint(self.index))
-        self.index = self.index + 1
+        if self.level != 0 && (self.index & 7) == 0 {
+            self.front = leaf_for(self.root, uint(self.level), uint(self.index))
+        }
+        let value = leaf_value(self.front, self.index)
+        self.index += 1
         value
     }
 }

@@ -1,0 +1,78 @@
+//! 前后交替穿过满页和短页；复制游标与集合后各自独立。
+use std.io.{println}
+
+fn edges() int {
+    let input: [byte; 64] = [0; 64]
+    for n in 0..64 {
+        input[n] = byte(n)
+    }
+    let items = Vec[byte]::from_slice(&input)
+    for n in 64..73 {
+        items.push(byte(n))
+    }
+    let it = items.iter()
+    if it.next_back() != Some(byte(72)) || it.next() != Some(byte(0)) {
+        return -1
+    }
+    let copy = it
+    for i in 0..9 {
+        if it.next_back() != Some(byte(71 - i)) || it.next() != Some(byte(i + 1)) {
+            return -2
+        }
+    }
+    items.clear()
+    items.push(99)
+    let lower = 10
+    let upper = 63
+    while lower < upper {
+        if it.next() != Some(byte(lower)) {
+            return -3
+        }
+        lower += 1
+        if lower < upper {
+            upper -= 1
+            if it.next_back() != Some(byte(upper)) {
+                return -4
+            }
+        }
+    }
+    if it.next_back() != None || it.next() != None {
+        return -5
+    }
+    let expected = 71
+    while let Some(value) = copy.next_back() {
+        if int(value) != expected {
+            return -6
+        }
+        expected -= 1
+    }
+    if expected != 0 || items.get(0) != Some(byte(99)) {
+        return -7
+    }
+    73
+}
+
+fn handles() int {
+    let input: [string; 17] = ["旧"; 17]
+    let items = Vec[string]::from_slice(&input)
+    let before = items.iter()
+    if before.next_back() != Some("旧") || before.next() != Some("旧") {
+        return -1
+    }
+    _ = items.set(8, "新")
+    let n = 0
+    for value in before {
+        if value != "旧" {
+            return -2
+        }
+        n += 1
+    }
+    if items.get(8) != Some("新") {
+        return -3
+    }
+    n
+}
+
+fn main() {
+    println(edges(), ":", handles())
+}
