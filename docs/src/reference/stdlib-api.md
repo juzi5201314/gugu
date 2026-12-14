@@ -32,6 +32,8 @@
 
 需要补足长度时用 `Vec.resize` 或 `SmallVec.resize`。例如在存有 2、3 的 `Vec[int]` 上调用 `values.resize(5, 0)`，结果是 2、3、0、0、0。再调用 `values.resize(1, 9)` 只保留开头的 2，不会用 9 覆盖它。
 
+要交换两个位置，用 `values.swap(0, 2)`。若 `values` 起初是 2、3、4，交换后变为 4、3、2。如果只想删除某个位置，不要求保序，可以接着调用 `values.swap_remove(0)`；得到 `Some(4)`，末项 2 补到开头，集合变为 2、3。`Vec` 和 `SmallVec` 都支持这两种操作。
+
 ## 迭代器：判断与查找
 
 假设 `values` 是依次包含 2、3、4 的 `Vec[int]`。只想判断是否有匹配项时用 `any`，需要知道是哪一个时用 `find`：

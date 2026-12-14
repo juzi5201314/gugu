@@ -85,6 +85,22 @@ impl[T] Vec[T] {
         self.state.level = level
         self.state.length = self.state.length + 1
     }
+    /// 交换两个已存在的位置。任一下标越界则返回 false，且不修改集合。
+    pub fn swap(self: &Self, a: int, b: int) bool {
+        let Some(left) = self.get(a) else { return false }
+        if a == b { return true }
+        let Some(right) = self.get(b) else { return false }
+        _ = self.set(a, right)
+        self.set(b, left)
+    }
+    /// 用末项填补被删除的位置，返回原值；不保留原顺序。
+    pub fn swap_remove(self: &Self, index: int) Option[T] {
+        if index == self.len() - 1 { return self.pop() }
+        let removed = self.get(index)?
+        let tail = self.pop()?
+        _ = self.set(index, tail)
+        Some(removed)
+    }
     pub fn pop(self: &Self) Option[T] {
         if self.is_empty() { return None }
         let index = self.len() - 1

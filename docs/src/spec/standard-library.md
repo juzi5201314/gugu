@@ -523,6 +523,8 @@ Vec、Deque、BinaryHeap、LinkedList、BitSet、SmallVec 和全部 Map/Set 都�
 
 `Vec.new()` 建立空集合，`Vec.from_slice(&[T])` 在线性时间内按顺序复制当前切片的元素，不保留切片本身。之后替换源槽不会修改 Vec，反之亦然；元素仍按各自的传值规则复制；`len()`、`is_empty()`、`get(index:int) -> Option[T]`、`set(index:int,value:T) -> bool`、`push(value:T)` 和 `pop() -> Option[T]` 操作共享集合。负数或越界的 get 返回 None、set 返回 false；空集合 pop 返回 None，其余删除并返回末项；push 超过 int 可表示长度时 panic。`iter()` 和 IntoIter 保存创建时的元素快照；后来通过任一别名 push/set/pop 不改变已有迭代器。`VecIter.next_back()` 从同一快照末端取值，与 next 共享剩余范围。可以前后交替读取，每个位置至多返回一次；复制已部分读取的游标后，两份游标各自推进，耗尽的一端也不能再读到另一端已经返回的元素。Resolver 每次创建独立 Vec，返回后修改它不影响系统解析结果或其它调用。
 
+`Vec` 和 `SmallVec` 都提供 `swap(a: int, b: int) -> bool` 和 `swap_remove(index: int) -> Option[T]`。`swap` 交换两个已有元素，两个下标相同且有效时也返回 `true`。`swap_remove` 删除并返回指定元素，若删除的不是末项，就把末项移到空出的位置，不保证原顺序。任一下标为负或越界时，分别返回 `false` 或 `None`，不改变集合。有效元素自身为 `None` 时，删除结果是 `Some(None)`。这两种操作都不调用元素的 `clone`，别名能看到修改，先前创建的快照保持原顺序。
+
 `Vec.extend_from_slice(values: &[T])` 按顺序把切片中的元素追加到当前集合，与逐项 `push` 的结果相同。它按元素的传值规则复制，不保留源槽；空切片不改变集合。所有别名都能看到新内容，之前创建的迭代器仍以原来的长度和顺序读取。追加后长度超过 int 范围时先 panic，不追加部分元素。
 
 `Vec.truncate(n)` 保留前 n 项，丢弃后面的元素，超过当前长度时不填充或扩展；n 为负数时立即 panic，包括空集合。`Vec.clear()` 等价于 `truncate(0)`。两者都不返回元素；所有别名立即观察到新长度，先前的迭代快照仍观察旧内容。
@@ -539,7 +541,7 @@ Vec、Deque、BinaryHeap、LinkedList、BitSet、SmallVec 和全部 Map/Set 都�
 
 向 `BitSet` 插入远离现有成员的值，只增加该成员。中间跨过的字全部按零处理；在不同字的同一位上增删元素互不影响，已有游标不会读到后来填入的值。
 
-`SmallVec[T, N]` 提供与 Vec 一致的 `new`、`from_slice`、`extend_from_slice`、`len`、`is_empty`、`get`、`set`、`push`、`pop`、`resize`、`truncate`、`clear`、`iter` 与 IntoIter。容量 N 可以为零，第一次超过 N 时迁移全部已有元素；迁移后所有别名仍观察同一集合，先前创建的内联或堆快照保持原内容。复制内联前缀只包含当前长度内的元素，不调用 `clone`。例如 `SmallVec[Option[int], 9]` 里的 `None` 是有效元素，不表示快照结束。
+`SmallVec[T, N]` 提供与 Vec 一致的 `new`、`from_slice`、`extend_from_slice`、`len`、`is_empty`、`get`、`set`、`swap`、`swap_remove`、`push`、`pop`、`resize`、`truncate`、`clear`、`iter` 与 IntoIter。容量 N 可以为零，第一次超过 N 时迁移全部已有元素；迁移后所有别名仍观察同一集合，先前创建的内联或堆快照保持原内容。复制内联前缀只包含当前长度内的元素，不调用 `clone`。例如 `SmallVec[Option[int], 9]` 里的 `None` 是有效元素，不表示快照结束。
 
 `SmallVec.resize(n, value)` 与 `Vec.resize` 一样，缩短时只保留前缀，增长时按传值规则填充新位置；负长度会 panic。填充值实参只求值一次，不要求元素实现 `Clone`。增长到恰好 N 时仍能使用内联槽；已迁移的集合即使缩回 N 以内，也不再迁回内联存储。
 
