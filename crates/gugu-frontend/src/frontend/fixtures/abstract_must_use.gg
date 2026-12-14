@@ -1,0 +1,22 @@
+//! 无方法体的签名描述输入；实际接收值的是实现。
+#![deny(unused_must_use, unused)]
+use std.io.{println}
+
+#[must_use]
+struct Token { id: int }
+trait Merge[T] {
+    fn merge(self: &Self, left: Option[T], right: Result[T, int], key: Token) int
+    fn choose(self: &Self, _: Option[T]) int
+}
+struct Sum { base: int }
+impl Merge[int] for Sum {
+    fn merge(self: &Self, left: Option[int], right: Result[int, int], key: Token) int {
+        self.base + left.unwrap_or(0) + right.unwrap_or(0) + key.id
+    }
+    fn choose(self: &Self, value: Option[int]) int = self.base + value.unwrap_or(0)
+}
+
+fn main() {
+    let sum = Sum { base: 10 }
+    println(sum.merge(Some(7), Ok(5), Token { id: 20 }), ":", sum.choose(Some(3)))
+}

@@ -1,0 +1,18 @@
+//! 抽象签名无丢弃；默认体、具体实现和实际调用中的丢弃照常诊断。
+#![deny(unused_must_use)]
+#![allow(dead_code, unused)]
+
+#[must_use]
+struct Token { id: int }
+trait Pick {
+    fn choose(self: &Self, declared: Option[int]) int
+    fn fallback(self: &Self, failed: Result[int, int]) int = 7
+}
+struct Reader {}
+impl Pick for Reader {
+    fn choose(self: &Self, ignored: Option[int]) int = 1
+}
+fn discard(_: Token) {}
+fn main() {
+    Some(9);
+}

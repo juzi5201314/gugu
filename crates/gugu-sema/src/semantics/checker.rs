@@ -634,6 +634,8 @@ impl<'m, 'a> Checker<'m, 'a> {
         } else {
             Ty::Unit
         };
+        // 无函数体的签名仍检查模式并记录参数名，但不接收实际值，因而也没有丢弃。
+        let has_body = f.body != FnBody::None;
         let mut parameters = Vec::new();
         for (offset, param) in f.params.as_slice(&self.arena().params).iter().enumerate() {
             if !self.model.modules[self.module]
@@ -696,11 +698,13 @@ impl<'m, 'a> Checker<'m, 'a> {
             if let Some(pat) = param.pat {
                 let span = param.span.clone();
                 let before = self.slots.len();
-                self.bind(pat, &ty, true, Some(false));
-                self.note_unbound_must_use(before, &ty, &span);
+                self.bind(pat, &ty, has_body, Some(false));
+                if has_body {
+                    self.note_unbound_must_use(before, &ty, &span);
+                }
             }
             if let Some(name) = param.variadic_name {
-                self.slot(name, ty, true, &param.span);
+                self.slot(name, ty, has_body, &param.span);
             }
         }
         if f.name

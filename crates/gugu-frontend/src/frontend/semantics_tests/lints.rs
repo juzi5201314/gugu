@@ -13,6 +13,26 @@ fn diagnostics(source: &str) -> Vec<Diagnostic> {
 }
 
 #[test]
+fn must_use_requires_an_actual_value_not_an_abstract_parameter() {
+    let declarations = diagnostics(include_str!("../fixtures/abstract_must_use.gg"));
+    assert!(declarations.is_empty(), "{declarations:?}");
+
+    let source = include_str!("../fixtures/abstract_must_use_discard.gg");
+    let discarded = diagnostics(source);
+    let mut sites = discarded
+        .iter()
+        .map(|diagnostic| {
+            assert_eq!(diagnostic.code(), crate::DiagnosticCode::UnusedMustUse);
+            assert_eq!(diagnostic.severity(), Severity::Error);
+            let span = diagnostic.span().expect("标记真实的丢弃位置");
+            &source[span.start() as usize..span.end() as usize]
+        })
+        .collect::<Vec<_>>();
+    sites.sort_unstable();
+    assert_eq!(sites, ["Some(9)", "_: Token", "failed", "ignored"]);
+}
+
+#[test]
 fn must_use_follows_checked_invocations_not_function_names() {
     let kept = diagnostics(include_str!("../fixtures/must_use_values.gg"));
     assert!(kept.is_empty(), "{kept:?}");
