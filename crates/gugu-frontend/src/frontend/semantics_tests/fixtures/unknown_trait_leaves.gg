@@ -1,0 +1,38 @@
+//! 仍未求出的实参不独立报告缺失 trait，已知类型仍需检查。
+#![allow(unused, dead_code)]
+use std.io.{println}
+
+struct Key {}
+fn print_it[T: Print](x: T) {}
+
+fn empty() {
+    _ = HashMap::new()
+    _ = HashSet::new()
+}
+fn mixed() {
+    print_it((None, Key {}))
+    print_it((Key {}, None))
+    println(None)
+}
+fn other_errors() {
+    _ = missing
+    print_it(None)
+    print_it(Key {})
+}
+
+fn main() {
+    print_it((1, Key {}))
+    let x: Option[Key] = None
+    print_it(x)
+}
+
+trait Visible {}
+struct Holder[T](T)
+impl[T] Visible for Holder[T] {}
+impl[T: Print] !Visible for Holder[Option[T]] {}
+fn require_visible[T: Visible](x: T) {}
+
+fn conditional() {
+    require_visible(Holder(None))
+    require_visible(Holder(Some(unknown)))
+}

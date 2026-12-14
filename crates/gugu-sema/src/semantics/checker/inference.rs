@@ -231,16 +231,20 @@ impl Checker<'_, '_> {
         if !self.failed_inputs.is_empty() && self.has_errors() {
             self.settle_failed_inputs();
         }
+        let mut recovering = self.has_errors();
         for index in 0..self.vars.len() {
             if self.vars[index].is_none() {
                 self.vars[index] = match self.number_kinds[index] {
                     NumberKind::Integer | NumberKind::Signed => Some(Ty::int()),
                     NumberKind::Float => Some(Ty::Float(64)),
-                    NumberKind::Any => None,
+                    // 声明检查必定报告这个未定变量；约束检查只补充独立错误。
+                    NumberKind::Any => {
+                        recovering = true;
+                        None
+                    }
                 };
             }
         }
-        let recovering = self.has_errors();
         for (obligation, assumptions) in std::mem::take(&mut self.trait_constraints) {
             let ty = match self
                 .model

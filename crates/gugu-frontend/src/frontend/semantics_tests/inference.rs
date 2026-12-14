@@ -92,12 +92,12 @@ fn missing_or_malformed_arguments_explain_only_their_own_generic_variables() {
     );
 }
 
-#[test]
-fn missing_associated_functions_do_not_leave_unbound_prefix_parameters() {
+#[track_caller]
+fn assert_semantic_errors(source: &str, expected: &[(u32, u32, &str)]) {
     use crate::{CompileRequest, Compiler, TargetName};
     let output = Compiler::shared().compile_sema_for_test(CompileRequest::single_file(
         "main.gg",
-        include_str!("fixtures/failed_qualified_calls.gg"),
+        source,
         TargetName::X86_64Linux,
     ));
     assert!(!output.is_success());
@@ -111,9 +111,14 @@ fn missing_associated_functions_do_not_leave_unbound_prefix_parameters() {
         })
         .collect();
     details.sort_unstable();
-    assert_eq!(
-        details,
-        [
+    assert_eq!(details, expected);
+}
+
+#[test]
+fn missing_associated_functions_do_not_leave_unbound_prefix_parameters() {
+    assert_semantic_errors(
+        include_str!("fixtures/failed_qualified_calls.gg"),
+        &[
             (10, 9, "Vec[_] 没有适用的方法 `absent`"),
             (11, 9, "Token[_] 没有适用的方法 `absent`"),
             (12, 9, "HashMap[_, _] 没有适用的方法 `absent`"),
@@ -121,7 +126,27 @@ fn missing_associated_functions_do_not_leave_unbound_prefix_parameters() {
             (16, 9, "Token[_] 没有适用的方法 `absent`"),
             (20, 1, "声明中的类型变量未能唯一收敛"),
             (21, 9, "Token[byte] 没有适用的方法 `absent`"),
-        ]
+        ],
+    );
+}
+
+#[test]
+fn unresolved_trait_leaves_do_not_hide_siblings_or_enable_negative_impls() {
+    assert_semantic_errors(
+        include_str!("fixtures/unknown_trait_leaves.gg"),
+        &[
+            (8, 1, "声明中的类型变量未能唯一收敛"),
+            (12, 1, "声明中的类型变量未能唯一收敛"),
+            (13, 5, "Key 不满足 trait Debug"),
+            (14, 5, "Key 不满足 trait Debug"),
+            (17, 1, "声明中的类型变量未能唯一收敛"),
+            (18, 9, "未解析名称 `missing`"),
+            (20, 5, "Key 不满足 trait Print"),
+            (24, 5, "Key 不满足 trait Debug"),
+            (26, 5, "Key 不满足 trait Debug"),
+            (35, 1, "声明中的类型变量未能唯一收敛"),
+            (37, 33, "未解析名称 `unknown`"),
+        ],
     );
 }
 

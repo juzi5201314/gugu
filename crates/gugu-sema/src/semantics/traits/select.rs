@@ -118,8 +118,8 @@ impl Model<'_> {
         assumptions: &[Obligation],
         stack: &mut ProofStack,
     ) -> Result<(), Diagnostic> {
-        // 越过已报错的叶子后仍要检查同一聚合的其他元素。
-        if stack.recovering && *ty == Ty::Error {
+        // 跳过错误占位和最终未定的叶子，继续检查同一聚合的其它元素。
+        if stack.recovering && matches!(ty, Ty::Error | Ty::Var(_)) {
             return Ok(());
         }
         if assumptions
@@ -161,6 +161,15 @@ impl Model<'_> {
             return Ok(());
         }
         let selected = self.select_impl_inner(ty, interface, assumptions, stack, false);
+        // 诊断时跳过叶子并不证明其满足约束。不能因此选中条件否定 impl，
+        // 或把原本不冲突的两个候选报成重叠；只保留严格选择也会给出的错误。
+        if stack.recovering && selected.is_err() {
+            // 复核时沿用当前证明栈，不丢失外层的循环检查。
+            stack.recovering = false;
+            let strict = self.select_impl_inner(ty, interface, assumptions, stack, false);
+            stack.recovering = true;
+            return strict.map(|_| ());
+        }
         let name = self.traits.interfaces[interface.id].name.as_str();
         let elements = match (name, ty) {
             (
