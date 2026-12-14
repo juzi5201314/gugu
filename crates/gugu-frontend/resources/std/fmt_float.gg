@@ -60,14 +60,20 @@ impl Big {
     }
     fn power(self: &Self, exponent: int, binary: bool) {
         let remaining = exponent
-        let step = if binary { 29 } else { 9 }
-        let base = if binary { uint(536870912) } else { uint(1000000000) }
+        // 一个 32 位 limb 乘 2^31 再加进位最多为 2^63 - 1。
+        let step = if binary { 31 } else { 9 }
+        let base = if binary { uint(2147483648) } else { uint(1000000000) }
         while remaining >= step {
             self.mul(base)
             remaining = remaining - step
         }
+        if remaining == 0 { return }
+        if binary {
+            self.mul(uint(1) << uint(remaining))
+            return
+        }
         let factor = uint(1)
-        for _ in 0..remaining { factor = factor * (if binary { uint(2) } else { uint(10) }) }
+        for _ in 0..remaining { factor *= 10 }
         self.mul(factor)
     }
     fn sub(self: &Self, other: &Self) {
@@ -218,7 +224,9 @@ fn quotient(numerator: &Big, denominator: &Big, sticky: bool) uint {
         if numerator.cmp(&part) >= 0 {
             numerator.sub(&part)
             result = result | (uint(1) << uint(shift))
+            if numerator.length == 0 { return result }
         }
+        if shift == 0 { break }
         part.halve()
         shift -= 1
     }
@@ -228,6 +236,33 @@ fn quotient(numerator: &Big, denominator: &Big, sticky: bool) uint {
     result
 }
 
+// 两个操作数都能精确表示时，只让最终的乘法或除法在目标宽度舍入一次。
+// 10^n 去掉因子 2 后为 5^n；5^10 和 5^22 分别放得进 24 位和 53 位。
+fn short_decimal(value: &ParsedDecimal, fraction_bits: int, exponent_bits: int) Option[uint] {
+    let narrow = fraction_bits == 23 && exponent_bits == 8
+    if !narrow && (fraction_bits != 52 || exponent_bits != 11) { return None }
+    let bound = if narrow { 10 } else { 22 }
+    let exponent = value.exponent
+    if exponent < -bound || exponent > bound || value.sticky || value.coefficient.length > 2 {
+        return None
+    }
+    let word = value.coefficient.get(0) | (value.coefficient.get(1) << 32)
+    if word > (uint(1) << uint(fraction_bits + 1)) { return None }
+    let places = if exponent < 0 { -exponent } else { exponent }
+    if narrow {
+        let scale: f32 = 1.0
+        for _ in 0..places { scale *= 10.0 }
+        let number = f32(word)
+        let result = if exponent < 0 { number / scale } else { number * scale }
+        return Some(uint(unsafe { std.mem.transmute[f32, u32](result) }))
+    }
+    let scale: f64 = 1.0
+    for _ in 0..places { scale *= 10.0 }
+    let number = f64(word)
+    let result = if exponent < 0 { number / scale } else { number * scale }
+    Some(unsafe { std.mem.transmute[f64, uint](result) })
+}
+
 fn decimal_bits(value: &ParsedDecimal, fraction_bits: int, exponent_bits: int) uint {
     let infinity = ((uint(1) << uint(exponent_bits)) - 1) << uint(fraction_bits)
     let sign = if value.negative { uint(1) << uint(fraction_bits + exponent_bits) } else { uint(0) }
@@ -235,15 +270,23 @@ fn decimal_bits(value: &ParsedDecimal, fraction_bits: int, exponent_bits: int) u
     // 系数最多 768 位；这些严格范围外的指数无需构造巨大十次幂。
     if value.exponent > 400 { return sign | infinity }
     if value.exponent < -1200 { return sign }
+    if let Some(bits) = short_decimal(value, fraction_bits, exponent_bits) { return sign | bits }
     let numerator = value.coefficient.copy()
     let denominator = Big::new(1)
     if value.exponent >= 0 { numerator.power(value.exponent, false) }
     else { denominator.power(-value.exponent, false) }
     let exponent = numerator.bit_length() - denominator.bit_length()
-    let left = numerator.copy()
-    let right = denominator.copy()
-    if exponent >= 0 { right.power(exponent, true) } else { left.power(-exponent, true) }
-    if left.cmp(&right) < 0 { exponent -= 1 }
+    // 只有被放大的一侧需要副本；两个数位长相同时可以直接比较。
+    let below = if exponent > 0 {
+        let right = denominator.copy()
+        right.power(exponent, true)
+        numerator.cmp(&right) < 0
+    } else if exponent < 0 {
+        let left = numerator.copy()
+        left.power(-exponent, true)
+        left.cmp(&denominator) < 0
+    } else { numerator.cmp(&denominator) < 0 }
+    if below { exponent -= 1 }
     let bias = (1 << (exponent_bits - 1)) - 1
     if exponent > bias { return sign | infinity }
     let minimum = 1 - bias
