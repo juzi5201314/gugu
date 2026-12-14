@@ -1,0 +1,52 @@
+//! 固定被选中的行，但每轮读取该行的新值。
+use std.io.{println}
+
+fn choose() int {
+    let rows = [[1, 2, 3], [4, 5, 6]]
+    let index = 0
+    let score = 0
+    for n in rows[index] {
+        index = 1
+        rows[0][2] = 9
+        score = 10 * score + n
+    }
+    score
+}
+
+fn counted() int {
+    let rows = [[1, 2], [3, 4]]
+    let index = 0
+    let calls = 0
+    let score = 0
+    for n in rows[{ calls += 1; index }] {
+        index = 1
+        rows[0][1] = 9
+        score = 10 * score + n
+    }
+    calls * 100 + score
+}
+
+fn mixed() int {
+    let data = [[[1, 2], [3, 4]], [[5, 6], [7, 8]]]
+    let x = 1
+    let y = 0
+    let score = 0
+    for n in data[x][y] {
+        x = 0
+        y = 1
+        data[1][0][1] = 9
+        score = 10 * score + n
+    }
+    score
+}
+
+fn leave(stop: bool) int {
+    let rows = [[3, 8], [5, 6]]
+    let score = 0
+    for n in rows[if stop { return 42 } else { 1 }] { score += n }
+    score
+}
+
+fn main() {
+    println(choose(), ":", counted(), ":", mixed(), ":", leave(true), ":", leave(false))
+}

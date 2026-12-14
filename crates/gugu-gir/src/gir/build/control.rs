@@ -546,12 +546,18 @@ impl Builder<'_> {
             self.set_value(id, dest);
             return Ok(Some(dest));
         }
+        if into_iter.is_none() && next.is_none() {
+            // 首次降低即请求 place；若先取值，缓存的数组投影会一直引用可变下标。
+            // 提前退出时不再索取 place，也不生成循环。
+            let _ = self.emit_expr_inner(value, false)?;
+            if self.terminated() {
+                return Ok(None);
+            }
+            return self.emit_slice_for(id, pattern, value, body);
+        }
         let Some(iterable) = self.emit_expr(value)? else {
             return Ok(None);
         };
-        if into_iter.is_none() && next.is_none() {
-            return self.emit_slice_for(id, pattern, value, body);
-        }
         let iter = if let Some(dispatch) = into_iter {
             let receiver = self.dispatch_receiver(dispatch, iterable, Some(value));
             self.call_dispatch(value, dispatch, vec![receiver])?

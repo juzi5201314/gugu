@@ -126,6 +126,17 @@ fn check_sequence_order(target: TargetName) {
 }
 
 #[test]
+fn array_iteration_saves_the_row_indices_but_reads_each_element_in_turn() {
+    for target in [TargetName::X86_64Linux, TargetName::Aarch64Linux] {
+        check_iteration_output(
+            target,
+            include_str!("fixtures/for_selected_row.gg"),
+            b"129:119:59:42:11\n",
+        );
+    }
+}
+
+#[test]
 fn control_headers_keep_indices_and_slices_before_the_body() {
     check_iteration_output(
         TargetName::X86_64Linux,

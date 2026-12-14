@@ -121,7 +121,7 @@ query kind 使用固定 `u16` 编号和独立 schema 版本。当前注册表为
 | 8 | `TypeCheck` | stable owner key | typeck 侧表 |
 | 9 | `TraitSelection` | canonical obligation | impl selection |
 | 10 | `EvaluateEarlyComptime` | 源码、配置、名称、内建前缀、嵌入输入、registry 与已收敛整数位宽（schema 5） | 类型形成请求的结果和已定型的早期 comptime 值 |
-| 11 | `BuildGenericGir` | owner 单元依赖指纹（schema 41，域 `gugu-build-generic-gir-v2`） | generic GIR body（含 `large_copies`） |
+| 11 | `BuildGenericGir` | owner 单元依赖指纹（schema 42，域 `gugu-build-generic-gir-v2`） | generic GIR body（含 `large_copies`） |
 | 12 | `CollectMonoRoots` | 冻结 HIR + target/harness + runtime 执行根策略（schema 4） | executable 根与独立 record 根 |
 | 13 | `InstantiateGir` | 冻结 HIR + `MonoKey`（schema 17） | 单态化实例记录（包括变参尾部的具体存储类型） |
 | 14 | `LayoutOf` | stable concrete type key | 目标布局 |

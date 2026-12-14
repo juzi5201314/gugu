@@ -80,6 +80,8 @@ trait Iter {
 
 `IntoIter::Iter` 必须实现 Iter，且 `Iter::Item` 与 `IntoIter::Item` 相同，否则该 impl 非法。`for x in xs` 是 `let it = xs.into_iter()` 再循环 `it.next()`。xs 按[值传递](passing.md)规则传入 `into_iter`。`[T; N]` 与 `&[T]` 的语言 impl 不先复制整个数组，游标按索引逐个产生元素的语义副本。遍历切片或数组引用时在进入循环前确定存储和长度；循环体重新绑定原变量不改变遍历对象，通过别名修改尚未读取的元素则仍然可见。Range 由语言提供 IntoIter。
 
+遍历数组中的一行时，选行下标只在进入循环前求值一次。例如 `for n in rows[i]` 中，循环体给 `i` 赋新值不切换行；修改原来那行尚未读取的元素，后续迭代仍能看到新值。
+
 标准集合的 IntoIter/Iter 实现捕获创建时快照并逐项产生语义副本；创建迭代器后的集合修改不会改变该迭代器观察到的序列，具体封存与分离成本见[标准库 · 集合与 Hash](standard-library.md#collections-and-hash)。
 
 `std.iter.IterExt[T]` 为所有 `Iter::Item = T` 的迭代器提供以下方法，用户自定义迭代器也自动获得这些方法。适配和消费从当前游标开始，按值传入迭代器，不改变原迭代器的值游标；底层共享状态仍遵守该迭代器自身的语义。
