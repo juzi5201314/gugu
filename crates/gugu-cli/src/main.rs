@@ -464,7 +464,11 @@ pub(crate) enum Command {
     #[command(subcommand, about = "管理编译缓存")]
     Cache(CacheCommand),
     /// 解释诊断码或 lint 名。
-    Explain { code: String },
+    #[command(after_help = package_cmds::LINT_HELP)]
+    Explain {
+        /// 诊断码或 lint 名，例如 E0066 或 non_snake_case。
+        code: String,
+    },
     /// 打印版本信息。
     Version,
     /// 按命令路径显示帮助，例如 gugu help cache dir。

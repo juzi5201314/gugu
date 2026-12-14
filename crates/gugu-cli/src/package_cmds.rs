@@ -28,6 +28,21 @@ use crate::{
 // explain
 // ---------------------------------------------------------------------------
 
+pub(crate) const LINT_HELP: &str = "可用诊断码或 lint 名查询（不区分大小写）：
+  E0056  large_copy
+  E0061  unused_must_use
+  E0063  missing_docs
+  E0064  unused
+  E0065  dead_code
+  E0066  non_snake_case
+  E0067  non_upper_camel_case
+  E0068  non_screaming_case
+
+仅用 lint 名查询：
+  bad_initialism
+  long_line
+  use_order";
+
 fn explain_code(code: &str) -> Option<DiagnosticCode> {
     let normalized = code.trim().to_ascii_uppercase();
     match normalized.as_str() {
@@ -930,6 +945,12 @@ mod tests {
             assert_eq!(explain_code(&code.to_string()), Some(code));
             assert!(!code.description().is_empty(), "{code} 缺少解释");
         }
+        let mut root = crate::help_tree();
+        let help = root
+            .find_subcommand_mut("explain")
+            .unwrap()
+            .render_help()
+            .to_string();
         for (lint, code) in [
             ("missing_docs", DiagnosticCode::MissingDocs),
             ("large_copy", DiagnosticCode::LargeCopy),
@@ -942,11 +963,18 @@ mod tests {
         ] {
             assert_eq!(explain_code(lint), Some(code));
             assert_eq!(explain_code(&lint.to_ascii_uppercase()), Some(code));
+            let label = format!("{code}  {lint}");
+            assert!(help.lines().any(|line| line.trim() == label), "{label}");
+            assert_eq!(
+                explain_report(lint, OutputFormat::Json),
+                explain_report(&code.to_string(), OutputFormat::Json)
+            );
         }
         assert_eq!(explain_code(" e0038 "), Some(DiagnosticCode::InvalidType));
         assert!(explain_code("E9999").is_none());
         for lint in ["bad_initialism", "long_line", "use_order"] {
             assert!(!explain_lint(lint).expect("已登记 lint 有说明").is_empty());
+            assert!(help.lines().any(|line| line.trim() == lint), "{lint}");
         }
         assert!(explain_lint("not_a_lint").is_none());
     }
