@@ -846,6 +846,7 @@ Windows 原生序列是 UTF-16 code unit，分隔符是 `0x005C` 与 `0x002F`。
 这里数的是解码后的路径分隔符。按[词法规则](lexical.md)，`raw` 中 `\\` 仍表示一个反斜杠，所以 UNC 路径可写作 `raw"\\\\server\share"` 或 `"//server/share"`，`raw"\\server\share"` 则只有一个起始分隔符。
 
 `components` 按分隔符切分，保留空组件，不删除 `.` 或 `..`；首尾与连续分隔符各保留对应的空组件，空路径产生一个空组件。返回独立的 `Vec[OsString]`，替换或增删组件不改变原路径，各组件保留原生编码。`parent` 去掉最后一个组件及其前导分隔符；结果为空或原路径没有分隔符时返回 `None`。根路径（Linux 与 macOS `/`，Windows `C:\` 或 `\\server`）的 parent 是 `None`。`file_name` 是最后一个非空组件；没有时 `None`。`extension` 是最后一个非空组件里最后一个 `.` 之后的部分，且点不能是组件首字符；无点、点在首字符或点在末尾都返回 `None`。`file_stem` 是去掉该扩展名及点后的部分。
+空组件同样占据自己的下标。例如 `a//b///c/` 的 `components()` 依次保留 `a`、空、`b`、空、空、`c`、空，共七项。输入是原生字节子区间时只在该区间内切分。
 
 `with_file_name` 替换最后一个非空组件，没有组件时等价于 `join`。`with_extension` 替换最后一个非空组件的扩展名；空 `extension` 只去掉有效的扩展名与分隔点。没有有效扩展名时，非空的新扩展名连同分隔点一起追加，所以 `.env` 和 `file.` 加上 `txt` 后分别是 `.env.txt` 和 `file..txt`。原路径没有非空组件时，`with_extension` 保留原路径。
 

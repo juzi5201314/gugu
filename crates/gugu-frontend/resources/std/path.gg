@@ -248,6 +248,21 @@ fn name_parts(value: OsString) (int, int, int) {
     (start, dot, end)
 }
 
+// 最后的分隔符后还有一个空组件，因此到达末端与耗尽必须分开表示。
+struct ComponentIter { value: OsString, start: int, done: bool }
+impl Iter for ComponentIter {
+    type Item = OsString
+    fn next(self: &Self) Option[OsString] {
+        if self.done { return None }
+        let data = unsafe { self.value.bytes.as_slice() }
+        let start = self.start
+        let end = start
+        while end < data.len() && !separator(data[end]) { end += 1 }
+        if end == data.len() { self.done = true } else { self.start = end + 1 }
+        Some(section(self.value, start, end))
+    }
+}
+
 impl Path {
     pub fn from_string(value: string) Path {
         match OsString::from_string(value) {
@@ -312,19 +327,9 @@ impl Path {
         Some(section(self.value, start, dot))
     }
 
-    pub fn components(self: &Self) Vec[OsString] {
-        let result = Vec[OsString]::new()
-        let data = unsafe { self.value.bytes.as_slice() }
-        let start = 0
-        for index in 0..data.len() {
-            if separator(data[index]) {
-                result.push(section(self.value, start, index))
-                start = index + 1
-            };
-        }
-        result.push(section(self.value, start, data.len()))
-        result
-    }
+    /// 保留首尾和连续分隔符形成的空组件，返回独立的组件集合。
+    pub fn components(self: &Self) Vec[OsString] =
+        ComponentIter { value: self.value, start: 0, done: false }.collect()
 
     #[cfg(any(os = "linux", os = "macos"))]
     pub fn is_absolute(self: &Self) bool {
