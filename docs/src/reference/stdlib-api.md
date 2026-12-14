@@ -24,7 +24,9 @@
 
 `Option`、`Result`、`Vec`、`HashMap`、`HashSet` 等在 Prelude 中免导入；其它标准库项必须显式 `use`。Prelude 是封闭兼容面，新增公开类型不会自动进入。
 
-## 集合：缩短与清空
+## 集合：从切片构造、追加与缩短
+
+从 `std.collections` 导入 `SmallVec`。若 `data` 是 `[2, 3, 4]`，`let values = SmallVec[int, 2]::from_slice(data[..2])` 先放入 2、3，再用 `values.extend_from_slice(data[2..])` 追加 4。超过内联容量 2 时不必手动换容器。
 
 要把已有 `Vec` 或 `SmallVec` 缩短到最多五项，调用 `values.truncate(5)`；一项都不留则用 `values.clear()`。两个方法都会影响同一集合的所有别名。若只想读取前五项，不改动集合，用 `values.iter().take(5)`。
 

@@ -1,0 +1,74 @@
+//! 部分内联迁移到分页存储后保留旧快照，切片元素按值复制。
+use std.collections.{SmallVec}
+use std.io.{println}
+
+fn migrate() int {
+    let source = [0, 1, 2, 3, 4, 5, 6]
+    let list = SmallVec[int, 3]::from_slice(source[1..2])
+    let alias = list
+    list.extend_from_slice(source[2..3])
+    let inline = alias.iter()
+    alias.extend_from_slice(source[3..6])
+    let heap = list.iter()
+    source[2] = 40
+    source[5] = 50
+    if list.get(1) != Some(2) || list.get(4) != Some(5) {
+        return -1
+    }
+    if !alias.set(0, 9) || source[1] != 1 {
+        return -2
+    }
+    list.truncate(1)
+    list.extend_from_slice(source[6..])
+    list.extend_from_slice(source[6..6])
+    alias.push(8)
+    if inline.next() != Some(1) || inline.next_back() != Some(2) || inline.next() != None {
+        return -3
+    }
+    if heap.next_back() != Some(5) || heap.next() != Some(1) {
+        return -4
+    }
+    if alias.get(0) != Some(9) || alias.get(1) != Some(6) || list.pop() != Some(8) {
+        return -5
+    }
+    list.len()
+}
+
+fn zero() int {
+    let source: [Option[int]; 3] = [Some(1), None, Some(7)]
+    let list = SmallVec[Option[int], 0]::from_slice(source[..0])
+    list.extend_from_slice(&source)
+    if list.pop() != Some(Some(7)) || list.pop() != Some(None) {
+        return -1
+    }
+    let old = list.iter()
+    list.clear()
+    list.extend_from_slice(source[1..])
+    if old.next() != Some(Some(1)) || list.get(0) != Some(None) {
+        return -2
+    }
+    list.len()
+}
+
+fn handles() int {
+    let a = 2
+    let b = 7
+    let data: [&int; 3] = [&a, &b, &a]
+    let list = SmallVec[&int, 2]::from_slice(data[..2])
+    let old = list.iter()
+    list.extend_from_slice(data[2..])
+    data[1] = &a
+    b = 8
+    let total = 0
+    for p in old {
+        total += *p
+    }
+    for p in list {
+        total += *p
+    }
+    total
+}
+
+fn main() {
+    println(migrate(), ":", zero(), ":", handles())
+}

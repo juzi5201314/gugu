@@ -10,6 +10,26 @@ impl[T, comptime N: int] SmallVec[T, N] {
         let state = State[T, N] { slots: slots, length: 0, heap: None }
         Self { state: &state }
     }
+    /// 按传值规则复制切片；超过内联容量的部分由 Vec 批量装入。
+    pub fn from_slice(values: &[T]) Self {
+        let result = Self::new()
+        result.extend_from_slice(values)
+        result
+    }
+
+    /// 追加整个切片，迁移到堆后继续沿用同一个 Vec。
+    pub fn extend_from_slice(self: &Self, values: &[T]) {
+        if values.len() == 0 { return }
+        let old = self.len()
+        if values.len() > 9223372036854775807 - old { panic("SmallVec 长度溢出") }
+        let length = old + values.len()
+        if length <= N && self.state.heap.is_none() {
+            for i in 0..values.len() { self.state.slots[old + i] = Some(values[i]) }
+        } else {
+            self.backing().extend_from_slice(values)
+        }
+        self.state.length = length
+    }
     pub fn len(self: &Self) int = self.state.length
     pub fn is_empty(self: &Self) bool = self.len() == 0
     pub fn get(self: &Self, index: int) Option[T] {
@@ -24,21 +44,25 @@ impl[T, comptime N: int] SmallVec[T, N] {
         }
         true
     }
+    fn copy_inline(self: &Self) Vec[T] {
+        let values = Vec[T]::new()
+        for i in 0..self.len() {
+            if let Some(value) = self.state.slots[i] { values.push(value) }
+        }
+        values
+    }
+    fn backing(self: &Self) Vec[T] {
+        if let Some(values) = self.state.heap { return values }
+        let values = self.copy_inline()
+        for i in 0..self.len() { self.state.slots[i] = None }
+        self.state.heap = Some(values)
+        values
+    }
     pub fn push(self: &Self, value: T) {
-        match self.state.heap {
-            Some(values) => { values.push(value) },
-            None => {
-                if self.len() < N { self.state.slots[self.len()] = Some(value) }
-                else {
-                    let values = Vec[T]::new()
-                    for index in 0..N {
-                        if let Some(old) = self.state.slots[index] { values.push(old) }
-                        self.state.slots[index] = None
-                    }
-                    values.push(value)
-                    self.state.heap = Some(values)
-                }
-            },
+        if self.len() < N && self.state.heap.is_none() {
+            self.state.slots[self.len()] = Some(value)
+        } else {
+            self.backing().push(value)
         }
         self.state.length += 1
     }
@@ -66,13 +90,7 @@ impl[T, comptime N: int] SmallVec[T, N] {
     pub fn iter(self: &Self) VecIter[T] {
         match self.state.heap {
             Some(values) => values.iter(),
-            None => {
-                let values = Vec[T]::new()
-                for index in 0..self.len() {
-                    if let Some(value) = self.state.slots[index] { values.push(value) }
-                }
-                values.iter()
-            },
+            None => self.copy_inline().iter(),
         }
     }
 }

@@ -154,6 +154,15 @@ fn vec_and_smallvec_truncate_shared_contents_but_not_existing_snapshots() {
 }
 
 #[test]
+fn smallvec_slice_appends_preserve_partial_inline_prefixes_and_snapshots() {
+    check_iterator_cases(
+        include_str!("fixtures/smallvec_slices.gg"),
+        &[("migrate", 2), ("zero", 2), ("handles", 22)],
+        &[],
+    );
+}
+
+#[test]
 fn vec_from_slice_respects_offsets_page_boundaries_and_snapshots() {
     check_iterator_cases(
         include_str!("fixtures/vec_from_slice.gg"),
