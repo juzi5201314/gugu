@@ -47,6 +47,69 @@ fn signatures_ignore_comment_delimiters_and_keep_literal_contents() {
 }
 
 #[test]
+fn public_imports_document_each_active_name_at_its_use_site() {
+    let compiler = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS);
+    let output = single_file(&compiler, include_str!("../fixtures/doc_reexports.gg"));
+    assert!(output.is_success(), "{:?}", output.diagnostics().items());
+    let world = output.docs().expect("缺少文档");
+    let module = world.modules.iter().find(|m| m.path == "main").unwrap();
+    let entries: Vec<_> = module
+        .items
+        .iter()
+        .map(|item| {
+            (
+                item.kind,
+                item.name.as_str(),
+                item.signature.as_str(),
+                item.docs.as_str(),
+                item.line,
+            )
+        })
+        .collect();
+    assert_eq!(
+        entries,
+        [
+            (
+                "reexport",
+                "text_api",
+                "pub use std.text as text_api",
+                "文本工具。",
+                5
+            ),
+            (
+                "reexport",
+                "Blob",
+                "pub use std.text.{Bytes as Blob}",
+                "只读字节。",
+                10
+            ),
+            (
+                "reexport",
+                "ByteBuffer",
+                "pub use std.text.{ByteBuffer}",
+                "字节工具。",
+                13
+            ),
+            (
+                "reexport",
+                "say",
+                "pub use std.io.{println as say}",
+                "输出一行。",
+                20
+            ),
+            (
+                "const",
+                "START",
+                "pub const START: int",
+                "普通声明仍保留自己的位置。",
+                23
+            ),
+        ]
+    );
+    assert!(module.items.iter().all(|item| item.members.is_empty()));
+}
+
+#[test]
 fn api_docs_attach_visible_inherent_members_to_the_declared_public_type() {
     let compiler = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS);
     let output = single_file(&compiler, include_str!("../fixtures/doc_inherent.gg"));

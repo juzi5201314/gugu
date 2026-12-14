@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 
 use crate::ParsedModule;
 use crate::ast::{
-    AstRange, AttrKind, Attribute, Field, Item, ItemId, ItemKind, StructBody, TyKind, Variant,
-    Visibility,
+    AstRange, AttrKind, Attribute, Field, Item, ItemId, ItemKind, StructBody, TyKind, UseTreeKind,
+    Variant, Visibility,
 };
 use crate::attr::{self, LintLevel};
 use crate::diagnostics::{Diagnostic, DiagnosticCode, Severity};
@@ -41,7 +41,7 @@ pub struct DocModule {
 pub struct DocItem {
     /// item 名（impl 块等无名项不出现）。
     pub name: String,
-    /// item 类别：`function`、`struct`、`enum`、`union`、`trait`、`type`、`const`、`static`。
+    /// item 类别：`function`、`struct`、`enum`、`union`、`trait`、`type`、`const`、`static`、`reexport`。
     pub kind: &'static str,
     /// 声明签名文本（不含函数体与初始值）。
     pub signature: String,
@@ -247,7 +247,11 @@ pub fn world(modules: &[ParsedModule], source_map: &SourceMap) -> DocWorld {
                 continue;
             }
             let item = &module.arena.items[item_id.0 as usize];
-            if let Some(doc_item) = item_doc(module, &source, item) {
+            if let ItemKind::Use(tree) = item.kind
+                && item.visibility == Visibility::Pub
+            {
+                append_reexports(module, &source, item, tree, &mut items);
+            } else if let Some(doc_item) = item_doc(module, &source, item) {
                 items.push(doc_item);
             }
         }
@@ -263,6 +267,64 @@ pub fn world(modules: &[ParsedModule], source_map: &SourceMap) -> DocWorld {
         .modules
         .sort_by(|left, right| left.path.cmp(&right.path));
     result
+}
+
+// 再导出描述本模块提供的名字，而不是复制来源模块的整个声明。
+// 组内每个有效绑定各有一条签名和源码位置，避免列出未启用的相邻名字。
+fn append_reexports(
+    module: &ParsedModule,
+    source: &DocSource<'_>,
+    item: &Item,
+    tree: UseTreeKind,
+    entries: &mut Vec<DocItem>,
+) {
+    let text = |name| module.tokens.intern.get_str(name);
+    let docs = doc_text(source.map, item.attributes, &module.arena.attrs).unwrap_or_default();
+    let mut add = |name: &str, signature: String, span: &Span, docs: String| {
+        entries.push(DocItem {
+            name: name.to_owned(),
+            kind: "reexport",
+            signature,
+            docs,
+            source_path: source.path.to_owned(),
+            line: source.map.outermost_call(span).line(),
+            members: Vec::new(),
+        });
+    };
+    match tree {
+        UseTreeKind::Path { path, alias } => {
+            let path = &module.arena.paths[path.0 as usize];
+            if let Some(last) = path.segments.as_slice(&module.arena.segments).last() {
+                add(
+                    text(alias.unwrap_or(last.name)),
+                    source.signature(&item.span),
+                    &last.span,
+                    docs,
+                );
+            }
+        }
+        UseTreeKind::Brace { path, items } => {
+            let prefix = source.signature(&module.arena.paths[path.0 as usize].span);
+            for (offset, member) in items.as_slice(&module.arena.use_items).iter().enumerate() {
+                if !module
+                    .configured
+                    .use_item_active(items.start as usize + offset)
+                {
+                    continue;
+                }
+                let original = text(member.name);
+                let name = text(member.alias.unwrap_or(member.name));
+                let signature = if member.alias.is_some() {
+                    format!("pub use {prefix}.{{{original} as {name}}}")
+                } else {
+                    format!("pub use {prefix}.{{{original}}}")
+                };
+                let docs = doc_text(source.map, member.attributes, &module.arena.attrs)
+                    .unwrap_or_else(|| docs.clone());
+                add(name, signature, &member.span, docs);
+            }
+        }
+    }
 }
 
 fn item_doc(module: &ParsedModule, source: &DocSource<'_>, item: &Item) -> Option<DocItem> {

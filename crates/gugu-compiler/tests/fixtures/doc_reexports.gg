@@ -1,0 +1,28 @@
+//! 公开入口既可指向模块，也可逐个转发公开名字。
+use std.io.{print}
+
+/// 文本工具。
+pub use std.text as text_api
+
+/// 字节工具。
+pub use std.text.{
+    /// 只读字节。
+    Bytes as Blob,
+    #[cfg(test)]
+    NotEnabled,
+    ByteBuffer,
+}
+
+#[cfg(test)]
+pub use std.io as inactive
+
+/// 输出一行。
+pub use std.io.{println as say}
+
+/// 普通声明仍保留自己的位置。
+pub const START: int = 7
+
+fn main() {
+    print("ok:")
+    say(START, ":", Blob::new().len(), ":", ByteBuffer::new().len(), ":", text_api.Bytes::new().len())
+}
