@@ -166,18 +166,16 @@ impl Checker<'_, '_> {
             ExprKind::Unary { op, expr: inner } => {
                 let expected = expected.filter(|ty| !matches!(self.resolve(ty), Ty::Dyn(_)));
                 let ty = self.expression(inner, expected);
-                let valid = match op {
-                    UnOp::Not => ty == Ty::Bool,
+                match op {
                     UnOp::Neg => self.require_signed(&ty, &expr.span),
-                    UnOp::BitNot => self.is_integer(&ty),
-                    _ => false,
-                };
-                if !valid {
-                    self.error(
+                    UnOp::Not if ty == Ty::Bool => {}
+                    UnOp::BitNot if self.is_integer(&ty) => {}
+                    _ if ty == Ty::Error && self.has_errors() => {}
+                    _ => self.error(
                         DiagnosticCode::InvalidExpression,
                         "一元运算符与操作数类型不兼容",
                         expr.span.clone(),
-                    );
+                    ),
                 }
                 ty
             }

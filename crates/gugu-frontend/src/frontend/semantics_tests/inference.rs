@@ -3,6 +3,37 @@ use crate::QueryEngine;
 use gugu_sema::semantics::comptime::eval::ConstantValue;
 
 #[test]
+fn failed_operands_keep_only_independent_operator_and_inference_errors() {
+    let source = include_str!("fixtures/failed_operands.gg");
+    let errors = frontend(&[("main.gg", source)], &QueryEngine::new()).unwrap_err();
+    let mut details: Vec<_> = errors
+        .iter()
+        .map(|error| {
+            let span = error.span().expect("操作数错误须有位置");
+            (span.line(), span.column(), error.message())
+        })
+        .collect();
+    details.sort_unstable();
+    assert_eq!(
+        details,
+        [
+            (3, 10, "未解析名称 `absent`"),
+            (4, 10, "未解析名称 `other`"),
+            (5, 9, "未解析名称 `bad`"),
+            (6, 14, "未解析名称 `count`"),
+            (7, 9, "未解析名称 `result`"),
+            (8, 20, "未解析名称 `expected`"),
+            (9, 25, "未解析名称 `input`"),
+            (13, 1, "声明中的类型变量未能唯一收敛"),
+            (15, 9, "未解析名称 `missing`"),
+            (16, 9, "移位要求两个整数操作数"),
+            (16, 17, "未解析名称 `amount`"),
+            (17, 9, "负号要求有符号整数或浮点数"),
+        ]
+    );
+}
+
+#[test]
 fn failed_arguments_leave_other_bounds_and_inference_failures_visible() {
     use crate::{CompileRequest, Compiler, TargetName};
     let source = include_str!("fixtures/failed_inference.gg");

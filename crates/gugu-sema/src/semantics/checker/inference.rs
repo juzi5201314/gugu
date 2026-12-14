@@ -40,23 +40,18 @@ impl Checker<'_, '_> {
         }
     }
 
-    pub(super) fn require_signed(&mut self, ty: &Ty, span: &Span) -> bool {
+    pub(super) fn require_signed(&mut self, ty: &Ty, span: &Span) {
         match self.resolve(ty) {
             Ty::Var(id) if self.is_integer(ty) => {
                 self.number_kinds[id as usize] = NumberKind::Signed;
-                true
             }
-            Ty::Int { signed: true, .. } | Ty::Float(_) => true,
-            Ty::Var(_) if self.number_kind(ty) == NumberKind::Float => true,
-            Ty::Error => true,
-            _ => {
-                self.error(
-                    DiagnosticCode::InvalidExpression,
-                    "负号要求有符号整数或浮点数",
-                    span.clone(),
-                );
-                false
-            }
+            Ty::Int { signed: true, .. } | Ty::Float(_) | Ty::Error => {}
+            Ty::Var(_) if self.number_kind(ty) == NumberKind::Float => {}
+            _ => self.error(
+                DiagnosticCode::InvalidExpression,
+                "负号要求有符号整数或浮点数",
+                span.clone(),
+            ),
         }
     }
 
@@ -186,7 +181,21 @@ impl Checker<'_, '_> {
         }
     }
 
-    fn has_errors(&self) -> bool {
+    // Eq / Ord 两侧共用 Self。只记录本次比较新建且出现在另一侧结果中的变量，
+    // 不能掩盖外围绑定或操作数内部与结果无关的推断失败。
+    pub(super) fn failed_comparison_inputs(&mut self, peer: &Ty, first: usize) {
+        let peer = self.resolve(peer);
+        if peer.contains_inference() {
+            for index in first..self.vars.len() {
+                let id = index as u32;
+                if contains_var(&peer, id) {
+                    self.failed_inputs.push(id);
+                }
+            }
+        }
+    }
+
+    pub(super) fn has_errors(&self) -> bool {
         self.errors
             .iter()
             .any(|error| error.severity() == crate::diagnostics::Severity::Error)

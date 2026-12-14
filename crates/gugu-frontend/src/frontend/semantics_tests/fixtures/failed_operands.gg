@@ -1,0 +1,18 @@
+//! 操作数解析失败时区分根因和后续诊断。
+fn main() {
+    _ = !absent
+    _ = ~other
+    _ = bad + 1
+    _ = 3 << count
+    _ = result == Some(None)
+    _ = Err(42) != expected
+    _ = (None, true) <= input
+    independent()
+}
+
+fn independent() {
+    let outer = None
+    _ = missing == outer
+    _ = true << amount
+    _ = -false
+}

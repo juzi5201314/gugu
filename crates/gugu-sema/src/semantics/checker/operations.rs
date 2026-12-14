@@ -51,17 +51,17 @@ impl Checker<'_, '_> {
         rhs: ExprId,
         expected: Option<&Ty>,
     ) -> Ty {
+        let first_var = self.vars.len();
+        let comparison = matches!(
+            op,
+            BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
+        );
         let hint = if matches!(op, BinOp::And | BinOp::Or) {
             Some(Ty::Bool)
         } else {
             expected
                 .filter(|ty| !matches!(self.resolve(ty), Ty::Dyn(_)))
-                .filter(|_| {
-                    !matches!(
-                        op,
-                        BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
-                    )
-                })
+                .filter(|_| !comparison)
                 .cloned()
         };
         let left = self.expression(
@@ -102,6 +102,23 @@ impl Checker<'_, '_> {
             } else {
                 Ty::Bool
             };
+        }
+        if (left == Ty::Error || right == Ty::Error)
+            && left != Ty::Never
+            && right != Ty::Never
+            && self.has_errors()
+        {
+            if comparison {
+                let peer = if left == Ty::Error { &right } else { &left };
+                self.failed_comparison_inputs(peer, first_var);
+            }
+            // 右侧未知时，已知左侧仍能单独判定 Eq / Ord 或内置移位的整数要求。
+            let invalid_shift = matches!(op, BinOp::Shl | BinOp::Shr)
+                && self.builtin_comparable(&left)
+                && !self.is_integer(&left);
+            if left == Ty::Error || !comparison && !invalid_shift {
+                return Ty::Error;
+            }
         }
         self.operation_type(id, op, &left, (rhs, &right), span)
     }
