@@ -795,6 +795,24 @@ pub(crate) enum ConditionPart {
 }
 
 impl AstArena {
+    // 操作本身也可能有派发（如 Vec 下标或 Index::index）。只有方法形状的
+    // 调用头才能把该节点的派发当成外层调用目标，不能覆盖取值操作的签名。
+    pub(crate) fn may_dispatch_method(&self, callee: ExprId) -> bool {
+        match self.exprs[callee.0 as usize].kind {
+            ExprKind::Field { .. } => true,
+            ExprKind::Path(path) => {
+                let segments = self.paths[path.0 as usize]
+                    .segments
+                    .as_slice(&self.segments);
+                segments.len() > 1
+                    && segments
+                        .last()
+                        .is_some_and(|last| last.colon || last.args.len == 0)
+            }
+            _ => false,
+        }
+    }
+
     pub(crate) fn condition_part(&self, id: ExprId) -> Option<ConditionPart> {
         match self.exprs[id.0 as usize].kind {
             ExprKind::Binary {

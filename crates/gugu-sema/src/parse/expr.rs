@@ -3,7 +3,7 @@ use crate::diagnostics::DiagnosticCode;
 use super::super::ast::{
     AssignOp, AstRange, Attribute, BinOp, Expr, ExprId, ExprKind, FStringPart, FieldExpr,
     GenericArg, IndexKind, IntrinsicKind, LitKind, MatchArm, Path, PathId, SelectArm,
-    SelectArmKind, Stmt, StmtId, StmtKind, UnOp,
+    SelectArmKind, Stmt, StmtId, StmtKind, TyKind, UnOp,
 };
 use super::super::intern::Symbol;
 use super::super::token::{Token, TokenKind};
@@ -656,7 +656,11 @@ impl Parser<'_> {
     fn parse_path_primary(&mut self) -> ExprId {
         let mark = self.start();
         let path = if self.looks_like_type_path_generics() {
-            self.parse_path_with_args()
+            let path = self.parse_path_with_args();
+            if self.at(TokenKind::LParen) {
+                self.retain_call_indices(path);
+            }
+            path
         } else {
             self.parse_path()
         };
@@ -667,6 +671,44 @@ impl Parser<'_> {
             return self.push_expr(mark, ExprKind::Struct { path, fields });
         }
         self.push_expr(mark, ExprKind::Path(path))
+    }
+
+    // f[p.q](x) 中的 p.q 既能作类型路径，也可能是选择函数的下标。
+    // 表达式路径可以在类型位置形成类型，反过来却没有独立的 ExprId 用于检查和降级。
+    // 恢复单实参路径链，保留每个节点的身份、范围和内层泛型参数。
+    fn retain_call_indices(&mut self, mut path: PathId) {
+        let mut pending = Vec::new();
+        while let Some(last) = self.arena.paths[path.0 as usize]
+            .segments
+            .as_slice(&self.arena.segments)
+            .last()
+        {
+            let [GenericArg::Type(id)] = last.args.as_slice(&self.arena.generic_args) else {
+                break;
+            };
+            // 只改写刚解析、还没有交给其他节点的末段单参数。
+            if last.colon || id.0 as usize + 1 != self.arena.tys.len() {
+                break;
+            }
+            let TyKind::Path(inner) = self.arena.tys[id.0 as usize].kind else {
+                break;
+            };
+            let ty = self.arena.tys.pop().expect("单参数路径的最外层类型");
+            pending.push((last.args.start as usize, ty, inner));
+            path = inner;
+        }
+        for (slot, ty, path) in pending.into_iter().rev() {
+            let Some(expr) = self.arena.try_push_expr(Expr {
+                id: ty.id,
+                span: ty.span,
+                attributes: AstRange::empty(),
+                kind: ExprKind::Path(path),
+            }) else {
+                self.arena_limit();
+                return;
+            };
+            self.arena.generic_args[slot] = GenericArg::Expr(expr);
+        }
     }
 
     fn starts_record_literal(&self, token: Token) -> bool {

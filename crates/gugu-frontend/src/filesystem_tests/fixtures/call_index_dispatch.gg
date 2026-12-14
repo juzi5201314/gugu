@@ -1,0 +1,23 @@
+//! 选函数的 Index 派发和取出的函数调用必须各自保留签名。
+use std.io.{println}
+
+struct Table { fixed: [fn(int) int; 2], dynamic: Vec[fn(int) int] }
+impl Index for Table {
+    type Output = fn(int) int
+    fn index(self: &Self, i: int) fn(int) int = self.fixed[i]
+    fn index_set(self: &Self, i: int, v: fn(int) int) { self.fixed[i] = v }
+}
+fn plus(x: int) int = x + 1
+fn double(x: int) int = x * 2
+fn fetch(v: Vec[fn(int) int]) Vec[fn(int) int] = v
+
+fn main() {
+    let arr: [fn(int) int; 2] = [plus, double]
+    let v: Vec[fn(int) int] = Vec::new()
+    v.push(double)
+    v.push(plus)
+    let table = Table { fixed: arr, dynamic: v }
+    let i = 1
+    println(table.fixed[i](42), ":", table.dynamic[i](42), ":", fetch(v)[i](42))
+    println(table[i](42), ":", (table.index(i))(42), ":", (Index::index(&table, 0))(42))
+}

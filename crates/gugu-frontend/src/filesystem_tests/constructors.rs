@@ -40,6 +40,18 @@ fn errors(source: &str) -> Vec<String> {
 }
 
 #[test]
+fn calling_an_indexed_value_supports_fields_parentheses_and_nested_indices() {
+    let source = include_str!("fixtures/call_indices.gg");
+    assert_eq!(stdout(source), b"84:43:84\n1:84:Some(7)\n84:47\n");
+}
+
+#[test]
+fn calling_an_indexed_function_keeps_index_and_call_dispatch_separate() {
+    let source = include_str!("fixtures/call_index_dispatch.gg");
+    assert_eq!(stdout(source), b"84:43:43\n84:84:43\n");
+}
+
+#[test]
 fn local_callable_and_indexed_value_override_a_same_named_constructor() {
     let source = include_str!("fixtures/local_constructor_call.gg");
     assert_eq!(stdout(source), b"47:84\n42:45:43:42\n");

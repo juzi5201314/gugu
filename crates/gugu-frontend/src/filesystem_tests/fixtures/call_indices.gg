@@ -1,0 +1,29 @@
+//! 字段、带括号的值与嵌套下标都可以选出要调用的函数。
+use std.io.{println}
+
+struct Cursor { at: int }
+struct Wrap[T](T)
+fn first(x: int) int = x + 1
+fn second(x: int) int = x * 2
+fn choose(seen: &int) int { *seen += 1; 0 }
+fn wrap[T](x: T) Wrap[Option[T]] = Wrap[Option[T]](Some(x))
+
+fn read(fs: &[fn(int) int], pos: Cursor) int = fs[pos.at](42)
+
+fn main() {
+    let fs: [fn(int) int; 2] = [first, second]
+    let item = Cursor { at: 1 }
+    let i = 0
+    let slots = [1, 0]
+    let next = [0, 1]
+    println(fs[item.at](42), ":", fs[(i)](42), ":", fs[slots[next[i]]](42))
+    let seen = 0
+    let value = fs[slots[choose(&seen)]](42)
+    println(seen, ":", value, ":", wrap(7).0)
+
+    let more: Vec[fn(int) int] = Vec::new()
+    let delta = 5
+    more.push(fn(x: int) int = x + delta)
+    more.push(second)
+    println(read(&fs, item), ":", more[slots[item.at]](42))
+}

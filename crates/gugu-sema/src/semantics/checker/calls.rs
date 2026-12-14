@@ -257,11 +257,12 @@ impl Checker<'_, '_> {
         {
             *recorded = ty.clone();
         }
-        if let Some(dispatch) = self
-            .dispatches
-            .iter_mut()
-            .rev()
-            .find(|dispatch| dispatch.expression == callee)
+        if self.arena().may_dispatch_method(callee)
+            && let Some(dispatch) = self
+                .dispatches
+                .iter_mut()
+                .rev()
+                .find(|dispatch| dispatch.expression == callee)
             && let Some((parameters, result)) = ty.signature()
         {
             dispatch.signature = Ty::Function(parameters.to_vec(), Box::new(result.clone()));

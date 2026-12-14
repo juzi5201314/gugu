@@ -31,7 +31,7 @@ impl Checker<'_, '_> {
                 let segments = self.arena().paths[path.0 as usize]
                     .segments
                     .as_slice(&self.arena().segments);
-                if segments.len() < 2 {
+                if !self.arena().may_dispatch_method(callee) {
                     return None;
                 }
                 let last = segments.last().expect("非空路径");

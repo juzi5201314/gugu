@@ -344,7 +344,11 @@ impl BodyBuilder<'_, '_, '_, '_> {
                 hir::Effects::READ,
             ));
         }
-        let selected = self.selected_dispatch(callee, None, None)?;
+        let selected = if self.arena().may_dispatch_method(callee) {
+            self.selected_dispatch(callee, None, None)?
+        } else {
+            None
+        };
         let (target, receiver) = if let Some(dispatch) = selected {
             let receiver = if self.output.dispatches[dispatch as usize].implicit_receiver {
                 Some(self.receiver(callee)?)

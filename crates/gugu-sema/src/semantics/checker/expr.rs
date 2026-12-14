@@ -747,36 +747,15 @@ impl Checker<'_, '_> {
             );
             return Ty::Error;
         };
-        match *argument {
-            GenericArg::Expr(index) => {
-                self.index(expression, ty, IndexKind::Expr(index), write, span)
-            }
-            GenericArg::Type(index) => {
-                let TyKind::Path(path) = self.arena().tys[index.0 as usize].kind else {
-                    self.error(
-                        DiagnosticCode::InvalidExpression,
-                        "值下标不能是类型",
-                        span.clone(),
-                    );
-                    return Ty::Error;
-                };
-                let index_ty =
-                    self.path_value(expression, path, None, Some(&Ty::int()), AstRange::empty());
-                self.unify(&index_ty, &Ty::int(), span);
-                match ty.strip_refs() {
-                    Ty::Array(element, _) | Ty::Slice(element) => {
-                        if self.unsafe_depth == 0 {
-                            self.record_check(
-                                expression,
-                                super::super::output::CheckKind::Bounds { slice: false },
-                            );
-                        }
-                        (**element).clone()
-                    }
-                    _ => self.dispatch_index(expression, ty, write, span),
-                }
-            }
-        }
+        let GenericArg::Expr(index) = *argument else {
+            self.error(
+                DiagnosticCode::InvalidExpression,
+                "值下标不能是类型",
+                span.clone(),
+            );
+            return Ty::Error;
+        };
+        self.index(expression, ty, IndexKind::Expr(index), write, span)
     }
     pub(super) fn place(&mut self, id: ExprId, read: bool) -> Ty {
         let expr = &self.arena().exprs[id.0 as usize];

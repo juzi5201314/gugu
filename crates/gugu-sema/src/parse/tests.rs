@@ -69,6 +69,22 @@ fn explicit_calls_leave_type_app_only_for_standalone_values() {
 }
 
 #[test]
+fn callable_index_paths_keep_an_expression_for_each_selector() {
+    let (parsed, _) = parse_source(include_str!("fixtures/call_indices.gg"));
+    let args = &parsed.arena.generic_args;
+    assert_eq!(args.len(), 4);
+    for arg in args {
+        let crate::ast::GenericArg::Expr(id) = arg else {
+            panic!("调用下标路径应保留 ExprId");
+        };
+        assert!(matches!(
+            parsed.arena.exprs[id.0 as usize].kind,
+            ExprKind::Path(_)
+        ));
+    }
+}
+
+#[test]
 fn semicolons_terminate_let_and_calls_on_separate_or_shared_lines() {
     let (parsed, buffer) = parse_source(SEMICOLONS);
     for name in ["main", "same_line"] {

@@ -1,0 +1,6 @@
+//! 这里只验证调用头保留了值下标的表达式身份。
+fn call(table: [fn(int) int; 2], choices: [int; 2], current: Cursor, i: int) int {
+    let x = table[current.at](i)
+    let y = table[(i)](x)
+    table[choices[current.at]](y)
+}
