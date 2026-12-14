@@ -11,6 +11,7 @@ type SelectedImpl = Option<(usize, BTreeMap<String, Ty>)>;
 struct ProofStack {
     obligations: Vec<(Ty, TraitRef)>,
     projections: Vec<Ty>,
+    recovering: bool,
 }
 
 pub fn matches(pattern: &Ty, concrete: &Ty, bindings: &mut BTreeMap<String, Ty>) -> bool {
@@ -96,6 +97,20 @@ impl Model<'_> {
     ) -> Result<(), Diagnostic> {
         self.require_trait_inner(ty, interface, assumptions, &mut ProofStack::default())
     }
+    // 只供已经有源错误的声明收集后续诊断，不返回可用于选择实现或生成代码的证明。
+    pub(in super::super) fn additional_trait_diagnostic(
+        &self,
+        ty: &Ty,
+        interface: &TraitRef,
+        assumptions: &[Obligation],
+    ) -> Option<Diagnostic> {
+        let mut stack = ProofStack {
+            recovering: true,
+            ..ProofStack::default()
+        };
+        self.require_trait_inner(ty, interface, assumptions, &mut stack)
+            .err()
+    }
     fn require_trait_inner(
         &self,
         ty: &Ty,
@@ -103,6 +118,10 @@ impl Model<'_> {
         assumptions: &[Obligation],
         stack: &mut ProofStack,
     ) -> Result<(), Diagnostic> {
+        // 越过已报错的叶子后仍要检查同一聚合的其他元素。
+        if stack.recovering && *ty == Ty::Error {
+            return Ok(());
+        }
         if assumptions
             .iter()
             .any(|a| a.ty == *ty && a.interface == *interface)

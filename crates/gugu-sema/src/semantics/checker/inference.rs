@@ -194,6 +194,10 @@ impl Checker<'_, '_> {
                 };
             }
         }
+        let recovering = self
+            .errors
+            .iter()
+            .any(|error| error.severity() == crate::diagnostics::Severity::Error);
         for (obligation, assumptions) in std::mem::take(&mut self.trait_constraints) {
             let ty = match self
                 .model
@@ -214,7 +218,15 @@ impl Checker<'_, '_> {
                     .map(|ty| self.resolve(ty))
                     .collect(),
             };
-            if let Err(error) = self.model.require_trait(&ty, &interface, &assumptions) {
+            let diagnostic = if recovering {
+                self.model
+                    .additional_trait_diagnostic(&ty, &interface, &assumptions)
+            } else {
+                self.model
+                    .require_trait(&ty, &interface, &assumptions)
+                    .err()
+            };
+            if let Some(error) = diagnostic {
                 if error.code() == DiagnosticCode::InvalidDeclaration {
                     self.errors.push(error);
                     self.errors.push(Diagnostic::note(

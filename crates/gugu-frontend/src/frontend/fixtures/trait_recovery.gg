@@ -1,0 +1,11 @@
+//! 无法解析的实参不应再因占位类型触发 Print 或 Debug 错误。
+use std.io.{println}
+
+struct Mark {}
+
+fn main() {
+    println(45.absent())
+    println((unbound, Mark {}))
+    println((1, false).no_field, Mark {})
+    println(Some(missing))
+}

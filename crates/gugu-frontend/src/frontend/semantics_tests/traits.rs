@@ -37,6 +37,39 @@ fn inherent_methods_win_and_trait_ambiguity_requires_ufcs() {
 }
 
 #[test]
+fn failed_arguments_keep_source_errors_and_independent_trait_diagnostics() {
+    use crate::{CompileRequest, Compiler, TargetName};
+    let source = include_str!("../fixtures/trait_recovery.gg");
+    let result = Compiler::shared().compile_sema_for_test(CompileRequest::single_file(
+        "main.gg",
+        source,
+        TargetName::X86_64Linux,
+    ));
+    assert!(!result.is_success());
+    let mut errors: Vec<_> = result
+        .diagnostics()
+        .items()
+        .iter()
+        .map(|d| {
+            let span = d.span().expect("源错误或独立约束须有位置");
+            (span.line(), d.message())
+        })
+        .collect();
+    errors.sort_unstable();
+    assert_eq!(
+        errors,
+        [
+            (7, "int 没有适用的方法 `absent`"),
+            (8, "Mark 不满足 trait Debug"),
+            (8, "未解析名称 `unbound`"),
+            (9, "Mark 不满足 trait Print"),
+            (9, "类型没有字段 `no_field`"),
+            (10, "未解析名称 `missing`"),
+        ]
+    );
+}
+
+#[test]
 fn generic_trait_bounds_validate_at_calls_and_support_default_methods() {
     assert!(accepts(
         "trait Measure { fn value(self) int\n fn doubled(self) int = self.value() * 2 }\nstruct Point { x: int }\nimpl Measure for Point { fn value(self) int = self.x }\nfn measure[T: Measure](value: T) int = value.doubled()\nfn main() { _ = measure(Point { x: 3 }) }"
