@@ -824,8 +824,13 @@ impl<'m, 'a> Checker<'m, 'a> {
                 });
                 result.irrefutable
             }
-            Err(errors) => {
-                self.errors.extend(errors);
+            Err(invalid) => {
+                self.errors.extend(invalid.errors);
+                // 只保留模式检查已经识别的名字，不为无效模式建立匹配计划。
+                // 后续读到的是错误占位，而不是同名的外层槽。
+                for binding in invalid.bindings {
+                    self.slot(binding.name, Ty::Error, initialized, &binding.span);
+                }
                 false
             }
         }

@@ -14,6 +14,10 @@ pub struct CheckedPattern {
     pub bindings: Vec<Binding>,
     pub irrefutable: bool,
 }
+pub struct InvalidPattern {
+    pub errors: Vec<Diagnostic>,
+    pub bindings: Vec<Binding>,
+}
 #[derive(Clone, Debug)]
 enum P {
     Any,
@@ -35,7 +39,7 @@ pub fn check(
     pat: PatId,
     ty: &Ty,
     recovering: bool,
-) -> Result<CheckedPattern, Vec<Diagnostic>> {
+) -> Result<CheckedPattern, InvalidPattern> {
     let mut c = C {
         model,
         module,
@@ -44,15 +48,18 @@ pub fn check(
         errors: Vec::new(),
     };
     let p = c.pattern(pat, ty);
+    let mut bindings: Vec<_> = c.bindings.into_values().collect();
+    bindings.sort_by_key(|binding| binding.span.start());
     if c.errors.is_empty() {
-        let mut bindings: Vec<_> = c.bindings.into_values().collect();
-        bindings.sort_by_key(|binding| binding.span.start());
         Ok(CheckedPattern {
             bindings,
             irrefutable: !recovering && covered(model, std::slice::from_ref(ty), &[vec![p]]),
         })
     } else {
-        Err(c.errors)
+        Err(InvalidPattern {
+            errors: c.errors,
+            bindings,
+        })
     }
 }
 pub fn exhaustive(
@@ -208,6 +215,7 @@ impl C<'_, '_> {
                 let baseline = self.bindings.clone();
                 let mut arms = Vec::new();
                 let mut common = None;
+                let mut other_bindings = BTreeMap::new();
                 for &alt in alts.as_slice(&a.pat_ids) {
                     self.bindings = baseline.clone();
                     arms.push(self.pattern(alt, original_ty));
@@ -219,12 +227,17 @@ impl C<'_, '_> {
                             })
                         {
                             self.error("or 模式必须绑定相同名字及类型", &pat.span);
+                            other_bindings.append(&mut self.bindings);
                         }
                     } else {
                         common = Some(self.bindings.clone());
                     }
                 }
                 self.bindings = common.unwrap_or(baseline);
+                // 不让分支顺序决定后续哪些名字会被误报为未解析。
+                for (name, binding) in other_bindings {
+                    self.bindings.entry(name).or_insert(binding);
+                }
                 P::Or(arms)
             }
             PatKind::Literal(lit) | PatKind::NegativeLiteral(lit) => {

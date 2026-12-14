@@ -1,0 +1,32 @@
+//! 无效模式仍在本作用域记录已收集的名字，不能回退到外层同名值。
+#![allow(unused, dead_code)]
+struct Point { x: int, y: int }
+struct Pair(int)
+struct Count(int)
+
+impl Pair {
+    fn first() int {
+        let Self(x) = Count(1)
+        x
+    }
+}
+
+fn main() {
+    let (a, a) = (1, 2)
+    _ = a
+    let [b] = [3, 4]
+    _ = b
+    let Point { x } = Point { x: 5, y: 6 }
+    _ = x
+    let mark = false
+    let [mark] = [7, 8]
+    let n: int = mark
+    _ = absent
+}
+
+fn alternatives() {
+    let (left, _) | (_, right) = (8, 9)
+    _ = left
+    _ = right
+    _ = outside
+}

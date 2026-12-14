@@ -190,6 +190,23 @@ fn method_bounds_repeat_only_at_distinct_sites_or_with_distinct_arguments() {
 }
 
 #[test]
+fn invalid_patterns_reserve_only_their_recognized_bindings() {
+    assert_semantic_errors(
+        include_str!("fixtures/invalid_pattern_names.gg"),
+        &[
+            (9, 13, "构造器模式类型或形状不符"),
+            (15, 13, "模式重复绑定同一个名字"),
+            (17, 9, "数组模式长度不符"),
+            (19, 9, "省略字段必须使用 .."),
+            (22, 9, "数组模式长度不符"),
+            (24, 9, "未解析名称 `absent`"),
+            (28, 19, "or 模式必须绑定相同名字及类型"),
+            (31, 9, "未解析名称 `outside`"),
+        ],
+    );
+}
+
+#[test]
 fn failed_arguments_leave_other_bounds_and_inference_failures_visible() {
     use crate::{CompileRequest, Compiler, TargetName};
     let source = include_str!("fixtures/failed_inference.gg");
