@@ -1,0 +1,91 @@
+//! 暂时没有值的上游可以继续，但 fuse 从第一次 None 起永久结束。
+use std.io.{println}
+
+struct Source {
+    n: int, stop: int, reads: &int
+}
+impl Iter for Source {
+    type Item = Option[int]
+    fn next(self: &Self) Option[Option[int]] {
+        *self.reads += 1
+        self.n += 1
+        if self.n == self.stop {
+            return None
+        }
+        if self.n % 2 == 0 {
+            return Some(None)
+        }
+        Some(Some(self.n))
+    }
+}
+
+fn closed() int {
+    let reads = 0
+    let source = Source {
+        n: 0, stop: 3, reads: &reads
+    }
+    let it = source.fuse()
+    if reads != 0 || it.next() != Some(Some(1)) || it.next() != Some(None) {
+        return -1
+    }
+    if it.next() != None || it.next() != None || it.next() != None || reads != 3 {
+        return -2
+    }
+    if source.next() != Some(Some(1)) {
+        return -3
+    }
+    if source.next() != Some(None) || source.next() != None || source.next() != Some(None) {
+        return -4
+    }
+    reads
+}
+
+fn copies() int {
+    let reads = 0
+    let it = Source {
+        n: 0, stop: 2, reads: &reads
+    }.fuse()
+    let other = it
+    if it.next() != Some(Some(1)) || it.next() != None || it.next() != None {
+        return -1
+    }
+    let ended = it
+    if ended.next() != None || reads != 2 {
+        return -2
+    }
+    if other.next() != Some(Some(1)) || other.next() != None {
+        return -3
+    }
+    let first = Source {
+        n: 0, stop: 1, reads: &reads
+    }.fuse().fuse()
+    if first.next() != None || first.next() != None {
+        return -4
+    }
+    reads
+}
+
+fn composition() int {
+    let reads = 0
+    let it = Source {
+        n: 0, stop: 5, reads: &reads
+    }.fuse().peekable()
+    if it.peek() != Some(Some(1)) || it.peek() != Some(Some(1)) || reads != 1 {
+        return -1
+    }
+    let total = 0
+    for value in it {
+        total = total * 10 + value.unwrap_or(0)
+    }
+    if reads != 5 || it.next() != Some(Some(1)) {
+        return -2
+    }
+    if "茶🍵".chars().fuse().count() != 2 || "".chars().fuse().next() != None {
+        return -3
+    }
+    total
+}
+
+fn main() {
+    println(closed(), ":", copies(), ":", composition())
+}

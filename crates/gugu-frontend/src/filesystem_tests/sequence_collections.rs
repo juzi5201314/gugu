@@ -64,6 +64,15 @@ fn step_by_counts_only_present_items_and_resumes_the_remaining_gap() {
 }
 
 #[test]
+fn fuse_stops_polling_after_first_absence_and_preserves_nested_values() {
+    check_iterator_cases(
+        include_str!("fixtures/iter_fuse.gg"),
+        &[("closed", 7), ("copies", 5), ("composition", 1030)],
+        &[],
+    );
+}
+
+#[test]
 fn terminal_queries_stop_at_the_first_absence_and_keep_the_original_cursor() {
     check_iterator_cases(
         include_str!("fixtures/iter_terminal.gg"),

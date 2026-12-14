@@ -32,6 +32,8 @@ pub struct Enumerate[I] { source: I, index: int }
 pub struct Zip[I, J] { left: I, right: J, done: bool }
 /// 预读一个上游结果。未预读与已预读到 None 由外层 Option 区分。
 pub struct Peekable[I, T] { source: I, pending: Option[Option[T]] }
+/// 第一次没有值时永久结束。
+pub struct Fuse[I] { source: I, done: bool }
 /// 跳过满足谓词的开头部分，之后直通剩余元素。
 pub struct SkipWhile[I, F] { source: I, predicate: F, skipping: bool }
 /// 读取满足谓词的开头部分，遇到首个不满足的元素后停止。
@@ -56,6 +58,8 @@ pub trait IterExt[T] {
     fn zip[J: Iter](self: Self, other: J) Zip[Self, J]
     /// 首次 peek 才读取上游，同一位置重复查看时复用缓存。
     fn peekable(self: Self) Peekable[Self, T]
+    /// 首次读到 None 后不再访问上游。
+    fn fuse(self: Self) Fuse[Self]
     /// 跳过连续满足谓词的前缀，保留首个不满足的元素。
     fn skip_while[F: Fn(T) bool](self: Self, predicate: F) SkipWhile[Self, F]
     /// 只产生连续满足谓词的前缀，读到首个不满足的元素后停止。
@@ -99,6 +103,7 @@ impl[I: Iter] IterExt[I::Item] for I {
     fn peekable(self: Self) Peekable[I, I::Item] {
         Peekable[I, I::Item] { source: self, pending: None }
     }
+    fn fuse(self: Self) Fuse[I] = Fuse[I] { source: self, done: false }
     fn zip[J: Iter](self: Self, other: J) Zip[I, J] {
         Zip[I, J] { left: self, right: other, done: false }
     }
@@ -294,6 +299,21 @@ impl[T, I: PeekSource[T]] Iter for Peekable[I, T] {
 impl[T, I: PeekSource[T]] IntoIter for Peekable[I, T] {
     type Item = T
     type Iter = Peekable[I, T]
+    fn into_iter(self: Self) Self = self
+}
+
+impl[I: Iter] Iter for Fuse[I] {
+    type Item = I::Item
+    fn next(self: &Self) Option[I::Item] {
+        if self.done { return None }
+        let value = self.source.next()
+        if value.is_none() { self.done = true }
+        value
+    }
+}
+impl[I: Iter] IntoIter for Fuse[I] {
+    type Item = I::Item
+    type Iter = Fuse[I]
     fn into_iter(self: Self) Self = self
 }
 
