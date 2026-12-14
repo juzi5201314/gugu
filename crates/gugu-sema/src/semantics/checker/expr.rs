@@ -863,6 +863,9 @@ impl Checker<'_, '_> {
     }
 
     pub(super) fn field(&mut self, ty: &Ty, name: &str, span: &Span) -> Ty {
+        if matches!(ty.strip_refs(), Ty::Error) && self.has_errors() {
+            return Ty::Error;
+        }
         if self.model.is_union(ty) && self.unsafe_depth == 0 {
             self.error(
                 DiagnosticCode::InvalidExpression,
@@ -915,6 +918,7 @@ impl Checker<'_, '_> {
                     self.expression(i, Some(&Ty::int()));
                 }
                 match ty.strip_refs() {
+                    Ty::Error if self.has_errors() => Ty::Error,
                     Ty::Array(t, _) | Ty::Slice(t) => {
                         if self.unsafe_depth == 0 {
                             self.record_check(

@@ -1,0 +1,13 @@
+//! 接收者类型已出错时，仍要检查下标和切片端点。
+struct Box { ok: [int; 2] }
+
+fn main() {
+    let x = Box { ok: [1, 2] }
+    _ = missing[0].field[false..true]
+    _ = (other).0[unknown]
+    x.absent[false] = 2
+    _ = x.nope.a.b
+    _ = x.ok[0].nope.b
+    _ = x[0]
+    _ = x[1..]
+}

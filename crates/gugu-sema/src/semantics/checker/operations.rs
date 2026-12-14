@@ -161,6 +161,9 @@ impl Checker<'_, '_> {
         }
     }
     pub(super) fn dispatch_index(&mut self, id: ExprId, ty: &Ty, write: bool, span: &Span) -> Ty {
+        if matches!(ty.strip_refs(), Ty::Error) && self.has_errors() {
+            return Ty::Error;
+        }
         let name = if write { "index_set" } else { "index" };
         if let Some(module) = self.model.vec_module(ty) {
             let name = match (write, self.unsafe_depth == 0) {

@@ -102,6 +102,36 @@ fn inferred_constants_accept_comptime_blocks_and_lexical_bindings() {
 }
 
 #[test]
+fn failed_receivers_still_check_indices_endpoints_and_known_types() {
+    let source = include_str!("fixtures/failed_receiver.gg");
+    let errors = frontend(&[("main.gg", source)], &QueryEngine::new()).unwrap_err();
+    let mut details: Vec<_> = errors
+        .iter()
+        .map(|error| {
+            let span = error.span().expect("访问错误须有位置");
+            (span.line(), span.column(), error.message())
+        })
+        .collect();
+    details.sort_unstable();
+    assert_eq!(
+        details,
+        [
+            (6, 9, "未解析名称 `missing`"),
+            (6, 26, "类型不一致：bool 与 int"),
+            (6, 33, "类型不一致：bool 与 int"),
+            (7, 10, "未解析名称 `other`"),
+            (7, 19, "未解析名称 `unknown`"),
+            (8, 7, "类型没有字段 `absent`"),
+            (8, 14, "类型不一致：bool 与 int"),
+            (9, 11, "类型没有字段 `nope`"),
+            (10, 9, "类型没有字段 `nope`"),
+            (11, 9, "没有适用的 Index 实现"),
+            (12, 9, "此类型不支持切片"),
+        ]
+    );
+}
+
+#[test]
 fn local_field_access_does_not_inherit_a_shadowed_global_late_dependency() {
     let source = include_str!("fixtures/constant_field_shadow.gg");
     assert!(accepts(source));
