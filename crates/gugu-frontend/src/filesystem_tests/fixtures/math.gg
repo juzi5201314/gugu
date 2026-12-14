@@ -178,6 +178,26 @@ fn error_traits[E: Error + Print + Debug](error: E) bool {
     let no_source = match error.source() { None => true, Some(_) => false }
     printed == error.message() && !printed.is_empty() && !debugged.is_empty() && no_source
 }
+fn error_equality() bool {
+    let variants = [ParseIntError::InvalidRadix, ParseIntError::InvalidDigit, ParseIntError::Overflow]
+    for i in 0..variants.len() {
+        for j in 0..variants.len() {
+            if (variants[i] == variants[j]) != (i == j) { return false }
+        }
+    }
+    if u8::parse("7", 10) != Ok(7) { return false }
+    if u8::parse("8", 10) == Ok(7) { return false }
+    if u8::parse("x", 1) != Err(ParseIntError::InvalidRadix) { return false }
+    if u8::parse("xyz", 10) != Err(ParseIntError::InvalidDigit) { return false }
+    if u8::parse("256", 10) != Err(ParseIntError::Overflow) { return false }
+    if u8::parse("256", 10) == u8::parse("x", 10) { return false }
+    if i128(-9).format_radix(0) != Err(ParseIntError::InvalidRadix) { return false }
+    match (f32::parse("xyz"), f64::parse("+")) {
+        (Err(a), Err(b)) => a == b,
+        _ => false,
+    }
+}
+
 fn numeric_errors() bool =
     error_traits(ParseIntError::InvalidDigit) &&
     error_traits(std.math.ParseFloatError {}) &&
@@ -198,5 +218,6 @@ fn main() {
     _ = rounding(2.5)
     _ = parse64("0.1")
     _ = parse32("0.1")
+    _ = error_equality()
     _ = numeric_errors()
 }

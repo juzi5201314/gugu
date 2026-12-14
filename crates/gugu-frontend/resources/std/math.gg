@@ -1,4 +1,6 @@
+#[derive(Eq)]
 pub enum ParseIntError { InvalidRadix, InvalidDigit, Overflow }
+#[derive(Eq)]
 pub struct ParseFloatError {}
 
 impl Error for ParseIntError {

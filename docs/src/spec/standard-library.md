@@ -1391,7 +1391,9 @@ fn panic(message: string) !
 
 `count_ones()` 统计同宽位型中的 1，`i16(-2).count_ones()` 为 15。`reverse_bits()` 反转全部位的顺序，`swap_bytes()` 只反转字节顺序并保留每个字节内部的位序；二者返回原整数类型。8 位值交换字节不变；128 位值反转时也交换高低两个 64 位半区。两次相同的反转得到原值。
 
-上述整数方法同时支持值接收者和类型限定调用，例如 `7.checked_add(3)` 与 `int::checked_add(7, 3)`。除数为零时 checked_div/checked_rem 返回 None，saturating/overflowing 的 div/rem panic；有符号最小值除以 -1 属于溢出，余数的环绕值为零。radix 解析入口为 `T::parse(text, radix)`，格式化入口为 `value.format_radix(radix)`；两者返回 Result，`ParseIntError` 区分 `InvalidRadix`、`InvalidDigit` 与 `Overflow`。`ParseIntError` 与 `ParseFloatError` 均实现 `Error`、`Print` 和 `Debug`；`Print` 与供人阅读的中文 `message()` 一致，`source()` 为 `None`，机器处理使用具体错误类型与变体。
+上述整数方法同时支持值接收者和类型限定调用，例如 `7.checked_add(3)` 与 `int::checked_add(7, 3)`。除数为零时 checked_div/checked_rem 返回 None，saturating/overflowing 的 div/rem panic；有符号最小值除以 -1 属于溢出，余数的环绕值为零。radix 解析入口为 `T::parse(text, radix)`，格式化入口为 `value.format_radix(radix)`；两者返回 Result，`ParseIntError` 区分 `InvalidRadix`、`InvalidDigit` 与 `Overflow`。`ParseIntError` 与 `ParseFloatError` 均实现 `Eq`、`Error`、`Print` 和 `Debug`；`Print` 与供人阅读的中文 `message()` 一致，`source()` 为 `None`，机器处理使用具体错误类型与变体。
+
+`ParseIntError` 按变体判等，`ParseFloatError` 没有附加信息，任意两个该类型的值相等。整数解析和进制格式化的结果可以直接比较，例如 `u8::parse("256", 10) == Err(ParseIntError::Overflow)`。浮点错误本身可比较，但 `f32` 与 `f64` 不实现 `Eq`，因此浮点解析的整个 `Result` 仍不能用 `==` 比较。
 
 `checked_mul` 依据数学乘积能否由返回类型精确表示判断溢出，不以环绕后的低位为准。例如令 `w = u128(1) << 64`，`(w + 1).checked_mul(w - 1)` 恰好得到 `Some(~u128(0))`，而 `w.overflowing_mul(w)` 返回 `(0, true)`。
 
