@@ -36,6 +36,22 @@ impl Checker<'_, '_> {
         if last.colon {
             return None;
         }
+        if parts == ["Self"]
+            && self
+                .model
+                .parameters_at(self.module, &node.span)
+                .contains_key("Self")
+        {
+            if call_args.len != 0 || last.args.len != 0 {
+                self.error(
+                    DiagnosticCode::InvalidType,
+                    "类型参数不能再接收泛型实参",
+                    node.span.clone(),
+                );
+                return Some(Ty::Error);
+            }
+            return None;
+        }
         let index = self.nominal_path(parts)?;
         let model = self.model;
         let owner = &model.nominal[index];
@@ -126,20 +142,23 @@ impl Checker<'_, '_> {
         expected: Option<&Ty>,
         span: &Span,
     ) -> Ty {
-        let mut parts = self.model.path(self.module, path);
+        let parts = self.model.path(self.module, path);
         let arguments = self.arena().paths[path.0 as usize]
             .segments
             .as_slice(&self.arena().segments)
             .last()
             .expect("非空路径")
             .args;
-        let target = if parts == ["Self"] {
-            self.model
-                .parameters_at(self.module, span)
-                .get("Self")
-                .cloned()
-        } else if arguments.len != 0 {
+        let target = if arguments.len != 0 {
             Some(self.written_product(path))
+        } else if matches!(parts.as_slice(), ["Self"] | ["Self", _])
+            && self
+                .model
+                .parameters_at(self.module, span)
+                .contains_key("Self")
+        {
+            // 不要为同名的普通类型预先创建一组无人约束的实参。
+            None
         } else {
             self.explicit_constructor_type(path, span)
                 .or_else(|| self.record_target(&parts, expected))
@@ -147,12 +166,10 @@ impl Checker<'_, '_> {
         if target == Some(Ty::Error) {
             return Ty::Error;
         }
-        if parts == ["Self"]
-            && let Some(Ty::Named(index, _)) = &target
+        match self
+            .model
+            .constructor_at(self.module, path, &parts, target.as_ref())
         {
-            parts = vec![self.model.nominal[*index].name.as_str()];
-        }
-        match self.model.constructor(self.module, &parts, target.as_ref()) {
             Ok(Some((ty, ctor))) => {
                 let mut seen = std::collections::BTreeSet::new();
                 for (i, f) in fields

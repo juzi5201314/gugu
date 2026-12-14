@@ -1,0 +1,19 @@
+//! Self 不接受另一组类型实参，模式只匹配当前实现的类型。
+#![allow(dead_code, unused)]
+
+struct Length(int)
+struct Count(int)
+impl Length {
+    fn wrong_value() Self = Self(true)
+    fn wrong_pattern(c: Count) int {
+        let Self(_) = c
+        0
+    }
+}
+
+struct Point[T] { x: T }
+impl[T] Point[T] {
+    fn wrong_type(x: T) Self = Self[bool] { x }
+}
+
+fn main() {}

@@ -1280,6 +1280,55 @@ impl<'a> Model<'a> {
             .map(|(index, _)| index)
     }
 
+    // Self 绑定的是 impl 头上的完整类型。按声明身份取变体，不能把类型名
+    // 拼回路径再做一次名称解析。方法接收者传入的 parts 只含接收者前缀。
+    pub(super) fn constructor_at(
+        &self,
+        module: usize,
+        path: PathId,
+        parts: &[&str],
+        expected: Option<&Ty>,
+    ) -> Result<Option<(Ty, Constructor)>, Diagnostic> {
+        if !matches!(parts, ["Self"] | ["Self", _]) {
+            return self.constructor(module, parts, expected);
+        }
+        let arena = &self.modules[module].arena;
+        let node = &arena.paths[path.0 as usize];
+        let Some(ty) = self.parameters_at(module, &node.span).remove("Self") else {
+            // 在 impl 之外，Self 仍可能是普通声明的名字。
+            return self.constructor(module, parts, expected);
+        };
+        let Ty::Named(index, _) = &ty else {
+            return Ok(None);
+        };
+        let segments = node.segments.as_slice(&arena.segments);
+        if segments[0].args.len != 0 {
+            return Err(self.error_at(&node.span, "类型参数不能再接收泛型实参"));
+        }
+        let owner = &self.nominal[*index];
+        let position = match parts {
+            ["Self"] if !owner.is_enum => 0,
+            ["Self", name] if owner.is_enum && segments[1].colon => {
+                let Some(position) = owner.variants.iter().position(|v| v.name == *name) else {
+                    return Ok(None);
+                };
+                let variant = &owner.variants[position];
+                // 元组式变体的多余参数由调用检查统一报告。其余形式不能吞掉参数。
+                if (segments[1].args.len != 0 && (variant.record || variant.fields.is_empty()))
+                    || self.has_associated_name(*index, name)
+                {
+                    return Ok(None);
+                }
+                position
+            }
+            _ => return Ok(None),
+        };
+        let constructor = self
+            .variants(&ty)
+            .and_then(|variants| variants.into_iter().nth(position));
+        Ok(constructor.map(|ctor| (ty, ctor)))
+    }
+
     pub fn constructor(
         &self,
         module: usize,

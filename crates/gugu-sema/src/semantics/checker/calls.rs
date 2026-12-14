@@ -189,7 +189,7 @@ impl Checker<'_, '_> {
             if !local
                 && let Ok(Some((ty, ctor))) =
                     self.model
-                        .constructor(self.module, &parts, constructor_expected)
+                        .constructor_at(self.module, path, &parts, constructor_expected)
             {
                 self.check_variant_arguments(path, &ty, &ctor, type_args);
                 return self.positional_constructor(ty, &ctor, &args, &expr.span);

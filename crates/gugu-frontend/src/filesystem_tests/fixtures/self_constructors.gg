@@ -1,0 +1,43 @@
+//! 实现体的 Self 保留外层的类型参数和长度，也能用于解构。
+use std.io.{println}
+
+struct Row[T, comptime N: int]([T; N])
+impl[T, comptime N: int] Row[T, N] {
+    fn wrap(xs: [T; N]) Self = Self(xs)
+    fn get(self, i: int) T {
+        let Self(xs) = self
+        xs[i]
+    }
+}
+
+struct Point[T] { x: T }
+impl[T] Point[T] {
+    fn make(x: T) Self = Self { x }
+    fn take(self) T {
+        let Self { x } = self
+        x
+    }
+}
+
+enum Shape[T] { Zero, One(T), Pair { left: T, right: T } }
+impl[T] Shape[T] {
+    fn zero() Self = Self::Zero
+    fn one(x: T) Self = Self::One(x)
+    fn pair(x: T, y: T) Self = Self::Pair { right: y, left: x }
+    fn pick(self, fallback: T) T {
+        match self {
+            Self::Zero => fallback,
+            Self::One(x) => x,
+            Self::Pair { right, .. } => right,
+        }
+    }
+    fn fallback(x: T) T = Self::Zero.pick(x)
+}
+
+fn main() {
+    let row = Row[int, 3]::wrap([1, 2, 42])
+    let point = Point[string]::make("茶")
+    println(row.get(2), ":", point.take())
+    println(Shape[int]::zero().pick(2), ":", Shape[int]::one(3).pick(0))
+    println(Shape[int]::pair(5, 7).pick(0), ":", Shape[int]::fallback(11))
+}

@@ -124,7 +124,7 @@ impl BodyBuilder<'_, '_, '_, '_> {
             if let Some((_, constructor)) =
                 self.compiler
                     .model
-                    .constructor(self.module, &parts, Some(expected))?
+                    .constructor_at(self.module, path, &parts, Some(expected))?
                 && constructor.fields.is_empty()
             {
                 return Ok((
@@ -295,8 +295,9 @@ impl BodyBuilder<'_, '_, '_, '_> {
                 let first = self.compiler.model.name(self.module, segments[0].name);
                 if !self.names.contains_key(first) {
                     let parts = self.compiler.model.path(self.module, path);
-                    if let Some((ty, constructor)) = self.compiler.model.constructor(
+                    if let Some((ty, constructor)) = self.compiler.model.constructor_at(
                         self.module,
+                        path,
                         &parts[..parts.len() - 1],
                         None,
                     )? && constructor.fields.is_empty()

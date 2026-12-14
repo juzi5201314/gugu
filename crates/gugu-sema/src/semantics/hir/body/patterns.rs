@@ -258,8 +258,9 @@ impl BodyBuilder<'_, '_, '_, '_> {
     ) -> Result<crate::semantics::model::Constructor, Diagnostic> {
         self.compiler
             .model
-            .constructor(
+            .constructor_at(
                 self.module,
+                path,
                 &self.compiler.model.path(self.module, path),
                 Some(ty),
             )?

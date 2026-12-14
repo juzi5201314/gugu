@@ -127,7 +127,11 @@ impl C<'_, '_> {
             PatKind::Ref(_) => Some(Ty::Ref(unknown())),
             PatKind::Constructor { path, .. } | PatKind::Struct { path, .. } => {
                 let parts = self.model.path(self.module, *path);
-                if let Some((actual, _)) = self.model.constructor(self.module, &parts, None).ok()? {
+                if let Some((actual, _)) = self
+                    .model
+                    .constructor_at(self.module, *path, &parts, None)
+                    .ok()?
+                {
                     return Some(actual);
                 }
                 match parts.as_slice() {
@@ -349,7 +353,10 @@ impl C<'_, '_> {
             }
             PatKind::Constructor { path, fields } => {
                 let parts = self.model.path(self.module, *path);
-                match self.model.constructor(self.module, &parts, Some(ty)) {
+                match self
+                    .model
+                    .constructor_at(self.module, *path, &parts, Some(ty))
+                {
                     Ok(Some((actual, ctor))) => {
                         if &actual != ty || ctor.record {
                             self.error("构造器模式类型或形状不符", &pat.span);
@@ -378,7 +385,10 @@ impl C<'_, '_> {
             }
             PatKind::Struct { path, fields, rest } => {
                 let parts = self.model.path(self.module, *path);
-                match self.model.constructor(self.module, &parts, Some(ty)) {
+                match self
+                    .model
+                    .constructor_at(self.module, *path, &parts, Some(ty))
+                {
                     Ok(Some((actual, ctor))) => {
                         if &actual != ty || !ctor.record {
                             self.error("结构体模式类型或形状不符", &pat.span);

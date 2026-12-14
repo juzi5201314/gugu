@@ -136,6 +136,25 @@ fn indices_on_qualified_values_do_not_disappear_from_type_checking() {
 }
 
 #[test]
+fn self_construction_and_patterns_preserve_impl_arguments_and_variants() {
+    let source = include_str!("fixtures/self_constructors.gg");
+    assert_eq!(stdout(source), "42:茶\n2:3\n7:11\n".as_bytes());
+}
+
+#[test]
+fn self_constructors_check_fields_patterns_and_reapplied_arguments() {
+    let source = include_str!("fixtures/self_constructor_errors.gg");
+    assert_eq!(
+        errors(source),
+        [
+            "构造器模式类型或形状不符",
+            "类型不一致：bool 与 int",
+            "类型参数不能再接收泛型实参",
+        ]
+    );
+}
+
+#[test]
 fn constructor_uses_the_payload_type_before_erasure() {
     let source = include_str!("fixtures/newtype_erasure.gg");
     assert_eq!(stdout(source), b"7:11:13:17\n");

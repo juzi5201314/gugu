@@ -43,6 +43,7 @@ impl Checker<'_, '_> {
                     let mut ty = match local {
                         Some(ty) => ty,
                         None => self.value_receiver(
+                            path,
                             &parts[..parts.len() - 1],
                             &segments[..segments.len() - 1],
                         )?,
@@ -149,10 +150,12 @@ impl Checker<'_, '_> {
 
     fn value_receiver(
         &mut self,
+        path: PathId,
         parts: &[&str],
         segments: &[crate::ast::PathSegment],
     ) -> Option<Ty> {
-        if let Ok(Some((ty, constructor))) = self.model.constructor(self.module, parts, None)
+        if let Ok(Some((ty, constructor))) =
+            self.model.constructor_at(self.module, path, parts, None)
             && constructor.fields.is_empty()
         {
             return Some(ty);

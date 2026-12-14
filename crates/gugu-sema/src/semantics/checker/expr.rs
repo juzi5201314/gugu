@@ -695,7 +695,7 @@ impl Checker<'_, '_> {
         let constructor_expected = explicit.as_ref().or(expected);
         if let Ok(Some((ty, ctor))) =
             self.model
-                .constructor(self.module, &parts, constructor_expected)
+                .constructor_at(self.module, path, &parts, constructor_expected)
             && ctor.fields.is_empty()
         {
             self.check_variant_arguments(path, &ty, &ctor, type_args);
