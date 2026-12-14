@@ -1,0 +1,60 @@
+//! 最后一项保留原输入的余下部分，而不是丢掉多出的字段。
+use std.io.{println}
+use std.text.{Bytes, Split}
+
+fn show(text: string, delimiter: string, limit: int) {
+    let out = ""
+    let n = 0
+    for item in text.splitn(limit, delimiter) {
+        out.push_string("[" + item + "]")
+        n += 1
+    }
+    println(n, ":", out)
+}
+
+fn snapshot() {
+    let text = "|A||B|"
+    let delimiter = "|"
+    let it: Split[string] = text.splitn(3, delimiter)
+    text.clear()
+    delimiter.clear()
+    let first = it.next()
+    let other = it
+    println(first == Some(""), ":", it.next() == Some("A"), ":", it.next() == Some("|B|"))
+    println(other.skip(1).next() == Some("|B|"), ":", it.next() == None, ":", it.next() == None)
+}
+
+fn raw() {
+    let payload: [byte; 7] = [9, 255, 0, 255, 0, 255, 9]
+    let view = Bytes::copy_from(&payload).slice(1..6)
+    let parts = view.splitn(3, view.slice(0..1)).collect()
+    println(parts.len(), ":", parts[0].is_empty(), ":", parts[1] == view.slice(1..2), ":", parts[2] == view.slice(3..5))
+    let tea = "茶".bytes_view()
+    let rest = tea.splitn(3, Bytes::new()).last()
+    println(rest == Some(tea.slice(1..3)), ":", view.splitn(0, view).count())
+}
+
+#[used]
+fn negative_text_limit() {
+    _ = "".splitn(-1, "")
+}
+
+#[used]
+fn negative_byte_limit() {
+    let raw = Bytes::new()
+    _ = raw.splitn(-1, raw)
+}
+
+fn main() {
+    show("key=a=b", "=", 0)
+    show("key=a=b", "=", 1)
+    show("key=a=b", "=", 2)
+    show("a::b::::c", "::", 3)
+    show("ababa", "aba", 9223372036854775807)
+    show("", "", 1)
+    show("", "", 2)
+    show("茶🍊e\u{301}", "", 3)
+    show("🍵🍵", "🍵", 3)
+    snapshot()
+    raw()
+}

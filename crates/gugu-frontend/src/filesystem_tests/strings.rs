@@ -237,6 +237,52 @@ fn char_indices_and_boundary_queries_use_the_current_utf8_snapshot() {
     );
 }
 
+fn check_limited_matches(source: &str, output: &str, reason: &str) {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        source,
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    assert_eq!(run_case(&compiled, "main"), output);
+    for entry in ["negative_text_limit", "negative_byte_limit"] {
+        let error = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            run_case(&compiled, entry);
+        }))
+        .expect_err("即使输入为空，负数上限也必须立即 panic");
+        let message = error.downcast_ref::<String>().expect("运行时 panic 消息");
+        assert!(message.contains("Runtime(Panic)"), "{entry}: {message}");
+        assert!(message.contains(reason), "{entry}: {message}");
+    }
+}
+
+#[test]
+fn splitn_keeps_the_unsplit_remainder_in_the_last_item() {
+    check_limited_matches(
+        include_str!("fixtures/split_limit.gg"),
+        concat!(
+            "0:\n",
+            "1:[key=a=b]\n",
+            "2:[key][a=b]\n",
+            "3:[a][b][::c]\n",
+            "2:[][ba]\n",
+            "1:[]\n",
+            "2:[][]\n",
+            "3:[][茶][🍊e\u{301}]\n",
+            "3:[][][]\n",
+            "true:true:true\n",
+            "true:true:true\n",
+            "3:true:true:true\n",
+            "true:0\n",
+        ),
+        "negative split count",
+    );
+}
+
 #[test]
 fn split_keeps_empty_fields_snapshots_and_scalar_boundaries() {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
