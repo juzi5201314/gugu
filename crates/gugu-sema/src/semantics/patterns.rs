@@ -26,6 +26,7 @@ struct C<'m, 'a> {
     model: &'m Model<'a>,
     module: usize,
     bindings: BTreeMap<Symbol, Binding>,
+    recovering: bool,
     errors: Vec<Diagnostic>,
 }
 pub fn check(
@@ -33,11 +34,13 @@ pub fn check(
     module: usize,
     pat: PatId,
     ty: &Ty,
+    recovering: bool,
 ) -> Result<CheckedPattern, Vec<Diagnostic>> {
     let mut c = C {
         model,
         module,
         bindings: BTreeMap::new(),
+        recovering,
         errors: Vec::new(),
     };
     let p = c.pattern(pat, ty);
@@ -46,7 +49,7 @@ pub fn check(
         bindings.sort_by_key(|binding| binding.span.start());
         Ok(CheckedPattern {
             bindings,
-            irrefutable: covered(model, std::slice::from_ref(ty), &[vec![p]]),
+            irrefutable: !recovering && covered(model, std::slice::from_ref(ty), &[vec![p]]),
         })
     } else {
         Err(c.errors)
@@ -65,6 +68,7 @@ pub fn exhaustive(
             model,
             module,
             bindings: BTreeMap::new(),
+            recovering: false,
             errors: Vec::new(),
         };
         let p = c.pattern(pat, ty);
@@ -113,9 +117,59 @@ impl C<'_, '_> {
             self.error("模式重复绑定同一个名字", span);
         }
     }
+    // 被匹配值本身已经报错。仅从模式恢复足够的形状来绑定名字；
+    // 已知的具名构造器仍按声明检查字段、可见性和绑定类型。
+    fn recover_target(&self, kind: &PatKind) -> Option<Ty> {
+        let unknown = || Box::new(Ty::Error);
+        match kind {
+            PatKind::Tuple(fields) => Some(Ty::Tuple(vec![Ty::Error; fields.len as usize])),
+            PatKind::Array { .. } => Some(Ty::Slice(unknown())),
+            PatKind::Ref(_) => Some(Ty::Ref(unknown())),
+            PatKind::Constructor { path, .. } | PatKind::Struct { path, .. } => {
+                let parts = self.model.path(self.module, *path);
+                if let Some((actual, _)) = self.model.constructor(self.module, &parts, None).ok()? {
+                    return Some(actual);
+                }
+                match parts.as_slice() {
+                    ["Some"] | ["Option", "Some"] => Some(Ty::Option(unknown())),
+                    ["Ok" | "Err"] | ["Result", "Ok" | "Err"] => {
+                        Some(Ty::Result(unknown(), unknown()))
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
     fn pattern(&mut self, id: PatId, ty: &Ty) -> P {
         let a = &self.model.modules[self.module].arena;
         let pat = &a.pats[id.0 as usize];
+        if self.recovering && *ty == Ty::Error {
+            if let Some(hint) = self.recover_target(&pat.kind) {
+                return self.pattern(id, &hint);
+            }
+            match pat.kind {
+                PatKind::Ident(name) if self.model.name(self.module, name) == "None" => {
+                    return P::Any;
+                }
+                PatKind::Literal(LitKind::Float { .. })
+                | PatKind::NegativeLiteral(LitKind::Float { .. }) => {}
+                PatKind::Literal(_) | PatKind::NegativeLiteral(_) => return P::Any,
+                PatKind::Range { start, end } => {
+                    let lower = self.model.constant_type(self.module, start);
+                    let upper = self.model.constant_type(self.module, end);
+                    if let (Ok(left), Ok(right)) = (lower, upper)
+                        && left == right
+                        && (left == Ty::Char || left == Ty::int())
+                    {
+                        return self.pattern(id, &left);
+                    }
+                    self.error("范围端点必须是同类型常量且下界小于上界", &pat.span);
+                    return P::Any;
+                }
+                _ => {}
+            }
+        }
         if let PatKind::Ref(inner) = pat.kind {
             return if let Ty::Ref(t) = ty {
                 self.pattern(inner, t)

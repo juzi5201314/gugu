@@ -784,9 +784,10 @@ impl<'m, 'a> Checker<'m, 'a> {
         } else {
             self.resolve(ty)
         };
-        match patterns::check(self.model, self.module, pat, &ty) {
+        let recovering = ty == Ty::Error && self.has_errors();
+        match patterns::check(self.model, self.module, pat, &ty, recovering) {
             Ok(result) => {
-                if refutable.is_some_and(|required| required == result.irrefutable) {
+                if !recovering && refutable.is_some_and(|required| required == result.irrefutable) {
                     self.error(
                         DiagnosticCode::InvalidPattern,
                         if result.irrefutable {

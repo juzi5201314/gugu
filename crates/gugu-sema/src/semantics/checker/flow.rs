@@ -160,10 +160,13 @@ impl Checker<'_, '_> {
                     debug_assert_eq!(self.state.names.get(&name), Some(&slot));
                     return;
                 }
-                let value = init
-                    .map(|id| self.expression(id, annotation.as_ref()))
-                    .or(annotation)
-                    .unwrap_or_else(|| self.fresh());
+                let value = init.map(|id| self.expression(id, annotation.as_ref()));
+                // 初始化失败并不抹掉显式标注；模式与后续使用仍应按声明类型检查。
+                let value = match (value, annotation) {
+                    (Some(Ty::Error), Some(declared)) if self.has_errors() => declared,
+                    (Some(ty), _) | (None, Some(ty)) => ty,
+                    (None, None) => self.fresh(),
+                };
                 if init.is_none()
                     && !matches!(self.arena().pats[pat.0 as usize].kind, PatKind::Ident(_))
                 {
@@ -383,7 +386,7 @@ impl Checker<'_, '_> {
         let mut result = Ty::Never;
         let mut coverage = Vec::new();
         let mut fallthrough = base.clone();
-        let mut patterns_valid = true;
+        let mut patterns_valid = ty != Ty::Error || !self.has_errors();
         for (offset, arm) in arms.as_slice(&self.arena().match_arms).iter().enumerate() {
             if !self.model.modules[self.module]
                 .configured
@@ -466,6 +469,7 @@ impl Checker<'_, '_> {
                 }
                 Ty::Array(t, _) | Ty::Slice(t) => (**t).clone(),
                 Ty::Range => Ty::int(),
+                Ty::Error if self.has_errors() => Ty::Error,
                 _ => self.user_iterator(iter, &ty),
             };
             self.bind(pat, &elem, true, Some(false));

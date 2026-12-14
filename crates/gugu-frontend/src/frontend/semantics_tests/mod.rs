@@ -64,6 +64,43 @@ fn if_without_else_statement_and_value_position_contracts() {
 }
 
 #[test]
+fn failed_pattern_inputs_leave_local_bindings_and_independent_errors_visible() {
+    let compilation = Compiler::shared().compile_sema_for_test(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/failed_pattern_inputs.gg"),
+        TargetName::X86_64Linux,
+    ));
+    let mut details: Vec<_> = compilation
+        .diagnostics()
+        .items()
+        .iter()
+        .map(|error| {
+            let span = error.span().expect("模式输入错误须有位置");
+            (span.line(), span.column(), error.message())
+        })
+        .collect();
+    details.sort_unstable();
+    assert_eq!(
+        details,
+        [
+            (5, 24, "未解析名称 `absent`"),
+            (7, 38, "未解析名称 `unknown`"),
+            (11, 20, "未解析名称 `item`"),
+            (12, 11, "未解析名称 `data`"),
+            (14, 23, "未解析名称 `other`"),
+            (16, 26, "未解析名称 `missing`"),
+            (18, 19, "未解析名称 `entries`"),
+            (19, 11, "未解析名称 `input`"),
+            (20, 13, "模式重复绑定同一个名字"),
+            (20, 18, "未解析名称 `pair`"),
+            (21, 11, "match 未穷尽"),
+            (22, 37, "未解析名称 `broken`"),
+            (23, 16, "类型不一致：bool 与 int"),
+        ]
+    );
+}
+
+#[test]
 fn float_literal_patterns_explain_why_in_range_values_are_rejected() {
     let source = "fn main() { _ = match 0.5 { -0.25 => 1, 0.75 => 2, _ => 0 } }";
     let compilation = Compiler::shared().compile_sema_for_test(CompileRequest::single_file(

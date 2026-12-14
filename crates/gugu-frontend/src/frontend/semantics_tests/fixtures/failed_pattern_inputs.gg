@@ -1,0 +1,25 @@
+//! 输入失败不应引出未知构造器、下游缺名或穷尽性错误。
+struct Point { x: int, y: int }
+
+fn main() {
+    let Some((a, b)) = absent else { return }
+    _ = a + b
+    let [first, middle @ .., last] = unknown
+    _ = first
+    _ = middle
+    _ = last
+    if let Ok(x) = item { _ = x }
+    match data {
+        Some(x) => { _ = x },
+        None => { _ = other },
+    }
+    let Point { x, y } = missing
+    _ = x + y
+    for (k, v) in entries { _ = k; _ = v }
+    match input { 1..3 => {}, _ => {} }
+    let (u, u) = pair
+    match true { true => {} }
+    let (left, right): (int, int) = broken
+    _ = left + false
+    _ = right
+}
