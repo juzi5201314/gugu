@@ -34,6 +34,15 @@ fn iterator_predicates_short_circuit_and_preserve_the_value_cursor() {
 }
 
 #[test]
+fn terminal_queries_stop_at_the_first_absence_and_keep_the_original_cursor() {
+    check_iterator_cases(
+        include_str!("fixtures/iter_terminal.gg"),
+        &[("short", 13), ("snapshot", 35), ("nested", 2)],
+        &[("negative_nth", "negative nth index")],
+    );
+}
+
+#[test]
 fn filter_map_and_find_map_preserve_laziness_and_nested_options() {
     check_iterator_cases(
         include_str!("fixtures/iter_filter_map.gg"),

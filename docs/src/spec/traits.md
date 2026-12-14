@@ -93,6 +93,8 @@ trait Iter {
 - `skip(n)` 惰性跳过前 `n` 个元素，`take(n)` 惰性产生至多 `n` 个元素。两者同时实现 `Iter` 和 `IntoIter`，按实际取到的元素计数，创建时不读取上游。上游返回 `None` 时，本次 `next()` 立即返回 `None`；`take` 达到上限后不再读取上游。`n` 是非负 `int`，负数在创建适配器时 panic。
 - `any(fn(T) bool)` 在首个匹配处返回 `true`，遍历结束仍未匹配则返回 `false`。`all(fn(T) bool)` 在首个不匹配处返回 `false`，否则返回 `true`。
 - `find(fn(T) bool)` 返回 `Option[T]`：首个匹配元素的 `Some(value)`，或没有匹配时的 `None`。若元素本身是 `None`，匹配时返回 `Some(None)`。
+- `nth(n)` 返回当前游标起下标为 `n` 的元素，`position(fn(T) bool)` 返回第一个匹配元素的相对下标。下标为从 0 开始的 `int`，无对应结果时返回 `None`。负数下标在读取上游之前 panic。两者找到结果立即停止，谓词对实际取到的每项只调用一次。
+- `count()` 返回剩余元素数（`int`），`last()` 返回最后一项（`Option[T]`）。空序列分别返回 `0` 和 `None`。这四个方法均以首次读到的 `None` 为结束；元素本身为可选值时，`Some(None)` 仍占一个位置。
 - `fold(initial, fn(A, T) A)` 顺序折叠剩余元素，空序列返回初始值；`collect()` 顺序收集为 `Vec[T]`。
 
 `any`、`all`、`find` 按遍历顺序对每个取出的元素调用一次谓词，结果确定后不再调用 `next()` 或谓词。空序列不调用谓词，三者依次返回 `false`、`true`、`None`。

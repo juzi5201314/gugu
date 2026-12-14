@@ -49,6 +49,14 @@ pub trait IterExt[T] {
     fn any[F: Fn(T) bool](self: Self, predicate: F) bool
     fn all[F: Fn(T) bool](self: Self, predicate: F) bool
     fn find[F: Fn(T) bool](self: Self, predicate: F) Option[T]
+    /// 从当前游标起取下标为 n 的元素，编号从 0 开始。
+    fn nth(self: Self, n: int) Option[T]
+    /// 返回首次匹配的相对下标。
+    fn position[F: Fn(T) bool](self: Self, predicate: F) Option[int]
+    /// 读取至首次 None，返回实际元素个数。
+    fn count(self: Self) int
+    /// 读取至首次 None，空序列没有末项。
+    fn last(self: Self) Option[T]
     fn fold[A, F: Fn(A, T) A](self: Self, initial: A, combine: F) A
     fn collect(self: Self) Vec[T]
 }
@@ -91,6 +99,28 @@ impl[I: Iter] IterExt[I::Item] for I {
             if predicate(value) { return Some(value) }
         }
         None
+    }
+    fn nth(self: Self, n: int) Option[I::Item] {
+        if n < 0 { panic("negative nth index") }
+        self.skip(n).next()
+    }
+    fn position[F: Fn(I::Item) bool](self: Self, predicate: F) Option[int] {
+        let index = 0
+        while let Some(value) = self.next() {
+            if predicate(value) { return Some(index) }
+            index += 1
+        }
+        None
+    }
+    fn count(self: Self) int {
+        let total = 0
+        while let Some(_) = self.next() { total += 1 }
+        total
+    }
+    fn last(self: Self) Option[I::Item] {
+        let result: Option[I::Item] = None
+        while let Some(value) = self.next() { result = Some(value) }
+        result
     }
     fn fold[A, F: Fn(A, I::Item) A](self: Self, initial: A, combine: F) A {
         let result = initial

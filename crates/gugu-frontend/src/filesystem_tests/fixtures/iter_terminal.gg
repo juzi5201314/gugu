@@ -1,0 +1,102 @@
+//! 终结操作按当前游标计数，不多读一个元素。
+use std.io.{println}
+
+struct Stream {
+    n: int, pause: int
+}
+impl Iter for Stream {
+    type Item = int
+    fn next(self: &Self) Option[int] {
+        self.n += 1
+        if self.n > self.pause {
+            panic("多读了一项")
+        }
+        if self.n == self.pause {
+            return None
+        }
+        Some(self.n)
+    }
+}
+
+fn short() int {
+    let source = Stream {
+        n: 0, pause: 4
+    }
+    let reads = 0
+    let it = source.map(fn(n: int) int {
+        reads += 1;
+        n
+    })
+    if it.nth(1) != Some(2) || reads != 2 {
+        return -1
+    }
+    let trace = 0
+    let found = it.position(fn(n: int) bool {
+        trace = trace * 10 + n;
+        n == 2
+    })
+    if found != Some(1) || reads != 4 || trace != 12 {
+        return -2
+    }
+    if it.count() != 3 || it.last() != Some(3) {
+        return -3
+    }
+    if it.nth(9223372036854775807) != None || source.n != 0 {
+        return -4
+    }
+    reads
+}
+
+fn snapshot() int {
+    let data = [1, 2, 3, 4, 5, 6]
+    let values = Vec[int]::from_slice(&data)
+    let cursor = values.iter()
+    _ = cursor.next()
+    values.clear()
+    let odd = cursor.filter(fn(n: int) bool = n % 2 == 1)
+    if odd.nth(0) != Some(3) || odd.nth(1) != Some(5) || odd.nth(2) != None {
+        return -1
+    }
+    if odd.position(fn(n: int) bool = n == 5) != Some(1) {
+        return -2
+    }
+    if odd.count() != 2 || odd.last() != Some(5) || cursor.next() != Some(2) {
+        return -3
+    }
+    35
+}
+
+fn nested() int {
+    let entries: [Option[int]; 2] = [Some(1), None]
+    let it = Vec[Option[int]]::from_slice(&entries).iter()
+    if it.nth(1) != Some(None) || it.last() != Some(None) {
+        return -1
+    }
+    if it.position(fn(n: Option[int]) bool = n == None) != Some(1) {
+        return -2
+    }
+    if it.count() != 2 {
+        return -3
+    }
+    let empty = Stream {
+        n: 0, pause: 1
+    }
+    if empty.last() != None || empty.nth(0) != None || empty.count() != 0 {
+        return -4
+    }
+    if empty.position(fn(_: int) bool = panic("意外匹配")) != None {
+        return -5
+    }
+    2
+}
+
+#[used]
+fn negative_nth() {
+    _ = Stream {
+        n: 0, pause: 0
+    }.nth(-1)
+}
+
+fn main() {
+    println(short(), ":", snapshot(), ":", nested())
+}

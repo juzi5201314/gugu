@@ -40,6 +40,8 @@
 
 这三个例子都只检查 2 和 3，不会再读取 4。也可以在 `map` 或 `filter` 后直接调用，不必先 `collect()`。
 
+想按下标取值用 `nth`，想知道匹配项在哪里用 `position`。仍以 2、3、4 为例，`values.iter().nth(1)` 是 `Some(3)`，`values.iter().position(fn(n: int) bool = n > 2)` 是 `Some(1)`。`values.iter().count()` 是 `3`，`values.iter().last()` 是 `Some(4)`。如果已用 `next()` 取走 2，后续查询就以 3 为第 0 项。
+
 当筛选条件本身就是一次转换时，用 `filter_map` 可以只解析一次。下面按逗号拆分文本，跳过空字段和非整数。`find_map` 找到第一个整数就返回；它按值接收迭代器，所以后面的 `filter_map` 仍从原来位置开始。
 
 ```gugu
