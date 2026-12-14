@@ -1424,6 +1424,7 @@ fn panic(message: string) !
 浮点接口至少包括 abs、copysign、floor、ceil、trunc、round、round_ties_even、fract、sqrt、cbrt、hypot、pow、exp/exp2/expm1、ln/log2/log10/log1p、sin/cos/tan、asin/acos/atan/atan2、sinh/cosh/tanh、asinh/acosh/atanh、erf/erfc、gamma/lgamma，以及 e、pi、tau、sqrt2 和相应常量。基本算术遵循 IEEE 754；超越函数对有限结果的误差不超过 1 ulp，NaN、infinity、signed zero 与 domain error 由函数的 IEEE 规则决定，不返回 Result。
 
 数值解析不接受前后空白，除非调用者先 trim。整数 radix 为 2..36，超出范围是 InvalidRadix；语法错误与目标类型溢出是不同 ParseIntError 变体。浮点解析入口为 `f32::parse(text)` 与 `f64::parse(text)`，接受带可选正负号、小数点和十进制指数的十进制数，以及 `inf`、`+inf`、`-inf` 与 `NaN`；其他拼写与无效语法返回 ParseFloatError。结果直接按目标宽度作 nearest ties-even 舍入，`f32` 不经过 `f64` 中间值；溢出得到相应符号的 infinity，下溢保留 signed zero。格式化走静态格式 trait。
+整数解析只读取传入的字符串视图；例如 `"茶:+00fF/🍵"[4..9]` 在十六进制下解析为 `255`。单独的符号和空视图是 `InvalidDigit`，NUL 不能用于截断文本。
 
 ## 随机
 

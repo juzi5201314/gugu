@@ -26,6 +26,7 @@ fn integer_math_preserves_width_overflow_and_radix_contracts() {
         "double_word_edges",
         "bits_and_radix",
         "radix_limits",
+        "radix_views",
         "radix_binary",
         "radix_groups",
         "error_equality",

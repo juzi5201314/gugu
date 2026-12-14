@@ -188,18 +188,19 @@ fn divide_small(value: u128, divisor: uint) (u128, uint) {
 
 fn parse_integer(text: string, radix: uint, bits: uint, signed: bool) Result[u128, ParseIntError] {
     if radix < 2 || radix > 36 { return Err(ParseIntError::InvalidRadix) }
-    if text.is_empty() { return Err(ParseIntError::InvalidDigit) }
+    let length = text.len()
+    if length == 0 { return Err(ParseIntError::InvalidDigit) }
     let data = unsafe { std.text.Bytes::from_string(text).as_slice() }
     let offset = 0
     let first = data[0]
     let negative = first == 45
     if negative && !signed { return Err(ParseIntError::InvalidDigit) }
     if first == 43 || negative { offset = 1 }
-    if offset == text.len() { return Err(ParseIntError::InvalidDigit) }
+    if offset == length { return Err(ParseIntError::InvalidDigit) }
     let limit = if signed { (u128(1) << (bits - 1)) - (if negative { u128(0) } else { u128(1) }) } else { mask(bits) }
     let (cutoff, last_digit) = divide_small(limit, radix)
     let value: u128 = 0
-    while offset < text.len() {
+    while offset < length {
         let ch = uint(data[offset])
         let digit = if ch >= 48 && ch <= 57 { ch - 48 } else if ch >= 65 && ch <= 90 { ch - 55 } else if ch >= 97 && ch <= 122 { ch - 87 } else { 36 }
         if digit >= radix { return Err(ParseIntError::InvalidDigit) }

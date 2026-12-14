@@ -115,6 +115,28 @@ fn integer_edges() bool {
     true
 }
 
+fn radix_views() bool {
+    let wrapped = "茶:+00fF/🍵"
+    if parsed(u8::parse(wrapped[4..9], 16)) != 255 { return false }
+    if parsed(i8::parse("x-128y"[1..5], 10)) != -128 { return false }
+    match i8::parse(wrapped[4..5], 10) {
+        Err(ParseIntError::InvalidDigit) => {},
+        _ => { return false },
+    }
+    match i8::parse(wrapped[4..4], 10) {
+        Err(ParseIntError::InvalidDigit) => {},
+        _ => { return false },
+    }
+    match uint::parse("12\0", 10) {
+        Err(ParseIntError::InvalidDigit) => {},
+        _ => { return false },
+    }
+    match u8::parse("x2560"[1..4], 10) {
+        Err(ParseIntError::Overflow) => true,
+        _ => false,
+    }
+}
+
 fn radix_limits() bool {
     let max = ~u128(0)
     let min: i128 = -170141183460469231731687303715884105728
@@ -227,6 +249,7 @@ fn main() {
     _ = double_word_edges()
     _ = bits_and_radix()
     _ = radix_limits()
+    _ = radix_views()
     _ = radix_binary()
     _ = radix_groups()
     _ = square_root(2.0)
