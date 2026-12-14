@@ -1,0 +1,24 @@
+//! 空白可以混用，标点和不属于 White_Space 的标量保留在字段内。
+use std.io.{println}
+
+fn main() {
+    let source = "  茶,\t🍵\u{a0}e\u{301}\r\n猫\u{3000}"
+    let fields = source.split_whitespace()
+    source.clear()
+    println(fields.next() == Some("茶,"), ":", fields.next_back() == Some("猫"))
+    let copy = fields
+    println(fields.next_back() == Some("e\u{301}"), ":", fields.next() == Some("🍵"))
+    println(fields.next() == None, ":", fields.next_back() == None)
+    for value in copy {
+        println("[", value, "]")
+    }
+    println(copy.count(), ":", copy.next() == Some("🍵"))
+    let empty = " \u{85}\u{3000} ".split_whitespace()
+    println(empty.next_back() == None, ":", empty.next() == None, ":", "".split_whitespace().count())
+    let kept = "\u{200b}\u{feff}\u{180e}\u{1f}"
+    println((" " + kept + " ").split_whitespace().next() == Some(kept))
+    let nested = "x甲　乙y"
+    for word in nested[1..10].split_whitespace() {
+        println(word)
+    }
+}

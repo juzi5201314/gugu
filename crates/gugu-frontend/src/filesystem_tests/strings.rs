@@ -338,6 +338,35 @@ fn substring_search_returns_the_first_byte_offset_in_the_current_view() {
 }
 
 #[test]
+fn whitespace_fields_skip_empty_runs_and_share_front_and_back_progress() {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/split_whitespace.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    assert_eq!(
+        run_case(&compiled, "main"),
+        concat!(
+            "true:true\n",
+            "true:true\n",
+            "true:true\n",
+            "[🍵]\n",
+            "[é]\n",
+            "2:true\n",
+            "true:true:0\n",
+            "true\n",
+            "甲\n",
+            "乙\n",
+        )
+    );
+}
+
+#[test]
 fn trim_returns_snapshots_of_unicode_whitespace_boundaries() {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",

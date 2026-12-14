@@ -743,6 +743,9 @@ impl string {
     pub fn trim_start(self: &Self) string = trim_edges(*self, true, false)
     /// 只去掉末尾连续的 Unicode 空白。
     pub fn trim_end(self: &Self) string = trim_edges(*self, false, true)
+    /// 按 Unicode 空白从两端惰性读取非空字段。
+    pub fn split_whitespace(self: &Self) SplitWhitespace =
+        SplitWhitespace { text: *self, start: 0, end: self.len() }
 
     pub fn chars(self: &Self) Chars = Chars { data: string_data(*self), offset: 0 }
     /// 按快照顺序产生每个 Unicode 标量的起始字节偏移和标量值。
@@ -771,25 +774,67 @@ fn previous_scalar(data: &[byte], start: int, end: int) int {
     at
 }
 
+// 从两端分别跳过连续空白或连续非空白；结果始终是 UTF-8 标量边界。
+fn scan_front(data: &[byte], start: int, end: int, space: bool) int {
+    let at = start
+    while at < end {
+        let width = utf8_width(data, at)
+        if trim_space(uint(decode_char(data, at, width))) != space { break }
+        at += width
+    }
+    at
+}
+
+fn scan_back(data: &[byte], start: int, end: int, space: bool) int {
+    let at = end
+    while at > start {
+        let prev = previous_scalar(data, start, at)
+        if trim_space(uint(decode_char(data, prev, at - prev))) != space { break }
+        at = prev
+    }
+    at
+}
+
 fn trim_edges(text: string, leading: bool, trailing: bool) string {
     let data = string_data(text)
-    let start = 0
-    let end = data.len()
-    if leading {
-        while start < end {
-            let width = utf8_width(data, start)
-            if !trim_space(uint(decode_char(data, start, width))) { break }
-            start += width
-        }
-    }
-    if trailing {
-        while end > start {
-            let at = previous_scalar(data, start, end)
-            if !trim_space(uint(decode_char(data, at, end - at))) { break }
-            end = at
-        }
-    }
+    let start = if leading { scan_front(data, 0, data.len(), true) } else { 0 }
+    let end = if trailing { scan_back(data, start, data.len(), true) } else { data.len() }
     if start == 0 && end == data.len() { text } else { text[start..end] }
+}
+
+/// 以 Unicode 空白分隔的非空字段；两个方向共享未读区间。
+pub struct SplitWhitespace { text: string, start: int, end: int }
+
+impl SplitWhitespace {
+    /// 从末尾返回下一个非空字段。
+    pub fn next_back(self: &Self) Option[string] {
+        let text = self.text
+        let data = string_data(text)
+        self.end = scan_back(data, self.start, self.end, true)
+        if self.start == self.end { return None }
+        let end = self.end
+        self.end = scan_back(data, self.start, end, false)
+        Some(text[self.end..end])
+    }
+}
+
+impl Iter for SplitWhitespace {
+    type Item = string
+    fn next(self: &Self) Option[string] {
+        let text = self.text
+        let data = string_data(text)
+        self.start = scan_front(data, self.start, self.end, true)
+        if self.start == self.end { return None }
+        let start = self.start
+        self.start = scan_front(data, start, self.end, false)
+        Some(text[start..self.start])
+    }
+}
+
+impl IntoIter for SplitWhitespace {
+    type Item = string
+    type Iter = SplitWhitespace
+    fn into_iter(self: Self) SplitWhitespace = self
 }
 
 // 迭代创建时的 string 快照，逐个产生 Unicode scalar。
