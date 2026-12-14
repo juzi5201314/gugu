@@ -76,17 +76,39 @@ fn following_cased(text: string, offset: int) bool {
     false
 }
 
-// 两遍线性扫描先确定 UTF-8 大小，再一次分配；不逐字符拼接 string。
+// ASCII 的完整大小写和默认折叠始终一对一，且不依赖邻近字符。
+fn ascii_case(value: byte, upper: bool) byte {
+    if upper {
+        if value >= 97 && value <= 122 { return value - 32 }
+    } else if value >= 65 && value <= 90 { return value + 32 }
+    value
+}
+
+// 先确认整个输入都是 ASCII；一旦遇到非 ASCII 就交给完整路径，保留开头对 Σ 的上下文。
 pub fn case_mapping(text: string, kind: int) string {
+    let source = bytes(text)
+    let ascii = true
+    let changed = false
+    for i in 0..source.len() {
+        let value = source[i]
+        if value >= 128 { ascii = false; break }
+        if !changed && ascii_case(value, kind == 1) != value { changed = true }
+    }
+    if ascii && !changed { return text }
     let index = bytes(if kind == 0 { tables.lower_index() } else if kind == 1 {
         tables.upper_index()
     } else { tables.fold_index() })
     let values = bytes(if kind == 0 { tables.lower_values() } else if kind == 1 {
         tables.upper_values()
     } else { tables.fold_values() })
-    let length = map_pass(text, kind, index, values, None)
+    // 完整路径先计算映射后的 UTF-8 大小，两条路径都只分配一次。
+    let length = if ascii { source.len() } else { map_pass(text, kind, index, values, None) }
     let output = unsafe { std.runtime.alloc_bytes(uint(length)) }
-    _ = map_pass(text, kind, index, values, Some(output))
+    if ascii {
+        for i in 0..length { output[i] = ascii_case(source[i], kind == 1) }
+    } else {
+        _ = map_pass(text, kind, index, values, Some(output))
+    }
     unsafe { std.runtime.string_from_utf8_unchecked(output) }
 }
 
@@ -107,7 +129,7 @@ fn map_pass(text: string, kind: int, index: &[byte], values: &[byte], output: Op
                 written = emit(output, written, read21(values, start + item * 3))
             }
         }
-        if property(tables.case_ignorable(), scalar) == 0 {
+        if kind == 0 && property(tables.case_ignorable(), scalar) == 0 {
             preceding_cased = property(tables.cased(), scalar) != 0
         }
     }

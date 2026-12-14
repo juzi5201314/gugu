@@ -11,6 +11,21 @@ fn check_unicode_full_casing_and_segment_boundaries() {
     let mut memory = vec![0; 262144];
     for (entry, input, args, expected) in [
         ("lower_probe", "", &[][..], ""),
+        ("lower_probe", "abc123", &[], "abc123"),
+        ("upper_probe", "@AZ[\0`az{\u{7f}", &[], "@AZ[\0`AZ{\u{7f}"),
+        ("fold_probe", "@AZ[\0`az{\u{7f}", &[], "@az[\0`az{\u{7f}"),
+        (
+            "lower_probe",
+            "A'Σ AΣ'B A\u{301}Σ",
+            &[],
+            "a'ς aσ'b a\u{301}ς",
+        ),
+        (
+            "fold_probe",
+            "A'Σ AΣ'B A\u{301}Σ",
+            &[],
+            "a'σ aσ'b a\u{301}σ",
+        ),
         (
             "lower_probe",
             "ABC İ ΟΣ ΟΣΑ ΟΣ\u{301}",

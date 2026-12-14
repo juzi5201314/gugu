@@ -359,6 +359,8 @@ fn string.lines(self: &Self) impl IntoIter
 
 严格 decode 在第一个非法序列处返回包含 byte/code-unit offset 的 EncodingError；lossy decode 以 U+FFFD 替换每个 maximal invalid subsequence。大小写转换采用 Unicode 17.0.0 的完整、与 locale 无关的映射，允许一个 scalar 映射为多个 scalar；小写转换包含 Final_Sigma 上下文规则，case_fold 采用默认完整折叠，不启用 Turkic 特例。三者返回新值，不修改接收者。
 
+仅含 ASCII 时，大写只把 `a..z`（含两端）映射到 `A..Z`，小写与默认折叠只做对应的反向映射；其余字节包括 NUL 原样保留。结果不变时可共享原快照，之后修改任一字符串不影响另一方。即使只有末尾是非 ASCII，前面的 ASCII 字母也参与完整的上下文判断，例如 `"AΣ".to_lowercase()` 为 `"aς"`。
+
 UTF-16 编解码不附加或删除 BOM，也不把 U+0000 当作终止符；非 BMP scalar 编码为高、低代理各一个 code unit。严格解码报告首个未配对 surrogate 的 code-unit offset；宽松解码每个未配对 surrogate 替换一个 U+FFFD，保留其后的合法代理对。空输入解码为空 string，空 string 编码为空 Vec。
 即使 `0xFEFF` 是切片的第一个码元，也解码为 U+FEFF；解码范围和错误偏移都只相对于传入的切片。
 
