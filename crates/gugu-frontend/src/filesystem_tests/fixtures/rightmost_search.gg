@@ -1,0 +1,26 @@
+//! 最后一次匹配也允许和前一次重叠。
+use std.io.{println}
+use std.text.{Bytes}
+
+fn main() {
+    let base = ".茶🍵茶🍵."
+    let text = base[1..15]
+    println(text.rfind("茶"), ":", text.rfind("🍵"), ":", text.rfind(""))
+    let result = text.rsplit_once("茶")
+    text.clear()
+    if let Some((left, right)) = result {
+        println("[", left, "][", right, "]")
+    }
+    println("ababa".rfind("aba"), ":", "aaaa".rfind("aa"), ":", "banana".rfind("a"))
+    println("ababax".rfind("aba"), ":", "aaaa!".rsplit_once("aa") == Some(("aa", "!")))
+    println("ababa".rsplit_once("aba") == Some(("ab", "")), ":", "".rfind(""), ":", "".rfind("a"))
+    println("茶".rsplit_once("") == Some(("茶", "")), ":", "a".rsplit_once("a") == Some(("", "")))
+    println("é".rfind("e\u{301}"), ":", "茶".rsplit_once("🍵") == None)
+    let data: [byte; 8] = [255, 1, 0, 255, 0, 255, 0, 2]
+    let bytes = Bytes::copy_from(&data)
+    let middle = bytes.slice(1..7)
+    let pattern = bytes.slice(2..5)
+    println(middle.rfind(pattern), ":", middle.rfind(Bytes::new()), ":", middle.rfind(bytes.slice(6..8)))
+    println(middle.rsplit_once(pattern) == Some((middle.slice(0..3), Bytes::new())))
+    println(middle.rsplit_once(Bytes::new()) == Some((middle, Bytes::new())))
+}

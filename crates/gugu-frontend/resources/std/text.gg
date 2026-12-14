@@ -237,16 +237,30 @@ impl Bytes {
     }
 
     /// 返回首个匹配在当前视图内的字节偏移，未匹配返回 None；空模式在偏移 0 匹配。
-    pub fn find(self: &Self, pattern: Bytes) Option[int] {
+    pub fn find(self: &Self, pattern: Bytes) Option[int] = self.search(pattern, false)
+
+    /// 返回最右匹配的字节偏移；空模式匹配当前区间的末端。
+    pub fn rfind(self: &Self, pattern: Bytes) Option[int] = self.search(pattern, true)
+
+    fn search(self: &Self, pattern: Bytes, last: bool) Option[int] {
         let size = pattern.len()
-        if size == 0 { return Some(0) }
+        if size == 0 { return Some(if last { self.len() } else { 0 }) }
         if size > self.len() { return None }
         if size == 1 {
-            for i in 0..self.len() {
-                if self.data[i] == pattern.data[0] { return Some(i) };
+            if last {
+                let i = self.len()
+                while i > 0 {
+                    i -= 1
+                    if self.data[i] == pattern.data[0] { return Some(i) };
+                }
+            } else {
+                for i in 0..self.len() {
+                    if self.data[i] == pattern.data[0] { return Some(i) };
+                }
             }
             return None
         }
+        if last && self.ends_with(pattern) { return Some(self.len() - size) }
         // 先从临界点向右比较，再回查左半段。周期模式沿用重叠前缀，避免反复扫描。
         let (split, shift) = maximal_suffix(pattern.data, true)
         let (other, period) = maximal_suffix(pattern.data, false)
@@ -261,6 +275,7 @@ impl Bytes {
         }
         let start = 0
         let known = 0
+        let result: Option[int] = None
         while start <= self.len() - size {
             let i = if split > known { split } else { known }
             while i < size && self.data[start + i] == pattern.data[i] { i += 1 }
@@ -271,11 +286,15 @@ impl Bytes {
             }
             i = split
             while i > known && self.data[start + i - 1] == pattern.data[i - 1] { i -= 1 }
-            if i <= known { return Some(start) }
+            // 命中后仍按周期前进，不跳过与本次重叠的候选位置。
+            if i <= known {
+                if !last { return Some(start) }
+                result = Some(start)
+            }
             start += shift
             known = overlap
         }
-        None
+        result
     }
 
     /// 判断当前视图是否包含原始字节模式，不要求 UTF-8。
@@ -283,8 +302,15 @@ impl Bytes {
         match self.find(pattern) { Some(_) => true, None => false }
 
     /// 返回首个分隔符前后的只读字节区间，分隔符本身不在结果中。
-    pub fn split_once(self: &Self, separator: Bytes) Option[(Bytes, Bytes)] {
-        let index = self.find(separator)?
+    pub fn split_once(self: &Self, separator: Bytes) Option[(Bytes, Bytes)] =
+        self.split_match(separator, false)
+
+    /// 返回最右分隔符前后的只读字节区间。
+    pub fn rsplit_once(self: &Self, separator: Bytes) Option[(Bytes, Bytes)] =
+        self.split_match(separator, true)
+
+    fn split_match(self: &Self, separator: Bytes, last: bool) Option[(Bytes, Bytes)] {
+        let index = self.search(separator, last)?
         Some((self.slice(0..index), self.slice(index + separator.len()..self.len())))
     }
 
@@ -668,13 +694,23 @@ impl string {
     /// 返回首个匹配的 UTF-8 字节偏移，未匹配返回 None；空模式在偏移 0 匹配。
     pub fn find(self: &Self, pattern: string) Option[int] =
         self.bytes_view().find(pattern.bytes_view())
+    /// 返回最右匹配的 UTF-8 字节偏移，空模式匹配文本末端。
+    pub fn rfind(self: &Self, pattern: string) Option[int] =
+        self.bytes_view().rfind(pattern.bytes_view())
     /// 精确判断是否包含模式，不做大小写折叠或规范化。
     pub fn contains(self: &Self, pattern: string) bool =
         self.bytes_view().contains(pattern.bytes_view())
 
     /// 返回首个分隔符前后的文本快照，找不到时返回 None。
-    pub fn split_once(self: &Self, separator: string) Option[(string, string)] {
-        let index = self.find(separator)?
+    pub fn split_once(self: &Self, separator: string) Option[(string, string)] =
+        self.split_match(separator, false)
+
+    /// 返回最右分隔符前后的文本快照，找不到时返回 None。
+    pub fn rsplit_once(self: &Self, separator: string) Option[(string, string)] =
+        self.split_match(separator, true)
+
+    fn split_match(self: &Self, separator: string, last: bool) Option[(string, string)] {
+        let index = self.bytes_view().search(separator.bytes_view(), last)?
         let text = *self
         Some((text[..index], text[index + separator.len()..]))
     }

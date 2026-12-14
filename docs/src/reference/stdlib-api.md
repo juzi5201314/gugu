@@ -90,10 +90,12 @@ Some(42)
 | 按标量编号（不是字节位置） | `s.chars().enumerate()` | 依次产生 `(0, 'A')`、`(1, '茶')`、`(2, '🍵')` |
 | 判断偏移能否用来切片 | `s.is_char_boundary(2)` | `false`（落在“茶”中间） |
 | 查找首个匹配的字节偏移 | `s.find("🍵")` | `Some(4)` |
+| 查找最右匹配，允许重叠 | `"ababa".rfind("aba")` | `Some(2)` |
 | 判断是否包含子串 | `s.contains("茶🍵")` | `true` |
 | 查找不存在的子串 | `s.find("🍵茶")` | `None` |
 | 在首个分隔符处拆开 | `s.split_once("茶")` | `Some(("A", "🍵"))` |
 | 保留后面的分隔符 | `"key=a=b".split_once("=")` | `Some(("key", "a=b"))` |
+| 按最后一个点拆出扩展名 | `"book.zh.md".rsplit_once(".")` | `Some(("book.zh", "md"))` |
 | 按每个分隔符拆分 | `"A::B::::".split("::")` | 依次产生 `"A"`、`"B"`、`""`、`""` |
 | 只读前两个字段 | `"茶,水,果".split(",").take(2)` | 依次产生 `"茶"`、`"水"`，无需收集后续字段 |
 | 检查前缀和后缀 | `s.starts_with("A茶") && s.ends_with("🍵")` | `true` |

@@ -282,6 +282,35 @@ fn split_once_keeps_snapshots_and_omits_only_the_first_separator() {
 }
 
 #[test]
+fn rightmost_search_keeps_overlaps_and_splits_original_views() {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/rightmost_search.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    assert_eq!(
+        run_case(&compiled, "main"),
+        concat!(
+            "Some(7):Some(10):Some(14)\n",
+            "[茶🍵][🍵]\n",
+            "Some(2):Some(2):Some(5)\n",
+            "Some(2):true\n",
+            "true:Some(0):None\n",
+            "true:true\n",
+            "None:true\n",
+            "Some(3):Some(6):None\n",
+            "true\n",
+            "true\n",
+        )
+    );
+}
+
+#[test]
 fn substring_search_returns_the_first_byte_offset_in_the_current_view() {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",

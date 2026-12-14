@@ -210,8 +210,10 @@ fn byte_at(self: &Self, byte_offset: int) Option[byte]
 fn char_at(self: &Self, scalar_index: int) Option[char]
 fn is_char_boundary(self: &Self, byte_offset: int) bool
 fn find(self: &Self, pattern: string) Option[int]
+fn rfind(self: &Self, pattern: string) Option[int]
 fn contains(self: &Self, pattern: string) bool
 fn split_once(self: &Self, separator: string) Option[(string, string)]
+fn rsplit_once(self: &Self, separator: string) Option[(string, string)]
 fn split(self: &Self, separator: string) Split[string]
 fn starts_with(self: &Self, prefix: string) bool
 fn ends_with(self: &Self, suffix: string) bool
@@ -244,11 +246,15 @@ fn normalize(self: &Self, form: NormalizationForm) string
 
 `split_once` 按 `find` 的规则定位第一个完整分隔符，返回 `Some((前段, 后段))`，只去掉这一次命中的分隔符。两段都可以为空，且保留调用时的文本快照。分隔符为空时前段为空，后段是原文本；无匹配时返回 `None`。
 
+`rsplit_once` 只移除最右边的完整分隔符，保留两侧的文本快照。匹配可以重叠，例如 `"ababa".rsplit_once("aba")` 返回 `Some(("ab", ""))`。空分隔符返回原文本和空串，没有匹配时返回 `None`。
+
 `split` 按从左到右、互不重叠的完整匹配惰性产生文本片段，省略匹配的分隔符，保留首尾和相邻分隔符之间的空片段。非空分隔符未命中时只产生原字符串（即使原串为空）。空分隔符先产生空串，再依次产生每个 Unicode 标量，最后再产生空串。例如 `"茶🍵".split("")` 依次产生 `""`、`"茶"`、`"🍵"`、`""`。
 
 `std.text.Split[T]` 在 T 为 `string` 或 `Bytes` 时同时实现 `Iter` 和 `IntoIter`，每项为 T。迭代器保留源值和分隔符的快照；复制后各自从复制时的位置继续。耗尽后重复调用 `next()` 返回 `None`。
 
 `find` 按 UTF-8 字节精确查找，返回首个匹配起点的**字节偏移** `Some(offset)`，未匹配返回 `None`；`contains` 只判断是否有匹配。空模式总是匹配偏移 0，包括接收者为空时。非空 string 模式的匹配起止点必然是 UTF-8 标量边界；查找不折叠大小写，也不做 Unicode 规范化。
+
+`rfind` 返回所有匹配中最大的起始字节偏移，包含与较早匹配重叠的位置；空模式匹配 `len()`。其余匹配规则与 `find` 一致。
 
 `starts_with`、`ends_with` 按 UTF-8 字节精确匹配前缀或后缀，不折叠大小写，也不做 Unicode 规范化。`strip_prefix`、`strip_suffix` 匹配时只去掉一次，返回剩余部分的 `Some` 快照；不匹配时返回 `None`，即使按待匹配串长度切分会落在多字节字符中间也不会 panic。空串是任意 string 的前缀和后缀，去掉空串返回原值的快照；去掉完整匹配返回 `Some("")`。这四个方法均不修改接收者。
 
@@ -300,8 +306,10 @@ fn get(self: &Self, index: int) Option[byte]
 fn slice(self: &Self, range: Range) Bytes
 fn split_at(self: &Self, index: int) (Bytes, Bytes)
 fn find(self: &Self, pattern: Bytes) Option[int]
+fn rfind(self: &Self, pattern: Bytes) Option[int]
 fn contains(self: &Self, pattern: Bytes) bool
 fn split_once(self: &Self, separator: Bytes) Option[(Bytes, Bytes)]
+fn rsplit_once(self: &Self, separator: Bytes) Option[(Bytes, Bytes)]
 fn split(self: &Self, separator: Bytes) Split[Bytes]
 fn starts_with(self: &Self, prefix: Bytes) bool
 fn ends_with(self: &Self, suffix: Bytes) bool
@@ -315,6 +323,8 @@ fn thaw(self: &Self) ByteBuffer
 `Bytes.find` 与 `Bytes.contains` 只在当前区间内查找原始 byte 子串，不要求合法 UTF-8。首个匹配的偏移相对于当前区间起点；空模式匹配偏移 0，没有匹配则分别返回 `None` 和 `false`。
 
 `Bytes.split_once` 返回当前区间内首个分隔符前后的两个只读子区间，不包含该分隔符，也不做 UTF-8 解码。空分隔符返回空区间和原区间；无匹配时返回 `None`。
+
+`Bytes.rfind` 和 `Bytes.rsplit_once` 取当前区间内最右的匹配，也允许重叠。偏移相对于当前区间起点；空模式匹配 `len()`，在此处拆分得到原区间和空区间。没有匹配时两者都返回 `None`。
 
 `Bytes.split` 遵循相同的非重叠匹配和空项保留规则，每项都是原视图内的只读区间。分隔符为空时，首尾仍为空区间，中间逐个产生长度为 1 的 byte 区间，不尝试解码 UTF-8。
 
