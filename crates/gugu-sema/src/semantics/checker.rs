@@ -497,7 +497,7 @@ impl<'m, 'a> Checker<'m, 'a> {
         }
         match (&a, &b) {
             (Ty::Var(id), ty) | (ty, Ty::Var(id)) => {
-                if contains_var(ty, *id) {
+                if ty.any_inference(&mut |candidate| candidate == *id) {
                     self.error(
                         DiagnosticCode::InvalidType,
                         "类型变量不能包含自身",
@@ -836,35 +836,5 @@ impl<'m, 'a> Checker<'m, 'a> {
             );
         }
         Some(self.resolve(&self.slots[id].ty))
-    }
-}
-
-fn contains_var(ty: &Ty, id: u32) -> bool {
-    match ty {
-        Ty::Var(v) => *v == id,
-        Ty::Ref(t)
-        | Ty::Ptr(t)
-        | Ty::Slice(t)
-        | Ty::Array(t, _)
-        | Ty::Option(t)
-        | Ty::Chan(t)
-        | Ty::Join(t)
-        | Ty::MaybeUninit(t) => contains_var(t, id),
-        Ty::Result(t, e) => contains_var(t, id) || contains_var(e, id),
-        Ty::Tuple(ts) | Ty::Named(_, ts) | Ty::Opaque(_, ts) => {
-            ts.iter().any(|t| contains_var(t, id))
-        }
-        Ty::Function(ts, ret) => ts.iter().any(|t| contains_var(t, id)) || contains_var(ret, id),
-        Ty::Callable(_, arguments, signature) => {
-            arguments.iter().any(|ty| contains_var(ty, id)) || contains_var(signature, id)
-        }
-        Ty::Dyn(interfaces) => interfaces
-            .iter()
-            .flat_map(|interface| &interface.arguments)
-            .any(|ty| contains_var(ty, id)),
-        Ty::Projection(base, interface, _) => {
-            contains_var(base, id) || interface.arguments.iter().any(|ty| contains_var(ty, id))
-        }
-        _ => false,
     }
 }

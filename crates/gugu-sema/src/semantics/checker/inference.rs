@@ -142,6 +142,7 @@ impl Checker<'_, '_> {
         for (actual, expected, span) in std::mem::take(&mut self.callable_constraints) {
             let actual = self.resolve(&actual);
             if actual == Ty::Error && self.has_errors() {
+                self.remember_failed_inputs(&expected, 0);
                 continue;
             }
             if !finish && matches!(actual, Ty::Var(_)) {
@@ -170,13 +171,18 @@ impl Checker<'_, '_> {
                     .map(|(params, ret)| Ty::Function(params.to_vec(), Box::new(ret.clone()))),
             };
             if let Some(signature) = signature {
+                let before = self.errors.len();
                 self.relate(&signature, &expected, &span, false);
+                if self.errors.len() != before && !self.resolve(&signature).contains_inference() {
+                    self.remember_failed_inputs(&expected, 0);
+                }
             } else {
                 self.error(
                     DiagnosticCode::InvalidExpression,
                     "泛型实参不满足 Fn 可调用签名",
                     span,
                 );
+                self.remember_failed_inputs(&expected, 0);
             }
         }
     }
@@ -184,13 +190,26 @@ impl Checker<'_, '_> {
     // Eq / Ord 两侧共用 Self。只记录本次比较新建且出现在另一侧结果中的变量，
     // 不能掩盖外围绑定或操作数内部与结果无关的推断失败。
     pub(super) fn failed_comparison_inputs(&mut self, peer: &Ty, first: usize) {
-        let peer = self.resolve(peer);
-        if peer.contains_inference() {
-            for index in first..self.vars.len() {
-                let id = index as u32;
-                if contains_var(&peer, id) {
-                    self.failed_inputs.push(id);
-                }
+        self.remember_failed_inputs(&self.resolve(peer), first);
+    }
+
+    // Fn 只记录约束签名里原有的变量。展开实参的绑定会把其它输入中
+    // 独立出现的 None 等未定类型也当成回调失败的后果。
+    fn remember_failed_inputs(&mut self, ty: &Ty, first: usize) {
+        ty.any_inference(&mut |id| {
+            if id as usize >= first {
+                self.failed_inputs.push(id);
+            }
+            false
+        });
+    }
+
+    fn settle_failed_inputs(&mut self) {
+        for id in std::mem::take(&mut self.failed_inputs) {
+            if let Ty::Var(root) = self.resolve(&Ty::Var(id))
+                && self.number_kinds[root as usize] == NumberKind::Any
+            {
+                self.vars[root as usize] = Some(Ty::Error);
             }
         }
     }
@@ -205,15 +224,13 @@ impl Checker<'_, '_> {
         if !self.failed_inputs.is_empty() && self.has_errors() {
             // 先用已知的 Fn 签名补全推断，再沿变量链找仍未定且没有数值默认值的根。
             self.resolve_callable_constraints(false);
-            for id in std::mem::take(&mut self.failed_inputs) {
-                if let Ty::Var(root) = self.resolve(&Ty::Var(id))
-                    && self.number_kinds[root as usize] == NumberKind::Any
-                {
-                    self.vars[root as usize] = Some(Ty::Error);
-                }
-            }
+            self.settle_failed_inputs();
         }
         self.resolve_callable_constraints(true);
+        // 回调实参自身未解析时，最后一轮才知道哪些签名无法提供推断线索。
+        if !self.failed_inputs.is_empty() && self.has_errors() {
+            self.settle_failed_inputs();
+        }
         for index in 0..self.vars.len() {
             if self.vars[index].is_none() {
                 self.vars[index] = match self.number_kinds[index] {

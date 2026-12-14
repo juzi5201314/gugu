@@ -73,8 +73,12 @@ impl Ty {
         }
     }
     pub(in super::super) fn contains_inference(&self) -> bool {
+        self.any_inference(&mut |_| true)
+    }
+
+    pub(in super::super) fn any_inference(&self, visit: &mut impl FnMut(u32) -> bool) -> bool {
         match self {
-            Self::Var(_) => true,
+            Self::Var(id) => visit(*id),
             Self::Ref(ty)
             | Self::Ptr(ty)
             | Self::Slice(ty)
@@ -82,21 +86,22 @@ impl Ty {
             | Self::Option(ty)
             | Self::Chan(ty)
             | Self::Join(ty)
-            | Self::MaybeUninit(ty) => ty.contains_inference(),
+            | Self::MaybeUninit(ty) => ty.any_inference(visit),
             Self::Tuple(types) | Self::Named(_, types) | Self::Opaque(_, types) => {
-                types.iter().any(Self::contains_inference)
+                types.iter().any(|ty| ty.any_inference(visit))
             }
             Self::Function(params, result) | Self::Callable(_, params, result) => {
-                params.iter().any(Self::contains_inference) || result.contains_inference()
+                params.iter().any(|ty| ty.any_inference(visit)) || result.any_inference(visit)
             }
-            Self::Result(ok, error) => ok.contains_inference() || error.contains_inference(),
+            Self::Result(ok, error) => ok.any_inference(visit) || error.any_inference(visit),
             Self::Projection(ty, interface, _) => {
-                ty.contains_inference() || interface.arguments.iter().any(Self::contains_inference)
+                ty.any_inference(visit)
+                    || interface.arguments.iter().any(|ty| ty.any_inference(visit))
             }
             Self::Dyn(interfaces) => interfaces
                 .iter()
                 .flat_map(|interface| &interface.arguments)
-                .any(Self::contains_inference),
+                .any(|ty| ty.any_inference(visit)),
             _ => false,
         }
     }

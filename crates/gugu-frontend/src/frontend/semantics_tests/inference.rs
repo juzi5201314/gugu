@@ -34,6 +34,35 @@ fn failed_operands_keep_only_independent_operator_and_inference_errors() {
 }
 
 #[test]
+fn failed_callback_signatures_do_not_mask_independent_inference_and_trait_errors() {
+    let source = include_str!("fixtures/failed_callbacks.gg");
+    let errors = frontend(&[("main.gg", source)], &QueryEngine::new()).unwrap_err();
+    let mut details: Vec<_> = errors
+        .iter()
+        .map(|error| {
+            let span = error.span().expect("回调错误须有位置");
+            (span.line(), span.column(), error.message())
+        })
+        .collect();
+    details.sort_unstable();
+    assert_eq!(
+        details,
+        [
+            (8, 9, "类型不一致：bool 与 Option[_]"),
+            (9, 9, "类型不一致：fn() Option[int] 与 fn(int) Option[_]"),
+            (10, 9, "泛型实参不满足 Fn 可调用签名"),
+            (11, 17, "未解析名称 `missing`"),
+            (12, 9, "类型不一致：char 与 Option[_]"),
+            (13, 21, "未解析名称 `absent`"),
+            (14, 9, "Mark 不满足 trait Print"),
+            (14, 9, "泛型实参不满足 Fn 可调用签名"),
+            (18, 1, "声明中的类型变量未能唯一收敛"),
+            (19, 17, "未解析名称 `bad`"),
+        ]
+    );
+}
+
+#[test]
 fn failed_arguments_leave_other_bounds_and_inference_failures_visible() {
     use crate::{CompileRequest, Compiler, TargetName};
     let source = include_str!("fixtures/failed_inference.gg");

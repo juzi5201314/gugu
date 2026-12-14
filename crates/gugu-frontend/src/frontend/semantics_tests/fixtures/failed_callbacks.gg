@@ -1,0 +1,21 @@
+//! 回调签名提供的推断线索与其它约束彼此独立。
+struct Mark {}
+
+fn accepts[T, F: Fn(int) Option[T]](f: F) bool = f(1).is_some()
+fn fallback[T: Print, F: Fn(int) Option[T]](f: F, x: T) T = f(1).unwrap_or(x)
+
+fn main() {
+    _ = accepts(fn(n: int) bool = n > 0)
+    _ = accepts(fn() Option[int] = None)
+    _ = accepts(false)
+    _ = accepts(missing)
+    _ = "a".chars().filter_map(fn(c: char) char = c).count()
+    _ = Some(1).map(absent)
+    _ = fallback(false, Mark {})
+    independent()
+}
+
+fn independent() {
+    _ = accepts(bad)
+    _ = None
+}
