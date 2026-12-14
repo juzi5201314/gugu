@@ -227,6 +227,8 @@ fn demo(x: int, y: int, p: Point) {
 
 `use` 只建立别名或导入，不复制声明、不执行初始化、不改变原项的可见性。导入的最终目标必须存在且对当前模块可见；别名冲突、循环导入、模块路径大小写不一致和把私有项跨模块导入都是编译错误。`pub use` 只能再导出当前模块有权访问的项。
 
+泛型结构体的构造和模式都使用同一个导入名。例如，若 `use shape.{Cell as Item}` 导入含公开字段 `value` 的 `Cell[T]`，可以写 `let item = Item { value: 7 }` 和 `let Item { value } = item`。经 `pub use` 重命名后再导入也一样。改名不公开私有字段，也不改变枚举变体的名字。
+
 普通 `static` 的 comptime 初始化按无环依赖求值；`const`/`static` 初始化形成循环是编译错误。`#[coroutine_local] static` 和 `#[os_thread_local] static` 不参与该编译期初始化图，而在首次访问时按[内存](memory.md)和[运行时](runtime.md)的规则初始化。
 
 该依赖包括初始化器直接读取的项和经具名函数间接读取的项。普通编译期初始化不能通过函数调用偷渡到 coroutine-local 或 OS-thread-local 的运行时初始化域；函数自身递归不是初始化循环，经过 const/static 初始化器的环才是。

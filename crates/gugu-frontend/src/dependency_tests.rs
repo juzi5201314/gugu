@@ -118,6 +118,64 @@ fn replace_files(input: &DependencyInput, additions: &[(&str, &str)]) -> Depende
 }
 
 #[test]
+fn imported_generic_constructors_and_patterns_keep_their_definition_through_reexports() {
+    let (base, base_input) = dependency(
+        "base",
+        include_str!("filesystem_tests/fixtures/aliased_products.gg"),
+    );
+    let (mut facade, facade_input) = dependency(
+        "facade",
+        include_str!("filesystem_tests/fixtures/aliased_facade.gg"),
+    );
+    facade.dependencies.push(edge("inner", &base.id));
+    let result = compile_target(
+        include_str!("filesystem_tests/fixtures/aliased_consumer.gg"),
+        vec![base, facade],
+        vec![base_input, facade_input],
+        &[("math", 1)],
+        TargetKind::Bin,
+        Compiler::compile_to_lir,
+    );
+    assert!(result.is_success(), "{:?}", result.diagnostics());
+    let mut harness = Harness::new(&result);
+    assert_eq!(
+        harness.invoke("src/main.gg", "answer", &[13], &mut vec![0; 65536]),
+        [42]
+    );
+}
+
+#[test]
+fn aliased_generic_products_keep_their_field_visibility() {
+    let (base, input) = dependency(
+        "base",
+        include_str!("filesystem_tests/fixtures/aliased_products.gg"),
+    );
+    let result = compile(
+        include_str!("filesystem_tests/fixtures/aliased_private.gg"),
+        vec![base],
+        vec![input],
+        &[("direct", 0)],
+    );
+    assert!(!result.is_success());
+    let mut messages: Vec<_> = result
+        .diagnostics()
+        .items()
+        .iter()
+        .map(|error| error.message())
+        .collect();
+    messages.sort_unstable();
+    assert_eq!(
+        messages,
+        [
+            "不能匹配私有字段",
+            "不能构造私有字段",
+            "不能构造私有字段",
+            "模式不能点名私有字段",
+        ]
+    );
+}
+
+#[test]
 fn dependency_sources_resolve_direct_aliases_and_transitive_reexports() {
     let (base, base_input) = dependency("base", "use std.ptr\npub fn triple(x: int) int = x * 3\n");
     let (mut facade, facade_input) = dependency("facade", "pub use inner.{triple}\n");

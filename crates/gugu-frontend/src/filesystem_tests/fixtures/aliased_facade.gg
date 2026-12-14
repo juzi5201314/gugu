@@ -1,0 +1,3 @@
+//! 经过另一个导入名继续转出声明。
+#![allow(unused, missing_docs)]
+pub use inner.{Cell as Entry, Mark as Count, Row as Block, Event as State}

@@ -1,0 +1,9 @@
+//! 改名不改变字段可见性。
+use direct.{Token as Secret, Ticket as Pass, token, ticket}
+
+fn main() {
+    _ = Secret[int](7)
+    _ = Pass[int] { code: 2 }
+    let Secret(_) = token(7)
+    let Pass { code: _ } = ticket(2)
+}

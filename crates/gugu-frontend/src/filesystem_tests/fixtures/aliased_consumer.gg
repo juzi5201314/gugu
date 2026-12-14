@@ -1,0 +1,14 @@
+//! 泛型记录、元组结构体和解构都使用导入的声明身份。
+use math.{Entry as Item, Count as Stamp, Block as Chunk, State as Status}
+
+fn answer(x: int) int {
+    let item = Item { value: x }
+    let Item { value } = item
+    let stamp = Stamp[int](x + 1)
+    let Stamp(delta) = stamp
+    let Chunk(values) = Chunk([x + 2; 3])
+    let event = Status[int]::Ready(value + delta + values[2])
+    match event { Status::Ready(n) => n, Status::Empty => 0 }
+}
+
+fn main() { _ = answer(13) }

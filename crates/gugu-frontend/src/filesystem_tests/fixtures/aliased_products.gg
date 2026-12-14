@@ -1,0 +1,13 @@
+//! 供消费包重命名导入的泛型构造器。
+#![allow(missing_docs, dead_code)]
+pub struct Cell[T] { pub value: T }
+pub struct Mark[T](pub T)
+pub struct Row[T, comptime N: int](pub [T; N])
+pub enum Event[T] { Ready(T), Empty }
+pub struct Token[T](T)
+pub struct Ticket[T] { code: T }
+pub fn cell(x: int) Cell[int] = Cell { value: x }
+pub fn mark(x: int) Mark[int] = Mark(x)
+pub fn row(x: int) Row[int, 3] = Row([x; 3])
+pub fn token(x: int) Token[int] = Token(x)
+pub fn ticket(x: int) Ticket[int] = Ticket { code: x }

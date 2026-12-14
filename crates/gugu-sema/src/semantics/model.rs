@@ -1268,10 +1268,14 @@ impl<'a> Model<'a> {
                 Ty::TryRecvErr => path.len() == 1 || path == ["TryRecvErr", *name],
                 _ => false,
             };
+            // 非枚举的完整路径已经按声明身份匹配。导入可以改名，唯一的
+            // 构造器却仍保存声明名；只有选择枚举变体时必须再匹配末段名字。
+            let product =
+                matches!(ty.strip_refs(), Ty::Named(index, _) if !self.nominal[*index].is_enum);
             if visible
                 && let Some(variant) = self
                     .variants(ty)
-                    .and_then(|vs| vs.into_iter().find(|v| v.name == *name))
+                    .and_then(|vs| vs.into_iter().find(|v| product || v.name == *name))
             {
                 return Ok(Some((ty.strip_refs().clone(), variant)));
             }
