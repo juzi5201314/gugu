@@ -1,0 +1,31 @@
+//! 固定常量实参在晚期被当成当前实例的 int 值，不会回退到同名模块常量。
+const N: int = 99
+const ZERO: int = type_id_count() - type_id_count()
+
+fn by_size[comptime N: int](a: [int; N]) int = N * 10 + a.len()
+fn mix[T, comptime M: int, comptime N: int](x: T, value: int) int {
+    _ = x
+    M * 100 + N * 10 + value
+}
+fn forward[comptime N: int](value: int) int = mix::[bool, 2 * N + 1, N](true, value)
+fn series[comptime N: int](value: int) int {
+    let items: [int; N]
+    for i in 0..N {
+        items[i] = value + i
+    }
+    let total = 0
+    for element in items {
+        total += element
+    }
+    total
+}
+
+const SMALL: int = forward::[1](ZERO + 4)
+const LARGE: int = forward::[3](ZERO + 4)
+const INFERRED: int = by_size([1, 2, 3]) + ZERO
+const EMPTY: int = series::[0](ZERO + 4)
+const TOTAL: int = series::[4](ZERO + 4)
+
+fn main() {
+    _ = (SMALL, LARGE, INFERRED, EMPTY, TOTAL, N)
+}

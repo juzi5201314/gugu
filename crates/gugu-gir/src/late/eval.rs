@@ -118,6 +118,9 @@ impl<'p, 'a> Evaluator<'p, 'a> {
         };
         match &expression.kind {
             ExprKind::Literal(literal) => literal_value(literal).map_err(Into::into),
+            ExprKind::Resolved(hir::Res::ConstParameter(ty)) => Ok(Value::Integer(u128::from(
+                self.program.const_parameter(frame.instance, *ty)?,
+            ))),
             ExprKind::Resolved(hir::Res::Local(local)) => frame.locals[local.index()]
                 .clone()
                 .ok_or_else(|| invalid("late comptime 不能读取运行时局部值").into()),

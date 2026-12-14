@@ -247,6 +247,23 @@ fn late_execution_failure_keeps_diagnostics() {
 }
 
 #[test]
+fn late_generic_parameter_reads_use_the_frozen_callee_instance() {
+    let source = include_str!("fixtures/const_parameters.gg");
+    let queries = crate::QueryEngine::new();
+    let output = compile(source, &queries).unwrap();
+    for (name, expected) in [
+        ("SMALL", 314),
+        ("LARGE", 734),
+        ("INFERRED", 33),
+        ("EMPTY", 0),
+        ("TOTAL", 22),
+    ] {
+        assert_eq!(constant(&output, name), &Value::Integer(expected), "{name}");
+    }
+    assert_eq!(output.mono, compile(source, &queries).unwrap().mono);
+}
+
+#[test]
 fn generic_late_results_use_each_concrete_instance() {
     let output = compile("fn number[T](value: T) int { comptime { type_id[T]().as_int() } }\nconst A: int = number(1)\nconst B: int = number(true)\nfn main() { _ = (A, B) }", &crate::QueryEngine::new()).unwrap();
     assert_ne!(constant(&output, "A"), constant(&output, "B"));

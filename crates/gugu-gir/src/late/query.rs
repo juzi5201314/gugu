@@ -95,7 +95,7 @@ pub(super) fn run(
             registry::summary(),
         ))
         .expect("late query 身份编码");
-        let query_key = QueryKey::new(QueryKind::EvaluateLateComptime, 15, input);
+        let query_key = QueryKey::new(QueryKind::EvaluateLateComptime, 16, input);
         let mut fresh_value = None;
         let outcome = queries
             .compute(query_key, |query| {

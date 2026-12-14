@@ -77,6 +77,24 @@ impl<'a> Program<'a> {
             .ok_or_else(|| invalid("late 表达式缺少冻结的具体类型"))
     }
 
+    /// 已冻结的实例替换表包含泛型常量；不读调用者局部值，也不重新执行类型推断。
+    pub fn const_parameter(&self, instance: usize, ty: hir::TypeId) -> Result<u64, Diagnostic> {
+        let hir::Type::Const(length) = &self.module.types[ty.index()] else {
+            return Err(invalid("late comptime 参数没有常量类型"));
+        };
+        let length = length.try_map(&mut |(owner, index)| {
+            self.module.definitions[owner.index()]
+                .parameters
+                .get(*index as usize)
+                .map(|parameter| parameter.name.clone())
+                .ok_or_else(|| invalid("late comptime 参数缺少声明"))
+        })?;
+        length
+            .substitute(&self.world.instances[instance].substitutions)
+            .known()
+            .ok_or_else(|| invalid("late comptime 参数尚未实例化"))
+    }
+
     pub fn callee(&self, instance: usize, expression: ExprId) -> Option<usize> {
         let targets = &self.world.instances[instance].call_targets;
         targets

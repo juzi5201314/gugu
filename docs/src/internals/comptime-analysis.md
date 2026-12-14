@@ -174,12 +174,13 @@ registry 的规范摘要、条目 evaluator revision 和验证器 revision 都�
 单态化 query。
 
 late 求值由 `gugu_gir::late` 执行 `FreezeTypeUniverse`（query 25，schema 2）和
-`EvaluateLateComptime`（query 26，逐表达式 schema 15）。该步骤发生在 `LowerHir` 冻结之后、
+`EvaluateLateComptime`（query 26，逐表达式 schema 16）。该步骤发生在 `LowerHir` 冻结之后、
 `mono::close` 与全程序分析之间，不再嵌在 `LowerHir` compute 内。
 晚求值时 `LetCondition` 先计算右值，再把模式匹配结果作为布尔值交给原有短路分支。绑定使用 HIR 独立的局部槽，依赖 late 右值的名字继续传播该依赖。
 late 求值的元组和固定数组模式共用顺序绑定逻辑。数组的前后缀和具名中段都传播 late 依赖；
 两端子模式匹配后，具名中段按元素槽计入 heap 预算并复制，匿名 `..` 不产生额外数组。
 晚期数组初始化只消费 HIR 已验证的 `ArrayInitLoop`。计算完区间后，在每次进入循环时用当前实例的冻结形状核对长度，按数组槽数计入 heap 预算，再由原有下标赋值路径写入。普通循环不清空已有数组；零长初始化循环直接得到空聚合。
+对 `Res::ConstParameter`，由 HIR 的声明与参数编号还原常量参数名，按闭合实例的替换表取值。参数不足或结果仍为符号时诊断；不得回退到同名常量、猜测实参顺序或重新查询语义模型。
 late panic 按当前执行的 HIR 位置查找源文件路径并保留宏展开身份。query 只为尚未定位的
 错误补充请求根表达式的范围，不覆盖被调用函数内已经确定的范围。由于同一会话也会
 复用失败诊断，query 键额外区分闭包内各表达式的路径、字节范围与展开号。这个位置
