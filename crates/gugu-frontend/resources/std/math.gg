@@ -62,17 +62,20 @@ fn integer_op(left: u128, right: u128, bits: uint, signed: bool, operation: uint
     let a = magnitude(left, bits, signed)
     let b = magnitude(right, bits, signed)
     let negative = signed && ((left ^ right) & sign) != 0
+    // 两个绝对值都至多 64 位时，乘积可在 u128 中精确表示，商余可直接用 uint。
+    let words = (a | b) >> 64 == 0
     if operation == 2 {
         let bound = if signed { if negative { sign } else { sign - 1 } } else { limit }
-        return ((left * right) & limit, b != 0 && a > bound / b)
+        let overflow = if words { a * b > bound } else { b != 0 && a > bound / b }
+        return ((left * right) & limit, overflow)
     }
     if b == 0 { return (0, true) }
     let overflow = signed && left == sign && right == limit
     if operation == 3 {
-        let value = a / b
+        let value = if words { u128(uint(a) / uint(b)) } else { a / b }
         return (if negative { (u128(0) - value) & limit } else { value }, overflow)
     }
-    let value = a % b
+    let value = if words { u128(uint(a) % uint(b)) } else { a % b }
     (if signed && left & sign != 0 { (u128(0) - value) & limit } else { value }, overflow)
 }
 

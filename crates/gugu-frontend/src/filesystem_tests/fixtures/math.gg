@@ -31,6 +31,28 @@ fn word_edges() bool {
     i128(reversed).reverse_bits() == i128(x) && swapped.swap_bytes() == x
 }
 
+fn word_arithmetic() bool {
+    let max = ~uint(0)
+    let half = max >> 1
+    if half.checked_mul(2) != Some(max - 1) { return false }
+    if max.overflowing_mul(2) != (max - 1, true) { return false }
+    if max.checked_div(half) != Some(2) || max.checked_rem(half) != Some(1) { return false }
+    let min: int = -9223372036854775808
+    if min.overflowing_div(-1) != (min, true) || min.overflowing_rem(-1) != (0, true) {
+        return false
+    }
+    if min.checked_mul(-1) != None || min.saturating_mul(-1) != int(half) { return false }
+    if min.checked_div(0) != None || min.checked_rem(0) != None { return false }
+    if int(-19).checked_div(4) != Some(-4) || int(-19).checked_rem(4) != Some(-3) {
+        return false
+    }
+    let base = u128(1) << 64
+    let square = (base - 1).checked_mul(base - 1)
+    if square != Some(~u128(0) - (base << 1) + 2) { return false }
+    if base.checked_mul(base) != None { return false }
+    (base + 3).checked_div(base) == Some(1) && (base + 3).checked_rem(base) == Some(3)
+}
+
 fn integer_edges() bool {
     let x: int = 100
     if x.checked_add(1) != Some(101) || x.saturating_add(1) != 101 { return false }
@@ -132,6 +154,7 @@ fn main() {
     _ = integer_edges()
     _ = zero_edges()
     _ = word_edges()
+    _ = word_arithmetic()
     _ = bits_and_radix()
     _ = radix_limits()
     _ = radix_binary()
