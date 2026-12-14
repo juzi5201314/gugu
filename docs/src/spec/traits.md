@@ -97,7 +97,8 @@ trait Iter {
 - `find(fn(T) bool)` 返回 `Option[T]`：首个匹配元素的 `Some(value)`，或没有匹配时的 `None`。若元素本身是 `None`，匹配时返回 `Some(None)`。
 - `nth(n)` 返回当前游标起下标为 `n` 的元素，`position(fn(T) bool)` 返回第一个匹配元素的相对下标。下标为从 0 开始的 `int`，无对应结果时返回 `None`。负数下标在读取上游之前 panic。两者找到结果立即停止，谓词对实际取到的每项只调用一次。
 - `count()` 返回剩余元素数（`int`），`last()` 返回最后一项（`Option[T]`）。空序列分别返回 `0` 和 `None`。这四个方法均以首次读到的 `None` 为结束；元素本身为可选值时，`Some(None)` 仍占一个位置。
-- `fold(initial, fn(A, T) A)` 顺序折叠剩余元素，空序列返回初始值；`collect()` 顺序收集为 `Vec[T]`。
+- `fold(initial, fn(A, T) A)` 顺序折叠剩余元素，空序列返回初始值。
+- `collect()` 顺序收集为 `Vec[T]`，读到第一个 `None` 即停止，不为预估长度重读上游。元素按传值规则保存，不要求 `Default` 或 `Clone`；例如 `Some(None)` 会收集成一个值为 `None` 的元素。
 
 `any`、`all`、`find` 按遍历顺序对每个取出的元素调用一次谓词，结果确定后不再调用 `next()` 或谓词。空序列不调用谓词，三者依次返回 `false`、`true`、`None`。
 

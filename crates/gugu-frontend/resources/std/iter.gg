@@ -149,8 +149,26 @@ impl[I: Iter] IterExt[I::Item] for I {
         result
     }
     fn collect(self: Self) Vec[I::Item] {
-        let result = Vec[I::Item]::new()
-        while let Some(value) = self.next() { result.push(value) }
+        let Some(first) = self.next() else { return Vec[I::Item]::new() }
+        // 用首个元素初始化一页，不要求 Item: Default 或 Clone。只提交已读部分。
+        let page: [I::Item; 8] = [first; 8]
+        let used = 1
+        while used < 8 {
+            let Some(value) = self.next() else { return Vec[I::Item]::from_slice(page[..used]) }
+            page[used] = value
+            used += 1
+        }
+        let result = Vec[I::Item]::from_slice(&page)
+        used = 0
+        while let Some(value) = self.next() {
+            page[used] = value
+            used += 1
+            if used == 8 {
+                result.extend_from_slice(&page)
+                used = 0
+            }
+        }
+        if used != 0 { result.extend_from_slice(page[..used]) }
         result
     }
 }

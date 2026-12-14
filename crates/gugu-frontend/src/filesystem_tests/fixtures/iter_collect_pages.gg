@@ -1,0 +1,79 @@
+//! 任意迭代器按次序收集，直到首个 None。
+use std.io.{println}
+
+struct Numbers {
+    first: int, end: int, reads: &int
+}
+impl Iter for Numbers {
+    type Item = int
+    fn next(self: &Self) Option[int] {
+        *self.reads += 1
+        if self.first == self.end {
+            self.first += 1
+            return None
+        }
+        if self.first > self.end {
+            panic("unexpected second read")
+        }
+        self.first += 1
+        Some(self.first - 1)
+    }
+}
+
+fn sizes() int {
+    let total = 0
+    for limit in [0, 1, 7, 8, 9, 16, 17] {
+        let reads = 0
+        let source = Numbers {
+            first: 0, end: limit, reads: &reads
+        }
+        let values = source.collect()
+        if values.len() != limit || reads != limit + 1 || source.first != 0 {
+            return -1
+        }
+        for i in 0..limit {
+            if values[i] != i {
+                return -2
+            }
+            total += i
+        }
+    }
+    total
+}
+
+fn snapshot() int {
+    let data = [9, 8, 7, 6, 5, 4, 3, 2]
+    let source = Vec[int]::from_slice(&data)
+    source.push(1)
+    source.push(0)
+    let it = source.iter()
+    _ = it.next()
+    let calls = 0
+    let mapped = it.map(fn(n: int) Option[int] {
+        source.clear()
+        calls += 1
+        if n % 2 == 0 {
+            Some(n)
+        } else {
+            None
+        }
+    }).collect()
+    if calls != 9 || it.next() != Some(8) || !source.is_empty() {
+        return -1
+    }
+    if mapped.len() != 9 || mapped[0] != Some(8) || mapped[7] != None || mapped[8] != Some(0) {
+        return -2
+    }
+    let raw = ["tea", "茶", "🍵"]
+    let words = Vec[string]::from_slice(&raw)
+    let result = words.iter().collect()
+    words[1] = "水"
+    if result[1] != "茶" {
+        return -3
+    }
+    calls
+}
+
+fn main() {
+    println(sizes(), ":", snapshot())
+}

@@ -75,6 +75,15 @@ fn prefix_adapters_stop_testing_after_the_first_false_and_resume_after_pauses() 
 }
 
 #[test]
+fn collect_stops_at_first_none_and_keeps_partial_pages_and_nested_options() {
+    check_iterator_cases(
+        include_str!("fixtures/iter_collect_pages.gg"),
+        &[("sizes", 341), ("snapshot", 9)],
+        &[],
+    );
+}
+
+#[test]
 fn enumerate_numbers_only_yielded_values_starting_at_the_current_cursor() {
     check_iterator_cases(
         include_str!("fixtures/iter_enumerate.gg"),
