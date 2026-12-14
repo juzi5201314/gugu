@@ -1,0 +1,67 @@
+//! 旧 Entry 保留集合身份，旧迭代器保留键值快照。
+use std.collections.{BTreeMap, BTreeSet}
+use std.io.{println}
+
+fn hashed() int {
+    let map = HashMap[int, int]::new()
+    let alias = map
+    map.clear()
+    _ = map.insert(1, 12)
+    _ = map.insert(2, 23)
+    let slot = map.entry(1)
+    let old = alias.iter()
+    alias.clear()
+    if !map.is_empty() || map.iter().next().is_some() {
+        return -1
+    }
+    if slot.or_insert(42) != 42 || alias.len() != 1 {
+        return -2
+    }
+    let n = 0
+    for (key, value) in old {
+        n += key + value
+    }
+    let one = 1
+    n + alias.get(&one).unwrap_or(0)
+}
+
+fn ordered() int {
+    let map = BTreeMap[int, int]::new()
+    let alias = map
+    _ = map.insert(2, 3)
+    _ = map.insert(1, 2)
+    let slot = alias.entry(1)
+    let old = map.iter()
+    map.clear()
+    alias.clear()
+    if !map.is_empty() || slot.or_insert_with(fn() int = 7) != 7 {
+        return -1
+    }
+    let n = 0
+    for (key, value) in old {
+        n = n * 100 + key * 10 + value
+    }
+    let one = 1
+    n * 10 + map.get(&one).unwrap_or(0)
+}
+
+fn sets() int {
+    let a = HashSet[int]::new()
+    let b = BTreeSet[int]::new()
+    let aa = a
+    let bb = b
+    _ = a.insert(4)
+    _ = b.insert(5)
+    let x = a.iter()
+    let y = b.iter()
+    aa.clear()
+    bb.clear()
+    if !a.is_empty() || !b.is_empty() || !a.insert(4) || !b.insert(5) {
+        return -1
+    }
+    x.next().unwrap_or(0) * 10 + y.next().unwrap_or(0)
+}
+
+fn main() {
+    println(hashed(), ":", ordered(), ":", sets())
+}

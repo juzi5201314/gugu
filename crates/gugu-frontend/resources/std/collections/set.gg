@@ -10,6 +10,7 @@ impl[T: Eq + Hash + StableHash] HashSet[T] {
     }
     pub fn len(self: &Self) int = self.map.len()
     pub fn is_empty(self: &Self) bool = self.map.is_empty()
+    pub fn clear(self: &Self) { self.map.clear() }
     pub fn contains(self: &Self, key: &T) bool = self.map.contains_key(key)
     pub fn insert(self: &Self, key: T) bool {
         match self.map.insert(key, ()) { None => true, Some(value) => false }
@@ -44,6 +45,7 @@ impl[T: Eq + Hash + StableHash] SecureHashSet[T] {
     pub fn new() Self = Self { map: SecureHashMap[T, ()]::new() }
     pub fn len(self: &Self) int = self.map.len()
     pub fn is_empty(self: &Self) bool = self.map.is_empty()
+    pub fn clear(self: &Self) { self.map.clear() }
     pub fn contains(self: &Self, key: &T) bool = self.map.contains_key(key)
     pub fn insert(self: &Self, key: T) bool {
         match self.map.insert(key, ()) { None => true, Some(value) => false }
@@ -71,6 +73,7 @@ impl[T: Ord + StableOrd] BTreeSet[T] {
     }
     pub fn len(self: &Self) int = self.map.len()
     pub fn is_empty(self: &Self) bool = self.map.is_empty()
+    pub fn clear(self: &Self) { self.map.clear() }
     pub fn contains(self: &Self, key: &T) bool = self.map.contains_key(key)
     pub fn insert(self: &Self, key: T) bool {
         match self.map.insert(key, ()) { None => true, Some(value) => false }

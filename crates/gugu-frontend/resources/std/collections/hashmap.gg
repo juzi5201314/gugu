@@ -132,6 +132,12 @@ impl[K: Eq + Hash + StableHash, V] HashMap[K, V] {
     }
     pub fn len(self: &Self) int = self.state.length
     pub fn is_empty(self: &Self) bool = self.len() == 0
+    /// 一次替换共享根，旧快照仍持有自己的根。
+    pub fn clear(self: &Self) {
+        self.writable()
+        self.state.root = None
+        self.state.length = 0
+    }
     fn writable(self: &Self) { if self.state.views != 0 { panic("map write during scoped view") } }
     pub fn get(self: &Self, key: &K) Option[V] {
         let hash = digest(key, self.state.hasher)
@@ -247,6 +253,7 @@ impl[K: Eq + Hash + StableHash, V] SecureHashMap[K, V] {
     pub fn new() Self = Self { map: HashMap[K, V]::with_hasher(Hasher::secure()) }
     pub fn len(self: &Self) int = self.map.len()
     pub fn is_empty(self: &Self) bool = self.map.is_empty()
+    pub fn clear(self: &Self) { self.map.clear() }
     pub fn get(self: &Self, key: &K) Option[V] = self.map.get(key)
     pub fn contains_key(self: &Self, key: &K) bool = self.map.contains_key(key)
     pub fn insert(self: &Self, key: K, value: V) Option[V] = self.map.insert(key, value)

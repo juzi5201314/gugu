@@ -108,6 +108,12 @@ impl[K: Ord + StableOrd, V] BTreeMap[K, V] {
     }
     pub fn len(self: &Self) int = self.state.length
     pub fn is_empty(self: &Self) bool = self.len() == 0
+    /// 一次替换共享根，旧快照仍持有自己的根。
+    pub fn clear(self: &Self) {
+        self.writable()
+        self.state.root = None
+        self.state.length = 0
+    }
     fn writable(self: &Self) { if self.state.views != 0 { panic("map write during scoped view") } }
     pub fn get(self: &Self, key: &K) Option[V] {
         match find(self.state.root, key) { None => None, Some(node) => Some(node.value) }

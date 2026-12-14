@@ -369,6 +369,14 @@ fn hash_map_edits_compare_each_collision_candidate_once() {
 }
 
 #[test]
+fn clear_drops_current_map_and_set_roots_but_not_snapshots_or_entries() {
+    assert_eq!(
+        printed(include_str!("fixtures/clear_maps.gg")),
+        "80:12237:45\n"
+    );
+}
+
+#[test]
 fn collections_maps_sets_and_scoped_views() {
     let map_operations = r#"
         let missing = 99
@@ -588,6 +596,22 @@ fn collections_maps_sets_and_scoped_views() {
                 *v }})
         }}
 
+        fn case_clear_during_lookup() {{
+            let map = HashMap[int, int]::new()
+            let one = 1
+            _ = map.insert(1, 10)
+            let alias = map
+            _ = map.with_ref(&one, fn(value: &int) int {{ alias.clear()
+                *value }})
+        }}
+
+        fn case_clear_during_visit() {{
+            let set = BTreeSet[int]::new()
+            _ = set.insert(1)
+            let alias = set
+            set.for_each_ref(fn(_: &int) {{ alias.clear() }})
+        }}
+
         fn case_ordered_entry_write_in_view_panic() {{
             let map = BTreeMap[int, int]::new()
             _ = map.insert(1, 10)
@@ -604,6 +628,8 @@ fn collections_maps_sets_and_scoped_views() {
             case_sets()
             case_map_alias_write_in_view_panic()
             case_ordered_entry_write_in_view_panic()
+            case_clear_during_lookup()
+            case_clear_during_visit()
         }}
 "#
     );
@@ -642,6 +668,8 @@ fn collections_maps_sets_and_scoped_views() {
     for entry in [
         "case_map_alias_write_in_view_panic",
         "case_ordered_entry_write_in_view_panic",
+        "case_clear_during_lookup",
+        "case_clear_during_visit",
     ] {
         let error = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             run_printed_with(&mut harness, &mut memory, entry);
