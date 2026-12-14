@@ -34,6 +34,15 @@ fn iterator_predicates_short_circuit_and_preserve_the_value_cursor() {
 }
 
 #[test]
+fn reduce_merges_from_the_current_position_and_keeps_nested_absence() {
+    check_iterator_cases(
+        include_str!("fixtures/iter_reduce.gg"),
+        &[("reduced", 14), ("edges", 8), ("nested", 1)],
+        &[],
+    );
+}
+
+#[test]
 fn terminal_queries_stop_at_the_first_absence_and_keep_the_original_cursor() {
     check_iterator_cases(
         include_str!("fixtures/iter_terminal.gg"),

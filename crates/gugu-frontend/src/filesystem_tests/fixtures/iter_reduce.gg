@@ -1,0 +1,85 @@
+//! 从当前游标开始，无需额外的默认值。
+use std.io.{println}
+
+struct Numbers {
+    left: int, calls: &int
+}
+impl Iter for Numbers {
+    type Item = int
+    fn next(self: &Self) Option[int] {
+        *self.calls += 1
+        self.left -= 1
+        if self.left == -1 {
+            return None
+        }
+        if self.left < -1 {
+            panic("read beyond end")
+        }
+        Some(self.left)
+    }
+}
+fn reduced() int {
+    let input = [1, 20, 4, 2]
+    let values = Vec[int]::from_slice(&input)
+    let cursor = values.iter()
+    if cursor.next() != Some(1) {
+        return -1
+    }
+    let calls = 0
+    let result = cursor.reduce(fn(a: int, b: int) int {
+        values.clear()
+        calls += 1
+        a - b
+    })
+    if result != Some(14) || calls != 2 || !values.is_empty() {
+        return -2
+    }
+    if cursor.next() != Some(20) {
+        return -3
+    }
+    result.unwrap_or(0)
+}
+fn edges() int {
+    let reads = 0
+    let calls = 0
+    let combine = fn(a: int, b: int) int {
+        calls += 1
+        a * 10 + b
+    }
+    let empty = Numbers {
+        left: 0, calls: &reads
+    }
+    if empty.reduce(combine) != None {
+        return -1
+    }
+    let single = Numbers {
+        left: 1, calls: &reads
+    }
+    if single.reduce(combine) != Some(0) || calls != 0 {
+        return -2
+    }
+    let many = Numbers {
+        left: 4, calls: &reads
+    }
+    if many.reduce(combine) != Some(3210) || calls != 3 {
+        return -3
+    }
+    reads
+}
+fn nested() int {
+    let values = Vec[Option[int]]::new()
+    values.push(None)
+    let result = values.iter().reduce(fn(a: Option[int], b: Option[int]) Option[int] {
+        if a.is_some() {
+            a
+        } else {
+            b
+        }
+    })
+    match result {
+        Some(None) => 1, _ => 0
+    }
+}
+fn main() {
+    println(reduced(), ":", edges(), ":", nested())
+}

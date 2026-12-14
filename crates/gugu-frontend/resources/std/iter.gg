@@ -69,6 +69,8 @@ pub trait IterExt[T] {
     fn count(self: Self) int
     /// 读取至首次 None，空序列没有末项。
     fn last(self: Self) Option[T]
+    /// 以首项为初值从左向右合并；没有首项时返回 None。
+    fn reduce[F: Fn(T, T) T](self: Self, combine: F) Option[T]
     fn fold[A, F: Fn(A, T) A](self: Self, initial: A, combine: F) A
     fn collect(self: Self) Vec[T]
 }
@@ -142,6 +144,10 @@ impl[I: Iter] IterExt[I::Item] for I {
         let result: Option[I::Item] = None
         while let Some(value) = self.next() { result = Some(value) }
         result
+    }
+    fn reduce[F: Fn(I::Item, I::Item) I::Item](self: Self, combine: F) Option[I::Item] {
+        let first = self.next()?
+        Some(self.fold(first, combine))
     }
     fn fold[A, F: Fn(A, I::Item) A](self: Self, initial: A, combine: F) A {
         let result = initial
