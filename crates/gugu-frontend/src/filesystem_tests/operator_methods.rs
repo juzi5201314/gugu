@@ -25,6 +25,14 @@ fn parameter_patterns_keep_argument_positions_and_bind_on_entry() {
 }
 
 #[test]
+fn blocks_save_tail_values_before_deferred_writes_and_later_projections() {
+    check_order(
+        include_str!("fixtures/block_tail_defer.gg"),
+        "4:7:8:3:3:2213\n8:5\n茶:🍊\n4:38:9\n34:3:95\n".as_bytes(),
+    );
+}
+
+#[test]
 fn operands_and_call_targets_capture_values_before_later_arguments() {
     check_order(
         include_str!("fixtures/operand_order.gg"),

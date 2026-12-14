@@ -1,0 +1,71 @@
+//! 块尾先求值，离开时的 defer 可改原槽，但不改已保存的结果。
+use std.io.{println}
+
+fn implicit(n: int) int {
+    defer { n = 9 }
+    n
+}
+
+fn explicit(n: int) int {
+    defer { n = 9 }
+    return n
+}
+
+fn by_call(n: &int) { *n = 8 }
+
+fn nested() int {
+    let n = 2
+    let saved = {
+        defer { n = n * 10 + 3 }
+        {
+            defer { n = n * 10 + 1 }
+            n
+        }
+    }
+    saved * 1000 + n
+}
+
+fn main() {
+    let n = 4
+    let saved = { defer { n = 7 }; n }
+    let direct = if true { defer by_call(&n); n } else { 0 }
+    println(saved, ":", direct, ":", n, ":", implicit(3), ":", explicit(3), ":", nested())
+
+    let x = 3
+    let y = 5
+    let slot = &x
+    let selected = {
+        defer {
+            slot = &y
+            x = 8
+        }
+        slot
+    }
+    println(*selected, ":", *slot)
+
+    let text = "茶"
+    let copy = { defer { text = "🍊" }; text }
+    println(copy, ":", text)
+
+    let data = [3, 4]
+    let array = { defer { data[1] = 8 }; data }
+    let score = 0
+    for item in { defer { data[1] = 9 }; data } {
+        score = score * 10 + item
+    }
+    println(array[1], ":", score, ":", data[1])
+
+    let row = [3, 4]
+    let from_value = 0
+    for n in { row } {
+        row[1] = 7
+        from_value = from_value * 10 + n
+    }
+    let first = ({ row })[{ row[0] = 9; 0 }]
+    let from_slot = 0
+    for n in (row) {
+        row[1] = 5
+        from_slot = from_slot * 10 + n
+    }
+    println(from_value, ":", first, ":", from_slot)
+}

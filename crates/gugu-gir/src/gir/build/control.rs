@@ -15,6 +15,7 @@ impl Builder<'_> {
         statements: Range<u32>,
         tail: Option<ExprId>,
         end_plan: Option<u32>,
+        as_place: bool,
     ) -> Result<Option<LocalId>, Diagnostic> {
         for index in statements.start as usize..statements.end as usize {
             self.emit_stmt(self.owner.statement_ids[index])?;
@@ -22,7 +23,7 @@ impl Builder<'_> {
                 return Ok(None);
             }
         }
-        let value = match tail {
+        let mut value = match tail {
             Some(tail) => self.emit_expr(tail)?,
             None => {
                 let local = self.temp(self.expr_ty(id));
@@ -32,6 +33,10 @@ impl Builder<'_> {
         };
         if self.terminated() {
             return Ok(None);
+        }
+        // 块给出值而不是尾表达式的槽。先保存块值，再执行 defer 或向外提供投影基底。
+        if end_plan.is_some() || as_place {
+            value = value.map(|local| self.saved_value(Place::local(local)));
         }
         if let Some(plan) = end_plan {
             let cont = self.fresh(false);

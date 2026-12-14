@@ -52,7 +52,7 @@ impl Builder<'_> {
                 tail,
                 end_plan,
             } => {
-                let result = self.emit_block(id, statements, tail, end_plan)?;
+                let result = self.emit_block(id, statements, tail, end_plan, !materialize)?;
                 return self.finish_expr(id, result);
             }
             hir::ExprKind::If {
