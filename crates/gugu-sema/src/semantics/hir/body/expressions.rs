@@ -238,13 +238,10 @@ impl BodyBuilder<'_, '_, '_, '_> {
             }
             ast::ExprKind::Async(body) => {
                 effects = hir::Effects::ALLOCATE | hir::Effects::SAFEPOINT;
-                if let ast::ExprKind::Call {
-                    callee,
-                    type_args,
-                    args,
-                } = self.arena().exprs[body.0 as usize].kind
+                if let ast::ExprKind::Call { callee, args, .. } =
+                    self.arena().exprs[body.0 as usize].kind
                 {
-                    let (call, _) = self.call(body, id, callee, type_args, args, true)?;
+                    let (call, _) = self.call(body, id, callee, self.ty(body)?, args, true)?;
                     call
                 } else {
                     hir::ExprKind::Spawn {
@@ -252,11 +249,9 @@ impl BodyBuilder<'_, '_, '_, '_> {
                     }
                 }
             }
-            ast::ExprKind::Call {
-                callee,
-                type_args,
-                args,
-            } => return self.call(source, id, callee, type_args, args, false),
+            ast::ExprKind::Call { callee, args, .. } => {
+                return self.call(source, id, callee, ty, args, false);
+            }
             ast::ExprKind::Field { base, name } => self.field_value(
                 base,
                 self.compiler.model.name(self.module, name),

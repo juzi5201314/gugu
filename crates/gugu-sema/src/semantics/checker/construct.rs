@@ -1,5 +1,69 @@
 use super::*;
 impl Checker<'_, '_> {
+    fn nominal_path(&self, parts: &[&str]) -> Option<usize> {
+        let def = self.model.resolve(self.module, parts).ok()?;
+        self.model.nominal_index(def)
+    }
+
+    // 元组结构体与记录结构体的显式实参都属于类型路径，复用类型位置的种类和数量检查。
+    fn written_product(&mut self, path: PathId) -> Ty {
+        let span = &self.arena().paths[path.0 as usize].span;
+        let scope = self.model.parameters_at(self.module, span);
+        match self.model.form_kind(
+            self.module,
+            TyKind::Path(path),
+            span,
+            &scope,
+            &mut Vec::new(),
+        ) {
+            Ok(ty) => ty,
+            Err(error) => {
+                self.errors.push(error);
+                Ty::Error
+            }
+        }
+    }
+
+    pub(super) fn newtype_target(
+        &mut self,
+        path: PathId,
+        parts: &[&str],
+        call_args: AstRange<GenericArg>,
+        expected: Option<&Ty>,
+    ) -> Option<Ty> {
+        let node = &self.arena().paths[path.0 as usize];
+        let last = node.segments.as_slice(&self.arena().segments).last()?;
+        if last.colon {
+            return None;
+        }
+        let index = self.nominal_path(parts)?;
+        let model = self.model;
+        let owner = &model.nominal[index];
+        if owner.is_enum || owner.variants.first()?.record {
+            return None;
+        }
+        if call_args.len != 0 {
+            self.error(
+                DiagnosticCode::InvalidExpression,
+                "构造器的泛型实参必须贴在类型名上",
+                node.span.clone(),
+            );
+            return Some(Ty::Error);
+        }
+        if last.args.len != 0 {
+            return Some(self.written_product(path));
+        }
+        if owner.params.is_empty() {
+            return None;
+        }
+        if let Some(ty) = expected.map(|ty| self.resolve(ty))
+            && matches!(ty.strip_refs(), Ty::Named(id, _) if *id == index)
+        {
+            return Some(ty);
+        }
+        Some(model.inferred_nominal(index, || self.fresh()))
+    }
+
     // 形参可能还是待推断的 T，也可能已从更早的实参得到了具体类型。
     // 前者不能遮住源码中的构造器，后者则要继续约束字段里的字面量。
     fn record_target(&mut self, parts: &[&str], expected: Option<&Ty>) -> Option<Ty> {
@@ -9,20 +73,15 @@ impl Checker<'_, '_> {
             return Some(ty);
         }
         let model = self.model;
-        let nominal = |path: &[&str]| {
-            model
-                .resolve(self.module, path)
-                .ok()
-                .and_then(|def| model.nominal_index(def))
-        };
-        let index = nominal(parts)
+        let index = self
+            .nominal_path(parts)
             .filter(|&id| !model.nominal[id].is_enum)
             .or_else(|| {
                 let (&name, prefix) = parts.split_last()?;
                 if prefix.is_empty() {
                     return None;
                 }
-                let index = nominal(prefix)?;
+                let index = self.nominal_path(prefix)?;
                 let owner = &model.nominal[index];
                 (owner.is_enum
                     && owner
@@ -42,7 +101,6 @@ impl Checker<'_, '_> {
         span: &Span,
     ) -> Ty {
         let mut parts = self.model.path(self.module, path);
-        let scope = self.model.parameters_at(self.module, span);
         let arguments = self.arena().paths[path.0 as usize]
             .segments
             .as_slice(&self.arena().segments)
@@ -50,29 +108,19 @@ impl Checker<'_, '_> {
             .expect("非空路径")
             .args;
         let target = if parts == ["Self"] {
-            scope.get("Self").cloned()
+            self.model
+                .parameters_at(self.module, span)
+                .get("Self")
+                .cloned()
         } else if arguments.len != 0 {
-            match self.model.form_kind(
-                self.module,
-                TyKind::Path(path),
-                &self.arena().paths[path.0 as usize].span,
-                &scope,
-                &mut Vec::new(),
-            ) {
-                Ok(ty) => Some(ty),
-                Err(error) => {
-                    self.errors.push(error);
-                    return Ty::Error;
-                }
-            }
-        } else if let Some(ty) = self.explicit_constructor_type(path, span) {
-            if ty == Ty::Error {
-                return ty;
-            }
-            Some(ty)
+            Some(self.written_product(path))
         } else {
-            self.record_target(&parts, expected)
+            self.explicit_constructor_type(path, span)
+                .or_else(|| self.record_target(&parts, expected))
         };
+        if target == Some(Ty::Error) {
+            return Ty::Error;
+        }
         if parts == ["Self"]
             && let Some(Ty::Named(index, _)) = &target
         {

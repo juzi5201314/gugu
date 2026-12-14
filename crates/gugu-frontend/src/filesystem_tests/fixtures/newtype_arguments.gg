@@ -1,0 +1,10 @@
+//! 显式实参不能被外层类型遮盖，多出的参数也不能忽略。
+struct Mark[T](T)
+struct Flag[comptime N: int](int)
+fn main() {
+    let a: Mark[byte] = Mark[int](42)
+    let b: Flag[4] = Flag[3](17)
+    let c: Mark[int] = Mark[2](7)
+    let d: Mark[int] = Mark[int, bool](42)
+    _ = (a, b, c, d)
+}

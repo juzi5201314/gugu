@@ -1,0 +1,24 @@
+//! 先构造具体类型，再做接口转换，不能把构造路径当成普通函数。
+use std.io.{println}
+
+struct Mark[T](T)
+enum Choice[T] { Hit(T), Empty }
+trait Score { fn score(self: &Self) int }
+impl Score for Mark[int] { fn score(self: &Self) int = self.0 }
+impl Score for Choice[int] {
+    fn score(self: &Self) int {
+        match *self {
+            Choice::Hit(n) => n,
+            Choice::Empty => 0,
+        }
+    }
+}
+
+fn build() impl Score = Mark(int(13))
+
+fn main() {
+    let inferred: dyn Score = Mark(int(7))
+    let explicit: dyn Score = Mark[int](11)
+    let choice: dyn Score = Choice[int]::Hit(17)
+    println(inferred.score(), ":", explicit.score(), ":", build().score(), ":", choice.score())
+}

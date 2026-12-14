@@ -2,7 +2,18 @@
 use super::{CompileRequest, Compiler, TargetName, printing};
 
 fn stdout(source: &str) -> Vec<u8> {
-    printing::output(source, &[])
+    // 动态接口需要镜像物化后的方法表，只有 LIR 的测试编译不提供它。
+    let compiled = Compiler::shared().compile_full_for_test(CompileRequest::single_file(
+        "main.gg",
+        source,
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    printing::invoke_compiled(&compiled, "main", &[], 262144)
         .into_iter()
         .flat_map(|(fd, bytes)| {
             assert_eq!(fd, 1);
@@ -38,4 +49,30 @@ fn local_callable_and_indexed_value_override_a_same_named_constructor() {
 fn non_callable_local_does_not_fall_back_to_a_constructor() {
     let source = include_str!("fixtures/local_constructor_error.gg");
     assert_eq!(errors(source), ["调用目标不是函数：bool"]);
+}
+
+#[test]
+fn newtype_arguments_use_the_written_type_or_infer_from_fields_and_context() {
+    let source = include_str!("fixtures/newtype_inference.gg");
+    assert_eq!(stdout(source), "42:茶:9\n3:0:17\n".as_bytes());
+}
+
+#[test]
+fn newtype_arguments_are_checked_even_with_a_known_result_type() {
+    let source = include_str!("fixtures/newtype_arguments.gg");
+    assert_eq!(
+        errors(source),
+        [
+            "泛型实参数量不符",
+            "类型不一致：3 与 4",
+            "类型不一致：int 与 byte",
+            "类型与 comptime 泛型实参种类不符",
+        ]
+    );
+}
+
+#[test]
+fn constructor_uses_the_payload_type_before_erasure() {
+    let source = include_str!("fixtures/newtype_erasure.gg");
+    assert_eq!(stdout(source), b"7:11:13:17\n");
 }

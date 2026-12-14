@@ -172,12 +172,20 @@ impl Checker<'_, '_> {
                 };
             }
             explicit = self.explicit_constructor_type(path, &expr.span);
-            let constructor_expected = explicit.as_ref().or(expected);
             // 单段值路径已经有局部绑定时，调用它（或它的下标），不要再猜同名构造器。
             let segments = self.arena().paths[path.0 as usize]
                 .segments
                 .as_slice(&self.arena().segments);
             let local = matches!(segments, [only] if self.state.names.contains_key(&only.name));
+            let newtype = if local {
+                None
+            } else {
+                self.newtype_target(path, &parts, type_args, expected)
+            };
+            if newtype == Some(Ty::Error) {
+                return Ty::Error;
+            }
+            let constructor_expected = explicit.as_ref().or(newtype.as_ref()).or(expected);
             if !local
                 && let Ok(Some((ty, ctor))) =
                     self.model

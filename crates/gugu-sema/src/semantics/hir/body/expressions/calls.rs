@@ -84,7 +84,7 @@ impl BodyBuilder<'_, '_, '_, '_> {
         source: ast::ExprId,
         id: hir::ExprId,
         callee: ast::ExprId,
-        _type_args: ast::AstRange<ast::GenericArg>,
+        result_ty: &Ty,
         arguments: ast::AstRange<ast::ExprId>,
         spawn: bool,
     ) -> Result<(hir::ExprKind, u32), Diagnostic> {
@@ -293,7 +293,7 @@ impl BodyBuilder<'_, '_, '_, '_> {
                 && let Some((ty, constructor)) =
                     self.compiler
                         .model
-                        .constructor(self.module, &names, Some(self.ty(source)?))?
+                        .constructor(self.module, &names, Some(result_ty))?
             {
                 let mut values = Vec::with_capacity(arguments.len());
                 for (&argument, field) in arguments.iter().zip(&constructor.fields) {

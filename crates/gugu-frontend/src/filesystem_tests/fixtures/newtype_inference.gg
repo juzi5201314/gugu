@@ -1,0 +1,24 @@
+//! 元组结构体构造的类型与长度来自构造路径、实参和调用上下文。
+use std.io.{println}
+
+struct Mark[T](T)
+struct Row[T, comptime N: int]([T; N])
+struct Flag[comptime N: int](int)
+
+fn keep[T](x: T) T = x
+fn choose[T](first: T, _other: T) T = first
+fn take[T](item: Mark[T]) T = item.0
+fn width[T, comptime N: int](_row: Row[T, N]) int = N
+fn read(item: Flag[7]) int = item.0
+
+fn main() {
+    let plain = Mark(42)
+    let nested = keep(Mark(Mark("茶")))
+    let tiny = Mark[byte](9)
+    println(take(plain), ":", take(nested).0, ":", choose(tiny, Mark(255)).0)
+
+    let row = Row([byte(7); 3])
+    let empty = Row[bool, 0]([])
+    let flag = keep(Flag(17))
+    println(width(row), ":", width(empty), ":", read(flag))
+}
