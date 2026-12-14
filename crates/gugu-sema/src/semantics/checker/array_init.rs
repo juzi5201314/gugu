@@ -78,9 +78,7 @@ impl Checker<'_, '_> {
         let PatKind::Ident(index) = self.arena().pats[pat.0 as usize].kind else {
             return None;
         };
-        let ExprKind::Range { start, end } = self.arena().exprs[iter.0 as usize].kind else {
-            return None;
-        };
+        let (start, end) = self.model.range_endpoints(self.module, iter)?;
         if self.init_length(start)? != ArrayLength::Known(0) {
             return None;
         }

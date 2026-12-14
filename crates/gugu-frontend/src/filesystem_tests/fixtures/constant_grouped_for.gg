@@ -1,0 +1,38 @@
+//! 范围外的括号不改变端点顺序、求值次数与循环控制。
+use std.io.{println}
+
+fn steps() int {
+    let trace = 0
+    let end = 5
+    let sum = 0
+    for n in (({ trace = trace * 10 + 1; 0 }..{ trace = trace * 10 + 2; end })) {
+        end = 0
+        if n == 1 { continue }
+        if n == 4 { break }
+        sum += n
+    }
+    trace * 100 + sum
+}
+
+fn extent() int {
+    let length = 0
+    for _ in (5..1) { length += 9 }
+    for n in (((1..3))) { length += n }
+    length
+}
+
+fn filled() int {
+    let values: [int; 3]
+    for n in (((0)..(3))) { values[n] = n * 3 }
+    values[2]
+}
+
+const EARLY: int = steps()
+const LATE: int = steps() + type_id_count() - type_id_count()
+const FILL: int = filled()
+const N = extent()
+fn size(values: [byte; N]) int = values.len()
+
+fn main() {
+    println(EARLY, ":", steps(), ":", LATE, ":", size([byte(0); 3]), ":", FILL, ":", filled())
+}

@@ -1207,7 +1207,7 @@ impl Model<'_> {
                 }
             },
             ExprKind::For { pat, iter, body } => {
-                let ExprKind::Range { start, end } = arena.exprs[iter.0 as usize].kind else {
+                let Some((start, end)) = self.range_endpoints(module, iter) else {
                     return Err(fail());
                 };
                 let start = self.int_operand(module, start, state)?;

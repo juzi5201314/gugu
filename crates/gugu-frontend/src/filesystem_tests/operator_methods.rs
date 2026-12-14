@@ -113,6 +113,14 @@ fn late_assignments_evaluate_each_projection_once_before_rhs_mutations() {
 }
 
 #[test]
+fn grouped_ranges_keep_operand_order_counts_and_array_initialization() {
+    check_order(
+        include_str!("fixtures/constant_grouped_for.gg"),
+        b"1205:1205:1205:3:6:6\n",
+    );
+}
+
+#[test]
 fn late_loops_keep_break_values_and_propagate_returns() {
     check_order(
         include_str!("fixtures/late_loop_values.gg"),

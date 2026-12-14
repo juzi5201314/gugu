@@ -91,6 +91,18 @@ impl Model<'_> {
         expression
     }
 
+    pub(in super::super) fn range_endpoints(
+        &self,
+        module: usize,
+        expression: ExprId,
+    ) -> Option<(ExprId, ExprId)> {
+        let iter = self.unparenthesized_expression(module, expression);
+        match self.modules[module].arena.exprs[iter.0 as usize].kind {
+            ExprKind::Range { start, end } => Some((start, end)),
+            _ => None,
+        }
+    }
+
     pub fn scoped_array_length(
         &self,
         module: usize,

@@ -146,7 +146,7 @@ impl Model<'_> {
                     if arena.exprs[body.0 as usize].span.contains(span)
                         && self.constant_pattern_binds(module, pat, name) =>
                 {
-                    let ExprKind::Range { start, .. } = arena.exprs[iter.0 as usize].kind else {
+                    let Some((start, _)) = self.range_endpoints(module, iter) else {
                         return Err(self.error_at(span, "常量循环要求整数范围"));
                     };
                     Some((pat, start))

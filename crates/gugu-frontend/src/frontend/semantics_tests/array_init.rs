@@ -94,6 +94,11 @@ fn array_init_loop_positive_contracts() {
     }
     assert!(hir::Validated::freeze(invalid).is_err());
 
+    accepts(
+        "fn f() [int; 3] { let a: [int; 3]\n for i in (((0)..(3))) { a[i] = i }\n a }",
+        hir::ArrayLength::Known(3),
+    );
+
     // 2. 符号长度数组初始化循环使用声明常量参数身份。
     let symbolic = "const n: int = 99\nfn f[T, comptime n: int](x: T) [T; n] { let a: [T; n]\n for i in 0..n { a[i] = x }\n a }";
     let hir = check(symbolic, &QueryEngine::new()).unwrap();
@@ -236,6 +241,10 @@ fn array_init_loop_negative_control_and_reuse_diagnostics() {
         (
             "nonzero_start",
             "fn f() [int; 3] { let a: [int; 3]\n for i in 1..3 { a[i] = i }\n a }",
+        ),
+        (
+            "grouped_wrong_end",
+            "fn f() [int; 3] { let a: [int; 3]\n for i in ((0..2)) { a[i] = i }\n a }",
         ),
         (
             "wrong_end",
