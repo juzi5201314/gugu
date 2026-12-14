@@ -428,50 +428,58 @@ fn inline_html(text: &str) -> String {
     out
 }
 
-fn flush_paragraph(out: &mut String, paragraph: &mut String) {
-    if !paragraph.is_empty() {
-        out.push_str("<p>");
-        out.push_str(&inline_html(paragraph));
-        out.push_str("</p>");
-        paragraph.clear();
-    }
+enum DocView {
+    Body,
+    Summary,
 }
 
-/// 文档文本按段落与 ` ``` ` 围栏渲染；gugu 代码块进入 `<pre><code>`。
 fn docs_html(docs: &str) -> String {
+    render_docs(docs, DocView::Body)
+}
+
+fn summary_html(docs: &str) -> String {
+    render_docs(docs, DocView::Summary)
+}
+
+// 目录摘要和详情共用段落、围栏边界。先合并同一段的行，再匹配行内反引号。
+fn render_docs(docs: &str, view: DocView) -> String {
     let mut out = String::new();
-    let mut fence: Option<CodeFence> = None;
-    let mut paragraph = String::new();
-    for line in docs.lines() {
-        if let Some(open) = fence {
-            if open.closes(line) {
-                out.push_str("</code></pre>");
-                fence = None;
-            } else {
-                out.push_str(&esc(line));
-                out.push('\n');
-            }
+    let mut lines = docs.lines().peekable();
+    while let Some(line) = lines.next() {
+        let line = line.trim();
+        if line.is_empty() {
             continue;
         }
         if let Some((open, _)) = CodeFence::open(line) {
-            flush_paragraph(&mut out, &mut paragraph);
+            let example = lines.by_ref().take_while(|line| !open.closes(line));
+            if matches!(view, DocView::Summary) {
+                // 跳过整个示例，包括内部的空行和较短的反引号行。
+                let _ = example.count();
+                continue;
+            }
             out.push_str("<pre><code>");
-            fence = Some(open);
+            for row in example {
+                out.push_str(&esc(row));
+                out.push('\n');
+            }
+            out.push_str("</code></pre>");
             continue;
         }
-        if line.trim().is_empty() {
-            flush_paragraph(&mut out, &mut paragraph);
-        } else {
-            if !paragraph.is_empty() {
-                paragraph.push(' ');
-            }
-            paragraph.push_str(line.trim());
+        let mut paragraph = line.to_owned();
+        while let Some(row) =
+            lines.next_if(|s| !s.trim().is_empty() && CodeFence::open(s).is_none())
+        {
+            paragraph.push(' ');
+            paragraph.push_str(row.trim());
         }
+        let html = inline_html(&paragraph);
+        if matches!(view, DocView::Summary) {
+            return html;
+        }
+        out.push_str("<p>");
+        out.push_str(&html);
+        out.push_str("</p>");
     }
-    if fence.is_some() {
-        out.push_str("</code></pre>");
-    }
-    flush_paragraph(&mut out, &mut paragraph);
     out
 }
 
@@ -520,7 +528,7 @@ fn module_html(module: &DocModule, package: &str) -> String {
                 item.kind,
                 esc(&item.name),
                 esc(&item.name),
-                inline_html(item.docs.lines().next().unwrap_or("")),
+                summary_html(&item.docs),
             ));
         }
         body.push_str("</table>");
@@ -551,7 +559,7 @@ fn index_html(package: &str, world: &DocWorld, relative: &Path) -> String {
             "<tr><td><a href=\"{}\"><code>{}</code></a></td><td>{}</td></tr>",
             esc(&module_page(&module.path)),
             esc(&module.path),
-            inline_html(module.docs.lines().next().unwrap_or("")),
+            summary_html(&module.docs),
         ));
     }
     body.push_str("</table>");
@@ -949,6 +957,46 @@ required-features = ["extra"]
             docs_html("```x`y``` 与 `z`"),
             "<p><code>x`y</code> 与 <code>z</code></p>"
         );
+    }
+
+    #[test]
+    fn summaries_keep_the_first_prose_paragraph_and_skip_examples() {
+        let docs = "\n  ````text\r\n```gugu\r\n\n```\n````\n\n计算 `a\n + b` & c\n\n后续";
+        let module = DocModule {
+            path: "lib".into(),
+            source_path: "src/lib.gg".into(),
+            docs: docs.into(),
+            items: vec![DocItem {
+                name: "N".into(),
+                kind: "const",
+                signature: "pub const N: int".into(),
+                docs: docs.into(),
+                source_path: "src/lib.gg".into(),
+                line: 1,
+                members: Vec::new(),
+            }],
+        };
+        let page = module_html(&module, "math");
+        let index = index_html(
+            "math",
+            &DocWorld {
+                modules: vec![module],
+            },
+            Path::new("math"),
+        );
+        let cell = "<td>计算 <code>a + b</code> &amp; c</td>";
+        assert!(index.contains(cell));
+        assert!(page.contains(cell));
+        assert!(!index.contains("后续"));
+        assert_eq!(page.matches("<p>后续</p>").count(), 2);
+        assert_eq!(summary_html("第一段\n```\n示例\n```\n第二段"), "第一段");
+        assert_eq!(
+            summary_html("```x`y``` 与 `z`"),
+            "<code>x`y</code> 与 <code>z</code>"
+        );
+        for docs in ["", "  \n", "```text\n示例\n```", "````\n```\n未闭合"] {
+            assert!(summary_html(docs).is_empty(), "{docs:?}");
+        }
     }
 
     #[test]
