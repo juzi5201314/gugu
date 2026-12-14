@@ -190,8 +190,7 @@ impl Checker<'_, '_> {
                 let before = self.slots.len();
                 self.bind(pat, &value, init.is_some(), Some(else_block.is_some()));
                 if let Some(initializer) = init {
-                    let span = self.arena().exprs[initializer.0 as usize].span.clone();
-                    self.note_unbound_must_use(before, &value, &span);
+                    self.bind_must_use(before, pat, initializer, &value);
                 }
                 if let PatKind::Ident(name) = self.arena().pats[pat.0 as usize].kind
                     && let Some(&slot) = self.state.names.get(&name)
@@ -261,6 +260,9 @@ impl Checker<'_, '_> {
                             && let Some(&slot) = self.state.names.get(&segs[0].name)
                         {
                             self.initialize(slot, true);
+                            if op == AssignOp::Assign {
+                                self.assign_must_use(slot, value);
+                            }
                             self.assign_callables(slot, self.value_callables(value));
                         }
                     }

@@ -456,6 +456,14 @@ impl Checker<'_, '_> {
                 obligation.span = span.clone();
                 (obligation, assumptions.clone())
             }));
+        if let Some(interface) = &method.interface
+            && let Some(definition) = self.model.traits.interfaces[interface.id]
+                .members
+                .get(name)
+                .and_then(|member| member.definition)
+        {
+            self.record_must_use_call(definition);
+        }
         let callable = match method.callable {
             Some(id) => self.instantiate_callable(
                 callee,

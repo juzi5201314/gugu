@@ -5,7 +5,7 @@ use super::{
     patterns,
 };
 use crate::{Diagnostic, DiagnosticCode, Span, TargetName};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 mod array_init;
 mod assembly;
 mod atomic;
@@ -52,6 +52,7 @@ struct CleanupPath {
 }
 struct Slot {
     ty: Ty,
+    must_use_result: bool,
     storage: u8,
     name: Symbol,
     location: crate::hir::Location,
@@ -117,6 +118,7 @@ struct Checker<'m, 'a> {
     borrow_checks: Vec<super::borrow::BorrowCheck>,
     slot_reads: Vec<bool>,
     local_uses: Vec<crate::hir::Location>,
+    must_use_calls: BTreeSet<u32>,
     must_use_sites: Vec<super::output::MustUseSite>,
     source_literals: Vec<super::output::SourceLiteral>,
     embed_literals: Vec<super::output::EmbedLiteral>,
@@ -359,6 +361,7 @@ impl<'m, 'a> Checker<'m, 'a> {
             borrow_checks: Vec::new(),
             slot_reads: Vec::new(),
             local_uses: Vec::new(),
+            must_use_calls: BTreeSet::new(),
             must_use_sites: Vec::new(),
             source_literals: Vec::new(),
             embed_literals: Vec::new(),
@@ -737,6 +740,7 @@ impl<'m, 'a> Checker<'m, 'a> {
         let id = self.slots.len();
         self.slots.push(Slot {
             ty,
+            must_use_result: false,
             storage: 0,
             name,
             location: crate::hir::Location::from_span(span),

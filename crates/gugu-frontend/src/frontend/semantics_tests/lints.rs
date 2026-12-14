@@ -13,6 +13,39 @@ fn diagnostics(source: &str) -> Vec<Diagnostic> {
 }
 
 #[test]
+fn must_use_follows_checked_invocations_not_function_names() {
+    let kept = diagnostics(include_str!("../fixtures/must_use_values.gg"));
+    assert!(kept.is_empty(), "{kept:?}");
+
+    let source = include_str!("../fixtures/must_use_calls.gg");
+    let discarded = diagnostics(source);
+    let mut sites = discarded
+        .iter()
+        .map(|d| {
+            assert_eq!(d.code(), crate::DiagnosticCode::UnusedMustUse);
+            assert_eq!(d.severity(), Severity::Warning);
+            let span = d.span().expect("必须标记调用或绑定");
+            &source[span.start() as usize..span.end() as usize]
+        })
+        .collect::<Vec<_>>();
+    sites.sort_unstable();
+    let mut expected = [
+        "value.number()",
+        "answer::[int](42)",
+        "answer(42)",
+        "forgotten",
+        "late",
+        "point.read()",
+        "Point::fresh()",
+        "point.number()",
+        "Measure::number(&point)",
+        "maybe()",
+    ];
+    expected.sort_unstable();
+    assert_eq!(sites, expected);
+}
+
+#[test]
 fn unused_reports_bindings_parameters_and_individual_imports() {
     let found = diagnostics(
         "use std.io.{print, println}\nfn f(x: int) int = 1\n\

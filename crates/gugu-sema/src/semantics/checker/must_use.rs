@@ -10,79 +10,73 @@ impl Checker<'_, '_> {
     pub(super) fn finish_must_use(&mut self) {
         for index in 0..self.slots.len() {
             let initialized = self.state.initialized.get(index) == Some(&true);
-            if initialized && !self.slot_reads[index] && self.slot_type_must_use(index) {
+            if initialized && !self.slot_reads[index] && self.slot_must_use(index) {
                 let slot = &self.slots[index];
                 self.must_use_sites.push(slot.location);
             }
         }
     }
 
+    // 只记本次调用选中的函数或方法；函数值本身不是它的返回值。
+    pub(super) fn record_must_use_call(&mut self, definition: DefRef) {
+        if let Some(call) = self.call_site
+            && self.item_must_use(definition)
+        {
+            self.must_use_calls.insert(call.0);
+        }
+    }
+
     pub(super) fn note_discarded_must_use(&mut self, id: ExprId, ty: &Ty) {
-        if self.value_must_use(id, ty) {
-            let span = self.arena().exprs[id.0 as usize].span.clone();
-            self.note_must_use(&span);
+        if self.type_must_use(ty) || self.call_must_use(id) {
+            let site = MustUseSite::from_span(&self.arena().exprs[id.0 as usize].span);
+            self.must_use_sites.push(site);
         }
     }
 
     pub(super) fn note_unbound_must_use(&mut self, before: usize, ty: &Ty, span: &Span) {
         if self.slots.len() == before && self.type_must_use(ty) {
-            self.note_must_use(span);
+            self.must_use_sites.push(MustUseSite::from_span(span));
         }
     }
 
-    fn slot_type_must_use(&self, index: usize) -> bool {
-        self.type_must_use(&self.slots[index].ty)
+    pub(super) fn bind_must_use(&mut self, first: usize, pat: PatId, id: ExprId, ty: &Ty) {
+        if self.slots.len() == first {
+            self.note_discarded_must_use(id, ty);
+        } else if matches!(self.arena().pats[pat.0 as usize].kind, PatKind::Ident(_)) {
+            self.assign_must_use(first, id);
+        }
     }
 
-    fn value_must_use(&self, id: ExprId, ty: &Ty) -> bool {
-        self.type_must_use(ty) || self.call_must_use(id)
+    pub(super) fn assign_must_use(&mut self, slot: usize, id: ExprId) {
+        if self.call_must_use(id) {
+            self.slots[slot].must_use_result = true;
+        }
+    }
+
+    fn slot_must_use(&self, index: usize) -> bool {
+        let slot = &self.slots[index];
+        slot.must_use_result || self.type_must_use(&slot.ty)
     }
 
     fn type_must_use(&self, ty: &Ty) -> bool {
         match self.resolve(ty) {
             Ty::Option(_) | Ty::Result(_, _) => true,
-            Ty::Named(index, _) => self.nominal_must_use(index),
+            Ty::Named(index, _) => self.item_must_use(self.model.nominal[index].definition),
             _ => false,
         }
     }
 
-    fn nominal_must_use(&self, index: usize) -> bool {
-        let definition = self.model.nominal[index].definition;
+    fn item_must_use(&self, definition: DefRef) -> bool {
         let item = &self.model.modules[definition.module].arena.items[definition.item.0 as usize];
         self.model
             .has_attribute(definition.module, item.attributes, "must_use")
     }
 
-    fn call_must_use(&self, id: ExprId) -> bool {
-        if self.item_must_use(id) {
-            return true;
+    fn call_must_use(&self, mut id: ExprId) -> bool {
+        while let ExprKind::Paren(inner) = self.arena().exprs[id.0 as usize].kind {
+            id = inner;
         }
-        match self.arena().exprs[id.0 as usize].kind {
-            ExprKind::Paren(inner) | ExprKind::TypeApp { base: inner, .. } => {
-                self.call_must_use(inner)
-            }
-            ExprKind::Call { callee, .. } => self.call_must_use(callee),
-            _ => false,
-        }
-    }
-
-    fn item_must_use(&self, id: ExprId) -> bool {
-        let ExprKind::Path(path) = self.arena().exprs[id.0 as usize].kind else {
-            return false;
-        };
-        let Ok(definition) = self
-            .model
-            .resolve(self.module, &self.model.path(self.module, path))
-        else {
-            return false;
-        };
-        let item = &self.model.modules[definition.module].arena.items[definition.item.0 as usize];
-        self.model
-            .has_attribute(definition.module, item.attributes, "must_use")
-    }
-
-    fn note_must_use(&mut self, span: &Span) {
-        self.must_use_sites.push(MustUseSite::from_span(span));
+        self.must_use_calls.contains(&id.0)
     }
 }
 

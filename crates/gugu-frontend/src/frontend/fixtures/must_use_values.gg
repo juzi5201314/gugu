@@ -1,0 +1,34 @@
+//! 只处理实际调用的返回值，不按同名路径推断。
+#![deny(unused_must_use)]
+#![allow(unused)]
+
+#[must_use]
+fn answer() int = 7
+
+#[must_use]
+fn maker() fn() int = fn() int = 2
+
+struct Check {
+    count: int
+}
+impl Check {
+    #[must_use]
+    fn read(self: &Self) int = self.count
+}
+fn sample() int {
+    answer;
+    maker()();
+    let count = (answer)()
+    _ = answer()
+    let c = Check {
+        count
+    }
+    _ = c.read()
+    let n = c.read()
+    let answer = fn() int = 9
+    answer();
+    n + answer()
+}
+fn main() {
+    _ = sample()
+}

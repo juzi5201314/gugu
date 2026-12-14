@@ -1095,9 +1095,9 @@ const CASES: &[Case] = &[
         DiagnosticCode::UnusedMustUse,
         Input::Source {
             path: "src/main.gg",
-            text: "fn main() { Some(1); }",
+            text: "//! 模块文档\nfn main() { Some(1); }",
         },
-        (1, 13),
+        (2, 13),
         "src/main.gg",
         0,
         "必须使用",
@@ -1106,16 +1106,16 @@ const CASES: &[Case] = &[
         DiagnosticCode::UnusedMustUse,
         Input::Source {
             path: "src/main.gg",
-            text: "#![allow(unused_must_use)]\nfn main() { Some(1); }",
+            text: "//! 模块文档\n#![allow(unused_must_use)]\nfn main() { Some(1); }",
         },
     ),
     error_row(
         DiagnosticCode::UnusedMustUse,
         Input::Source {
             path: "src/main.gg",
-            text: "#![deny(unused_must_use)]\nfn main() { Some(1); }",
+            text: "//! 模块文档\n#![deny(unused_must_use)]\nfn main() { Some(1); }",
         },
-        (2, 13),
+        (3, 13),
         "src/main.gg",
         0,
         "必须使用",

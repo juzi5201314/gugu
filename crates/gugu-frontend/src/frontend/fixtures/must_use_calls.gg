@@ -1,0 +1,45 @@
+//! 应用被选函数、方法、接口成员的标注；同一调用只报一次。
+#![allow(unused)]
+#[must_use]
+fn answer[T](value: T) T = value
+
+#[must_use]
+fn maybe() Option[int] = Some(5)
+
+struct Point {
+    value: int
+}
+impl Point {
+    #[must_use]
+    fn read(self: &Self) int = self.value
+    #[must_use]
+    fn fresh() int = 13
+}
+
+trait Measure {
+    #[must_use]
+    fn number(self: &Self) int
+}
+impl Measure for Point {
+    fn number(self: &Self) int = self.value
+}
+
+fn query[T: Measure](value: T) {
+    value.number();
+}
+fn main() {
+    let point = Point {
+        value: 1
+    }
+    answer::[int](42);
+    let _ = answer(42)
+    let forgotten = answer(42)
+    let late: int
+    late = answer(42)
+    point.read();
+    Point::fresh();
+    point.number();
+    Measure::number(&point);
+    maybe();
+    query(point)
+}

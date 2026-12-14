@@ -271,9 +271,11 @@ impl Checker<'_, '_> {
             self.require_value_captures(callee);
             if let Ty::Callable(id, _, _) = &ty
                 && let Some(definition) = self.model.function_definition(*id)
-                && !self.dependencies.contains(&definition)
             {
-                self.dependencies.push(definition);
+                self.record_must_use_call(definition);
+                if !self.dependencies.contains(&definition) {
+                    self.dependencies.push(definition);
+                }
             }
             self.record_call_dependencies(callee);
             for &argument in &args {
