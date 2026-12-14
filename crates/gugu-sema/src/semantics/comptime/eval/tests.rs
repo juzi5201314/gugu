@@ -55,6 +55,55 @@ fn evaluate_last_constant(source: &str) -> Result<ConstantValue, Diagnostic> {
 }
 
 #[test]
+fn early_string_ranges_use_byte_offsets_and_save_the_receiver() {
+    for (expr, expected) in [
+        (r#""a茶🍊Z"[1..4]"#, "茶"),
+        (r#""a茶🍊Z"[4..][..4]"#, "🍊"),
+        (r#""a茶🍊Z"[..]"#, "a茶🍊Z"),
+        (r#""a茶🍊Z"[9..]"#, ""),
+        (r#""a茶🍊Z"[4..4]"#, ""),
+        (r#"if true { "a茶🍊Z"[8..] } else { "茶"[..1] }"#, "Z"),
+    ] {
+        assert_eq!(
+            evaluate_last_constant(&format!("const VALUE = {expr}")).unwrap(),
+            ConstantValue::String(expected.to_owned()),
+            "{expr}"
+        );
+    }
+    let source = r#"fn change() string {
+        let text = "a茶🍊"
+        let i = 0
+        let saved = text[{text = "new"; i = 1; i}..{i += 3; i}]
+        saved + text
+    }
+    const VALUE = change()"#;
+    assert_eq!(
+        evaluate_last_constant(source).unwrap(),
+        ConstantValue::String("茶new".to_owned())
+    );
+}
+
+#[test]
+fn invalid_early_string_ranges_report_the_range_expression() {
+    for (range, reason) in [
+        ("-1..4", "越界"),
+        ("4..1", "越界"),
+        ("..5", "越界"),
+        ("..2", "UTF-8"),
+        ("2..2", "UTF-8"),
+        ("3..", "UTF-8"),
+    ] {
+        let expr = format!(r#""a茶"[{range}]"#);
+        let source = format!("const VALUE = {expr}");
+        let error = evaluate_last_constant(&source).unwrap_err();
+        assert_eq!(error.code(), DiagnosticCode::ComptimePanic, "{range}");
+        assert!(error.message().contains(reason), "{error:?}");
+        let span = error.span().unwrap();
+        assert_eq!(&source[span.start() as usize..span.end() as usize], expr);
+    }
+}
+
+#[test]
 fn constant_branches_and_array_elements_retain_width_and_signedness() {
     for (body, expected) in [
         (

@@ -552,13 +552,13 @@ impl Model<'_> {
                     .nth(index as usize)
                     .ok_or_else(|| self.error_at(span, "常量元组字段越界"))
             }
-            ExprKind::Index { base, .. } => {
-                let Ty::Array(element, _) =
-                    self.constant_type_scoped(module, base, stack, locals, lexical)?
-                else {
-                    return Err(self.error_at(span, "常量索引要求数组类型"));
-                };
-                Ok(*element)
+            ExprKind::Index { base, index } => {
+                let ty = self.constant_type_scoped(module, base, stack, locals, lexical)?;
+                match (ty, index) {
+                    (Ty::String, IndexKind::Range { .. }) => Ok(Ty::String),
+                    (Ty::Array(element, _), IndexKind::Expr(_)) => Ok(*element),
+                    _ => Err(self.error_at(span, "常量索引要求数组下标或字符串范围")),
+                }
             }
             ExprKind::Struct { path, .. } => self
                 .constructor(module, &self.path(module, path), None)?
@@ -1113,11 +1113,41 @@ impl Model<'_> {
                     _ => Err(fail()),
                 }
             }
-            ExprKind::Index { base, index } => {
-                let base = self.value(module, base, state)?;
-                let IndexKind::Expr(index) = index else {
+            ExprKind::Index {
+                base,
+                index: IndexKind::Range { start, end },
+            } => {
+                let ConstantValue::String(text) = self.value(module, base, state)? else {
                     return Err(fail());
                 };
+                // 先保留接收者，再从左到右取完两个端点；端点可能修改原绑定。
+                let mut bound = |part: Option<ExprId>, default| match part {
+                    Some(id) => self.int_operand(module, id, state),
+                    None => Ok(default),
+                };
+                let start = bound(start, 0)?;
+                let end = bound(end, text.len() as i128)?;
+                let invalid = |reason: &str| {
+                    Diagnostic::error(
+                        DiagnosticCode::ComptimePanic,
+                        format!("编译期求值 panic：字符串切片{reason}"),
+                        Some(span.clone()),
+                    )
+                };
+                if start < 0 || start > end || end > text.len() as i128 {
+                    return Err(invalid("越界").into());
+                }
+                let value = text
+                    .get(start as usize..end as usize)
+                    .ok_or_else(|| invalid("端点不在 UTF-8 字符边界"))?;
+                state.alloc(value.len() as u64, &span)?;
+                Ok(ConstantValue::String(value.to_owned()))
+            }
+            ExprKind::Index {
+                base,
+                index: IndexKind::Expr(index),
+            } => {
+                let base = self.value(module, base, state)?;
                 let index = self.int_operand(module, index, state)?;
                 let index = usize::try_from(index).map_err(|_| fail())?;
                 match base {
