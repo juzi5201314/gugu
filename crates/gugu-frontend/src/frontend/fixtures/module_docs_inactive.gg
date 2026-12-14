@@ -1,0 +1,5 @@
+#![deny(missing_docs)]
+#[cfg(false)]
+#[allow(missing_docs)]
+fn disabled() {}
+fn main() {}

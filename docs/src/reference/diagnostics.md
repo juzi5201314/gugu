@@ -38,7 +38,7 @@
 | 码 | 含义 |
 | --- | --- |
 | `E0056` | lint `large_copy`：按值位结构体 >64B，默认 warn，可 `#[allow]` |
-| `E0063` | lint `missing_docs`：公开项缺文档 |
+| `E0063` | lint `missing_docs`：模块缺少 `//!` 文档，或公开声明缺少 `///` 文档 |
 | `E0064` | lint `unused`：绑定、参数或导入未读取 |
 | `E0065` | lint `dead_code`：模块私有声明未引用 |
 | `E0066` | lint `non_snake_case`：值或模块名不符合 snake_case |

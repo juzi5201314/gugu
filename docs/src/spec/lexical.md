@@ -133,7 +133,7 @@ lint 级别只由 `allow`、`warn`、`deny`、`forbid` 的参数列表决定。`
 | `non_upper_camel_case` | warn | 类型、trait、枚举或枚举变体不符合 `UpperCamelCase` |
 | `non_screaming_case` | warn | `const` 或 `static` 不符合 `SCREAMING_SNAKE_CASE` |
 | `bad_initialism` | warn | initialism 在同一名称中大小写不一致 |
-| `missing_docs` | warn | 对外可见项缺少有意义的 `///` 文档 |
+| `missing_docs` | warn | 模块缺少 `//!` 文档或对外可见的声明缺少 `///` 文档 |
 | `long_line` | warn | 可拆分的代码行超过 100 列，或独立注释行超过 80 列 |
 | `use_order` | warn | `use` 区域不符合规范排序 |
 

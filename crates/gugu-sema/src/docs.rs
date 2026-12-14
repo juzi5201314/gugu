@@ -459,7 +459,7 @@ fn associated_doc(module: &ParsedModule, source: &DocSource<'_>, member: &Item) 
     })
 }
 
-/// `missing_docs`：对外可见的公共项缺少有意义的 `///` 文档时按级别发出诊断。
+/// `missing_docs`：当前配置的模块缺少 `//!` 或公开项缺少 `///` 文档时发出诊断。
 ///
 /// 级别按 `allow`/`warn`/`deny`/`forbid` 属性的词法嵌套作用域解析；内建与生成
 /// 模块豁免——生成模块已在头部声明 `#![allow(missing_docs)]`，这里仍以路径前缀
@@ -495,7 +495,14 @@ fn lint_module_docs(
     {
         return;
     }
-    let Some(first) = module.file.items.as_slice(&module.arena.item_ids).first() else {
+    // 锚点同时决定词法 lint 级别，不能从被 cfg 裁掉的项继承 allow 或 deny。
+    let Some(first) = module
+        .file
+        .items
+        .as_slice(&module.arena.item_ids)
+        .iter()
+        .find(|&&item| module.configured.item_active(item))
+    else {
         return;
     };
     let span = module.arena.items[first.0 as usize].span.clone();

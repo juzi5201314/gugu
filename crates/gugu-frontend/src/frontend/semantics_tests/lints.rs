@@ -46,6 +46,23 @@ fn must_use_follows_checked_invocations_not_function_names() {
 }
 
 #[test]
+fn inactive_first_items_do_not_set_module_doc_lint_levels_or_locations() {
+    let source = include_str!("../fixtures/module_docs_inactive.gg");
+    let found = diagnostics(source);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].code(), crate::DiagnosticCode::MissingDocs);
+    assert_eq!(found[0].severity(), Severity::Error);
+    let span = found[0].span().expect("定位第一项启用的声明");
+    assert_eq!(
+        &source[span.start() as usize..span.end() as usize],
+        "fn main() {}"
+    );
+
+    let found = diagnostics(include_str!("../fixtures/module_docs_allowed.gg"));
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
 fn unused_reports_bindings_parameters_and_individual_imports() {
     let found = diagnostics(
         "use std.io.{print, println}\nfn f(x: int) int = 1\n\

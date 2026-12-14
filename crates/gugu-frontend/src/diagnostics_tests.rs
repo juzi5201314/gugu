@@ -14,7 +14,7 @@
 //! 非法签名、E0051 的两种宏失败、E0056 的 warn/allow/deny 三态）。绝大多数规则的输入
 //! 只产生一条主诊断；解析恢复（E0022/E0026）与 `?` 的非 `Try` 操作数（E0038）会同时
 //! 产生伴随诊断，这些行用 [`Expected::Diagnostic`] 的 `companions` 逐条登记，而不是放宽断言。
-// 表数据的字段只由慢档 `cases_match_the_compiler` 的 runner 读取；默认档只跑两个结构闸门。
+// 实际诊断逐行比对只在慢档运行；默认套件也要检查结构和分段覆盖。
 #![cfg_attr(
     not(feature = "slow-tests"),
     allow(dead_code, reason = "表字段与 runner 只在 slow-tests 下被读取")
@@ -1049,9 +1049,9 @@ const CASES: &[Case] = &[
         DiagnosticCode::LargeCopy,
         Input::Source {
             path: "src/main.gg",
-            text: "fn take(xs: [uint; 9]) { _ = xs }\nfn main() { take([0; 9]) }",
+            text: "//! 模块文档\nfn take(xs: [uint; 9]) { _ = xs }\nfn main() { take([0; 9]) }",
         },
-        (2, 18),
+        (3, 18),
         "src/main.gg",
         0,
         "超过 64 字节",
@@ -1060,16 +1060,16 @@ const CASES: &[Case] = &[
         DiagnosticCode::LargeCopy,
         Input::Source {
             path: "src/main.gg",
-            text: "fn take(xs: [uint; 9]) { _ = xs }\n#[allow(large_copy)]\nfn main() { take([0; 9]) }",
+            text: "//! 模块文档\nfn take(xs: [uint; 9]) { _ = xs }\n#[allow(large_copy)]\nfn main() { take([0; 9]) }",
         },
     ),
     error_row(
         DiagnosticCode::LargeCopy,
         Input::Source {
             path: "src/main.gg",
-            text: "#![deny(large_copy)]\nfn take(xs: [uint; 9]) { _ = xs }\nfn main() { take([0; 9]) }",
+            text: "//! 模块文档\n#![deny(large_copy)]\nfn take(xs: [uint; 9]) { _ = xs }\nfn main() { take([0; 9]) }",
         },
-        (3, 18),
+        (4, 18),
         "src/main.gg",
         0,
         "超过 64 字节",
@@ -1128,6 +1128,17 @@ const CASES: &[Case] = &[
         DiagnosticCode::MissingDocs,
         Input::Source {
             path: "src/main.gg",
+            text: "fn main() {}",
+        },
+        (1, 1),
+        "src/main.gg",
+        0,
+        "缺少 `//!` 模块文档",
+    ),
+    warning_row(
+        DiagnosticCode::MissingDocs,
+        Input::Source {
+            path: "src/main.gg",
             text: "//! 模块文档\npub fn f() {}\nfn main() {}\n",
         },
         (2, 8),
@@ -1139,9 +1150,9 @@ const CASES: &[Case] = &[
         DiagnosticCode::Unused,
         Input::Source {
             path: "src/main.gg",
-            text: "fn main() { let unused = 1 }",
+            text: "//! 模块文档\nfn main() { let unused = 1 }",
         },
-        (1, 17),
+        (2, 17),
         "src/main.gg",
         0,
         "unused：",
@@ -1150,9 +1161,9 @@ const CASES: &[Case] = &[
         DiagnosticCode::DeadCode,
         Input::Source {
             path: "src/main.gg",
-            text: "fn helper() {}\nfn main() {}",
+            text: "//! 模块文档\nfn helper() {}\nfn main() {}",
         },
-        (1, 4),
+        (2, 4),
         "src/main.gg",
         0,
         "dead_code：",
@@ -1183,9 +1194,9 @@ const CASES: &[Case] = &[
         DiagnosticCode::NonScreamingCase,
         Input::Source {
             path: "src/main.gg",
-            text: "const lower: int = 1\nfn main() {}",
+            text: "//! 模块文档\nconst lower: int = 1\nfn main() {}",
         },
-        (1, 7),
+        (2, 7),
         "src/main.gg",
         0,
         "non_screaming_case：",
@@ -1506,11 +1517,7 @@ fn all_is_dense_and_ascending() {
     }
 }
 
-/// 全部活体输入必须与实装诊断逐项一致。
-///
-/// `CASES` 表尾的单例整体编译约 0.6–2.9 秒，其余行不足 0.1 秒；重活行各自成段、
-/// 轻活行按十行成段，单个测试便远低于 3 秒上限。
-#[cfg(feature = "slow-tests")]
+/// 默认测试检查分组完整性；慢档另按组编译活体输入，较重的行单独成组。
 const CASE_GROUPS: &[&[usize]] = &[
     &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
     &[10, 11, 12, 13, 14, 15, 16, 17, 18, 19],
@@ -1519,7 +1526,7 @@ const CASE_GROUPS: &[&[usize]] = &[
     &[40, 41, 42, 43, 44, 45, 46, 47, 48, 49],
     &[50, 51, 52, 53, 54, 55, 56, 57, 58, 59],
     &[60, 61, 62, 63, 64, 66, 67, 68],
-    &[72, 73, 74, 75, 79, 80, 81, 82, 83, 84],
+    &[72, 73, 74, 75, 79, 80, 81],
     &[65],
     &[69],
     &[70],
@@ -1527,6 +1534,7 @@ const CASE_GROUPS: &[&[usize]] = &[
     &[76],
     &[77],
     &[78],
+    &[82, 83, 84, 85, 86],
 ];
 
 /// 核对一段契约表：段内每一行都逐项比对实装诊断。
@@ -1546,7 +1554,6 @@ fn run_case_group(group: usize) {
 }
 
 /// 分段必须恰好覆盖整张契约表：新增行没有落段时本测试失败。
-#[cfg(feature = "slow-tests")]
 #[test]
 fn case_groups_cover_every_row() {
     let mut covered = vec![false; CASES.len()];
@@ -1597,4 +1604,5 @@ case_group_tests! {
     cases_match_the_compiler_unused_must_use_00 = 12;
     cases_match_the_compiler_unused_must_use_01 = 13;
     cases_match_the_compiler_unused_must_use_02 = 14;
+    cases_match_the_compiler_style_lints = 15;
 }

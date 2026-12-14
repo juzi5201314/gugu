@@ -190,9 +190,9 @@ pub fn add(left: Point, right: Point) Point = Point {
 
 声明注释应是完整句子，并说明目的、前置条件、错误、panic、并发限制、资源寿命或 ABI 承诺中与调用者有关的部分。注释解释“为什么”而非复述下一行代码；临时决策应记录可移除条件和关联 issue，而不能用注释掩盖未实现行为。
 
-公共模块、公共函数、公共类型、公共字段、公共 trait、公共 trait 方法和公共常量应有有意义的 `///` 文档。编译器通过 `missing_docs` lint 报告缺失文档；生成模块和明确不对外承诺的内部项可以在其模块范围调整 lint 级别。
+模块说明使用 `//!`。公共函数、公共类型、公共字段、公共 trait、公共 trait 方法和公共常量应有有意义的 `///` 文档。编译器通过 `missing_docs` lint 报告缺失文档；生成模块和明确不对外承诺的内部项可以在其模块范围调整 lint 级别。
 
-`missing_docs` 只检查当前配置启用的声明。结构体和 union 中由 `cfg` 排除的公共字段不触发该 lint；切换配置后启用的字段重新参与检查。
+`missing_docs` 只检查当前配置启用的声明。结构体和 union 中由 `cfg` 排除的公共字段不触发该 lint；切换配置后启用的字段重新参与检查。模块缺少 `//!` 时，位置指向当前配置下第一条启用的声明；被排除声明的 lint 属性不改变这条诊断的级别。没有启用的声明时，不报告模块文档缺失。
 
 ## 命名与 API 风格
 
@@ -239,7 +239,7 @@ Gugu 标识符只能使用 ASCII 字母、数字和下划线；本章在此基�
 | `non_upper_camel_case` | `warn` | 类型、trait、枚举或枚举变体不符合 `UpperCamelCase` |
 | `non_screaming_case` | `warn` | `const` 或 `static` 不符合 `SCREAMING_SNAKE_CASE` |
 | `bad_initialism` | `warn` | initialism 在同一名称中大小写不一致 |
-| `missing_docs` | `warn` | 对外可见项缺少有意义的 `///` 文档 |
+| `missing_docs` | `warn` | 模块缺少 `//!` 文档或对外可见的声明缺少 `///` 文档 |
 | `long_line` | `warn` | 可拆分的代码行超过 100 列，或独立注释行超过 80 列 |
 | `use_order` | `warn` | `use` 区域不符合本章稳定排序 |
 
