@@ -1,0 +1,19 @@
+//! 预导入变体按枚举名上的显式实参确定载荷和未激活的分支。
+#![allow(dead_code, unused)]
+use std.io.{println}
+
+fn is_byte[T](x: Option[T]) bool {
+    _ = x
+    type_id[T]() == type_id[byte]()
+}
+fn pack[T](x: T) Result[byte, T] = Result[byte, T]::Err(x)
+
+fn main() {
+    let a = Option[byte]::Some(42)
+    let b = Result[byte, string]::Ok(7)
+    let c = Result[string, byte]::Err(9)
+    let d = Result[Option[byte], string]::Ok(Option[byte]::Some(11))
+    println(is_byte(a), ":", a.unwrap_or(0))
+    println(b, ":", c)
+    println(d, ":", pack(17))
+}

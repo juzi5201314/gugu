@@ -213,6 +213,8 @@ fn demo(x: int, y: int, p: Point) {
 
 泛型枚举可在枚举名后显式写类型实参再限定变体，如 `Either[int, string]::Left(42)`；实参按枚举声明顺序替换该变体载荷。显式实参的数量及种类必须与枚举声明一致：类型参数接收类型，`comptime` 参数接收编译期值；即使参数未用于变体载荷，也不能互换两类实参。无载荷与结构体式变体同样适用；省略实参时仍由构造上下文推断。
 
+这一规则也适用于预导入的 `Option` 与 `Result`。`Option[byte]::Some(42)` 的载荷是 `byte`；改成 `256` 会超出范围。`let x = Result[byte, string]::Ok(7)` 已经确定错误类型为 `string`，无需再标注。即使当前构造的是 `Ok`，外层也不能把错误类型改成 `bool`。不写枚举实参时，`Some(x)`、`Result::Ok(x)` 等仍可使用上下文推断。
+
 限定的元组式变体也可直接从载荷和后续使用推断。例如对 `enum Packet[T, comptime N: int] { Data([T; N]) }`，`let p = Packet::Data([byte(7); 3])` 得到 `Packet[byte, 3]`。若 `Outcome[T, E]::Ok` 只携带 `T`，可由之后的调用确定 `E`；若始终没有约束，构造仍报推断错误。
 
 用户枚举的变体不是另一层泛型函数。显式实参写在枚举名后，如 `Choice[int]::Hit(42)`；不能写成 `Choice[int]::Hit[bool](42)` 或 `Choice[int]::Hit::[bool](42)`。有上下文标注时同样不接受附在变体上的多余实参。无载荷的 `Choice[int]::Empty` 已经是值，也不能写 `Choice[int]::Empty::[bool]`。

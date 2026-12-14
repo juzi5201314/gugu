@@ -215,6 +215,31 @@ fn indexed_variant_calls_require_index_and_a_callable_result() {
 }
 
 #[test]
+fn prelude_constructors_keep_the_written_payload_and_inactive_type() {
+    let source = include_str!("fixtures/prelude_variant_types.gg");
+    assert_eq!(
+        stdout(source),
+        b"true:42\nOk(7):Err(9)\nOk(Some(11)):Err(17)\n"
+    );
+}
+
+#[test]
+fn outer_annotations_do_not_override_explicit_prelude_arguments() {
+    let source = include_str!("fixtures/prelude_variant_errors.gg");
+    assert_eq!(
+        errors(source),
+        [
+            "关联路径的类型实参数量不符",
+            "关联路径的类型实参数量不符",
+            "整数字面量超出目标类型范围",
+            "类型不一致：byte 与 int",
+            "类型不一致：byte 与 string",
+            "类型与 comptime 泛型实参种类不符",
+        ]
+    );
+}
+
+#[test]
 fn constructor_uses_the_payload_type_before_erasure() {
     let source = include_str!("fixtures/newtype_erasure.gg");
     assert_eq!(stdout(source), b"7:11:13:17\n");

@@ -129,6 +129,7 @@ impl Checker<'_, '_> {
                 }
                 return Ty::Never;
             }
+            explicit = self.explicit_constructor_type(path, &expr.span);
             let builtin_constructor = matches!(
                 parts.as_slice(),
                 ["Some"]
@@ -138,7 +139,12 @@ impl Checker<'_, '_> {
                     | ["Result", "Ok"]
                     | ["Result", "Err"]
             );
-            if builtin_constructor && let Some(name) = parts.last() {
+            // 只有省略类型头实参时才走快捷推断。写明的 Option / Result
+            // 与用户枚举共用下方的构造检查，未激活分支的类型也由实参给定。
+            if builtin_constructor
+                && explicit.is_none()
+                && let Some(name) = parts.last()
+            {
                 let wanted = match (expected, *name) {
                     (Some(Ty::Option(t)), "Some") | (Some(Ty::Result(t, _)), "Ok") => Some(&**t),
                     (Some(Ty::Result(_, e)), "Err") => Some(&**e),
@@ -171,7 +177,6 @@ impl Checker<'_, '_> {
                     ),
                 };
             }
-            explicit = self.explicit_constructor_type(path, &expr.span);
             // 单段值路径已经有局部绑定时，调用它（或它的下标），不要再猜同名构造器。
             let segments = self.arena().paths[path.0 as usize]
                 .segments

@@ -81,6 +81,10 @@ impl Model<'_> {
             return Ok(Some(ty));
         }
         let Ok(def) = self.resolve(module, prefix) else {
+            // 没有同名显式导入时，预导入枚举上写错的实参数量不能被调用上下文掩盖。
+            if !args.is_empty() && matches!(prefix, ["Option" | "Result"]) {
+                return Err(self.error_at(&node.span, "关联路径的类型实参数量不符"));
+            }
             return Ok(None);
         };
         if let Some(id) = self.nominal_index(def) {

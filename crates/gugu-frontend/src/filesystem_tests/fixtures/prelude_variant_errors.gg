@@ -1,0 +1,16 @@
+//! 不能靠外层标注或未使用的分支掩盖写错的实参。
+#![allow(dead_code, unused)]
+
+fn main() {
+    _ = Option[byte]::Some(256)
+    let a: Result[int, string] = Result[int, byte]::Ok(7)
+    let b: Result[int, string] = Result[byte, string]::Err("bad")
+    let c: Option[int] = Option[int, string]::None
+    let d: Result[int, string] = Result[int]::Ok(7)
+    let e: Result[int, string] = Result[int, 3]::Ok(7)
+    _ = a
+    _ = b
+    _ = c
+    _ = d
+    _ = e
+}
