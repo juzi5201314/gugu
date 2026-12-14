@@ -6,6 +6,54 @@ use super::super::{Project, support::package};
 use super::*;
 
 #[test]
+fn discovery_checks_the_effective_package_version_not_dependency_requirements() {
+    let root = TempDir::new().unwrap();
+    for (version, valid) in [
+        ("", false),
+        ("1.2", false),
+        ("01.2.3", false),
+        ("1.2.3-rc.01", false),
+        ("1.2.3+", false),
+        ("1.2.3-rc.1+009", true),
+    ] {
+        fs::write(
+            root.path().join("gugu.toml"),
+            format!("[workspace]\nmembers=[\"app\"]\n[workspace.package]\nversion={version:?}\n"),
+        )
+        .unwrap();
+        for field in [
+            format!("version = {version:?}"),
+            "version.workspace = true".into(),
+        ] {
+            let app = package(
+                &root,
+                "app",
+                &format!(
+                    "[package]\nname=\"app\"\n{field}\n[dependencies]\n\"acme/lib\"=\"1.2\"\n"
+                ),
+                &[("src/lib.gg", "")],
+            );
+            let result = Project::discover(&app);
+            if valid {
+                let project = result.unwrap();
+                assert_eq!(project.current_package().unwrap().version(), version);
+                assert_eq!(project.dependency_specs().unwrap().len(), 1);
+            } else {
+                let error = result.expect_err(&field);
+                assert!(
+                    matches!(
+                        &error,
+                        ProjectError::InvalidManifest { path, message }
+                        if path == &app.join("gugu.toml") && message.contains("[package].version")
+                    ),
+                    "{field}: {error}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn rejects_invalid_feature_names_even_before_activation() {
     let root = TempDir::new().unwrap();
     for (declaration, field) in [

@@ -280,6 +280,12 @@ pub(crate) fn build_package(
         })?
         .clone();
     validate_package_identity(package.owner.as_deref(), &name, manifest)?;
+    if let Some(version) = &package.version {
+        super::Version::parse(version).map_err(|reason| ProjectError::InvalidManifest {
+            path: manifest.to_owned(),
+            message: format!("[package].version 必须是完整的 SemVer：{reason}"),
+        })?;
+    }
     reject_std_dependency(&raw, manifest)?;
     let root = manifest.parent().expect("manifest has a parent");
     let root = fs::canonicalize(root).map_err(|error| ProjectError::Io {

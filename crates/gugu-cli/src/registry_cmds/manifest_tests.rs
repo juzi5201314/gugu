@@ -4,15 +4,19 @@ use gugu_compiler::{PackageFiles, Project};
 
 use super::validate_publish_manifest;
 
-fn fixture(fields: &str) -> (tempfile::TempDir, Project, PackageFiles) {
-    let root = tempfile::tempdir().unwrap();
-    fs::create_dir(root.path().join("src")).unwrap();
-    fs::write(root.path().join("src/lib.gg"), "").unwrap();
+fn write_manifest(root: &tempfile::TempDir, fields: &str) {
     fs::write(
         root.path().join("gugu.toml"),
         format!("[package]\nname = \"demo\"\n{fields}\n"),
     )
     .unwrap();
+}
+
+fn fixture(fields: &str) -> (tempfile::TempDir, Project, PackageFiles) {
+    let root = tempfile::tempdir().unwrap();
+    fs::create_dir(root.path().join("src")).unwrap();
+    fs::write(root.path().join("src/lib.gg"), "").unwrap();
+    write_manifest(&root, fields);
     let project = Project::discover(root.path()).unwrap();
     let files = PackageFiles::from_directory(root.path()).unwrap();
     (root, project, files)
@@ -20,6 +24,8 @@ fn fixture(fields: &str) -> (tempfile::TempDir, Project, PackageFiles) {
 
 #[test]
 fn publishing_requires_an_explicit_complete_registry_identity() {
+    // 先发现合法项目，再逐一核对归档里的字段；项目发现本身就会拒绝短版本。
+    let (root, project, _) = fixture("publish = true\nowner = \"acme\"\nversion = \"1.0.0\"");
     for (fields, missing) in [
         ("publish = true\nversion = \"1.0.0\"", "owner"),
         ("publish = true\nowner = \"acme\"", "version"),
@@ -32,7 +38,8 @@ fn publishing_requires_an_explicit_complete_registry_identity() {
             "publish",
         ),
     ] {
-        let (_root, project, files) = fixture(fields);
+        write_manifest(&root, fields);
+        let files = PackageFiles::from_directory(root.path()).unwrap();
         let error =
             validate_publish_manifest(project.current_package().unwrap(), &files).unwrap_err();
         assert!(error.contains(missing), "{error}");
