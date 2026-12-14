@@ -58,6 +58,28 @@ fn local_callable_and_indexed_value_override_a_same_named_constructor() {
 }
 
 #[test]
+fn prelude_constructor_names_do_not_hide_a_local_call_target() {
+    let source = include_str!("fixtures/prelude_local_call.gg");
+    assert_eq!(
+        stdout(source),
+        b"Some(42):Some(43):Some(42)\n84:43:47\nOk(42):Err(3)\n"
+    );
+}
+
+#[test]
+fn prelude_constructor_names_do_not_make_non_callables_callable() {
+    let source = include_str!("fixtures/prelude_local_errors.gg");
+    assert_eq!(
+        errors(source),
+        [
+            "调用目标不是函数：bool",
+            "调用目标不是函数：int",
+            "调用目标不是函数：string",
+        ]
+    );
+}
+
+#[test]
 fn non_callable_local_does_not_fall_back_to_a_constructor() {
     let source = include_str!("fixtures/local_constructor_error.gg");
     assert_eq!(errors(source), ["调用目标不是函数：bool"]);

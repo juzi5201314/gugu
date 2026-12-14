@@ -1,0 +1,23 @@
+//! 同名局部函数优先，仍可用限定路径调用预导入构造器。
+#![allow(non_snake_case)]
+use std.io.{println}
+
+fn inc(x: int) int = x + 1
+fn twice(x: int) int = x * 2
+fn apply(Ok: fn(int) int) int = Ok(42)
+fn wrap(x: int) Option[int] = Some(x + 1)
+
+fn main() {
+    let a = Some(42)
+    let Some = wrap
+    let b: Option[int] = Some(42)
+    println(a, ":", b, ":", Option::Some(42))
+    let Ok: [fn(int) int; 2] = [inc, twice]
+    let i = 1
+    let offset = 5
+    let Err = fn(x: int) int = x + offset
+    println(Ok[i](42), ":", apply(inc), ":", Err(42))
+    let c: Result[int, int] = Result::Ok(42)
+    let d: Result[int, int] = Result[int, int]::Err(3)
+    println(c, ":", d)
+}

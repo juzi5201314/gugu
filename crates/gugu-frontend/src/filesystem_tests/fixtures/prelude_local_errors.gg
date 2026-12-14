@@ -1,0 +1,14 @@
+//! 非函数的同名绑定也不能回退成预导入构造器。
+#![allow(non_snake_case, unused)]
+
+fn main() {
+    let Some = false
+    let Ok: int = 42
+    let Err = "oops"
+    let a: Option[int] = Some(42)
+    let b: Result[int, int] = Ok(42)
+    let c: Result[int, int] = Err(42)
+    _ = a
+    _ = b
+    _ = c
+}

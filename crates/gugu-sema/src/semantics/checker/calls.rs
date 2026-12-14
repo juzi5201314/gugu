@@ -129,6 +129,11 @@ impl Checker<'_, '_> {
                 }
                 return Ty::Never;
             }
+            // 单段值路径已经有局部绑定时，调用它（或它的下标），不要再猜同名构造器。
+            let segments = self.arena().paths[path.0 as usize]
+                .segments
+                .as_slice(&self.arena().segments);
+            let local = matches!(segments, [only] if self.state.names.contains_key(&only.name));
             explicit = self.explicit_constructor_type(path, &expr.span);
             let builtin_constructor = matches!(
                 parts.as_slice(),
@@ -141,7 +146,8 @@ impl Checker<'_, '_> {
             );
             // 只有省略类型头实参时才走快捷推断。写明的 Option / Result
             // 与用户枚举共用下方的构造检查，未激活分支的类型也由实参给定。
-            if builtin_constructor
+            if !local
+                && builtin_constructor
                 && explicit.is_none()
                 && let Some(name) = parts.last()
             {
@@ -177,11 +183,6 @@ impl Checker<'_, '_> {
                     ),
                 };
             }
-            // 单段值路径已经有局部绑定时，调用它（或它的下标），不要再猜同名构造器。
-            let segments = self.arena().paths[path.0 as usize]
-                .segments
-                .as_slice(&self.arena().segments);
-            let local = matches!(segments, [only] if self.state.names.contains_key(&only.name));
             let newtype = if local {
                 None
             } else {
