@@ -30,6 +30,10 @@ pub struct FilterMap[I, F, U] { source: I, transform: F }
 pub struct Enumerate[I] { source: I, index: int }
 /// 按先左后右的顺序从两个游标取值。
 pub struct Zip[I, J] { left: I, right: J, done: bool }
+/// 跳过满足谓词的开头部分，之后直通剩余元素。
+pub struct SkipWhile[I, F] { source: I, predicate: F, skipping: bool }
+/// 读取满足谓词的开头部分，遇到首个不满足的元素后停止。
+pub struct TakeWhile[I, F] { source: I, predicate: F, done: bool }
 /// 跳过指定数量的元素后，按原顺序产生后续元素。
 pub struct Skip[I] { source: I, remaining: int }
 /// 产生指定数量的元素后，不再读取上游。
@@ -46,6 +50,10 @@ pub trait IterExt[T] {
     fn enumerate(self: Self) Enumerate[Self]
     /// 惰性配对两个迭代器；任一端首次结束后停止读取。
     fn zip[J: Iter](self: Self, other: J) Zip[Self, J]
+    /// 跳过连续满足谓词的前缀，保留首个不满足的元素。
+    fn skip_while[F: Fn(T) bool](self: Self, predicate: F) SkipWhile[Self, F]
+    /// 只产生连续满足谓词的前缀，读到首个不满足的元素后停止。
+    fn take_while[F: Fn(T) bool](self: Self, predicate: F) TakeWhile[Self, F]
     /// 首次读取时跳过前 n 个元素；n 为负数时立即 panic。
     fn skip(self: Self, n: int) Skip[Self]
     /// 至多读取 n 个元素；n 为负数时立即 panic。
@@ -80,6 +88,12 @@ impl[I: Iter] IterExt[I::Item] for I {
     fn enumerate(self: Self) Enumerate[I] = Enumerate[I] { source: self, index: 0 }
     fn zip[J: Iter](self: Self, other: J) Zip[I, J] {
         Zip[I, J] { left: self, right: other, done: false }
+    }
+    fn skip_while[F: Fn(I::Item) bool](self: Self, predicate: F) SkipWhile[I, F] {
+        SkipWhile[I, F] { source: self, predicate: predicate, skipping: true }
+    }
+    fn take_while[F: Fn(I::Item) bool](self: Self, predicate: F) TakeWhile[I, F] {
+        TakeWhile[I, F] { source: self, predicate: predicate, done: false }
     }
     fn skip(self: Self, n: int) Skip[I] {
         if n < 0 { panic("negative skip count") }
@@ -215,6 +229,41 @@ impl[I: Iter, J: Iter] Iter for Zip[I, J] {
 impl[I: Iter, J: Iter] IntoIter for Zip[I, J] {
     type Item = (I::Item, J::Item)
     type Iter = Zip[I, J]
+    fn into_iter(self: Self) Self = self
+}
+
+impl[I: Iter, F: Fn(I::Item) bool] Iter for SkipWhile[I, F] {
+    type Item = I::Item
+    fn next(self: &Self) Option[I::Item] {
+        if !self.skipping { return self.source.next() }
+        while let Some(value) = self.source.next() {
+            if !(self.predicate)(value) {
+                self.skipping = false
+                return Some(value)
+            }
+        }
+        None
+    }
+}
+impl[I: Iter, F: Fn(I::Item) bool] IntoIter for SkipWhile[I, F] {
+    type Item = I::Item
+    type Iter = SkipWhile[I, F]
+    fn into_iter(self: Self) Self = self
+}
+
+impl[I: Iter, F: Fn(I::Item) bool] Iter for TakeWhile[I, F] {
+    type Item = I::Item
+    fn next(self: &Self) Option[I::Item] {
+        if self.done { return None }
+        let value = self.source.next()?
+        if (self.predicate)(value) { return Some(value) }
+        self.done = true
+        None
+    }
+}
+impl[I: Iter, F: Fn(I::Item) bool] IntoIter for TakeWhile[I, F] {
+    type Item = I::Item
+    type Iter = TakeWhile[I, F]
     fn into_iter(self: Self) Self = self
 }
 

@@ -68,6 +68,8 @@ Some(42)
 
 只需要某一段时，`values.iter().skip(1).take(1)` 跳过 2、只产生 3，不读取 4。要收集结果可接 `.collect()`，也可以直接用 `for` 遍历。`skip(0)` 不跳过元素，`take(0)` 连上游的第一个元素也不会读取。
 
+只想跳过开头连续的偶数，可以用 `values.iter().skip_while(fn(n: int) bool = n % 2 == 0)`。对 2、3、4，它会返回 3 **和 4**，因为遇到 3 就停止判断。换成 `take_while` 则只得到开头的 2。
+
 用 `for (i, value) in values.iter().enumerate()` 同时取序号和值。编号取决于调用位置：`values.iter().skip(1).enumerate()` 从 `(0, 3)` 开始，`values.iter().enumerate().skip(1)` 则从 `(1, 3)` 开始。
 
 用 `zip` 把两个迭代器一一配对。若 `names` 是 `"tea,plum,unused".split(",")`，`quantities` 是依次产生 2、3 的迭代器，`for (name, n) in names.zip(quantities)` 会得到 `("tea", 2)` 和 `("plum", 3)`。两边长度不同时，以较短的一边为准。

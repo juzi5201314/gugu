@@ -66,6 +66,15 @@ fn zip_pairs_current_cursors_left_to_right_and_stops_at_the_shorter_input() {
 }
 
 #[test]
+fn prefix_adapters_stop_testing_after_the_first_false_and_resume_after_pauses() {
+    check_iterator_cases(
+        include_str!("fixtures/iter_prefixes.gg"),
+        &[("skip", 13), ("take", 132), ("compose", 24), ("empty", 0)],
+        &[],
+    );
+}
+
+#[test]
 fn enumerate_numbers_only_yielded_values_starting_at_the_current_cursor() {
     check_iterator_cases(
         include_str!("fixtures/iter_enumerate.gg"),

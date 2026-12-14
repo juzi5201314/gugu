@@ -1,0 +1,102 @@
+//! 只判断前缀；一旦遇到不符合条件的元素，后续不能重新进入判断。
+use std.io.{println}
+
+struct Pausing {
+    n: int
+}
+impl Iter for Pausing {
+    type Item = int
+    fn next(self: &Self) Option[int] {
+        self.n += 1
+        match self.n {
+            1 => Some(1), 2 => None, 3 => Some(3), 4 => Some(2), _ => None
+        }
+    }
+}
+
+fn skip() int {
+    let trace = 0
+    let source = Pausing {
+        n: 0
+    }
+    let fields = source.skip_while(fn(n: int) bool {
+        trace = trace * 10 + n
+        n < 3
+    })
+    if trace != 0 || fields.next() != None || trace != 1 {
+        return -1
+    }
+    if fields.next() != Some(3) || fields.next() != Some(2) {
+        return -2
+    }
+    if fields.next() != None || source.n != 0 {
+        return -3
+    }
+    trace
+}
+
+fn take() int {
+    let reads = 0
+    let trace = 0
+    let cursor = Pausing {
+        n: 0
+    }.map(fn(n: int) int {
+        reads += 1
+        if reads > 2 {
+            panic("不应继续读取")
+        }
+        n
+    })
+    let prefix = cursor.take_while(fn(n: int) bool {
+        trace = trace * 10 + n
+        n < 3
+    })
+    if reads != 0 || prefix.next() != Some(1) || trace != 1 {
+        return -1
+    }
+    if prefix.next() != None || reads != 1 {
+        return -2
+    }
+    if prefix.next() != None || prefix.next() != None {
+        return -3
+    }
+    trace * 10 + reads
+}
+
+fn compose() int {
+    let data = [0, 1, 2, 4, 1, 0]
+    let values = Vec[int]::from_slice(&data)
+    let fields = values.iter().skip_while(fn(n: int) bool = n < 2).take_while(fn(n: int) bool = n > 1)
+    values.clear()
+    let count = 0
+    for value in fields {
+        count = count * 10 + value
+    }
+    if fields.next() != Some(2) {
+        return -1
+    }
+    let nested: [Option[int]; 3] = [Some(0), None, Some(1)]
+    let items = Vec[Option[int]]::from_slice(&nested).iter()
+    if items.skip_while(fn(n: Option[int]) bool = n != None).next() != Some(None) {
+        return -2
+    }
+    if items.take_while(fn(n: Option[int]) bool = n != Some(1)).last() != Some(None) {
+        return -3
+    }
+    count
+}
+
+fn empty() int {
+    let items = Vec[int]::new().iter()
+    if items.skip_while(fn(_: int) bool = panic("不应判断")).next() != None {
+        return -1
+    }
+    if items.take_while(fn(_: int) bool = panic("不应判断")).next() != None {
+        return -2
+    }
+    0
+}
+
+fn main() {
+    println(skip(), ":", take(), ":", compose(), ":", empty())
+}
