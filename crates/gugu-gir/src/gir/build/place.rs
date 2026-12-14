@@ -103,6 +103,18 @@ impl Builder<'_> {
                 return Ok(());
             };
             self.emit_index_checks(id)?;
+            let index_local = if as_place
+                && matches!(
+                    self.owner.expressions[id.index()].kind,
+                    hir::ExprKind::Index { write: Some(_), .. }
+                ) {
+                // Vec 元素的子槽稍后还会写回，后续下标或右侧不能把它改指另一项。
+                let saved = self.saved_value(Place::local(index_local));
+                self.set_value(index, saved);
+                saved
+            } else {
+                index_local
+            };
             let parameters = self.dispatch_parameters(dispatch);
             let mut args = Vec::with_capacity(2);
             for (position, (local, expression)) in [(base_local, base), (index_local, index)]

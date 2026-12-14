@@ -1,4 +1,5 @@
 //! 从冻结 HIR owner 构造 generic GIR body。
+mod assignment;
 mod calls;
 mod checks;
 mod cleanup;

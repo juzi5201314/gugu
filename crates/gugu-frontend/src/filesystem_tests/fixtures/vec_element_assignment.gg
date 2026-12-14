@@ -1,0 +1,67 @@
+//! Vec 的嵌套写入固定原句柄和下标，只覆盖目标槽，保留兄弟字段。
+use std.io.{println}
+
+struct Row {
+    cells: [int; 2],
+    tag: int,
+}
+
+fn mark(trace: &int, n: int) int {
+    *trace = *trace * 10 + n;
+    0
+}
+
+fn update(rows: &Vec[Row], trace: &int) int {
+    _ = mark(trace, 3)
+    rows[0] = Row {
+        cells: [40, 8], tag: 7
+    }
+    4
+}
+fn order() int {
+    let rows = Vec[Row]::new()
+    rows.push(Row {
+        cells: [2, 3], tag: 5
+    })
+    let alias = rows
+    let old = rows.iter()
+    let trace = 0
+    rows[mark(&trace, 1)].cells[mark(&trace, 2)] += update(&alias, &trace)
+    let Some(previous) = old.next() else {
+        return -1
+    }
+    if previous.cells != [2, 3] || previous.tag != 5 {
+        return -2
+    }
+    let item = alias[0]
+    trace * 1000 + item.cells[0] * 100 + item.cells[1] * 10 + item.tag
+}
+fn choose() int {
+    let rows = Vec[([int; 2], int)]::new()
+    rows.push(([1, 2], 3))
+    rows.push(([4, 5], 6))
+    let target = rows
+    let index = 0
+    target[index].0[1] = {
+        index = 1
+        target = Vec[([int; 2], int)]::new()
+        rows[0].1 = 7
+        9
+    }
+    if !target.is_empty() || index != 1 || rows[1].0[1] != 5 {
+        return -1
+    }
+    rows[0].0[1] * 10 + rows[0].1
+}
+fn nested_index() int {
+    let rows = Vec[[int; 2]]::new()
+    rows.push([1, 2])
+    rows[0][{
+        rows[0] = [7, 8];
+        0
+    }] += 1
+    rows[0][0] * 10 + rows[0][1]
+}
+fn main() {
+    println(order(), ":", choose(), ":", nested_index())
+}

@@ -323,7 +323,7 @@ TypeCheck query 输入覆盖规范路径、源码内容、cfg 和稳定名称解
 
 条件中的 `let` 由解析器表示为仅含该语句且没有尾表达式的块。`AstArena::condition_part` 为类型检查、常量求值和 HIR lowering 提供同一条件视图，不新增序列化节点。
 
-`TypeCheck` 与 `LowerHir` 的 query 版本独立于 HIR Module schema。comptime evaluator revision 为 41，并进入 registry 摘要，使早期常量及源码宏诊断重算。诊断位置或 lowering 行为变化必须更新对应版本，不能仅依赖用户源码摘要触发失效。
+`TypeCheck` 与 `LowerHir` 的 query 版本独立于 HIR Module schema。comptime evaluator revision 为 46，并进入 registry 摘要，使早期常量及源码宏诊断重算。诊断位置或 lowering 行为变化必须更新对应版本，不能仅依赖用户源码摘要触发失效。
 
 镜像计划只从冻结 HIR 读取入口、owner 数量和域隔离的 BLAKE3 指纹；原先仅生成 `main -> ReturnUnit` 的 `ir.rs` 已删除。GIR cleanup CFG 已接入；外部桥接执行和汇编机器编码尚未物化。隐藏类型只向布局和单态化揭露，外部调用按声明约束检查；运行时稠密 TypeId 分配属于冻结类型集合，vtable 物化和实际容器分配属于后续 lowering。
 
@@ -411,6 +411,8 @@ HIR 保留对诊断有价值的 `if`、`match`、循环、`try`、`async`、`sel
 | 返回位置 `impl Trait` | owner 下的独立 opaque 定义 |
 
 Vec 的下标选择只接受来自内建 `std.vec` 模块的 `Vec` 定义；用户同名类型仍走自己的 `Index` 契约。安全下标选择有越界检查的私有固有方法，unsafe 下标选择省略边界检查的方法；这些方法不作为用户可调用的标准库 API。二者都复用现有 Vec 索引页与更新路径，保持共享身份和迭代快照；GIR 统一消费已选择的读写派发，不暴露底层页地址。复合赋值在同一接收者、下标上读取一次，再执行运算和写回。
+
+`TypeCheck` 46 为 Vec 元素的内联字段、元组和定长数组投影赋值同时选择读、写派发，不为用户 `Index` 或经过引用的投影合成额外调用。`BuildGenericGir` 44 在求值每级下标时保存当前位置；内层下标可能替换整项，复合赋值在所有下标确定后才取旧字段。提交时重新取得同一逻辑槽的当前元素，只合入本次写入的投影，再用所选方法写回。重新取得元素不重新执行接收者和下标表达式。
 
 `async`、`select` 和 `defer` 在 HIR中保留专用节点，并各自携带由[表达式规范](../spec/expressions.md)生成的一次求值、出口和提交/cleanup计划；GIR只能消费该计划，不能按节点名重新解释随机、公平、取消或展开语义。
 

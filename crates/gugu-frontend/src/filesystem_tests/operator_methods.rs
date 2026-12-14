@@ -249,6 +249,14 @@ fn constant_full_width_literals_and_arithmetic_match_runtime() {
 }
 
 #[test]
+fn vec_field_assignments_commit_only_the_selected_projection() {
+    check_order(
+        include_str!("fixtures/vec_element_assignment.gg"),
+        b"123687:97:88\n",
+    );
+}
+
+#[test]
 fn assignment_preserves_place_and_old_value_across_rhs_mutations() {
     check_order(
         include_str!("fixtures/assignment_places.gg"),

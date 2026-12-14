@@ -215,7 +215,7 @@ impl Checker<'_, '_> {
                     if !self.require_mutable_binding(self.place_root(place), &stmt.span) {
                         return;
                     }
-                    let left = self.place(place, op != AssignOp::Assign);
+                    let left = self.assignment_place(place, op != AssignOp::Assign, &stmt.span);
                     let trait_assignment =
                         op != AssignOp::Assign && !self.is_number(&left) && left != Ty::String;
                     let right = self.expression(

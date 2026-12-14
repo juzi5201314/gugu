@@ -221,6 +221,54 @@ impl Checker<'_, '_> {
         }
     }
 
+    /// 为 Vec 元素的内联子槽记录额外写回；读取和取引用仍然只选择读取派发。
+    pub(super) fn assignment_place(&mut self, id: ExprId, read: bool, span: &Span) -> Ty {
+        let first_type = self.expressions.len();
+        let first_dispatch = self.dispatches.len();
+        let ty = self.place(id, read);
+        if self.dispatches[first_dispatch..]
+            .iter()
+            .any(|dispatch| self.model.vec_module(&dispatch.self_ty).is_some())
+        {
+            self.projected_vec_writeback(id, first_type, span);
+        }
+        ty
+    }
+
+    fn projected_vec_writeback(&mut self, mut id: ExprId, first: usize, span: &Span) {
+        let mut projected = false;
+        let mut types = self.expressions[first..].iter().rev();
+        loop {
+            let (base, indexed) = match self.arena().exprs[id.0 as usize].kind {
+                ExprKind::Paren(inner) => {
+                    id = inner;
+                    continue;
+                }
+                ExprKind::Field { base, .. } | ExprKind::TupleField { base, .. } => (base, false),
+                ExprKind::Index { base, .. } => (base, true),
+                _ => return,
+            };
+            let Some((_, ty)) = types.find(|(expr, _)| *expr == base) else {
+                return;
+            };
+            let ty = self.resolve(ty);
+            if indexed && self.model.vec_module(&ty).is_some() {
+                if projected {
+                    self.dispatch_index(id, &ty, true, span);
+                }
+                return;
+            }
+            // 经过引用、切片或另一集合后，修改的是它指向的槽，不是外层 Vec 的元素值。
+            if matches!(ty, Ty::Ref(_) | Ty::Ptr(_) | Ty::Slice(_))
+                || indexed && !matches!(ty, Ty::Array(..))
+            {
+                return;
+            }
+            projected = true;
+            id = base;
+        }
+    }
+
     pub(super) fn index_writeback(&mut self, id: ExprId, span: &Span) {
         let target = self
             .dispatches
