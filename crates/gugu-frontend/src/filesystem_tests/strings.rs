@@ -117,7 +117,7 @@ fn check_bytes_slices_and_iterators(target: TargetName) {
     );
     assert_eq!(
         run_case(&compiled, "main"),
-        "ll\nhello\n0\n108\n108\ntrue\ntrue\ntrue\n169\n"
+        "ll\nhello\n0\n108\n108\ntrue\ntrue\ntrue\n169\n169\n255\n0\n42\ntrue\n"
     );
     for entry in ["negative_start", "reversed_range", "past_end"] {
         let error = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

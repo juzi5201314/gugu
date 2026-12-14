@@ -434,6 +434,12 @@ impl IntoIter for BytesIter {
     fn into_iter(self: Self) BytesIter = self
 }
 
+impl IntoIter for Bytes {
+    type Item = byte
+    type Iter = BytesIter
+    fn into_iter(self: Self) BytesIter = self.iter()
+}
+
 // 合法标量返回正长度；非法序列返回 maximal subpart 的负长度。
 fn utf8_width(source: &[byte], start: int) int {
     let first = uint(source[start])

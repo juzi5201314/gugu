@@ -53,6 +53,7 @@
 | 取字节数 | `s.len()` | `8` |
 | 判断是否全为 ASCII | `s.is_ascii()`、`s.bytes_view().slice(0..1).is_ascii()` | `false`、`true` |
 | 读第一个字节 | `s.byte_at(0)` | `Some(65)` |
+| 遍历原始字节 | `for b in s.bytes_view() { … }` | 按 UTF-8 编码依次得到 8 个 `byte` |
 | 读第二个 Unicode 标量 | `s.char_at(1)` | `Some('茶')` |
 | 读第三个 Unicode 标量 | `s.char_at(2)` | `Some('🍵')` |
 | 读不存在的第四个标量 | `s.char_at(3)` | `None` |

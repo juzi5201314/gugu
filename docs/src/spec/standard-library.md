@@ -303,7 +303,9 @@ fn thaw(self: &Self) ByteBuffer
 
 `Bytes.split` 遵循相同的非重叠匹配和空项保留规则，每项都是原视图内的只读区间。分隔符为空时，首尾仍为空区间，中间逐个产生长度为 1 的 byte 区间，不尝试解码 UTF-8。
 
-`slice(range)` 返回共享同一不可变 backing 的半开区间快照，区间相对于当前 Bytes，嵌套 slice 仍不复制 byte。必须满足 `0 <= range.start <= range.end <= len()`，否则 panic；空区间合法，byte 边界不要求对齐 UTF-8 字符。`iter()` 返回按索引顺序复制 byte 的迭代器，实现 `Iter[Item = byte]` 和 `IntoIter`，可用于 `for byte in bytes.iter()`；迭代器保留创建时快照，耗尽后的 `next()` 始终返回 `None`。
+`slice(range)` 返回共享同一不可变 backing 的半开区间快照，区间相对于当前 Bytes，嵌套 slice 仍不复制 byte。必须满足 `0 <= range.start <= range.end <= len()`，否则 panic；空区间合法，byte 边界不要求对齐 UTF-8 字符。`iter()` 返回按索引顺序复制 byte 的迭代器，实现 `Iter[Item = byte]` 和 `IntoIter`，迭代器保留创建时快照，耗尽后的 `next()` 始终返回 `None`。
+
+`Bytes` 本身也实现 `IntoIter`，`Item` 为 `byte`。`for b in data` 与 `for b in data.iter()` 均按当前区间从头读取，每次转换创建独立游标，不解码 UTF-8。循环中给原变量重新赋值，不会更换正在遍历的区间。
 
 ## 可变 `ByteBuffer`
 
