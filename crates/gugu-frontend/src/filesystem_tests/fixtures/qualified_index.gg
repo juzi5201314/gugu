@@ -1,0 +1,24 @@
+//! 类型实参与无载荷变体下标分别解析，取下标有可观察的求值次数。
+#![allow(dead_code, unused)]
+use std.io.{println}
+
+enum Lookup[T] { Front, Back(T) }
+impl[T] Index for Lookup[T] {
+    type Output = int
+    fn index(self: &Self, i: int) int = i + 40
+    fn index_set(self: &Self, _i: int, _v: int) {}
+}
+fn next(n: &int) int {
+    *n += 1
+    2
+}
+
+fn main() {
+    let count = 0
+    let first: int = Lookup[int]::Front[next(&count)]
+    let second: int = Lookup[bool]::Front[3]
+    let slots = [4, 5, 6]
+    let last: int = Lookup[byte]::Front[slots[2]]
+    println(first, ":", count, ":", second)
+    println(Lookup[int]::Front[slots[0]], ":", (Lookup[int]::Front)[5], ":", last)
+}

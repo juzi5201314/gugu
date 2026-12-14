@@ -1,0 +1,4 @@
+fn main() {
+    _ = Lookup[int]::Front[next(0)]
+    _ = Text[string]::LABEL[1..3]
+}

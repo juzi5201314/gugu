@@ -1,0 +1,13 @@
+//! 下标得到元素而非变体本身；缺少 Index 也不能跳过检查。
+#![allow(unused,dead_code)]
+enum Lookup[T] { Front, Back(T) }
+impl[T] Index for Lookup[T] {
+    type Output = int
+    fn index(self: &Self, i: int) int = i
+    fn index_set(self: &Self, _i: int, _v: int) {}
+}
+fn main() {
+    let wrong: Lookup[int] = Lookup[int]::Front[2]
+    _ = Lookup[int]::Front[false]
+    _ = Option[int]::None[2]
+}

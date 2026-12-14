@@ -655,15 +655,10 @@ impl Parser<'_> {
 
     fn parse_path_primary(&mut self) -> ExprId {
         let mark = self.start();
-        let path = if self.looks_like_type_path_generics() {
-            let path = self.parse_path_with_args();
-            if self.at(TokenKind::LParen) {
-                self.retain_call_indices(path);
-            }
-            path
-        } else {
-            self.parse_path()
-        };
+        let path = self.parse_expression_path();
+        if self.at(TokenKind::LParen) {
+            self.retain_call_indices(path);
+        }
         if self.starts_record_literal(self.current()) {
             self.bump();
             let fields = self.parse_field_expr_list();
@@ -715,49 +710,27 @@ impl Parser<'_> {
         self.allow_struct && token.kind == TokenKind::LBrace && !self.leading_newline(token)
     }
 
-    fn looks_like_type_path_generics(&self) -> bool {
-        if !self.at(TokenKind::Ident) {
-            return false;
-        }
-        let mut index = self.cursor + 1;
-        while index < self.tokens.len() {
-            match self.tokens[index].kind {
-                TokenKind::PathSep | TokenKind::Dot => {
-                    index += 1;
-                    if self
-                        .tokens
-                        .get(index)
-                        .is_none_or(|token| token.kind != TokenKind::Ident)
-                    {
-                        return false;
+    // 只前瞻当前段，避免把 T[A]::Value[i] 的 i 当成 Value 的泛型实参。
+    // 实参之后还有限定路径、调用或记录构造时，保留原先的候选解析。
+    pub(super) fn expression_path_arguments(&self) -> bool {
+        let mut depth = 0_u32;
+        for (offset, token) in self.tokens[self.cursor..].iter().enumerate() {
+            match token.kind {
+                TokenKind::LBracket => depth += 1,
+                TokenKind::RBracket => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return self
+                            .tokens
+                            .get(self.cursor + offset + 1)
+                            .is_some_and(|next| {
+                                matches!(next.kind, TokenKind::PathSep | TokenKind::LParen)
+                                    || self.starts_record_literal(*next)
+                            });
                     }
-                    index += 1;
                 }
-                TokenKind::LBracket => {
-                    let mut depth = 0_u32;
-                    for (offset, token) in self.tokens[index..].iter().enumerate() {
-                        match token.kind {
-                            TokenKind::LBracket => depth += 1,
-                            TokenKind::RBracket => {
-                                depth = depth.saturating_sub(1);
-                                if depth == 0 {
-                                    return self.tokens.get(index + offset + 1).is_some_and(
-                                        |next| {
-                                            matches!(
-                                                next.kind,
-                                                TokenKind::PathSep | TokenKind::LParen
-                                            ) || self.starts_record_literal(*next)
-                                        },
-                                    );
-                                }
-                            }
-                            TokenKind::Eof => return false,
-                            _ => {}
-                        }
-                    }
-                    return false;
-                }
-                _ => return false,
+                TokenKind::Eof => return false,
+                _ => {}
             }
         }
         false

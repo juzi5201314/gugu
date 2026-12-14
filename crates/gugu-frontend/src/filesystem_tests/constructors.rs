@@ -117,6 +117,25 @@ fn enum_constructors_do_not_ignore_arguments_attached_to_variants() {
 }
 
 #[test]
+fn indexing_a_qualified_variant_uses_index_and_evaluates_its_argument_once() {
+    let source = include_str!("fixtures/qualified_index.gg");
+    assert_eq!(stdout(source), b"42:1:43\n44:45:46\n");
+}
+
+#[test]
+fn indices_on_qualified_values_do_not_disappear_from_type_checking() {
+    let source = include_str!("fixtures/qualified_index_errors.gg");
+    assert_eq!(
+        errors(source),
+        [
+            "没有适用的 Index 实现",
+            "类型不一致：bool 与 int",
+            "类型不一致：int 与 Lookup[int]",
+        ]
+    );
+}
+
+#[test]
 fn constructor_uses_the_payload_type_before_erasure() {
     let source = include_str!("fixtures/newtype_erasure.gg");
     assert_eq!(stdout(source), b"7:11:13:17\n");

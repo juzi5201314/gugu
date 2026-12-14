@@ -11,6 +11,13 @@ type Checkpoint = (usize, u32, usize, ArenaLens);
 
 const MAX_TY_DEPTH: u32 = 256;
 
+// 表达式路径要逐段判定方括号：类型头的实参不决定后面值的下标。
+enum PathMode {
+    Plain,
+    Type,
+    Expression,
+}
+
 impl Parser<'_> {
     pub(super) fn at_type_start(&self) -> bool {
         matches!(
@@ -380,19 +387,29 @@ impl Parser<'_> {
     }
 
     pub(super) fn parse_path(&mut self) -> super::super::ast::PathId {
-        self.parse_path_common(false)
+        self.parse_path_common(PathMode::Plain)
     }
 
     pub(super) fn parse_path_with_args(&mut self) -> super::super::ast::PathId {
-        self.parse_path_common(true)
+        self.parse_path_common(PathMode::Type)
     }
 
-    fn parse_path_common(&mut self, with_args: bool) -> super::super::ast::PathId {
+    pub(super) fn parse_expression_path(&mut self) -> super::super::ast::PathId {
+        self.parse_path_common(PathMode::Expression)
+    }
+
+    fn parse_path_common(&mut self, mode: PathMode) -> super::super::ast::PathId {
         let mark = self.start();
         let mut segments = Vec::new();
         let mut segment = self.expect_path_ident();
         loop {
-            if with_args && self.at(TokenKind::LBracket) {
+            if self.at(TokenKind::LBracket)
+                && match mode {
+                    PathMode::Plain => false,
+                    PathMode::Type => true,
+                    PathMode::Expression => self.expression_path_arguments(),
+                }
+            {
                 segment.args = self.parse_generic_args_optional();
             }
             segments.push(segment);

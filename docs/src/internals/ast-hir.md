@@ -313,6 +313,7 @@ parser 必须满足：
 - 记录字段简写没有独立的 AST 值表达式。HIR 从原局部槽读取转换前的类型，再与声明字段类型共用显式值的调整分类、输出类型和效果标记，不能直接按目标表示读取局部槽。`LowerHir` schema 25 使缺少这些调整的旧 owner 失效。
 - 未限定的用户构造器遇到同名局部时走普通值调用，保留实参检查、读取和捕获。直接构造没有单独的 callee 值类型；已有 callee 类型的调用不得因结果类型与同名构造器相符而改写为构造。`TypeCheck` schema 53、`LowerHir` schema 26 使旧的目标选择与错误降级结果失效。
 - 对可能是下标调用的末段单实参，解析器把兼有类型和值两种读法的路径保留为表达式路径，包括带括号、字段与嵌套下标的情形。类型位置仍按路径形成类型；值位置的每层下标有独立的 `ExprId`，复用普通下标检查和 HIR 形成。下标自身的 `Index` 或 `Vec` 派发只供取值；只有方法形状的调用头才能改写派发签名并将它用作外层调用目标。`LowerHir` schema 升至 28。
+- 表达式路径逐段判定方括号用途，类型路径仍按类型语法解析。遇到 `Lookup[int]::Front[i]` 时只把 `[int]` 绑定到类型头，余下的 `[i]` 交回后缀解析器生成普通下标节点；不把下标藏进末段的泛型参数表。
 - 动态 `Dispatch` 保存对象安全接口和成员序号，不携带静态 callable/impl。`Reflection` 保存 `is`、`downcast`、`downcast_copy` 的精确目标类型与符号化 TypeId 操作，恢复类型不得穿透既有接口对象。
 - `MemoryOperation` 保存标准内存原语、源/目标类型与按源码求值的实参 ID；`MaybeUninit` 有独立语义类型，不伪装成已初始化的 T。内建类型的项导入与别名先按定义身份恢复规范路径，确保 `LocalArena::new` 等关联入口始终登记原语，用户同名类型不受影响。按位操作的管理属性及大小条件在同一布局模型检查。
 - `RuntimeOperation` 保存规范路径登记的 `OwnershipPublish` / `RootPublish`、AST callee ID、收敛后的句柄类型与目标位置/值的实参 ID；位置检查与闭包捕获传播在 body checker 完成。HIR 将其记录为带 `WRITE` effect 的 `Builtin::Runtime`，不把 intrinsic 路径当作普通 callable。旧 TypeCheck schema 缺少此表，必须重算。

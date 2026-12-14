@@ -69,6 +69,29 @@ fn explicit_calls_leave_type_app_only_for_standalone_values() {
 }
 
 #[test]
+fn qualified_values_can_have_an_index_after_the_generic_owner() {
+    let source = include_str!("fixtures/qualified_index.gg");
+    let (parsed, _) = parse_source(source);
+    let arena = &parsed.arena;
+    let mut bases = Vec::new();
+    for expr in &arena.exprs {
+        let ExprKind::Index { base, .. } = expr.kind else {
+            continue;
+        };
+        let ExprKind::Path(path) = arena.exprs[base.0 as usize].kind else {
+            panic!("下标左侧应保留原路径");
+        };
+        let node = &arena.paths[path.0 as usize];
+        let segments = node.segments.as_slice(&arena.segments);
+        assert_eq!(segments.len(), 2);
+        assert_eq!(segments[0].args.len, 1);
+        assert_eq!(segments[1].args.len, 0);
+        bases.push(&source[node.span.start() as usize..node.span.end() as usize]);
+    }
+    assert_eq!(bases, ["Lookup[int]::Front", "Text[string]::LABEL"]);
+}
+
+#[test]
 fn callable_index_paths_keep_an_expression_for_each_selector() {
     let (parsed, _) = parse_source(include_str!("fixtures/call_indices.gg"));
     let args = &parsed.arena.generic_args;
