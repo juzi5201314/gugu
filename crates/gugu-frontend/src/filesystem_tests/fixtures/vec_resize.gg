@@ -1,0 +1,108 @@
+//! 重复填充保留原前缀，每次写入只改变对应位置。
+use std.io.{println}
+
+fn pages() int {
+    let source = [1, 2, 3, 4, 5, 6, 7]
+    let data = Vec[int]::from_slice(&source)
+    let alias = data
+    let before = data.iter()
+    alias.resize(73, 8)
+    if data.len() != 73 || data.get(6) != Some(7) || data.get(7) != Some(8) {
+        return -1
+    }
+    let full = data.iter()
+    if !data.set(8, 91) || alias.get(16) != Some(8) || alias.get(72) != Some(8) {
+        return -2
+    }
+    data.resize(9, 0)
+    data.resize(9, 3)
+    if data.pop() != Some(91) {
+        return -3
+    }
+    alias.resize(65, 4)
+    let extra = [5, 6]
+    data.extend_from_slice(&extra)
+    if data.get(7) != Some(8) || data.get(8) != Some(4) || data.get(64) != Some(4) {
+        return -4
+    }
+    if before.next_back() != Some(7) || before.count() != 6 {
+        return -5
+    }
+    if full.nth(8) != Some(8) || full.next_back() != Some(8) || full.count() != 72 {
+        return -6
+    }
+    alias.len()
+}
+
+struct Token {
+    calls: &int
+}
+impl Clone for Token {
+    fn clone(self: &Self) Self {
+        *self.calls += 1
+        Self {
+            calls: self.calls
+        }
+    }
+}
+fn repeated() int {
+    let calls = 0
+    let factory = 0
+    let values = Vec[Token]::new()
+    values.resize(17, {
+        factory += 1;
+        Token {
+            calls: &calls
+        }
+    })
+    if calls != 0 || factory != 1 {
+        return -1
+    }
+    let copy = values.clone()
+    values.resize(0, {
+        factory += 1;
+        Token {
+            calls: &calls
+        }
+    })
+    if copy.len() != 17 || !values.is_empty() || factory != 2 {
+        return -2
+    }
+    calls
+}
+
+fn handles() int {
+    let n = 7
+    let data = Vec[Option[&int]]::new()
+    data.resize(9, Some(&n))
+    data.resize(18, None)
+    n = 8
+    let prior = data.iter()
+    data.clear()
+    data.resize(1, None)
+    let Some(now) = data.get(0) else {
+        return -1
+    }
+    let Some(last) = prior.next_back() else {
+        return -2
+    }
+    if now.is_some() || last.is_some() {
+        return -3
+    }
+    let sum = 0
+    for value in prior {
+        if let Some(p) = value {
+            sum += *p
+        }
+    }
+    sum
+}
+
+#[used]
+fn negative() {
+    Vec[int]::new().resize(-1, 0)
+}
+
+fn main() {
+    println(pages(), ":", repeated(), ":", handles())
+}

@@ -24,9 +24,7 @@ impl[T] Vec[T] {
     pub fn from_slice(values: &[T]) Self {
         let length = values.len()
         if length == 0 { return Self::new() }
-        let level: uint = 0
-        let last = uint(length - 1)
-        while level < 20 && last >> ((level + 1) * 3) != 0 { level += 1 }
+        let level = growth_level(length, 0)
         let state = VecState { root: pack(values, level), level, length }
         Self { state: &state }
     }
@@ -36,9 +34,7 @@ impl[T] Vec[T] {
         let old = self.len()
         if values.len() > 9223372036854775807 - old { panic("Vec 长度溢出") }
         let length = old + values.len()
-        let level = self.state.level
-        let last = uint(length - 1)
-        while level < 20 && last >> ((level + 1) * 3) != 0 { level += 1 }
+        let level = growth_level(length, self.state.level)
         self.state.root = if old == 0 { pack(values, level) } else {
             append_page(self.state.root, self.state.level, level, old, values)
         }
@@ -96,6 +92,23 @@ impl[T] Vec[T] {
         self.truncate(index)
         value
     }
+    /// 保留原有前缀，新增位置按传值规则填入 value，不调用元素的 clone。
+    pub fn resize(self: &Self, n: int, value: T) {
+        if n < 0 { panic("negative resize length") }
+        let old = self.len()
+        if n <= old { self.truncate(n); return }
+        if n - old == 1 { self.push(value); return }
+        let level = growth_level(n, self.state.level)
+        let capacity = uint(1) << ((level + 1) * 3)
+        let root = repeated_page(level, value)
+        if uint(n) < capacity { root = retain_prefix(root, level, uint(n), capacity) }
+        if old != 0 {
+            root = preserve_prefix(self.state.root, self.state.level, root, level, old)
+        }
+        self.state.root = root
+        self.state.level = level
+        self.state.length = n
+    }
     /// 保留前 n 个元素；不扩展长度，不影响已经创建的迭代快照。
     pub fn truncate(self: &Self, n: int) {
         if n < 0 { panic("negative truncate length") }
@@ -132,6 +145,13 @@ impl[T] Vec[T] {
         index: 0, length: self.state.length, level: u8(self.state.level), back_ready: false,
     }
 }
+// 仅用于非空构造和单向增长，层级 20 已覆盖 int 的所有非负下标。
+fn growth_level(length: int, current: uint) uint {
+    let level = current
+    let last = uint(length - 1)
+    while level < 20 && last >> ((level + 1) * 3) != 0 { level += 1 }
+    level
+}
 // 每页只构造一次。传入的区间总是非空，且不超过当前层级的容量。
 fn pack[T](values: &[T], level: uint) &VecPage[T] {
     if level == 0 {
@@ -154,6 +174,19 @@ fn pack[T](values: &[T], level: uint) &VecPage[T] {
         &page
     }
 }
+// 原树较浅时，整个根只占新树第一个分支。追加切片和扩展填充共用此视图。
+fn branch_slots[T](root: &VecPage[T], old_level: uint, level: uint) [Option[&VecPage[T]]; 8] {
+    if old_level == level {
+        match *root {
+            VecPage::Branch(children) => children,
+            _ => panic("Vec missing branch page"),
+        }
+    } else {
+        let branches: [Option[&VecPage[T]]; 8] = [None; 8]
+        branches[0] = Some(root)
+        branches
+    }
+}
 // 原页可能比目标页浅，无需先构造再覆盖跨层的中间页。只补齐未满的最后一棵子树。
 fn append_page[T](root: &VecPage[T], old_level: uint, level: uint, used: int, values: &[T]) &VecPage[T] {
     if level == 0 {
@@ -165,13 +198,7 @@ fn append_page[T](root: &VecPage[T], old_level: uint, level: uint, used: int, va
         let page: VecPage[T] = VecPage::Leaf(slots)
         &page
     } else {
-        let branches: [Option[&VecPage[T]]; 8] = if old_level == level {
-            match *root {
-                VecPage::Branch(children) => children,
-                _ => panic("Vec missing branch page"),
-            }
-        } else { [None; 8] }
-        if old_level < level { branches[0] = Some(root) }
+        let branches = branch_slots(root, old_level, level)
         let stride = int(uint(1) << (level * 3))
         let slot = used / stride
         let partial = used % stride
@@ -192,6 +219,47 @@ fn append_page[T](root: &VecPage[T], old_level: uint, level: uint, used: int, va
             start += count
             slot += 1
             partial = 0
+        }
+        let page: VecPage[T] = VecPage::Branch(branches)
+        &page
+    }
+}
+// 满页只读，每层构造一个代表页。之后的写入和快照仍走普通路径复制。
+fn repeated_page[T](level: uint, value: T) &VecPage[T] {
+    if level == 0 {
+        let page: VecPage[T] = VecPage::Leaf([Some(value); 8])
+        &page
+    } else {
+        let child = repeated_page(level - 1, value)
+        let page: VecPage[T] = VecPage::Branch([Some(child); 8])
+        &page
+    }
+}
+
+// 在填充树中保留原有前缀。整页直接共享，只有跨越旧长度的子页需要递归合并。
+fn preserve_prefix[T](root: &VecPage[T], old_level: uint, filled: &VecPage[T], level: uint, used: int) &VecPage[T] {
+    if level == 0 {
+        let slots = match *filled {
+            VecPage::Leaf(values) => values,
+            _ => panic("Vec missing fill leaf"),
+        }
+        if let VecPage::Leaf(values) = *root {
+            for i in 0..used { slots[i] = values[i] }
+        } else { panic("Vec missing prefix leaf") }
+        let page: VecPage[T] = VecPage::Leaf(slots)
+        &page
+    } else {
+        let previous = branch_slots(root, old_level, level)
+        let branches = branch_slots(filled, level, level)
+        let stride = int(uint(1) << (level * 3))
+        let full = used / stride
+        for i in 0..full { branches[i] = previous[i] }
+        let partial = used % stride
+        if partial > 0 {
+            if let Some(left) = previous[full] && let Some(right) = branches[full] {
+                let next = if old_level == level { level - 1 } else { old_level }
+                branches[full] = Some(preserve_prefix(left, next, right, level - 1, partial))
+            } else { panic("Vec missing boundary page") }
         }
         let page: VecPage[T] = VecPage::Branch(branches)
         &page

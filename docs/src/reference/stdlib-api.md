@@ -30,6 +30,8 @@
 
 要把已有 `Vec` 或 `SmallVec` 缩短到最多五项，调用 `values.truncate(5)`；一项都不留则用 `values.clear()`。两个方法都会影响同一集合的所有别名。若只想读取前五项，不改动集合，用 `values.iter().take(5)`。
 
+需要补足长度时用 `Vec.resize`。例如在存有 2、3 的 `Vec[int]` 上调用 `values.resize(5, 0)`，结果是 2、3、0、0、0。再调用 `values.resize(1, 9)` 只保留开头的 2，不会用 9 覆盖它。
+
 ## 迭代器：判断与查找
 
 假设 `values` 是依次包含 2、3、4 的 `Vec[int]`。只想判断是否有匹配项时用 `any`，需要知道是哪一个时用 `find`：

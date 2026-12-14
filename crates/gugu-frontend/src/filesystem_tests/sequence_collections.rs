@@ -142,6 +142,15 @@ fn check_iterator_cases(source: &str, cases: &[(&str, u64)], panics: &[(&str, &s
 }
 
 #[test]
+fn vec_resize_shares_immutable_fill_pages_but_not_slot_updates() {
+    check_iterator_cases(
+        include_str!("fixtures/vec_resize.gg"),
+        &[("pages", 67), ("repeated", 17), ("handles", 72)],
+        &[("negative", "negative resize length")],
+    );
+}
+
+#[test]
 fn vec_and_smallvec_truncate_shared_contents_but_not_existing_snapshots() {
     check_iterator_cases(
         include_str!("fixtures/vec_truncate.gg"),
