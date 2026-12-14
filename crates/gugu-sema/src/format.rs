@@ -72,7 +72,7 @@ pub fn format_source(path: impl AsRef<Path>, source: &str) -> Result<String, For
     }
     let prefixes = prefix_positions(&parsed.arena);
     let returns = return_delimiters(&parsed.arena, &buffer.tokens);
-    let bodies = body_starts(&parsed.arena, &buffer.tokens);
+    let braces = brace_layout(&parsed.arena, &buffer.tokens, snapshot.content());
     let attr_lines = attribute_lines(&parsed.file, &parsed.arena, &buffer.tokens);
     Ok(render(
         snapshot.content(),
@@ -81,7 +81,7 @@ pub fn format_source(path: impl AsRef<Path>, source: &str) -> Result<String, For
         &prefixes,
         &returns,
         &attr_lines,
-        &bodies,
+        &braces,
     ))
 }
 
@@ -159,22 +159,28 @@ fn return_delimiters(arena: &AstArena, tokens: &[Token]) -> Vec<u32> {
     positions
 }
 
-// 只合并语法树标明的控制体和函数体。独立的块表达式不能接到上一条语句上。
-fn body_starts(arena: &AstArena, tokens: &[Token]) -> Vec<u32> {
+struct BraceLayout {
+    bodies: Vec<u32>,
+    receivers: Vec<u32>,
+}
+
+// 只连接语法树标明的控制体、函数体和后缀，不能把相邻的独立语句排成一次调用。
+fn brace_layout(arena: &AstArena, tokens: &[Token], source: &str) -> BraceLayout {
     let start = |id: ExprId| arena.exprs[id.0 as usize].span.start();
-    let mut positions = Vec::new();
+    let mut bodies = Vec::new();
+    let mut receivers = Vec::new();
     for function in &arena.fns {
         if let FnBody::Block(body) = function.body {
-            positions.push(start(body));
+            bodies.push(start(body));
         }
     }
     for expr in &arena.exprs {
         match expr.kind {
-            ExprKind::If { then_block, .. } => positions.push(start(then_block)),
+            ExprKind::If { then_block, .. } => bodies.push(start(then_block)),
             ExprKind::While { body, .. }
             | ExprKind::For { body, .. }
             | ExprKind::Loop(body)
-            | ExprKind::Try(body) => positions.push(start(body)),
+            | ExprKind::Try(body) => bodies.push(start(body)),
             ExprKind::Match { scrutinee, .. } => {
                 // match 的分支列表不是块表达式，匹配对象外围还可能有冗余圆括号。
                 let end = arena.exprs[scrutinee.0 as usize].span.end();
@@ -184,14 +190,21 @@ fn body_starts(arena: &AstArena, tokens: &[Token]) -> Vec<u32> {
                     .take_while(|token| token.start < expr.span.end())
                     .find(|token| token.kind == TokenKind::LBrace)
                 {
-                    positions.push(open.start);
+                    bodies.push(open.start);
+                }
+            }
+            ExprKind::Call { callee: base, .. } | ExprKind::Index { base, .. } => {
+                let end = arena.exprs[base.0 as usize].span.end();
+                if source[..end as usize].ends_with('}') {
+                    receivers.push(end);
                 }
             }
             _ => {}
         }
     }
-    positions.sort_unstable();
-    positions
+    bodies.sort_unstable();
+    receivers.sort_unstable();
+    BraceLayout { bodies, receivers }
 }
 
 fn joins_body(previous: Option<TokenKind>, token: &Token, starts: &[u32]) -> bool {
@@ -337,7 +350,7 @@ fn render(
     prefixes: &[u32],
     returns: &[u32],
     attr_lines: &[u32],
-    bodies: &[u32],
+    braces: &BraceLayout,
 ) -> String {
     let trivia = &buffer.trivia;
     let mut continuations = Vec::new();
@@ -345,6 +358,7 @@ fn render(
     let mut indent = 0usize;
     let mut groups: Vec<LayoutGroup> = Vec::new();
     let mut previous = None;
+    let mut previous_end = 0;
     let mut after_prefix = false;
     for (mut token, remaining) in layout_tokens(&buffer.tokens) {
         let parent = groups.last().map(|group| group.open);
@@ -359,7 +373,7 @@ fn render(
         }
         let leading = leading_trivia(&token, trivia);
         // 先合并纯空白，再计算外层括号的续行缩进。注释所在的间隔保留原换行。
-        let leading = if joins_body(previous, &token, bodies)
+        let leading = if joins_body(previous, &token, &braces.bodies)
             && leading
                 .iter()
                 .all(|item| matches!(item.kind, TriviaKind::Whitespace | TriviaKind::Newline))
@@ -420,7 +434,14 @@ fn render(
         let before_result = previous == Some(TokenKind::RParen)
             && matches!(token.kind, TokenKind::LParen | TokenKind::LBracket)
             && returns.binary_search(&token.start).is_ok();
+        let after_receiver = previous == Some(TokenKind::RBrace)
+            && matches!(token.kind, TokenKind::LParen | TokenKind::LBracket)
+            && braces.receivers.binary_search(&previous_end).is_ok()
+            && leading
+                .iter()
+                .all(|item| item.kind == TriviaKind::Whitespace);
         if !line_start
+            && !after_receiver
             && (before_result || needs_space(previous, token.kind, after_prefix, leading))
         {
             output.push(' ');
@@ -440,6 +461,7 @@ fn render(
             }
         }
         previous = Some(token.kind);
+        previous_end = token.end;
         after_prefix = is_prefix(&token, prefixes);
     }
     if !output.ends_with('\n') {
@@ -1097,6 +1119,48 @@ mod tests {
         let expected = "fn main() {\n    show(f\"{x}\", f\"y={y}\".len(), f\"!\" + \"?\")\n}\n";
         assert_eq!(format_source("main.gg", source).unwrap(), expected);
         assert_eq!(format_source("main.gg", expected).unwrap(), expected);
+    }
+
+    #[test]
+    fn postfix_after_braces_only_joins_real_calls_indices_and_slices() {
+        assert_formats(&[
+            (
+                "fn main(){let a={xs} [1];let b={get} (1);let c={value} [..2]}",
+                "fn main() {\n    let a = {\n        xs\n    }[1];\n    let b = {\n        get\n    }(1);\n    let c = {\n        value\n    }[..2]\n}\n",
+            ),
+            (
+                "fn main(){if ready{} [1,2]}",
+                "fn main() {\n    if ready {} [1, 2]\n}\n",
+            ),
+            (
+                "fn main(){if ready{}(1,2)}",
+                "fn main() {\n    if ready {} (1, 2)\n}\n",
+            ),
+            (
+                "fn main(){let a={xs} /* c */ [0]}",
+                "fn main() {\n    let a = {\n        xs\n    } /* c */ [0]\n}\n",
+            ),
+            (
+                "fn main(){let a={xs}\n[0]}",
+                "fn main() {\n    let a = {\n        xs\n    }\n    [0]\n}\n",
+            ),
+            (
+                "fn main(){let a=x.match{1=>[2],_=>[3]}[0]}",
+                "fn main() {\n    let a = x.match {\n        1 => [2], _ => [3]\n    }[0]\n}\n",
+            ),
+            (
+                "fn main(){let a=fn(x:int) int {x} (2)}",
+                "fn main() {\n    let a = fn(x: int) int {\n        x\n    } (2)\n}\n",
+            ),
+            (
+                "fn main(){let a={xs} [0] (2) [3]; let b=({xs}) [2]}",
+                "fn main() {\n    let a = {\n        xs\n    }[0](2)[3];\n    let b = ({\n        xs\n    })[2]\n}\n",
+            ),
+            (
+                "fn main(){let a={xs} // stop\n[0]}",
+                "fn main() {\n    let a = {\n        xs\n    } // stop\n    [0]\n}\n",
+            ),
+        ]);
     }
 
     #[test]

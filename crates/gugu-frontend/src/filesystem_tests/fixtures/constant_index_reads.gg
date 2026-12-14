@@ -36,7 +36,7 @@ fn saved() int {
     let a = [1, 2]
     let copy = {
         a
-    } [{
+    }[{
         a[1] = 6;
         1
     }]
