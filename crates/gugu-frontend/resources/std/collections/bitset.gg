@@ -25,7 +25,7 @@ impl BitSet {
             if word & mask != 0 { return false }
             _ = self.state.words.set(index, word | mask)
         } else {
-            while self.state.words.len() < index { self.state.words.push(0) }
+            if self.state.words.len() < index { self.state.words.resize(index, 0) }
             self.state.words.push(mask)
         }
         self.state.length += 1

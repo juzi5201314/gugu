@@ -60,6 +60,42 @@ fn shortened() int {
     8
 }
 
+fn filled_words() int {
+    let values = BitSet::new()
+    let tail = 65 * 64 + 3
+    if !values.insert(tail) {
+        return -1
+    }
+    let first = values.iter()
+    for word in [0, 8, 16, 24, 56, 64] {
+        let key = word * 64 + 3
+        if values.contains(key) || !values.insert(key) {
+            return -2
+        }
+    }
+    let alias = values
+    let filled = values.iter()
+    if !alias.remove(8 * 64 + 3) || values.len() != 6 {
+        return -3
+    }
+    if !values.contains(3) || !values.contains(16 * 64 + 3) {
+        return -4
+    }
+    alias.clear()
+    if first.next() != Some(tail) || first.next() != None {
+        return -5
+    }
+    for word in [0, 8, 16, 24, 56, 64, 65] {
+        if filled.next() != Some(word * 64 + 3) {
+            return -6
+        }
+    }
+    if filled.next() != None {
+        return -7
+    }
+    7
+}
+
 fn main() {
-    println(sparse(), ":", shortened())
+    println(sparse(), ":", shortened(), ":", filled_words())
 }

@@ -379,7 +379,7 @@ fn nominal_const_trait_impls_match_and_reject_crossing_patterns() {
 fn bitset_snapshot_keeps_order_across_missing_words_and_high_bits() {
     check_iterator_cases(
         include_str!("fixtures/bitset_scan.gg"),
-        &[("sparse", 7), ("shortened", 8)],
+        &[("sparse", 7), ("shortened", 8), ("filled_words", 7)],
         &[],
     );
 }
