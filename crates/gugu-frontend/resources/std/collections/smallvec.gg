@@ -3,7 +3,21 @@ use std.vec.{Vec, VecIter}
 // N 由类型形成器校验为非负常量；GC 对象内恰有 N 个连续内联槽，溢出后使用 Vec。
 #[allow(large_copy)]
 struct State[T, comptime N: int] { slots: [Option[T]; N], length: int, heap: Option[Vec[T]] }
+/// 先使用内联槽，首次超过容量后转为共享的 Vec 存储。
 pub struct SmallVec[T, comptime N: int] { state: &State[T, N] }
+
+// 只在 copy_inline 内同步消费活动前缀，不把内联槽借给公开的迭代器。
+struct InlineValues[T] { slots: &[Option[T]], index: int }
+impl[T] Iter for InlineValues[T] {
+    type Item = T
+    fn next(self: &Self) Option[T] {
+        if self.index == self.slots.len() { return None }
+        let index = self.index
+        self.index += 1
+        self.slots[index]
+    }
+}
+
 impl[T, comptime N: int] SmallVec[T, N] {
     pub fn new() Self {
         let slots: [Option[T]; N] = [None; N]
@@ -45,11 +59,14 @@ impl[T, comptime N: int] SmallVec[T, N] {
         true
     }
     fn copy_inline(self: &Self) Vec[T] {
-        let values = Vec[T]::new()
-        for i in 0..self.len() {
-            if let Some(value) = self.state.slots[i] { values.push(value) }
+        // 空集合或单个元素不需要为批量收集初始化一页。
+        if self.len() <= 1 {
+            let Some(value) = self.get(0) else { return Vec[T]::new() }
+            let only = [value]
+            return Vec[T]::from_slice(&only)
         }
-        values
+        let active = InlineValues[T] { slots: self.state.slots[..self.len()], index: 0 }
+        active.collect()
     }
     fn backing(self: &Self) Vec[T] {
         if let Some(values) = self.state.heap { return values }

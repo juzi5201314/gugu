@@ -190,6 +190,15 @@ fn vec_resize_shares_immutable_fill_pages_but_not_slot_updates() {
 }
 
 #[test]
+fn smallvec_inline_snapshots_keep_occupied_slots_before_spill_and_skip_clone() {
+    check_iterator_cases(
+        include_str!("fixtures/smallvec_inline.gg"),
+        &[("pages", 35), ("shared", 63), ("prefix", 83)],
+        &[],
+    );
+}
+
+#[test]
 fn smallvec_resize_fills_inline_or_on_heap_without_cloning_elements() {
     check_iterator_cases(
         include_str!("fixtures/smallvec_resize.gg"),
