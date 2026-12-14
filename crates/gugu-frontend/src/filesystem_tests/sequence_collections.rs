@@ -52,6 +52,20 @@ fn filter_map_and_find_map_preserve_laziness_and_nested_options() {
 }
 
 #[test]
+fn zip_pairs_current_cursors_left_to_right_and_stops_at_the_shorter_input() {
+    check_iterator_cases(
+        include_str!("fixtures/iter_zip.gg"),
+        &[
+            ("left_first", 121),
+            ("right_first", 1212),
+            ("mixed", 103),
+            ("nested", 2),
+        ],
+        &[],
+    );
+}
+
+#[test]
 fn enumerate_numbers_only_yielded_values_starting_at_the_current_cursor() {
     check_iterator_cases(
         include_str!("fixtures/iter_enumerate.gg"),

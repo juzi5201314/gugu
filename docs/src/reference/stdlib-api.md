@@ -70,6 +70,8 @@ Some(42)
 
 用 `for (i, value) in values.iter().enumerate()` 同时取序号和值。编号取决于调用位置：`values.iter().skip(1).enumerate()` 从 `(0, 3)` 开始，`values.iter().enumerate().skip(1)` 则从 `(1, 3)` 开始。
 
+用 `zip` 把两个迭代器一一配对。若 `names` 是 `"tea,plum,unused".split(",")`，`quantities` 是依次产生 2、3 的迭代器，`for (name, n) in names.zip(quantities)` 会得到 `("tea", 2)` 和 `("plum", 3)`。两边长度不同时，以较短的一边为准。
+
 ## 字符串：字节、字符与切片
 
 `string` 用 UTF-8 存储文本，不能用 `s[i]` 取单个字符。以 `let s = "A茶🍵"` 为例，`A` 占 1 个字节，`茶` 占 3 个，`🍵` 占 4 个。下标从 0 开始：

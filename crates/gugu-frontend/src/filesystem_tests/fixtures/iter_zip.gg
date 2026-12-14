@@ -1,0 +1,85 @@
+//! 左右游标可异构，按先左后右的顺序读取，到较短一端停止。
+use std.io.{println}
+
+struct Stream {
+    trace: &int, side: int, n: int, limit: int
+}
+impl Iter for Stream {
+    type Item = int
+    fn next(self: &Self) Option[int] {
+        *self.trace = *self.trace * 10 + self.side
+        self.n += 1
+        if self.n == self.limit {
+            return None
+        }
+        if self.n > self.limit {
+            panic("结束后仍访问上游")
+        }
+        Some(self.n)
+    }
+}
+
+fn order(left: int, right: int) int {
+    let trace = 0
+    let x = Stream {
+        trace: &trace, side: 1, n: 0, limit: left
+    }
+    let y = Stream {
+        trace: &trace, side: 2, n: 0, limit: right
+    }
+    let pairs = x.zip(y)
+    if trace != 0 || pairs.next() != Some((1, 1)) {
+        return -1
+    }
+    if pairs.next() != None || pairs.next() != None {
+        return -2
+    }
+    trace
+}
+
+fn left_first() int = order(2, 3)
+fn right_first() int = order(3, 2)
+
+fn mixed() int {
+    let data = [3, 4, 5, 6]
+    let values = Vec[int]::from_slice(&data)
+    let cursor = values.iter()
+    _ = cursor.next()
+    let text = "ab".chars()
+    let pairs = cursor.zip(text)
+    values.clear()
+    if pairs.next() != Some((4, 'a')) || cursor.next() != Some(4) {
+        return -1
+    }
+    if text.next() != Some('a') {
+        return -2
+    }
+    let result = 0
+    for (n, c) in pairs {
+        result += n + int(c)
+    }
+    if pairs.nth(0) != Some((5, 'b')) {
+        return -3
+    }
+    result
+}
+
+fn nested() int {
+    let items: [Option[int]; 2] = [None, Some(7)]
+    let values = Vec[Option[int]]::from_slice(&items)
+    let view = values.iter().zip("a,,b".split(","))
+    if view.next() != Some((None, "a")) {
+        return -1
+    }
+    if view.next() != Some((Some(7), "")) {
+        return -2
+    }
+    if view.next() != None || view.next() != None {
+        return -3
+    }
+    2
+}
+
+fn main() {
+    println(left_first(), ":", right_first(), ":", mixed(), ":", nested())
+}

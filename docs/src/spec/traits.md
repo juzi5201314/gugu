@@ -90,6 +90,7 @@ trait Iter {
 - `filter_map(fn(T) Option[U])` 惰性转换并筛选元素，同时实现 `Iter` 和 `IntoIter`。每次 `next()` 依次转换上游元素，跳过回调返回的 `None`，遇到首个 `Some(value)` 就产生其中的 `value`。上游本次返回 `None` 时立即停止本次读取，不会主动跨过上游的暂停。
 - `find_map(fn(T) Option[U])` 返回首个成功转换的 `Some(value)`，没有时返回 `None`，等价于对 `filter_map` 的结果调用一次 `next()`。两者都只对实际取到的元素调用一次回调；若 U 本身是可选值，`Some(None)` 仍算成功转换。
 - `enumerate()` 返回同时实现 `Iter` 和 `IntoIter` 的惰性适配器，按顺序产生 `(int, T)`。在当前游标处从 0 开始编号，每次 `next()` 最多读取一个上游结果。只对实际产生的元素递增编号；若上游返回 `None` 后又恢复，编号接续上一个元素。
+- `zip(other)` 将当前游标和类型为 `J: Iter` 的迭代器按顺序配对，返回同时实现 `Iter` 和 `IntoIter` 的惰性适配器，元素为 `(T, J::Item)`。创建时不读取两端。每次先读取左侧，取到元素才读取右侧。任一端首次返回 `None` 后不再读取两端；若先结束的是右侧，最后一次读取的左侧元素不会产生配对。
 - `skip(n)` 惰性跳过前 `n` 个元素，`take(n)` 惰性产生至多 `n` 个元素。两者同时实现 `Iter` 和 `IntoIter`，按实际取到的元素计数，创建时不读取上游。上游返回 `None` 时，本次 `next()` 立即返回 `None`；`take` 达到上限后不再读取上游。`n` 是非负 `int`，负数在创建适配器时 panic。
 - `any(fn(T) bool)` 在首个匹配处返回 `true`，遍历结束仍未匹配则返回 `false`。`all(fn(T) bool)` 在首个不匹配处返回 `false`，否则返回 `true`。
 - `find(fn(T) bool)` 返回 `Option[T]`：首个匹配元素的 `Some(value)`，或没有匹配时的 `None`。若元素本身是 `None`，匹配时返回 `Some(None)`。

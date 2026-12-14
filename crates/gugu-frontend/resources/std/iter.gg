@@ -28,6 +28,8 @@ pub struct Filter[I, F] { source: I, predicate: F }
 pub struct FilterMap[I, F, U] { source: I, transform: F }
 /// 按上游产生的元素顺序，从零开始编号。
 pub struct Enumerate[I] { source: I, index: int }
+/// 按先左后右的顺序从两个游标取值。
+pub struct Zip[I, J] { left: I, right: J, done: bool }
 /// 跳过指定数量的元素后，按原顺序产生后续元素。
 pub struct Skip[I] { source: I, remaining: int }
 /// 产生指定数量的元素后，不再读取上游。
@@ -42,6 +44,8 @@ pub trait IterExt[T] {
     fn find_map[U, F: Fn(T) Option[U]](self: Self, transform: F) Option[U]
     /// 惰性产生 (序号, 元素)，只在上游产生元素时递增序号。
     fn enumerate(self: Self) Enumerate[Self]
+    /// 惰性配对两个迭代器；任一端首次结束后停止读取。
+    fn zip[J: Iter](self: Self, other: J) Zip[Self, J]
     /// 首次读取时跳过前 n 个元素；n 为负数时立即 panic。
     fn skip(self: Self, n: int) Skip[Self]
     /// 至多读取 n 个元素；n 为负数时立即 panic。
@@ -74,6 +78,9 @@ impl[I: Iter] IterExt[I::Item] for I {
     fn find_map[U, F: Fn(I::Item) Option[U]](self: Self, transform: F) Option[U] =
         self.filter_map(transform).next()
     fn enumerate(self: Self) Enumerate[I] = Enumerate[I] { source: self, index: 0 }
+    fn zip[J: Iter](self: Self, other: J) Zip[I, J] {
+        Zip[I, J] { left: self, right: other, done: false }
+    }
     fn skip(self: Self, n: int) Skip[I] {
         if n < 0 { panic("negative skip count") }
         Skip[I] { source: self, remaining: n }
@@ -191,6 +198,23 @@ impl[I: Iter] Iter for Enumerate[I] {
 impl[I: Iter] IntoIter for Enumerate[I] {
     type Item = (int, I::Item)
     type Iter = Enumerate[I]
+    fn into_iter(self: Self) Self = self
+}
+
+impl[I: Iter, J: Iter] Iter for Zip[I, J] {
+    type Item = (I::Item, J::Item)
+    fn next(self: &Self) Option[(I::Item, J::Item)] {
+        if self.done { return None }
+        if let Some(left) = self.left.next() {
+            if let Some(right) = self.right.next() { return Some((left, right)) }
+        }
+        self.done = true
+        None
+    }
+}
+impl[I: Iter, J: Iter] IntoIter for Zip[I, J] {
+    type Item = (I::Item, J::Item)
+    type Iter = Zip[I, J]
     fn into_iter(self: Self) Self = self
 }
 
