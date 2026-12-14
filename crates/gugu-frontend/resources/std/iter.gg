@@ -36,6 +36,8 @@ pub struct Peekable[I, T] { source: I, pending: Option[Option[T]] }
 pub struct SkipWhile[I, F] { source: I, predicate: F, skipping: bool }
 /// 读取满足谓词的开头部分，遇到首个不满足的元素后停止。
 pub struct TakeWhile[I, F] { source: I, predicate: F, done: bool }
+/// 从当前项开始，每隔固定步长产生一项。
+pub struct StepBy[I] { source: I, gap: int, remaining: int }
 /// 跳过指定数量的元素后，按原顺序产生后续元素。
 pub struct Skip[I] { source: I, remaining: int }
 /// 产生指定数量的元素后，不再读取上游。
@@ -58,6 +60,8 @@ pub trait IterExt[T] {
     fn skip_while[F: Fn(T) bool](self: Self, predicate: F) SkipWhile[Self, F]
     /// 只产生连续满足谓词的前缀，读到首个不满足的元素后停止。
     fn take_while[F: Fn(T) bool](self: Self, predicate: F) TakeWhile[Self, F]
+    /// 产生相对下标 0、n、2n 等处的元素；n 非正时立即 panic。
+    fn step_by(self: Self, n: int) StepBy[Self]
     /// 首次读取时跳过前 n 个元素；n 为负数时立即 panic。
     fn skip(self: Self, n: int) Skip[Self]
     /// 至多读取 n 个元素；n 为负数时立即 panic。
@@ -103,6 +107,10 @@ impl[I: Iter] IterExt[I::Item] for I {
     }
     fn take_while[F: Fn(I::Item) bool](self: Self, predicate: F) TakeWhile[I, F] {
         TakeWhile[I, F] { source: self, predicate: predicate, done: false }
+    }
+    fn step_by(self: Self, n: int) StepBy[I] {
+        if n <= 0 { panic("nonpositive step size") }
+        StepBy[I] { source: self, gap: n - 1, remaining: 0 }
     }
     fn skip(self: Self, n: int) Skip[I] {
         if n < 0 { panic("negative skip count") }
@@ -338,6 +346,24 @@ impl[I: Iter, F: Fn(I::Item) bool] Iter for TakeWhile[I, F] {
 impl[I: Iter, F: Fn(I::Item) bool] IntoIter for TakeWhile[I, F] {
     type Item = I::Item
     type Iter = TakeWhile[I, F]
+    fn into_iter(self: Self) Self = self
+}
+
+impl[I: Iter] Iter for StepBy[I] {
+    type Item = I::Item
+    fn next(self: &Self) Option[I::Item] {
+        while self.remaining > 0 {
+            if let None = self.source.next() { return None }
+            self.remaining -= 1
+        }
+        let value = self.source.next()
+        if let Some(_) = value { self.remaining = self.gap }
+        value
+    }
+}
+impl[I: Iter] IntoIter for StepBy[I] {
+    type Item = I::Item
+    type Iter = StepBy[I]
     fn into_iter(self: Self) Self = self
 }
 

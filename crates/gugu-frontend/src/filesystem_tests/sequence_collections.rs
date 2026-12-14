@@ -52,6 +52,18 @@ fn peekable_buffers_one_upstream_result_including_temporary_absence() {
 }
 
 #[test]
+fn step_by_counts_only_present_items_and_resumes_the_remaining_gap() {
+    check_iterator_cases(
+        include_str!("fixtures/iter_step_by.gg"),
+        &[("resumed", 11), ("snapshot", 246), ("edges", 5)],
+        &[
+            ("zero_step", "nonpositive step size"),
+            ("negative_step", "nonpositive step size"),
+        ],
+    );
+}
+
+#[test]
 fn terminal_queries_stop_at_the_first_absence_and_keep_the_original_cursor() {
     check_iterator_cases(
         include_str!("fixtures/iter_terminal.gg"),

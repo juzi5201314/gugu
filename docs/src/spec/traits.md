@@ -93,6 +93,7 @@ trait Iter {
 - `zip(other)` 将当前游标和类型为 `J: Iter` 的迭代器按顺序配对，返回同时实现 `Iter` 和 `IntoIter` 的惰性适配器，元素为 `(T, J::Item)`。创建时不读取两端。每次先读取左侧，取到元素才读取右侧。任一端首次返回 `None` 后不再读取两端；若先结束的是右侧，最后一次读取的左侧元素不会产生配对。
 - `peekable()` 返回实现 `Iter` 和 `IntoIter` 的惰性适配器 `Peekable[I, T]`。`peek()` 按值查看下一个 `Option[T]`，同一位置只读一次上游。`next_if(fn(T) bool)` 仅在有元素时调用谓词，匹配则取出该元素，不匹配则返回 `None` 并保留它。上游返回的 `None` 也缓存到下一次 `next()`，再读时上游仍可能恢复。`Some(None)` 是实际元素，也会交给谓词。
 - `skip(n)` 惰性跳过前 `n` 个元素，`take(n)` 惰性产生至多 `n` 个元素。两者同时实现 `Iter` 和 `IntoIter`，按实际取到的元素计数，创建时不读取上游。上游返回 `None` 时，本次 `next()` 立即返回 `None`；`take` 达到上限后不再读取上游。`n` 是非负 `int`，负数在创建适配器时 panic。
+- `step_by(n)` 从当前游标起，惰性产生相对下标为 `0`、`n`、`2n` 等的元素，同时实现 `Iter` 和 `IntoIter`。步长必须是正 `int`，否则在读取上游之前 panic。只有成功读取的元素才计入步长；若上游短暂返回 `None`，当次 `next()` 返回 `None`，再次调用时继续此前还未跳完的距离。
 - `skip_while(fn(T) bool)` 和 `take_while(fn(T) bool)` 返回同时实现 `Iter` 和 `IntoIter` 的惰性适配器。两者从当前游标起逐个判断前缀，谓词对每个检查的元素只调用一次，遇到首个 `false` 后不再调用。`skip_while` 从该元素开始返回剩余元素；`take_while` 不返回该元素，且从此不再读取上游。上游先返回 `None` 时，本次读取结束，若之后恢复则继续原来的判断。
 - `any(fn(T) bool)` 在首个匹配处返回 `true`，遍历结束仍未匹配则返回 `false`。`all(fn(T) bool)` 在首个不匹配处返回 `false`，否则返回 `true`。
 - `find(fn(T) bool)` 返回 `Option[T]`：首个匹配元素的 `Some(value)`，或没有匹配时的 `None`。若元素本身是 `None`，匹配时返回 `Some(None)`。

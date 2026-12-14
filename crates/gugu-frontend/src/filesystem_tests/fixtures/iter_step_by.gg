@@ -1,0 +1,67 @@
+//! 固定步长按实际产生的项计数，暂停不会丢掉未跳过的距离。
+use std.io.{println}
+
+struct Stream { n: int, reads: &int }
+impl Iter for Stream {
+    type Item = int
+    fn next(self: &Self) Option[int] {
+        *self.reads += 1
+        self.n += 1
+        if self.n == 2 || self.n == 5 || self.n > 9 { return None }
+        Some(self.n)
+    }
+}
+
+fn resumed() int {
+    let reads = 0
+    let source = Stream { n: 0, reads: &reads }
+    let it = source.step_by(3)
+    if reads != 0 || it.next() != Some(1) || reads != 1 { return -1 }
+    if it.next() != None || reads != 2 { return -2 }
+    if it.next() != None || reads != 5 { return -3 }
+    if it.next() != Some(6) || reads != 6 { return -4 }
+    if it.next() != Some(9) || reads != 9 { return -5 }
+    if it.next() != None || reads != 10 { return -6 }
+    if source.next() != Some(1) { return -7 }
+    reads
+}
+
+fn snapshot() int {
+    let data: [Option[int]; 6] = [Some(1), Some(2), None, Some(4), Some(5), Some(6)]
+    let values = Vec[Option[int]]::from_slice(&data)
+    let cursor = values.iter()
+    let even = cursor.step_by(2)
+    _ = cursor.next()
+    let odd = cursor.step_by(2)
+    values.clear()
+    if even.next() != Some(Some(1)) || even.next() != Some(None) || even.next() != Some(Some(5)) {
+        return -1
+    }
+    if cursor.next() != Some(Some(2)) { return -2 }
+    let total = 0
+    for value in odd { total = total * 10 + value.unwrap_or(0) }
+    total
+}
+
+fn edges() int {
+    let text = "A1茶2🍵".chars().step_by(2).take(2).collect()
+    if text.len() != 2 || text[0] != 'A' || text[1] != '茶' { return -1 }
+    let wide = "abc".chars().step_by(9223372036854775807)
+    if wide.next() != Some('a') || wide.next() != None { return -2 }
+    if "".chars().step_by(1).next() != None { return -3 }
+    "hello".chars().step_by(1).count()
+}
+
+#[used]
+fn zero_step() {
+    _ = "".chars().step_by(0)
+}
+
+#[used]
+fn negative_step() {
+    _ = "abc".chars().step_by(-1)
+}
+
+fn main() {
+    println(resumed(), ":", snapshot(), ":", edges())
+}
