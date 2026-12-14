@@ -1,0 +1,90 @@
+//! 填充、迁移和回缩共享同一状态；已经建立的快照保留原来的槽。
+use std.collections.{SmallVec}
+use std.io.{println}
+
+fn migrate() int {
+    let values = SmallVec[int, 3]::new()
+    let alias = values
+    alias.push(1)
+    values.resize(3, 2)
+    let inline = alias.iter()
+    values.resize(3, 99)
+    alias.resize(17, 4)
+    if values.len() != 17 || alias.get(2) != Some(2) || values.get(3) != Some(4) {
+        return -1
+    }
+    let heap = values.iter()
+    if !alias.set(1, 8) || !values.set(8, 9) || values.get(16) != Some(4) {
+        return -2
+    }
+    values.resize(2, 7)
+    alias.resize(3, 6)
+    if inline.next() != Some(1) || inline.next_back() != Some(2) || inline.next() != Some(2) {
+        return -3
+    }
+    if heap.nth(8) != Some(4) || heap.next_back() != Some(4) || heap.count() != 16 {
+        return -4
+    }
+    if values.pop() != Some(6) || alias.get(2) != None || values.get(0) != Some(1) {
+        return -5
+    }
+    alias.get(1).unwrap_or(-6)
+}
+
+struct Token {
+    number: &int
+}
+
+fn nested() int {
+    let n = 4
+    let values = SmallVec[Option[Token], 2]::new()
+    let calls = 0
+    values.resize(9, {
+        calls += 1;
+        Some(Token {
+            number: &n
+        })
+    })
+    values.resize(10, None)
+    let old = values.iter()
+    values.resize(0, {
+        calls += 1;
+        None
+    })
+    values.resize(2, None)
+    let Some(item) = values.get(0) else {
+        return -1
+    }
+    if item.is_some() || values.len() != 2 || calls != 2 {
+        return -1
+    }
+    n = 7
+    let sum = 0
+    for entry in old {
+        if let Some(item) = entry {
+            sum += *item.number
+        }
+    }
+    sum
+}
+
+fn zero() int {
+    let values = SmallVec[Option[int], 0]::new()
+    values.resize(3, Some(6))
+    let before = values.iter()
+    values.resize(0, None)
+    values.resize(1, None)
+    if values.pop() != Some(None) || before.next_back() != Some(Some(6)) {
+        return -1
+    }
+    before.count()
+}
+
+#[used]
+fn negative() {
+    SmallVec[int, 1]::new().resize(-1, 0)
+}
+
+fn main() {
+    println(migrate(), ":", nested(), ":", zero())
+}

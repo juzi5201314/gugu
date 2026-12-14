@@ -151,6 +151,15 @@ fn vec_resize_shares_immutable_fill_pages_but_not_slot_updates() {
 }
 
 #[test]
+fn smallvec_resize_fills_inline_or_on_heap_without_cloning_elements() {
+    check_iterator_cases(
+        include_str!("fixtures/smallvec_resize.gg"),
+        &[("migrate", 8), ("nested", 63), ("zero", 2)],
+        &[("negative", "negative resize length")],
+    );
+}
+
+#[test]
 fn vec_and_smallvec_truncate_shared_contents_but_not_existing_snapshots() {
     check_iterator_cases(
         include_str!("fixtures/vec_truncate.gg"),

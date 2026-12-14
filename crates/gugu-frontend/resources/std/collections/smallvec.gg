@@ -73,6 +73,18 @@ impl[T, comptime N: int] SmallVec[T, N] {
         self.truncate(index)
         value
     }
+    /// 调整长度。新增元素按传值规则填充，不调用 clone；负长度会 panic。
+    pub fn resize(self: &Self, n: int, value: T) {
+        if n < 0 { panic("negative resize length") }
+        let old = self.len()
+        if n <= old { self.truncate(n); return }
+        if n <= N && self.state.heap.is_none() {
+            for i in old..n { self.state.slots[i] = Some(value) }
+        } else {
+            self.backing().resize(n, value)
+        }
+        self.state.length = n
+    }
     /// 按当前存储方式缩短前缀，不使溢出的集合重新迁回内联槽。
     pub fn truncate(self: &Self, n: int) {
         if n < 0 { panic("negative truncate length") }
