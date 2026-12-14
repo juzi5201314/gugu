@@ -624,6 +624,8 @@ LinkedList 的节点是具有稳定 GC 身份且不复用代际的对象。`List
 
 `LinkedList.new`、`len`、`is_empty`、`push_front(value)`、`push_back(value)` 构造和访问链表；两种 push 返回新节点 cursor。空链表的 cursor_front/back 返回 Err。`insert_before/after(&position, value)` 返回新节点 cursor；`remove(&position)` 返回删除值；`splice_before/after(&position, &moved)` 移动一个节点并返回它在目标 list 的新 cursor。同一节点向自身 splice 不改变顺序。目标 cursor 必须属于接收 list，源 cursor 可以属于另一 list；无效 cursor 在任何修改前返回 Err。跨 list 移动递增节点代际，因此移动回原 list 也不会使旧 cursor 重新有效。`ListCursor.value()` 返回值副本，`update(fn(T) T)` 替换节点值，`next/previous()` 返回相邻 cursor 的 Option；这三类操作也会检查 stale。更新 callback 使原 cursor 失效时 update 返回 Err。所有写入都拒绝正在 scoped view 中的 list。`iter` 与 IntoIter 按节点顺序产生快照副本。 创建快照时依次复制各节点的值，不要求 `T: Clone`。之后通过游标改值、删除节点或跨链表移动，都不改变已创建的快照。
 
+`LinkedList.front()` 和 `back()` 分别读取首项和末项，返回 `Option[T]`，不移除节点。`pop_front()` 与 `pop_back()` 移除对应节点并返回它的值。这四种操作均为 O(1)，空表返回 `None`；若元素本身为 `None`，读取或移除它返回 `Some(None)`。弹出只使被移除节点的游标失效，不影响相邻游标或已经取得的迭代快照。
+
 `Deque`、`BinaryHeap` 和 `LinkedList` 的 `clear()` 移除所有元素，不返回元素。所有别名都能看到空集合，之后可以重新插入，先前创建的迭代器仍读取原来的快照。清空队列和堆不逐个弹出元素，也不调用元素的比较方法。清空链表按节点数耗时，使原节点的游标全部失效；其它链表的游标不受影响。在链表的 `for_each_ref` 回调中不能通过别名清空链表。
 
 删除节点时同时解除该节点对元素的持有；保存 stale cursor 不能继续保活已经删除的元素及其资源租约。删除前创建的快照和 remove 返回的值副本仍按普通值生命周期持有元素。

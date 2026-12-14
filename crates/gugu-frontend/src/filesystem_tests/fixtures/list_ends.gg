@@ -1,0 +1,79 @@
+//! 链表两端读取不改变游标；弹出只使被移除节点的游标失效。
+use std.collections.{LinkedList}
+use std.io.{println}
+
+fn ends() int {
+    let list = LinkedList[int]::new()
+    let alias = list
+    if list.front().is_some() || list.back().is_some() || alias.pop_front().is_some() || list.pop_back().is_some() {
+        return -1
+    }
+    let middle = alias.push_back(2)
+    let first = list.push_front(1)
+    let last = list.push_back(3)
+    let saved = alias.iter()
+    if list.front() != Some(1) || alias.back() != Some(3) || list.len() != 3 {
+        return -2
+    }
+    if alias.pop_back() != Some(3) || last.value().is_ok() || first.value().is_err() {
+        return -3
+    }
+    if list.pop_front() != Some(1) || first.value().is_ok() || list.remove(&first).is_ok() {
+        return -4
+    }
+    if middle.value().unwrap_or(-1) != 2 || list.front() != list.back() {
+        return -5
+    }
+    if middle.next().unwrap_or(None).is_some() || middle.previous().unwrap_or(None).is_some() {
+        return -6
+    }
+    if alias.pop_back() != Some(2) || !list.is_empty() || middle.value().is_ok() {
+        return -7
+    }
+    _ = alias.push_front(4)
+    let n = 0
+    for value in saved {
+        n = n * 10 + value
+    }
+    n * 10 + list.pop_front().unwrap_or(-2)
+}
+
+fn nested() int {
+    let values = LinkedList[Option[int]]::new()
+    _ = values.push_front(None)
+    _ = values.push_back(Some(7))
+    if values.front() != Some(None) || values.pop_front() != Some(None) {
+        return -1
+    }
+    let Some(Some(n)) = values.pop_back() else { return -2 }
+    if values.back().is_some() || values.pop_back().is_some() {
+        return -3
+    }
+    n
+}
+
+fn during_update() int {
+    let list = LinkedList[int]::new()
+    let cursor = list.push_back(8)
+    _ = list.push_back(9)
+    let result = cursor.update(fn(n: int) int {
+        _ = list.pop_front()
+        n + 1
+    })
+    if result.is_ok() || cursor.value().is_ok() {
+        return -1
+    }
+    list.back().unwrap_or(-2)
+}
+
+#[used]
+fn pop_view() {
+    let list = LinkedList[int]::new()
+    _ = list.push_front(5)
+    let alias = list
+    list.for_each_ref(fn(_: &int) { _ = alias.pop_back() })
+}
+
+fn main() {
+    println(ends(), ":", nested(), ":", during_update())
+}

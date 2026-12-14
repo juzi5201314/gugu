@@ -244,6 +244,15 @@ fn collection_iterators_enter_for_at_the_current_snapshot_position() {
 }
 
 #[test]
+fn linked_list_ends_preserve_order_and_only_invalidate_removed_cursors() {
+    check_iterator_cases(
+        include_str!("fixtures/list_ends.gg"),
+        &[("ends", 1234), ("nested", 7), ("during_update", 9)],
+        &[("pop_view", "LinkedList 不能在 scoped view 内修改")],
+    );
+}
+
+#[test]
 fn linked_list_snapshot_keeps_values_across_edits_and_splices() {
     check_iterator_cases(
         include_str!("fixtures/list_snapshot.gg"),

@@ -83,6 +83,14 @@ impl[T] LinkedList[T] {
     }
     pub fn push_front(self: &Self, value: T) ListCursor[T] = self.add(value, None, self.state.first)
     pub fn push_back(self: &Self, value: T) ListCursor[T] = self.add(value, self.state.last, None)
+    /// 读取首项，不移除节点。
+    pub fn front(self: &Self) Option[T] = Some(*payload(self.state.first?))
+    /// 读取末项，不移除节点。
+    pub fn back(self: &Self) Option[T] = Some(*payload(self.state.last?))
+    /// 移除首项并使该节点的游标失效。
+    pub fn pop_front(self: &Self) Option[T] = Some(self.take_node(self.state.first?))
+    /// 移除末项并使该节点的游标失效。
+    pub fn pop_back(self: &Self) Option[T] = Some(self.take_node(self.state.last?))
     pub fn cursor_front(self: &Self) Result[ListCursor[T], StaleCursor] {
         match self.state.first { None => Err(StaleCursor {}), Some(node) => Ok(cursor(self.state, node)) }
     }
@@ -102,13 +110,15 @@ impl[T] LinkedList[T] {
         let node = self.checked(position)?
         Ok(self.add(value, Some(node), node.next))
     }
-    pub fn remove(self: &Self, position: &ListCursor[T]) Result[T, StaleCursor] {
-        let node = self.checked(position)?
+    fn take_node(self: &Self, node: &Node[T]) T {
         writable(self.state)
         let value = *payload(node)
         detach(self.state, node)
         retire(node)
-        Ok(value)
+        value
+    }
+    pub fn remove(self: &Self, position: &ListCursor[T]) Result[T, StaleCursor] {
+        Ok(self.take_node(self.checked(position)?))
     }
     pub fn splice_before(self: &Self, position: &ListCursor[T], moved: &ListCursor[T]) Result[ListCursor[T], StaleCursor] {
         self.splice(position, moved, true)
