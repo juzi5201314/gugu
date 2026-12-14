@@ -22,15 +22,10 @@ fn integer_math_preserves_width_overflow_and_radix_contracts() {
         "zero_edges",
         "word_edges",
         "bits_and_radix",
+        "radix_limits",
+        "radix_binary",
         "numeric_errors",
     ] {
-        // 128 位整数最多输出 128 位数字；每位的一次长除法固定迭代 128 次。
-        // 每轮含 poll 至多四个基本块，另外保留原预算给文本构造及错误格式化。
-        harness.block_budget = if function == "bits_and_radix" {
-            8192 + 128 * 128 * 4
-        } else {
-            8192
-        };
         assert_eq!(
             harness.invoke("main.gg", function, &[], &mut memory),
             [1],

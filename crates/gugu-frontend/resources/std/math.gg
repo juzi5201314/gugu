@@ -151,6 +151,23 @@ fn rotate(value: u128, bits: uint, count: uint, left: bool) u128 {
     ((value << shift) | (value >> (bits - shift))) & mask(bits)
 }
 
+// radix 已验证为 2..36。最高 64 位先做一次机器字除法，再分两段接入低 64 位。
+// 每步的余数小于 36，左移 32 位并接入下一段不会溢出 uint；窄整数只需一次除法。
+fn radix_step(value: u128, radix: uint) (u128, uint) {
+    let high = uint(value >> 64)
+    let low = uint(value)
+    if high == 0 {
+        let quotient = low / radix
+        return (u128(quotient), low - quotient * radix)
+    }
+    let top = high / radix
+    let middle = ((high - top * radix) << 32) | (low >> 32)
+    let mid = middle / radix
+    let last = ((middle - mid * radix) << 32) | (low & 0xffffffff)
+    let bottom = last / radix
+    ((u128(top) << 64) | u128((mid << 32) | bottom), last - bottom * radix)
+}
+
 fn parse_integer(text: string, radix: uint, bits: uint, signed: bool) Result[u128, ParseIntError] {
     if radix < 2 || radix > 36 { return Err(ParseIntError::InvalidRadix) }
     if text.is_empty() { return Err(ParseIntError::InvalidDigit) }
@@ -162,8 +179,7 @@ fn parse_integer(text: string, radix: uint, bits: uint, signed: bool) Result[u12
     if first == 43 || negative { offset = 1 }
     if offset == text.len() { return Err(ParseIntError::InvalidDigit) }
     let limit = if signed { (u128(1) << (bits - 1)) - (if negative { u128(0) } else { u128(1) }) } else { mask(bits) }
-    let cutoff = limit / u128(radix)
-    let last_digit = uint(limit - cutoff * u128(radix))
+    let (cutoff, last_digit) = radix_step(limit, radix)
     let value: u128 = 0
     while offset < text.len() {
         let ch = uint(data[offset])
@@ -186,8 +202,7 @@ fn format_integer(value: u128, radix: uint, bits: uint, signed: bool) Result[str
     let data: [byte; 128] = [0; 128]
     let cursor = 128
     loop {
-        let quotient = value / u128(radix)
-        let digit = uint(value - quotient * u128(radix))
+        let (quotient, digit) = radix_step(value, radix)
         cursor -= 1
         data[cursor] = byte(if digit < 10 { digit + 48 } else { digit + 87 })
         value = quotient

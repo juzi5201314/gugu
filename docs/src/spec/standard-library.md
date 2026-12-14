@@ -1353,6 +1353,8 @@ fn panic(message: string) !
 
 上述整数方法同时支持值接收者和类型限定调用，例如 `7.checked_add(3)` 与 `int::checked_add(7, 3)`。除数为零时 checked_div/checked_rem 返回 None，saturating/overflowing 的 div/rem panic；有符号最小值除以 -1 属于溢出，余数的环绕值为零。radix 解析入口为 `T::parse(text, radix)`，格式化入口为 `value.format_radix(radix)`；两者返回 Result，`ParseIntError` 区分 `InvalidRadix`、`InvalidDigit` 与 `Overflow`。`ParseIntError` 与 `ParseFloatError` 均实现 `Error`、`Print` 和 `Debug`；`Print` 与供人阅读的中文 `message()` 一致，`source()` 为 `None`，机器处理使用具体错误类型与变体。
 
+进制格式化使用小写 `a` 到 `z` 表示 10 到 35，不添加进制前缀、正号或多余的前导零；零输出 `0`，负值用 `-` 加绝对值，即使是对应类型的最小值。相同进制下，格式化结果可以由该整数类型原样解析。解析接受大小写字母，恰好等于类型上界或下界的值不会溢出。
+
 浮点接口至少包括 abs、copysign、floor、ceil、trunc、round、round_ties_even、fract、sqrt、cbrt、hypot、pow、exp/exp2/expm1、ln/log2/log10/log1p、sin/cos/tan、asin/acos/atan/atan2、sinh/cosh/tanh、asinh/acosh/atanh、erf/erfc、gamma/lgamma，以及 e、pi、tau、sqrt2 和相应常量。基本算术遵循 IEEE 754；超越函数对有限结果的误差不超过 1 ulp，NaN、infinity、signed zero 与 domain error 由函数的 IEEE 规则决定，不返回 Result。
 
 数值解析不接受前后空白，除非调用者先 trim。整数 radix 为 2..36，超出范围是 InvalidRadix；语法错误与目标类型溢出是不同 ParseIntError 变体。浮点解析入口为 `f32::parse(text)` 与 `f64::parse(text)`，接受带可选正负号、小数点和十进制指数的十进制数，以及 `inf`、`+inf`、`-inf` 与 `NaN`；其他拼写与无效语法返回 ParseFloatError。结果直接按目标宽度作 nearest ties-even 舍入，`f32` 不经过 `f64` 中间值；溢出得到相应符号的 infinity，下溢保留 signed zero。格式化走静态格式 trait。

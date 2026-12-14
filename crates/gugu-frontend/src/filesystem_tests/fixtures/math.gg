@@ -59,6 +59,30 @@ fn integer_edges() bool {
     true
 }
 
+fn radix_limits() bool {
+    let max = ~u128(0)
+    let min: i128 = -170141183460469231731687303715884105728
+    if parsed(max.format_radix(36)) != "f5lxx1zz5pnorynqglhzmsp33" { return false }
+    if parsed(min.format_radix(36)) != "-7ksyyizzkutudzbv8aqztecjk" { return false }
+    if parsed(u128::parse("F5LXX1ZZ5PNORYNQGLHZMSP33", 36)) != max { return false }
+    if parsed(i128::parse("-7ksyyizzkutudzbv8aqztecjk", 36)) != min { return false }
+    match u128::parse("f5lxx1zz5pnorynqglhzmsp34", 36) {
+        Err(ParseIntError::Overflow) => {},
+        _ => { return false },
+    }
+    match i128::parse("-7ksyyizzkutudzbv8aqztecjl", 36) {
+        Err(ParseIntError::Overflow) => {},
+        _ => { return false },
+    }
+    true
+}
+
+fn radix_binary() bool {
+    let max = ~u128(0)
+    let text = parsed(max.format_radix(2))
+    text.len() == 128 && parsed(u128::parse(text, 2)) == max
+}
+
 fn bits_and_radix() bool {
     let minimum: i128 = -170141183460469231731687303715884105728
     if u8(0x81).rotate_left(1) != 3 || u8(0x81).rotate_right(8) != 0x81 { return false }
@@ -109,6 +133,8 @@ fn main() {
     _ = zero_edges()
     _ = word_edges()
     _ = bits_and_radix()
+    _ = radix_limits()
+    _ = radix_binary()
     _ = square_root(2.0)
     _ = square_root32(2.0)
     _ = rounding(2.5)
