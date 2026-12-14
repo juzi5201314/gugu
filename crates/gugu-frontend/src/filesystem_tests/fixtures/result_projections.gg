@@ -1,0 +1,41 @@
+//! 从 Result 明确选择一侧，保留载荷里的 None。
+use std.io.{println}
+
+struct Label { text: string }
+
+fn both[T, E](input: Result[T, E]) (Option[T], Option[E]) {
+    (input.ok(), input.err())
+}
+
+fn number(text: string) Option[int] {
+    let parsed = int::parse(text, 10)
+    let n = parsed.ok()?
+    Some(n + 1)
+}
+
+fn selected() int {
+    let failed: Result[Label, Label] = Err(Label { text: "bad" })
+    let passed: Result[Label, Label] = Ok(Label { text: "ok" })
+    let (none, error) = both(failed)
+    let (value, missing) = both(passed)
+    if none.is_some() || missing.is_some() { return -1 }
+    if let Some(a) = value && let Some(b) = error {
+        return a.text.len() * 10 + b.text.len()
+    }
+    -2
+}
+
+fn nested() int {
+    let a: Result[Option[int], Option[int]] = Ok(None)
+    let b: Result[Option[int], Option[int]] = Err(None)
+    if a.ok() != Some(None) || a.err() != None { return -1 }
+    if b.ok() != None || b.err() != Some(None) { return -2 }
+    if a.is_err() || b.is_ok() { return -3 }
+    let c: Result[(), ()] = Err(())
+    if c.err() != Some(()) || c.ok() != None { return -4 }
+    1
+}
+
+fn main() {
+    println(number("41").unwrap_or(0), ":", number("x").is_none(), ":", selected(), ":", nested())
+}

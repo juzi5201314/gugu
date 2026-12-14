@@ -42,6 +42,12 @@ fn variant_conditions_only_test_matching_payloads_and_filter_retains_original_va
 }
 
 #[test]
+fn result_projections_preserve_unit_nested_absence_and_generic_payloads() {
+    let actual = super::printing::output(include_str!("fixtures/result_projections.gg"), &[]);
+    assert_eq!(actual, [(1, b"42:true:23:1\n".to_vec())]);
+}
+
+#[test]
 fn variant_predicates_only_inspect_the_outer_tag_and_keep_payloads_accessible() {
     let output: Vec<_> =
         super::printing::output(include_str!("fixtures/variant_predicates.gg"), &[])

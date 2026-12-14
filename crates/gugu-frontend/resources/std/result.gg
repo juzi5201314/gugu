@@ -34,6 +34,16 @@ impl[T, E] Result[T, E] {
         match self { Ok(_) => false, Err(error) => predicate(error) }
     }
 
+    /// 提取成功值；失败时舍弃错误并返回 None。
+    pub fn ok(self: Self) Option[T] {
+        match self { Ok(value) => Some(value), Err(_) => None }
+    }
+
+    /// 提取错误值；成功时舍弃成功值并返回 None。
+    pub fn err(self: Self) Option[E] {
+        match self { Ok(_) => None, Err(error) => Some(error) }
+    }
+
     /// 成功时返回 true，不读取或比较 Ok 中的值。
     pub fn is_ok(self: &Self) bool {
         match *self { Ok(_) => true, Err(_) => false }

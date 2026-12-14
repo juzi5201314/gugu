@@ -105,6 +105,10 @@ trait Error {
 | `Option[T]` | `ok_or(error: E)` | `Some(value)` 变成 `Ok(value)`，`None` 变成 `Err(error)`。实参按普通调用规则求值。 |
 | `Option[T]` | `ok_or_else(error: fn() E)` | 与 `ok_or` 一样返回 `Result[T, E]`，但只在 `None` 时调用一次 `error()`。 |
 | `Result[T, E]` | `map_err(convert: fn(E) D)` | 返回 `Result[T, D]`。保留 `Ok(value)`，只对 `Err(e)` 调用一次 `convert(e)` 并返回 `Err`。 |
+| `Result[T, E]` | `ok()` | 返回 `Option[T]`。`Ok(value)` 变成 `Some(value)`，`Err` 变成 `None`。 |
+| `Result[T, E]` | `err()` | 返回 `Option[E]`。`Err(error)` 变成 `Some(error)`，`Ok` 变成 `None`。 |
+
+`ok()` 和 `err()` 按值接收容器，只保留选中一侧的载荷，不展开嵌套容器。比如对 `Result[Option[int], string]` 的 `Ok(None)` 调用 `ok()` 得到 `Some(None)`。
 
 `Option[T]` 与 `Result[T, E]` 的 `unwrap_or(default: T)` 返回 `Some` 或 `Ok` 内的值，遇到 `None` 或 `Err` 时返回 `default`。与普通方法调用一样，即使最终不用默认值，调用前也会对默认实参求值一次。
 
