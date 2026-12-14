@@ -5,7 +5,7 @@ use super::ast::{
 };
 use super::lex;
 use super::parse;
-use super::token::{Token, TokenKind, Trivia, TriviaKind};
+use super::token::{Token, TokenBuffer, TokenKind, Trivia, TriviaKind};
 use crate::diagnostics::Diagnostic;
 use crate::source::{SourceMap, SourceSnapshot};
 
@@ -76,8 +76,8 @@ pub fn format_source(path: impl AsRef<Path>, source: &str) -> Result<String, For
     let attr_lines = attribute_lines(&parsed.file, &parsed.arena, &buffer.tokens);
     Ok(render(
         snapshot.content(),
-        &buffer.tokens,
-        &buffer.trivia,
+        &buffer,
+        &continued_values(&parsed.arena, &buffer),
         &prefixes,
         &returns,
         &attr_lines,
@@ -288,6 +288,43 @@ fn inline_import(output: &str, tokens: &[Token], trivia: &[Trivia]) -> bool {
     false
 }
 
+// 仅把换行后真实的操作数标成续行。左边可能还有调用、取字段或二元运算，
+// 同一起点的表达式取最远终点，后续语句和控制体不继承这一层缩进。
+fn continued_values(arena: &AstArena, buffer: &TokenBuffer) -> Vec<(u32, u32)> {
+    let mut starts: Vec<_> = buffer
+        .tokens
+        .windows(2)
+        .filter(|pair| {
+            let previous = pair[0].kind;
+            previous.continues_line()
+                && !matches!(
+                    previous,
+                    TokenKind::LParen
+                        | TokenKind::LBracket
+                        | TokenKind::LBrace
+                        | TokenKind::Comma
+                        | TokenKind::Question
+                        | TokenKind::Dot
+                        | TokenKind::PathSep
+                )
+                && leading_trivia(&pair[1], &buffer.trivia)
+                    .iter()
+                    .any(|item| item.kind == TriviaKind::Newline)
+        })
+        .map(|pair| (pair[1].start, 0))
+        .collect();
+    if starts.is_empty() {
+        return starts;
+    }
+    for expr in &arena.exprs {
+        if let Ok(i) = starts.binary_search_by_key(&expr.span.start(), |&(start, _)| start) {
+            starts[i].1 = starts[i].1.max(expr.span.end());
+        }
+    }
+    starts.retain(|&(start, end)| start < end);
+    starts
+}
+
 struct LayoutGroup {
     open: TokenKind,
     outer_indent: usize,
@@ -295,19 +332,21 @@ struct LayoutGroup {
 
 fn render(
     source: &str,
-    tokens: &[Token],
-    trivia: &[Trivia],
+    buffer: &TokenBuffer,
+    values: &[(u32, u32)],
     prefixes: &[u32],
     returns: &[u32],
     attr_lines: &[u32],
     bodies: &[u32],
 ) -> String {
+    let trivia = &buffer.trivia;
+    let mut continuations = Vec::new();
     let mut output = String::with_capacity(source.len() + 16);
     let mut indent = 0usize;
     let mut groups: Vec<LayoutGroup> = Vec::new();
     let mut previous = None;
     let mut after_prefix = false;
-    for (mut token, remaining) in layout_tokens(tokens) {
+    for (mut token, remaining) in layout_tokens(&buffer.tokens) {
         let parent = groups.last().map(|group| group.open);
         // 单行导入沿用方括号列表的间隔和分组规则，输出仍取源文件中的花括号。
         if token.kind == TokenKind::LBrace
@@ -336,8 +375,30 @@ fn render(
         {
             indent += 1;
         }
-        let mut line_start =
-            write_leading(&mut output, source, leading, indent, previous, token.kind);
+        while continuations
+            .last()
+            .is_some_and(|&(end, _)| token.start >= end)
+        {
+            continuations.pop();
+        }
+        // 列表本身已经增加缩进；同一块内连续的运算符也不逐行加深。
+        if matches!(parent, None | Some(TokenKind::LBrace))
+            && continuations
+                .last()
+                .is_none_or(|&(_, depth)| depth < groups.len())
+            && let Ok(i) = values.binary_search_by_key(&token.start, |&(start, _)| start)
+        {
+            continuations.push((values[i].1, groups.len()));
+        }
+        let extra = continuations.len();
+        let mut line_start = write_leading(
+            &mut output,
+            source,
+            leading,
+            indent + extra,
+            previous,
+            token.kind,
+        );
         if token.kind == TokenKind::Eof {
             break;
         }
@@ -364,7 +425,7 @@ fn render(
         {
             output.push(' ');
         }
-        write_indent(&mut output, indent, line_start);
+        write_indent(&mut output, indent + extra, line_start);
         output.push_str(token.text(source));
         if matches!(
             token.kind,
@@ -584,6 +645,44 @@ mod tests {
                 "{source:?}"
             );
         }
+    }
+
+    #[test]
+    fn continued_values_indent_only_their_own_expression() {
+        assert_formats(&[
+            (
+                "fn main(){let n =\n40 +\n2\n_=n}",
+                "fn main() {\n    let n =\n        40 +\n        2\n    _ = n\n}\n",
+            ),
+            (
+                "fn sum(n:int)int=\n n +\n 1",
+                "fn sum(n: int) int =\n    n +\n    1\n",
+            ),
+            (
+                "fn f(n:int)int{let x = // hi\n// note\n n +\n 2\n x}",
+                "fn f(n: int) int {\n    let x = // hi\n        // note\n        n +\n        2\n    x\n}\n",
+            ),
+            (
+                "fn f(n:int)int{if n > 0 &&\n n < 10 {value()}else{0}}",
+                "fn f(n: int) int {\n    if n > 0 &&\n        n < 10 {\n        value()\n    } else {\n        0\n    }\n}\n",
+            ),
+            (
+                "fn f(n:int)int{match n{1=>\n 2,\n _=>\n 3}}",
+                "fn f(n: int) int {\n    match n {\n        1 =>\n            2,\n        _ =>\n            3\n    }\n}\n",
+            ),
+            (
+                "fn main(){let x =\nfirst(\n1 +\n3,\n2,\n)\n_=x}",
+                "fn main() {\n    let x =\n        first(\n            1 +\n            3,\n            2,\n        )\n    _ = x\n}\n",
+            ),
+            (
+                "fn f(n:int)int{let x=\n{ n +\n2 }\n x}",
+                "fn f(n: int) int {\n    let x =\n        {\n            n +\n                2\n        }\n    x\n}\n",
+            ),
+            (
+                "fn f(s:string)string = s[1..\n]",
+                "fn f(s: string) string = s[1..\n]\n",
+            ),
+        ]);
     }
 
     #[test]
