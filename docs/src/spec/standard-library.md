@@ -221,6 +221,8 @@ fn normalize(self: &Self, form: NormalizationForm) string
 
 `char_indices()` 创建同时实现 `Iter` 和 `IntoIter` 的快照迭代器，依次给出 `(int, char)`，分别是每个 Unicode 标量的起始字节偏移和标量本身。偏移相对于当前字符串的起点，切片中的第一个标量也从 0 开始。空串不产生元素。修改原字符串不会改变已经创建的迭代器。
 
+`chars()`、`char_indices()` 和 `Bytes.iter()` 的迭代器还可用 `next_back()` 从末尾读取。它和 `next()` 消费同一段未读区间，交替读取不会重复元素，两端相遇后都返回 `None`。字符按完整 Unicode 标量返回，偏移始终相对于创建迭代器时的字符串；字节迭代器只读一个原始字节，不要求 UTF-8 有效。复制迭代器不会共享消费进度。
+
 `trim_start`、`trim_end` 和 `trim` 分别去掉开头、末尾和两端连续的 Unicode `White_Space` 标量，按 [Unicode 17.0.0 属性表](https://www.unicode.org/Public/17.0.0/ucd/PropList.txt) 判定。它们返回文本快照，不修改接收者或中间的空白。空串或全为空白的输入返回空串。U+00A0 和 U+3000 是空白；U+200B 和 U+FEFF 不是。
 
 `byte_at` 返回对应 UTF-8 byte，不要求索引位于 scalar 边界；`char_at` 返回对应的完整 Unicode scalar。非负索引达到或超过各自长度时返回 `None`，空字符串的任何非负索引也返回 `None`。两者的负索引始终 panic，包括空字符串；不修改接收者。

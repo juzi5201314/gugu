@@ -407,6 +407,17 @@ pub struct BytesIter {
     offset: int,
 }
 
+impl BytesIter {
+    /// 从尚未读取的末尾取一个原始字节，不做 UTF-8 解码。
+    pub fn next_back(self: &Self) Option[byte] {
+        let end = self.data.len()
+        if self.offset >= end { return None }
+        let value = self.data[end - 1]
+        self.data = self.data[..end - 1]
+        Some(value)
+    }
+}
+
 impl Iter for BytesIter {
     type Item = byte
     fn next(self: &Self) Option[byte] {
@@ -707,6 +718,13 @@ fn trim_space(code: uint) bool {
         code == 0x2028 || code == 0x2029 || code == 0x202f || code == 0x205f || code == 0x3000
 }
 
+// 非空 UTF-8 标量区间：跳过至多三个续字节即到达末尾标量的起点。
+fn previous_scalar(data: &[byte], start: int, end: int) int {
+    let at = end - 1
+    while at > start && (uint(data[at]) & 0xc0) == 0x80 { at -= 1 }
+    at
+}
+
 fn trim_edges(text: string, leading: bool, trailing: bool) string {
     let data = string_data(text)
     let start = 0
@@ -720,9 +738,7 @@ fn trim_edges(text: string, leading: bool, trailing: bool) string {
     }
     if trailing {
         while end > start {
-            // string 保证 UTF-8 有效，跳过续字节即可找到末尾标量的起点。
-            let at = end - 1
-            while at > start && (uint(data[at]) & 0xc0) == 0x80 { at -= 1 }
+            let at = previous_scalar(data, start, end)
             if !trim_space(uint(decode_char(data, at, end - at))) { break }
             end = at
         }
@@ -734,6 +750,18 @@ fn trim_edges(text: string, leading: bool, trailing: bool) string {
 pub struct Chars {
     data: &[byte],
     offset: int,
+}
+
+impl Chars {
+    /// 从尚未读取的末尾取一个 Unicode 标量，可和 next 交替使用。
+    pub fn next_back(self: &Self) Option[char] {
+        let end = self.data.len()
+        if self.offset >= end { return None }
+        let at = previous_scalar(self.data, self.offset, end)
+        let value = decode_char(self.data, at, end - at)
+        self.data = self.data[..at]
+        Some(value)
+    }
 }
 
 impl Iter for Chars {
@@ -754,6 +782,14 @@ impl IntoIter for Chars {
 }
 
 pub struct CharIndices { chars: Chars }
+
+impl CharIndices {
+    /// 从末尾返回标量和它在创建快照中的起始字节偏移。
+    pub fn next_back(self: &Self) Option[(int, char)] {
+        let value = self.chars.next_back()?
+        Some((self.chars.data.len(), value))
+    }
+}
 
 impl Iter for CharIndices {
     type Item = (int, char)

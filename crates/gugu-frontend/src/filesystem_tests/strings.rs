@@ -202,6 +202,24 @@ fn is_ascii_uses_only_the_current_string_or_byte_view() {
 }
 
 #[test]
+fn text_and_raw_byte_cursors_consume_a_single_range_from_both_ends() {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/text_reverse_iter.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    assert_eq!(
+        run_case(&compiled, "main"),
+        "65\n127818\n101\n182\n240\n159\n"
+    );
+}
+
+#[test]
 fn char_indices_and_boundary_queries_use_the_current_utf8_snapshot() {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",

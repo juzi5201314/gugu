@@ -1,0 +1,54 @@
+//! 从两端读取同一快照，字节位置以原切片为准。
+use std.io.{println}
+use std.text.{Bytes}
+
+fn main() {
+    let text = "x茶A🍊e\u{301}y"
+    let part = text[1..12]
+    let chars = part.chars()
+    let pairs = part.char_indices()
+    let first = pairs
+    text.clear()
+    part.clear()
+    if chars.next_back() != Some('\u{301}') || chars.next() != Some('茶') {
+        panic("chars")
+    }
+    for c in chars {
+        println(uint(c))
+    }
+    if pairs.next() != Some((0, '茶')) {
+        panic("first")
+    }
+    if pairs.next_back() != Some((9, '\u{301}')) {
+        panic("last")
+    }
+    if pairs.next_back() != Some((8, 'e')) {
+        panic("reverse")
+    }
+    if pairs.next() != Some((3, 'A')) {
+        panic("forward")
+    }
+    if pairs.next_back() != Some((4, '🍊')) {
+        panic("middle")
+    }
+    if pairs.next() != None || pairs.next_back() != None {
+        panic("exhausted")
+    }
+    if first.next_back() != Some((9, '\u{301}')) || first.next() != Some((0, '茶')) {
+        panic("copy")
+    }
+    let bytes = Bytes::from_string("茶🍊").slice(1..6)
+    let raw = bytes.iter()
+    if raw.next() != Some(byte(140)) || raw.next_back() != Some(byte(141)) {
+        panic("bytes")
+    }
+    for b in raw {
+        println(b)
+    }
+    if "".chars().next_back() != None || "".char_indices().next_back() != None {
+        panic("empty")
+    }
+    if Bytes::new().iter().next_back() != None {
+        panic("empty bytes")
+    }
+}
