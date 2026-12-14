@@ -102,6 +102,7 @@ Some(42)
 | 检查前缀和后缀 | `s.starts_with("A茶") && s.ends_with("🍵")` | `true` |
 | 去掉匹配的前缀 | `s.strip_prefix("A")` | `Some("茶🍵")` |
 | 去掉匹配的后缀 | `s.strip_suffix("🍵")` | `Some("A茶")` |
+| 去掉原始字节前缀 | `s.bytes_view().strip_prefix("A".bytes_view())` | `Some("茶🍵".bytes_view())` |
 | 后缀不匹配 | `s.strip_suffix("茶")` | `None` |
 | 按字节范围取中间的字 | `s[1..4]` | `"茶"` |
 | 从字节偏移 4 取到末尾 | `s[4..]` | `"🍵"` |

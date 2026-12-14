@@ -1,0 +1,22 @@
+//! 去掉一个前缀或后缀，不跨越当前区间，也不要求 UTF-8 对齐。
+use std.io.{println}
+use std.text.{Bytes}
+
+fn main() {
+    let input: [byte; 8] = [42, 255, 0, 255, 0, 255, 0, 13]
+    let data = Bytes::copy_from(&input)
+    let middle = data.slice(1..7)
+    let edge = data.slice(1..3)
+    let empty = Bytes::new()
+    println(middle.strip_prefix(edge) == Some(data.slice(3..7)), ":", middle.strip_suffix(edge) == Some(data.slice(1..5)))
+    println(middle.strip_prefix(empty) == Some(middle), ":", middle.strip_suffix(empty) == Some(middle))
+    println(middle.strip_prefix(middle) == Some(empty), ":", middle.strip_suffix(middle) == Some(empty))
+    println(middle.strip_prefix(data) == None, ":", middle.strip_suffix(data.slice(6..8)) == None)
+    println(empty.strip_prefix(empty) == Some(empty), ":", empty.strip_suffix(edge) == None)
+    let text = "茶"
+    let view = text.bytes_view()
+    let rest = view.strip_prefix(view.slice(0..1))
+    let head = view.strip_suffix(view.slice(2..3))
+    text.clear()
+    println(rest == Some(view.slice(1..3)), ":", head == Some(view.slice(0..2)))
+}

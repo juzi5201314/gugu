@@ -311,6 +311,31 @@ fn rightmost_search_keeps_overlaps_and_splits_original_views() {
 }
 
 #[test]
+fn byte_stripping_removes_one_exact_edge_without_utf8_alignment() {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/bytes_strip.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    assert_eq!(
+        run_case(&compiled, "main"),
+        concat!(
+            "true:true\n",
+            "true:true\n",
+            "true:true\n",
+            "true:true\n",
+            "true:true\n",
+            "true:true\n",
+        )
+    );
+}
+
+#[test]
 fn substring_search_returns_the_first_byte_offset_in_the_current_view() {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",

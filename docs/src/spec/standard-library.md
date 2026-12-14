@@ -316,6 +316,8 @@ fn rsplit_once(self: &Self, separator: Bytes) Option[(Bytes, Bytes)]
 fn split(self: &Self, separator: Bytes) Split[Bytes]
 fn starts_with(self: &Self, prefix: Bytes) bool
 fn ends_with(self: &Self, suffix: Bytes) bool
+fn strip_prefix(self: &Self, prefix: Bytes) Option[Bytes]
+fn strip_suffix(self: &Self, suffix: Bytes) Option[Bytes]
 fn copy_to(self: &Self, destination: &[byte]) int
 fn iter(self: &Self) impl IntoIter
 fn thaw(self: &Self) ByteBuffer
@@ -324,6 +326,8 @@ fn thaw(self: &Self) ByteBuffer
 `string.bytes_view()` 创建零拷贝 Bytes，并 seal string backing。之后修改 string 必须分离，Bytes 内容保持稳定。需要可变 byte 存储时使用 `Vec[byte]` 或 I/O 缓冲类型；从任意可写切片构造 Bytes 必须复制，不能让安全代码通过别名修改快照。
 
 `Bytes.find` 与 `Bytes.contains` 只在当前区间内查找原始 byte 子串，不要求合法 UTF-8。首个匹配的偏移相对于当前区间起点；空模式匹配偏移 0，没有匹配则分别返回 `None` 和 `false`。
+
+`Bytes.strip_prefix` 和 `Bytes.strip_suffix` 分别去掉当前区间首尾的一次完整匹配，返回余下的只读区间。按原始字节比较，不要求 UTF-8 字符边界，也不复制内容。空模式匹配任意区间并保留原值；去掉整个区间得到 `Some` 包裹的空区间，未匹配则返回 `None`。
 
 `Bytes.split_once` 返回当前区间内首个分隔符前后的两个只读子区间，不包含该分隔符，也不做 UTF-8 解码。空分隔符返回空区间和原区间；无匹配时返回 `None`。
 

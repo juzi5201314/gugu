@@ -335,6 +335,18 @@ impl Bytes {
         true
     }
 
+    /// 去掉一次完整前缀，返回剩余的只读区间。
+    pub fn strip_prefix(self: &Self, prefix: Bytes) Option[Bytes] {
+        if !self.starts_with(prefix) { return None }
+        Some(self.slice(prefix.len()..self.len()))
+    }
+
+    /// 去掉一次完整后缀，返回剩余的只读区间。
+    pub fn strip_suffix(self: &Self, suffix: Bytes) Option[Bytes] {
+        if !self.ends_with(suffix) { return None }
+        Some(self.slice(0..self.len() - suffix.len()))
+    }
+
     pub fn copy_to(self: &Self, destination: &[byte]) int {
         let count = self.len()
         if destination.len() < count { count = destination.len() }
