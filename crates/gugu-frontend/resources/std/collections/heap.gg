@@ -18,6 +18,8 @@ impl[T: Ord] BinaryHeap[T] {
     }
     pub fn len(self: &Self) int = self.values.len()
     pub fn is_empty(self: &Self) bool = self.values.is_empty()
+    /// 清空堆，无需逐个弹出或比较元素。
+    pub fn clear(self: &Self) { self.values.clear() }
     pub fn peek(self: &Self) Option[T] = self.values.get(0)
     pub fn push(self: &Self, value: T) {
         let appended = self.len()

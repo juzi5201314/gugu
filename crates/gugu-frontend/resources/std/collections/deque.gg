@@ -18,6 +18,11 @@ impl[T] Deque[T] {
     }
     pub fn len(self: &Self) int = self.state.front.len() + self.state.back.len()
     pub fn is_empty(self: &Self) bool = self.len() == 0
+    /// 同时清空两端，已有的双端迭代快照保持原内容。
+    pub fn clear(self: &Self) {
+        self.state.front.clear()
+        self.state.back.clear()
+    }
     pub fn push_front(self: &Self, value: T) { self.state.front.push(value) }
     pub fn push_back(self: &Self, value: T) { self.state.back.push(value) }
     pub fn front(self: &Self) Option[T] = self.get(0)

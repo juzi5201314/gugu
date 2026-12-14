@@ -24,6 +24,13 @@ fn writable[T](state: &State[T]) {
 fn payload[T](node: &Node[T]) &T {
     match node.value { Some(value) => value, None => panic("存活节点缺少值") }
 }
+// 删除和批量清空都要释放节点保留的值及相邻链接，已有游标只能观察到失效。
+fn retire[T](node: &Node[T]) {
+    node.alive = false
+    node.value = None
+    node.previous = None
+    node.next = None
+}
 fn detach[T](state: &State[T], node: &Node[T]) {
     match node.previous { Some(previous) => { previous.next = node.next }, None => { state.first = node.next } }
     match node.next { Some(next) => { next.previous = node.previous }, None => { state.last = node.previous } }
@@ -43,6 +50,18 @@ impl[T] LinkedList[T] {
     }
     pub fn len(self: &Self) int = self.state.length
     pub fn is_empty(self: &Self) bool = self.len() == 0
+    /// 清空列表，使所有旧游标失效，但不影响迭代快照。
+    pub fn clear(self: &Self) {
+        writable(self.state)
+        let next = self.state.first
+        self.state.first = None
+        self.state.last = None
+        self.state.length = 0
+        while let Some(node) = next {
+            next = node.next
+            retire(node)
+        }
+    }
     fn add(self: &Self, value: T, previous: Option[&Node[T]], next: Option[&Node[T]]) ListCursor[T] {
         writable(self.state)
         let node = Node[T] {
@@ -77,10 +96,7 @@ impl[T] LinkedList[T] {
         writable(self.state)
         let value = *payload(node)
         detach(self.state, node)
-        node.alive = false
-        node.value = None
-        node.previous = None
-        node.next = None
+        retire(node)
         Ok(value)
     }
     pub fn splice_before(self: &Self, position: &ListCursor[T], moved: &ListCursor[T]) Result[ListCursor[T], StaleCursor] {

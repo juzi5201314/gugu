@@ -152,7 +152,7 @@ fn check_iterator_cases(source: &str, cases: &[(&str, u64)], panics: &[(&str, &s
         let error = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             harness.invoke("main.gg", entry, &[], &mut memory);
         }))
-        .expect_err("负数必须在调用相应方法时 panic");
+        .expect_err("非法操作必须在调用相应方法时 panic");
         let message = error.downcast_ref::<String>().expect("运行时 panic 诊断");
         assert!(message.contains("Runtime(Panic)"), "{entry}: {message}");
         assert!(message.contains(expected), "{entry}: {message}");
@@ -240,6 +240,15 @@ fn collection_iterators_enter_for_at_the_current_snapshot_position() {
         include_str!("fixtures/collection_cursor_for.gg"),
         &[("sequence", 152), ("hashed", 72), ("ordered", 2323)],
         &[],
+    );
+}
+
+#[test]
+fn clear_keeps_sequence_snapshots_and_retires_old_list_cursors() {
+    check_iterator_cases(
+        include_str!("fixtures/clear_sequences.gg"),
+        &[("queue", 1234), ("heap", 25), ("list", 1237)],
+        &[("clear_view", "LinkedList 不能在 scoped view 内修改")],
     );
 }
 

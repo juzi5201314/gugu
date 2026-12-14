@@ -512,9 +512,9 @@ Vec、Deque、BinaryHeap、LinkedList、BitSet、SmallVec 和全部 Map/Set 都�
 
 `Vec.resize(n: int, value: T)` 把长度调整为 n。负数立即 panic；缩短时等同于 `truncate(n)`，原有前缀不变。增长时用 `value` 填满新增位置。实参照常求值一次，元素按传值规则复制，不要求 `Clone`，也不调用元素的 `clone`。修改单个位置不影响其它位置，但复制的引用或集合句柄仍指向原对象。所有别名观察到新长度；已有迭代快照不变。
 
-`Deque[T]` 提供 `new`、`len`、`is_empty`、`get`、`set`、`front`、`back`、`push_front`、`push_back`、`pop_front`、`pop_back` 与 `iter`。下标从队首开始；查询、写入和空队列弹出沿用 Vec 的 Option/bool 契约。迭代从队首到队尾。`DequeIter.next_back()` 从同一快照的队尾取出元素，与 `next()` 共用剩余区间，可以交替调用。两端都不会重复已取出的元素；相遇后两个方法都持续返回 `None`。从一端连续添加再从另一端逐项取出，得到的顺序与添加顺序相同。弹出时不调用元素的 `Clone`，也不影响先前的快照。
+`Deque[T]` 提供 `new`、`len`、`is_empty`、`get`、`set`、`front`、`back`、`push_front`、`push_back`、`pop_front`、`pop_back`、`clear` 与 `iter`。下标从队首开始；查询、写入和空队列弹出沿用 Vec 的 Option/bool 契约。迭代从队首到队尾。`DequeIter.next_back()` 从同一快照的队尾取出元素，与 `next()` 共用剩余区间，可以交替调用。两端都不会重复已取出的元素；相遇后两个方法都持续返回 `None`。从一端连续添加再从另一端逐项取出，得到的顺序与添加顺序相同。弹出时不调用元素的 `Clone`，也不影响先前的快照。
 
-`BinaryHeap[T: Ord]` 是最大堆，提供 `new`、`from_slice`、`len`、`is_empty`、`push`、`peek`、`pop` 与 `iter`；peek/pop 返回最大元素的 Option，空堆返回 None。重复元素分别保留，push/pop 使用 O(log len) 次比较；iter 捕获快照但不承诺排序。
+`BinaryHeap[T: Ord]` 是最大堆，提供 `new`、`from_slice`、`len`、`is_empty`、`push`、`peek`、`pop`、`clear` 与 `iter`；peek/pop 返回最大元素的 Option，空堆返回 None。重复元素分别保留，push/pop 使用 O(log len) 次比较；iter 捕获快照但不承诺排序。
 
 `BinaryHeap[T]::from_slice(values: &[T])` 按传值规则复制切片的全部元素，再用 O(len) 次比较建立最大堆。它不改变源切片的顺序，也不保留源槽；空切片得到空堆。若元素的排序相同，仍保留每个元素，不保证相同排序之间的弹出次序。
 
@@ -617,6 +617,8 @@ SmallVec 的 N 必须是非负 comptime 整数。其 GC 对象内含 N 个连续
 LinkedList 的节点是具有稳定 GC 身份且不复用代际的对象。`ListCursor[T]` 绑定 list 身份、node 身份与 node generation；`cursor_front`、`cursor_back`、`insert_before`、`insert_after`、`remove`、`splice_before`、`splice_after` 和 `value` / `update` 都返回 `Result[..., StaleCursor]`，不暴露节点引用。另提供 `for_each_ref[F: Fn(&T) ()](self: &Self, f: F)`：它在一次受保护遍历中直接访问节点值，不创建 snapshot或复制 T；callback 不能结构性修改该 list，且遵守 scoped view 的无 suspend、无 escape 和 relocation 规则。插入和同一 list 内的重排不使既有 cursor 失效；删除节点会使其全部 cursor 变为 stale。把另一 list 的节点 splice 进当前 list 时，目标 cursor 以及两边未移动节点的 cursor 仍有效，绑定到被移动节点旧 list 身份的 cursor 变为 stale。StaleCursor 是普通领域错误，不是 panic 或未定义行为。
 
 `LinkedList.new`、`len`、`is_empty`、`push_front(value)`、`push_back(value)` 构造和访问链表；两种 push 返回新节点 cursor。空链表的 cursor_front/back 返回 Err。`insert_before/after(&position, value)` 返回新节点 cursor；`remove(&position)` 返回删除值；`splice_before/after(&position, &moved)` 移动一个节点并返回它在目标 list 的新 cursor。同一节点向自身 splice 不改变顺序。目标 cursor 必须属于接收 list，源 cursor 可以属于另一 list；无效 cursor 在任何修改前返回 Err。跨 list 移动递增节点代际，因此移动回原 list 也不会使旧 cursor 重新有效。`ListCursor.value()` 返回值副本，`update(fn(T) T)` 替换节点值，`next/previous()` 返回相邻 cursor 的 Option；这三类操作也会检查 stale。更新 callback 使原 cursor 失效时 update 返回 Err。所有写入都拒绝正在 scoped view 中的 list。`iter` 与 IntoIter 按节点顺序产生快照副本。
+
+`Deque`、`BinaryHeap` 和 `LinkedList` 的 `clear()` 移除所有元素，不返回元素。所有别名都能看到空集合，之后可以重新插入，先前创建的迭代器仍读取原来的快照。清空队列和堆不逐个弹出元素，也不调用元素的比较方法。清空链表按节点数耗时，使原节点的游标全部失效；其它链表的游标不受影响。在链表的 `for_each_ref` 回调中不能通过别名清空链表。
 
 删除节点时同时解除该节点对元素的持有；保存 stale cursor 不能继续保活已经删除的元素及其资源租约。删除前创建的快照和 remove 返回的值副本仍按普通值生命周期持有元素。
 

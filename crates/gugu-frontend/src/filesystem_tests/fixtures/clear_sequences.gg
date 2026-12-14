@@ -1,0 +1,82 @@
+//! 清空共享集合，不干扰已经取出的快照或其它集合。
+use std.collections.{BinaryHeap, Deque, LinkedList}
+use std.io.{println}
+
+struct Item { n: int }
+
+fn queue() int {
+    let values = Deque[Item]::new()
+    let alias = values
+    alias.clear()
+    values.push_front(Item { n: 2 })
+    alias.push_front(Item { n: 1 })
+    values.push_back(Item { n: 3 })
+    let old = values.iter()
+    alias.clear()
+    values.clear()
+    if !values.is_empty() || alias.front().is_some() || values.pop_back().is_some() {
+        return -1
+    }
+    values.push_back(Item { n: 4 })
+    let n = 0
+    for item in old {
+        n = n * 10 + item.n
+    }
+    match alias.front() { Some(item) => n * 10 + item.n, None => -2 }
+}
+
+fn heap() int {
+    let input: [int; 4] = [2, 8, 3, 8]
+    let values = BinaryHeap[int]::from_slice(&input)
+    let alias = values
+    let old = values.iter()
+    alias.clear()
+    values.clear()
+    if values.len() != 0 || alias.peek().is_some() || values.pop().is_some() {
+        return -1
+    }
+    values.push(4)
+    let n = 0
+    for item in old {
+        n += item
+    }
+    n + alias.pop().unwrap_or(-2)
+}
+
+fn list() int {
+    let values = LinkedList[int]::new()
+    let alias = values
+    let a = values.push_front(1)
+    let b = alias.push_back(2)
+    let c = values.push_back(3)
+    let old = values.iter()
+    alias.clear()
+    values.clear()
+    if !values.is_empty() || alias.cursor_back().is_ok() || values.cursor_front().is_ok() {
+        return -1
+    }
+    if a.next().is_ok() || b.value().is_ok() || c.previous().is_ok() {
+        return -2
+    }
+    let fresh = values.push_front(7)
+    if b.update(fn(n: int) int = n + 1).is_ok() || alias.remove(&a).is_ok() {
+        return -3
+    }
+    let n = 0
+    for item in old {
+        n = n * 10 + item
+    }
+    n * 10 + fresh.value().unwrap_or(-4)
+}
+
+#[used]
+fn clear_view() {
+    let values = LinkedList[int]::new()
+    _ = values.push_back(1)
+    let alias = values
+    values.for_each_ref(fn(_: &int) { alias.clear() })
+}
+
+fn main() {
+    println(queue(), ":", heap(), ":", list())
+}
