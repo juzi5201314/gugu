@@ -21,6 +21,23 @@ fn check_duration_values(target: TargetName) {
             "{entry}"
         );
     }
+    // 使用同一合成时钟的零点作为起点，既不读取宿主时钟，也不依赖执行速度。
+    for delta in [
+        0,
+        1,
+        999_999_999,
+        1_000_000_000,
+        1_000_000_001,
+        1 << 63,
+        u64::MAX,
+    ] {
+        harness.reset_for_next_call(&mut memory);
+        assert_eq!(
+            harness.invoke("main.gg", "interval", &[0, delta], &mut memory),
+            [1],
+            "间隔 {delta} 纳秒"
+        );
+    }
 }
 
 #[test]

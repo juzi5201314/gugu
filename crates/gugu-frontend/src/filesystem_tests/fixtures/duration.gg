@@ -1,5 +1,5 @@
 //! 时长只用确定值，不读取系统时钟。
-use std.time.{Duration}
+use std.time.{Duration, Instant}
 use std.io.{println}
 
 fn units() bool {
@@ -47,6 +47,19 @@ fn scaling() bool {
     if one.checked_mul(top) != Some(Duration::from_nanos(top)) { return false }
     if one.checked_div(2) != Some(zero) { return false }
     Duration::new(1, 1).checked_div(3) == Some(Duration::from_nanos(333333333))
+}
+
+// 只检查给定两个时刻和差值之间的关系，不读取当前时间。
+#[used]
+fn interval(start: Instant, delta: uint) bool {
+    let zero = Duration::from_nanos(0)
+    let gap = Duration::from_nanos(delta)
+    let Some(later) = start.checked_add(gap) else { return false }
+    if later.checked_duration_since(start) != Some(gap) { return false }
+    if later.checked_duration_since(later) != Some(zero) { return false }
+    if start - later != zero || later - start != gap { return false }
+    if delta == 0 { return start.checked_duration_since(later) == Some(zero) }
+    start.checked_duration_since(later) == None
 }
 
 fn main() {

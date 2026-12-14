@@ -91,6 +91,10 @@ impl Instant {
         if self.nanos <= earlier.nanos { return Duration::from_nanos(0) }
         Duration::from_nanos(self.nanos - earlier.nanos)
     }
+    /// 测量两个已保存时刻之间的间隔，参数较晚时返回 None。
+    pub fn checked_duration_since(self: &Self, earlier: Instant) Option[Duration] {
+        Some(Duration::from_nanos(self.nanos.checked_sub(earlier.nanos)?))
+    }
     pub fn checked_add(self: &Self, duration: Duration) Option[Instant] {
         let total = u128(self.nanos) + duration.as_nanos()
         if total > u128(~uint(0)) { return None }
