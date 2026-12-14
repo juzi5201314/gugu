@@ -17,6 +17,10 @@ impl Default for uint { fn default() Self = 0 }
 impl Default for u128 { fn default() Self = 0 }
 impl[T] Default for Option[T] { fn default() Self = None }
 
+// 只由内建元组 Default 选中。单态化按字段展开这个调用，
+// 不先构造一个伪造的 T，也不按内存布局拼装字段。
+fn default_tuple[T: Default]() T = Default::default()
+
 impl[T: Default, comptime N: int] Default for [T; N] {
     fn default() Self {
         // 每个槽独立调用 T 的实现；零长数组没有调用，也不构造种子值。

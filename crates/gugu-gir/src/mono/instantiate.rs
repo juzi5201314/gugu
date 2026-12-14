@@ -9,7 +9,7 @@ use crate::{ast, hir};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const INSTANCE_SCHEMA: u32 = 17;
+pub const INSTANCE_SCHEMA: u32 = 18;
 
 /// 调用位点使用 owner 内的确定性编号，不把定义级 callee 当作实例身份。
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
@@ -585,6 +585,7 @@ fn resolve_dispatch(
                 context.model.traits.interfaces[interface.id].name.as_str(),
                 &self_ty,
             ) {
+                ("Default", Ty::Tuple(_)) => Some(("std/mem.gg", "default_tuple")),
                 ("Clone", Ty::Tuple(_)) => Some(("std/mem.gg", "clone_tuple")),
                 ("Clone", _) => Some(("std/mem.gg", "clone_value")),
                 ("Eq", Ty::Tuple(_)) => Some(("std/mem.gg", "eq_tuple")),

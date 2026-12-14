@@ -145,7 +145,8 @@ impl Model<'_> {
         let name = self.traits.interfaces[interface.id].name.as_str();
         let elements = match (name, ty) {
             (
-                "Clone" | "Eq" | "Ord" | "Hash" | "StableHash" | "StableOrd" | "Print" | "Debug",
+                "Clone" | "Eq" | "Default" | "Ord" | "Hash" | "StableHash" | "StableOrd" | "Print"
+                | "Debug",
                 Ty::Tuple(elements),
             ) => Some(elements.as_slice()),
             ("StableHash" | "StableOrd" | "Print" | "Debug", Ty::Array(element, _))
@@ -755,7 +756,7 @@ impl Model<'_> {
                 if self.builtin_method_trait(ty, &interface, assumptions)
                     || matches!(
                         (definition.name.as_str(), ty),
-                        ("Clone" | "Eq", Ty::Tuple(_))
+                        ("Clone" | "Eq" | "Default", Ty::Tuple(_))
                     )
                 {
                     interfaces.push(interface);
@@ -855,7 +856,7 @@ impl Model<'_> {
                     let error = if definition.definition.is_none()
                         && matches!(
                             (definition.name.as_str(), ty),
-                            ("Clone" | "Eq" | "Ord" | "Hash", Ty::Tuple(_))
+                            ("Clone" | "Eq" | "Default" | "Ord" | "Hash", Ty::Tuple(_))
                                 | ("Print" | "Debug", Ty::Tuple(_) | Ty::Array(..))
                         ) {
                         self.require_trait(ty, &interface, assumptions).err()
@@ -899,7 +900,7 @@ impl Model<'_> {
         self.builtin_trait(ty, interface)
             || (matches!(
                 (self.traits.interfaces[interface.id].name.as_str(), ty),
-                ("Clone" | "Eq" | "Ord" | "Hash", Ty::Tuple(_))
+                ("Clone" | "Eq" | "Default" | "Ord" | "Hash", Ty::Tuple(_))
                     | ("Print" | "Debug", Ty::Tuple(_) | Ty::Array(..))
             ) && (ty.contains_inference()
                 || self.require_trait(ty, interface, assumptions).is_ok()))

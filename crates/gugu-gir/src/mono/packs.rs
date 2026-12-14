@@ -7,6 +7,7 @@ use crate::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 mod constants;
+pub(super) mod defaults;
 mod rebase;
 mod types;
 use rebase::{Map, children, descendant, dispatches, shift};
@@ -48,7 +49,8 @@ pub fn expand(
                 if constants::constant(context, source, condition, bindings).is_some())
         });
     let has_packs = source.expressions.iter().any(|expr| matches!(expr.kind, hir::ExprKind::For { pattern, .. } if element(context.module, source.patterns[pattern.index()].ty).is_some()));
-    if !has_constants && !has_packs {
+    let tuple_default = defaults::is_template(context.module, definition);
+    if !has_constants && !has_packs && !tuple_default {
         return Ok(None);
     }
     let mut module = context.module.clone();
@@ -73,8 +75,12 @@ pub fn expand(
         plans: (0..source.cleanup_plans.len() as u32).collect(),
         checks: (0..source.checks.len() as u32).collect(),
     };
-    let map = Map::identity(source);
-    expander.visit(source.body, &map, bindings)?;
+    if tuple_default {
+        expander.tuple_default(bindings)?;
+    } else {
+        let map = Map::identity(source);
+        expander.visit(source.body, &map, bindings)?;
+    }
     expander.prune();
     let scopes = expander.scopes;
     let cleanup = expander.cleanup;

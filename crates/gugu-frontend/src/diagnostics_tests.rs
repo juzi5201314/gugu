@@ -32,29 +32,17 @@ use crate::{
 const TARGET: TargetName = TargetName::X86_64Linux;
 
 #[test]
-fn lowering_errors_retain_the_call_span_through_the_query_cache() {
-    // 标量已有标准库实现；元组 Default 仍走未登记的内建调用诊断。
-    let source = "//! 保留调用诊断。\n\nfn main() {\n    let value: (int, bool) = Default::default()\n    _ = value\n}";
+fn tuple_default_lowers_on_cold_and_warm_queries() {
+    let source = "//! 元组默认值。\nuse std.io.{println}\n\nfn main() {\n    let value: (int, bool) = Default::default()\n    println(value.0, \"|\", value.1)\n}\n";
     let compiler = Compiler::shared();
     for _ in 0..2 {
         let compilation =
             compiler.compile_to_lir(CompileRequest::single_file("src/main.gg", source, TARGET));
-        let error = compilation
-            .diagnostics()
-            .items()
-            .iter()
-            .find(|error| error.code() == DiagnosticCode::LirInvariant)
-            .unwrap_or_else(|| panic!("{:?}", compilation.diagnostics().items()));
-        assert_eq!(error.message(), "内建 trait 方法没有登记 lowering");
-        let span = error.span().expect("未实现的内建调用必须保留表达式位置");
-        assert_eq!((span.line(), span.column()), (4, 30));
-        assert_eq!(
-            &source[span.start() as usize..span.end() as usize],
-            "Default::default()"
+        assert!(
+            compilation.is_success(),
+            "{:?}",
+            compilation.diagnostics().items()
         );
-        let rendered = error.render_human(compilation.source_map(), false);
-        assert!(rendered.contains("src/main.gg:4:30"), "{rendered}");
-        assert!(rendered.contains("Default::default()"), "{rendered}");
     }
 }
 /// `Input::Sources` 行的入口与源码根，与 `frontend/stage10_tests.rs` 的约定一致。

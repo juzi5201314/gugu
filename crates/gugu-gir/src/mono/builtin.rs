@@ -367,6 +367,7 @@ pub(super) fn store(
     };
     if !entry.bindings.values().all(|ty| installed.limits.ty(ty))
         || !installed.limits.record(record)
+        || super::packs::defaults::is_template(context.module, entry.definition)
         || entry.body.is_some_and(|body| {
             let owner = &context.module.owners[body];
             // pack 展开会追加 owner 局部编号；它们不属于冻结 HIR 前缀，不能直接安装。

@@ -207,14 +207,35 @@ mod tests {
             signature: hir::TypeId(0),
             dynamic: false,
         };
-        let error = protocol(&module, &dispatch, &location, &sources).unwrap_err();
-        assert_eq!(error.code(), crate::DiagnosticCode::LirInvariant);
-        assert_eq!(error.message(), "内建 trait 方法没有登记 lowering");
-        let span = error.span().expect("协议错误必须有调用点");
-        assert_eq!((span.line(), span.column()), (2, 5));
-        assert_eq!(
-            &source[span.start() as usize..span.end() as usize],
-            "value.print(out)"
-        );
+        // 直接构造缺失的协议，不依赖某个合法语言程序恰好未实现。
+        // 两次请求共享同一失败结果，诊断往返后仍指向调用而不是函数定义。
+        use crate::query::{QueryEngine, QueryKey, QueryKind};
+        use crate::semantics::query::{restore_errors, store_errors};
+        let queries = QueryEngine::new();
+        let key = QueryKey::new(QueryKind::InstantiateGir, 1, source);
+        for round in 0..2 {
+            let stored = queries
+                .compute::<_, Vec<u8>>(key.clone(), |_| {
+                    assert_eq!(round, 0, "第二次应复用首次失败的查询");
+                    let error = protocol(&module, &dispatch, &location, &sources).unwrap_err();
+                    Err(store_errors(&[error]))
+                })
+                .unwrap_err();
+            let restored = restore_errors(stored, &sources);
+            let [error] = restored.as_slice() else {
+                panic!("{restored:?}")
+            };
+            assert_eq!(error.code(), crate::DiagnosticCode::LirInvariant);
+            assert_eq!(error.message(), "内建 trait 方法没有登记 lowering");
+            let span = error.span().expect("协议错误必须有调用点");
+            assert_eq!((span.line(), span.column()), (2, 5));
+            assert_eq!(
+                &source[span.start() as usize..span.end() as usize],
+                "value.print(out)"
+            );
+            let rendered = error.render_human(&sources, false);
+            assert!(rendered.contains("main.gg:2:5"), "{rendered}");
+            assert!(rendered.contains("value.print(out)"), "{rendered}");
+        }
     }
 }

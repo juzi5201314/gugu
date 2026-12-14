@@ -47,10 +47,27 @@ fn default_values_call_each_element_and_leave_empty_arrays_untouched() {
 }
 
 #[test]
+fn tuple_defaults_call_nested_element_implementations_in_order() {
+    let actual = printing::output(include_str!("fixtures/tuple_defaults.gg"), &[]);
+    assert_eq!(
+        actual,
+        ["0|false\n", "1|2|true|3|4\n", "5|6|7|8\n", "9|10|0|10\n"]
+            .into_iter()
+            .map(|text| (1, text.as_bytes().to_vec()))
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
 fn default_requires_element_evidence_and_rejects_user_overrides() {
     for (source, code, message) in [
         (
             "struct Missing {}\nfn main() { let a: [Missing; 0] = Default::default()\n _ = a }",
+            crate::DiagnosticCode::InvalidType,
+            "Missing 不满足 trait Default",
+        ),
+        (
+            "struct Missing {}\nfn main() { let item: (Missing, int) = Default::default()\n _ = item }",
             crate::DiagnosticCode::InvalidType,
             "Missing 不满足 trait Default",
         ),

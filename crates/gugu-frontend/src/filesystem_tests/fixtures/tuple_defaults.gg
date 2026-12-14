@@ -1,0 +1,28 @@
+//! 构造元组时依次选择每个元素的默认实现；数组与泛型同样可嵌套元组。
+use std.io.{println}
+
+struct Bare {}
+struct Count { value: int }
+static CALLS: int = 0
+impl Default for Count {
+    fn default() Self {
+        CALLS += 1
+        Count { value: CALLS }
+    }
+}
+
+type Row = (Count, (bool, Count), Option[Bare], [Count; 2])
+fn fresh[T: Default]() T = T::default()
+fn pair[T: Default](_seed: T) (T, T) = Default::default()
+
+fn main() {
+    let basic: (int, bool) = Default::default()
+    println(basic.0, "|", basic.1)
+    let item = Row::default()
+    println(item.0.value, "|", item.1.1.value, "|", item.2.is_none(), "|", item.3[0].value, "|", item.3[1].value)
+    let items: [(Count, Count); 2] = fresh()
+    println(items[0].0.value, "|", items[0].1.value, "|", items[1].0.value, "|", items[1].1.value)
+    let more = pair(Count { value: 0 })
+    let empty: [(Count, Count); 0] = Default::default()
+    println(more.0.value, "|", more.1.value, "|", empty.len(), "|", CALLS)
+}
