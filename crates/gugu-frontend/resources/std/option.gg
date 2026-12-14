@@ -48,3 +48,14 @@ impl[T] Option[T] {
     /// 没有值时返回 true。
     pub fn is_none(self: &Self) bool = !self.is_some()
 }
+
+impl[T, E] Option[Result[T, E]] {
+    /// 将可选操作中的错误提到外层；没有值时返回 Ok(None)。
+    pub fn transpose(self: Self) Result[Option[T], E] {
+        match self {
+            None => Ok(None),
+            Some(Ok(value)) => Ok(Some(value)),
+            Some(Err(error)) => Err(error),
+        }
+    }
+}

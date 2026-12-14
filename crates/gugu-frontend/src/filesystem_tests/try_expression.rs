@@ -48,6 +48,12 @@ fn result_projections_preserve_unit_nested_absence_and_generic_payloads() {
 }
 
 #[test]
+fn transpose_preserves_missing_success_and_error_in_both_directions() {
+    let actual = super::printing::output(include_str!("fixtures/option_result_transpose.gg"), &[]);
+    assert_eq!(actual, [(1, b"3:6:7:42:true\n".to_vec())]);
+}
+
+#[test]
 fn variant_predicates_only_inspect_the_outer_tag_and_keep_payloads_accessible() {
     let output: Vec<_> =
         super::printing::output(include_str!("fixtures/variant_predicates.gg"), &[])

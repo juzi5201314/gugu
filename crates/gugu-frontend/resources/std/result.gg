@@ -52,3 +52,14 @@ impl[T, E] Result[T, E] {
     /// 出错时返回 true，不读取或比较 Err 中的值。
     pub fn is_err(self: &Self) bool = !self.is_ok()
 }
+
+impl[T, E] Result[Option[T], E] {
+    /// 保留错误和存在的值；只有 Ok(None) 转为外层 None。
+    pub fn transpose(self: Self) Option[Result[T, E]] {
+        match self {
+            Ok(None) => None,
+            Ok(Some(value)) => Some(Ok(value)),
+            Err(error) => Some(Err(error)),
+        }
+    }
+}

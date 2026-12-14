@@ -110,6 +110,14 @@ trait Error {
 
 `ok()` 和 `err()` 按值接收容器，只保留选中一侧的载荷，不展开嵌套容器。比如对 `Result[Option[int], string]` 的 `Ok(None)` 调用 `ok()` 得到 `Some(None)`。
 
+`transpose()` 按值交换 `Option` 与 `Result` 的最外两层，保留缺值、成功和失败三种状态。下面两列互为逆转换，`T` 和 `E` 本身是容器时不再展开它们。
+
+| `Option[Result[T, E]]` | `Result[Option[T], E]` |
+| --- | --- |
+| `None` | `Ok(None)` |
+| `Some(Ok(value))` | `Ok(Some(value))` |
+| `Some(Err(error))` | `Err(error)` |
+
 `Option[T]` 与 `Result[T, E]` 的 `unwrap_or(default: T)` 返回 `Some` 或 `Ok` 内的值，遇到 `None` 或 `Err` 时返回 `default`。与普通方法调用一样，即使最终不用默认值，调用前也会对默认实参求值一次。
 
 `unwrap_or_else` 只在缺值或失败时调用一次回退函数。`Option[T]` 接受 `fn() T`；`Result[T, E]` 接受 `fn(E) T`，回退函数收到 `Err` 中的错误。两种方法都按值接收容器并返回 `T`，不展开内层的 `Option` 或 `Result`。

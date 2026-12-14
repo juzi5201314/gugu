@@ -115,6 +115,8 @@ fn main() {
 
 如果确实不需要错误详情，`int::parse("42", 10).ok()` 得到 `Some(42)`，解析失败则得到 `None`。反过来，`err()` 只保留错误，成功时返回 `None`。要把错误报告给调用方时，应保留 `Result`，用 `map_err` 或 `?` 传递错误。
 
+可选参数没有填写，不等于参数解析失败。若 `raw` 是 `Option[string]`，`raw.map(fn(s: string) Result[int, ParseIntError] = int::parse(s, 10)).transpose()` 的类型是 `Result[Option[int], ParseIntError]`。未填写得到 `Ok(None)`，填 `"42"` 得到 `Ok(Some(42))`，填 `"abc"` 则得到 `Err`，可继续用 `?` 传出错误。
+
 只需判断“成功且满足条件”时，可以写 `int::parse("42", 10).is_ok_and(fn(n: int) bool = n > 0)`。解析失败会直接得到 `false`。要检查错误本身则用 `is_err_and`。可选值也能用 `is_some_and` 做判断；想保留值而非只要布尔结果，用 `name.filter(fn(s: string) bool = s.trim().len() > 0)`。空白昵称变成 `None`，有内容的昵称保留原来的空格。
 
 需要一个普通值时，可以给出默认值：`int::parse("no", 10).unwrap_or(7)` 得到 `7`。如果默认值需要计算，用 `unwrap_or_else` 推迟这一步。对 `Option[int]` 可写 `value.unwrap_or_else(fn() int = 7)`；对 `Result[int, string]` 则可以读取错误，如 `value.unwrap_or_else(fn(message: string) int = message.len())`。

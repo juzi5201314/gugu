@@ -1,0 +1,43 @@
+//! 转置必须区分缺值、成功和失败，不能丢掉嵌套层。
+use std.io.{println}
+
+fn outward[T, E](x: Option[Result[T, E]]) Result[Option[T], E] = x.transpose()
+fn inward[T, E](x: Result[Option[T], E]) Option[Result[T, E]] = x.transpose()
+
+fn optional() int {
+    let a: Option[Result[int, string]] = Some(Ok(4))
+    let b: Option[Result[int, string]] = Some(Err("bad"))
+    let c: Option[Result[int, string]] = None
+    if outward(a) != Ok(Some(4)) || outward(b) != Err("bad") || outward(c) != Ok(None) {
+        return -1
+    }
+    if a.transpose().transpose() != a || b.transpose().transpose() != b || c.transpose().transpose() != c {
+        return -2
+    }
+    3
+}
+
+fn fallible() int {
+    let a: Result[Option[Option[int]], Option[int]] = Ok(Some(None))
+    let b: Result[Option[Option[int]], Option[int]] = Err(None)
+    let c: Result[Option[Option[int]], Option[int]] = Ok(None)
+    if inward(a) != Some(Ok(None)) || inward(b) != Some(Err(None)) || inward(c) != None {
+        return -1
+    }
+    if a.transpose().transpose() != a || b.transpose().transpose() != b || c.transpose().transpose() != c {
+        return -2
+    }
+    6
+}
+
+fn value(input: Option[string]) Result[int, string] {
+    let parsed = input.map(fn(s: string) Result[int, string] {
+        int::parse(s, 10).map_err(fn(_: std.math.ParseIntError) string = "bad")
+    }).transpose()?
+    Ok(parsed.unwrap_or(7))
+}
+
+fn main() {
+    println(optional(), ":", fallible(), ":", value(None).unwrap_or(-1), ":",
+        value(Some("42")).unwrap_or(-1), ":", value(Some("no")).is_err())
+}
