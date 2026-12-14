@@ -1,0 +1,16 @@
+//! 限定路径不能暗中写入同名字段。
+#![allow(dead_code, non_snake_case, unused)]
+
+struct Tag(int)
+impl Tag { const CODE: int = 42 }
+struct Local { CODE: int }
+
+fn main() {
+    let Tag = Local { CODE: 1 }
+    let item = Tag
+    _ = item::CODE
+    Tag::CODE = 9
+    _ = &Tag::CODE
+    Tag::CODE += 1
+    Tag::CODE += absent
+}

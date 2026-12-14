@@ -109,6 +109,15 @@ pub struct PathSegment {
     pub args: AstRange<GenericArg>,
 }
 
+impl PathSegment {
+    // 局部值只能作为单段路径或点分字段链的根。出现 :: 时，左侧是类型路径；
+    // 即使当前恰好有同名局部值，也不能用它的槽、字段或接收者替代类型项。
+    pub(crate) fn local_root(segments: &[Self]) -> Option<&Self> {
+        let (first, rest) = segments.split_first()?;
+        (!rest.iter().any(|segment| segment.colon)).then_some(first)
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Path {
     pub id: AstNodeId,

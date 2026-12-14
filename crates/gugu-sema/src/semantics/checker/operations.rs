@@ -213,6 +213,11 @@ impl Checker<'_, '_> {
         right: &Ty,
         span: &Span,
     ) {
+        let left = self.resolve(left);
+        // 目标本身不是合法的槽时，右侧已经单独检查，不能再要求错误占位实现赋值 trait。
+        if left == Ty::Error {
+            return;
+        }
         let (interface, method) = match op {
             AssignOp::Add => ("AddAssign", "add_assign"),
             AssignOp::Sub => ("SubAssign", "sub_assign"),
@@ -227,14 +232,9 @@ impl Checker<'_, '_> {
             AssignOp::Assign => unreachable!("直接赋值不走操作符 trait"),
         };
         let right = self.pattern_type(right);
-        if let Some(method) = self.language_method(
-            id,
-            &self.resolve(left),
-            interface,
-            vec![right.clone()],
-            method,
-            span,
-        ) {
+        if let Some(method) =
+            self.language_method(id, &left, interface, vec![right.clone()], method, span)
+        {
             let (params, ret) = method.signature.signature().expect("复合赋值签名");
             self.unify(&right, &params[1], span);
             self.unify(ret, &Ty::Unit, span);

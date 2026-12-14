@@ -25,6 +25,13 @@ impl Step {
 }
 
 impl BodyBuilder<'_, '_, '_, '_> {
+    pub(super) fn path_local(&self, segments: &[ast::PathSegment]) -> Option<hir::LocalId> {
+        let first = ast::PathSegment::local_root(segments)?;
+        self.names
+            .get(self.compiler.model.name(self.module, first.name))
+            .copied()
+    }
+
     pub(super) fn path_expression(
         &mut self,
         source: ast::ExprId,
@@ -65,10 +72,7 @@ impl BodyBuilder<'_, '_, '_, '_> {
                 hir::Effects::READ,
             ));
         }
-        if !self
-            .names
-            .contains_key(self.compiler.model.name(self.module, segments[0].name))
-        {
+        if self.path_local(segments).is_none() {
             if self
                 .compiler
                 .model
@@ -163,11 +167,10 @@ impl BodyBuilder<'_, '_, '_, '_> {
         segments: &[ast::PathSegment],
         expected: Option<&Ty>,
     ) -> Result<(Vec<Step>, Ty), Diagnostic> {
-        let first = segments
-            .first()
-            .ok_or_else(|| self.error("HIR 路径没有首段"))?;
-        let first_name = self.compiler.model.name(self.module, first.name);
-        let (root, mut ty, fields) = if let Some(&local) = self.names.get(first_name) {
+        if segments.is_empty() {
+            return Err(self.error("HIR 路径没有首段"));
+        }
+        let (root, mut ty, fields) = if let Some(local) = self.path_local(segments) {
             (
                 hir::Res::Local(local),
                 self.facts.body.slots[self.local_sources[local.index()].expect("source local")]
@@ -330,8 +333,7 @@ impl BodyBuilder<'_, '_, '_, '_> {
                     .segments
                     .as_slice(&self.arena().segments);
                 let span = &self.arena().paths[path.0 as usize].span;
-                let first = self.compiler.model.name(self.module, segments[0].name);
-                if !self.names.contains_key(first) {
+                if self.path_local(segments).is_none() {
                     let parts = self.compiler.model.path(self.module, path);
                     if let Some((ty, constructor)) = self.compiler.model.unit_receiver(
                         self.module,

@@ -1,0 +1,34 @@
+//! :: 限定的类型项与同名局部值的点分字段分别解析。
+#![allow(dead_code, non_snake_case)]
+use std.io.{println}
+
+enum Route { Front, Back }
+impl Route {
+    fn read(self) int {
+        match self { Route::Front => 42, Route::Back => 7 }
+    }
+}
+enum Choice[T] { Empty, Full(T) }
+impl[T] Choice[T] {
+    fn get(self, d: T) T {
+        match self { Choice::Empty => d, Choice::Full(x) => x }
+    }
+}
+struct Tag(int)
+impl Tag { const CODE: int = 42 }
+struct Local { Front: int, Empty: int, None: int, CODE: int }
+
+fn main() {
+    let base = Local { Front: 1, Empty: 2, None: 3, CODE: 4 }
+    let Route = base
+    let Choice = base
+    let Option = base
+    let Tag = base
+    println(Route.Front, Choice.Empty, Option.None, Tag.CODE)
+    let read = fn() int = Tag::CODE
+    Tag.CODE = 9
+    println(Tag::CODE, ":", read(), ":", Tag.CODE, ":", Route::Front.read())
+    let item: Choice[int] = Choice::Empty
+    let n = Choice[int]::Empty.get(8)
+    println(item.get(5), ":", n, ":", Option[int]::None.unwrap_or(7), ":", (Route::Back).read())
+}

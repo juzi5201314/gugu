@@ -86,11 +86,7 @@ impl Checker<'_, '_> {
                 {
                     return Some(Ok(ty));
                 }
-                let first = self.arena().paths[path.0 as usize]
-                    .segments
-                    .as_slice(&self.arena().segments)[0]
-                    .name;
-                if self.state.names.contains_key(&first) {
+                if self.path_root(path).is_some() {
                     return None;
                 }
                 let definition = self.model.resolve(self.module, &parts).ok()?;
@@ -186,11 +182,7 @@ impl Checker<'_, '_> {
         match self.arena().tys[ty.0 as usize].kind {
             TyKind::Ptr(inner) | TyKind::Ref(inner) => self.type_is_value(inner),
             TyKind::Path(path) => {
-                let first = self.arena().paths[path.0 as usize]
-                    .segments
-                    .as_slice(&self.arena().segments)[0]
-                    .name;
-                self.state.names.contains_key(&first)
+                self.path_root(path).is_some()
                     || self
                         .model
                         .resolve(self.module, &self.model.path(self.module, path))

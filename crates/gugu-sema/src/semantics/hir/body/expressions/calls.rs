@@ -451,7 +451,7 @@ impl BodyBuilder<'_, '_, '_, '_> {
                     return None;
                 }
                 let names = self.compiler.model.path(self.module, path);
-                let local = *self.names.get(names[0])?;
+                let local = self.path_local(segments)?;
                 let receiver_ty = &self.facts.body.slots
                     [self.local_sources[local.index()].expect("source local")];
                 concurrency_builtin(receiver_ty, names[1])
@@ -627,11 +627,10 @@ impl BodyBuilder<'_, '_, '_, '_> {
     }
 
     fn path_prefix_is_len_self(&self, prefix: &[ast::PathSegment]) -> bool {
-        let Some(first) = prefix.first() else {
+        if prefix.is_empty() {
             return false;
-        };
-        let first_name = self.compiler.model.name(self.module, first.name);
-        if let Some(&local) = self.names.get(first_name) {
+        }
+        if let Some(local) = self.path_local(prefix) {
             let source = self.local_sources[local.index()].expect("source local");
             let mut ty = self.facts.body.slots[source].clone();
             for segment in &prefix[1..] {

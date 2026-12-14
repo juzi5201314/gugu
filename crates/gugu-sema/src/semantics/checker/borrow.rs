@@ -148,7 +148,7 @@ impl Checker<'_, '_> {
     }
 
     fn segments_address(&self, segments: &[PathSegment]) -> Option<AddressPath> {
-        let first = segments.first()?;
+        let first = PathSegment::local_root(segments)?;
         let mut path = if let Some(&slot) = self.state.names.get(&first.name) {
             let mut path = AddressPath::new(self.resolve(&self.slots[slot].ty));
             path.root_slot = Some(slot);

@@ -38,7 +38,8 @@ impl Checker<'_, '_> {
                 let name = self.model.name(self.module, last.name).to_owned();
                 if !last.colon {
                     let parts = self.model.path(self.module, path);
-                    let local = self.local(segments[0].name, true, &expression.span);
+                    let local = crate::ast::PathSegment::local_root(segments)
+                        .and_then(|first| self.local(first.name, true, &expression.span));
                     let local_root = local.is_some();
                     let mut ty = match local {
                         Some(ty) => ty,

@@ -155,6 +155,28 @@ fn self_constructors_check_fields_patterns_and_reapplied_arguments() {
 }
 
 #[test]
+fn type_paths_do_not_project_fields_from_a_same_named_local() {
+    let source = include_str!("fixtures/qualified_local_root.gg");
+    assert_eq!(stdout(source), b"1234\n42:42:9:42\n5:8:7:7\n");
+}
+
+#[test]
+fn type_paths_do_not_write_or_borrow_a_same_named_local_field() {
+    let source = include_str!("fixtures/qualified_local_errors.gg");
+    assert_eq!(
+        errors(source),
+        [
+            "常量、函数与构造器没有可赋值或取引用的槽",
+            "常量、函数与构造器没有可赋值或取引用的槽",
+            "常量、函数与构造器没有可赋值或取引用的槽",
+            "常量、函数与构造器没有可赋值或取引用的槽",
+            "未解析名称 `absent`",
+            "未解析名称 `item.CODE`",
+        ]
+    );
+}
+
+#[test]
 fn unit_variant_receivers_keep_type_and_length_arguments() {
     let source = include_str!("fixtures/unit_variant_receiver.gg");
     assert_eq!(stdout(source), b"42:7:3\n9:12:8\n");

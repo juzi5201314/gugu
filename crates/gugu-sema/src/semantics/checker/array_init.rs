@@ -49,14 +49,7 @@ impl Checker<'_, '_> {
         }
         match self.arena().exprs[expression.0 as usize].kind {
             ExprKind::Paren(inner) => return self.init_length(inner),
-            ExprKind::Path(path) => {
-                let segments = self.arena().paths[path.0 as usize]
-                    .segments
-                    .as_slice(&self.arena().segments);
-                if self.state.names.contains_key(&segments.first()?.name) {
-                    return None;
-                }
-            }
+            ExprKind::Path(path) if self.path_root(path).is_none() => {}
             ExprKind::Literal(_) => {}
             _ => return None,
         }

@@ -384,12 +384,14 @@ impl Checker<'_, '_> {
         }
     }
 
-    fn path_root(&self, path: PathId) -> Option<usize> {
-        let first = self.arena().paths[path.0 as usize]
+    pub(super) fn path_root(&self, path: PathId) -> Option<usize> {
+        let segments = self.arena().paths[path.0 as usize]
             .segments
-            .as_slice(&self.arena().segments)
-            .first()?;
-        self.state.names.get(&first.name).copied()
+            .as_slice(&self.arena().segments);
+        self.state
+            .names
+            .get(&PathSegment::local_root(segments)?.name)
+            .copied()
     }
 
     pub(super) fn place_written(&mut self, expression: ExprId) {

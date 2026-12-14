@@ -639,7 +639,7 @@ impl Checker<'_, '_> {
         let p = &a.paths[path.0 as usize];
         let segs = p.segments.as_slice(&a.segments);
         let path_arguments = segs.last().expect("路径至少有一段").args;
-        if let Some(first) = segs.first()
+        if let Some(first) = PathSegment::local_root(segs)
             && let Some(mut ty) = self.local(first.name, read || segs.len() > 1, &p.span)
         {
             if type_args.len != 0 {
@@ -809,18 +809,20 @@ impl Checker<'_, '_> {
         let segments = self.arena().paths[path.0 as usize]
             .segments
             .as_slice(&self.arena().segments);
-        let local = segments
-            .first()
-            .is_some_and(|segment| self.state.names.contains_key(&segment.name));
-        if !local
-            && let Ok((def, _)) = self
+        let no_slot = match PathSegment::local_root(segments) {
+            None => true,
+            Some(first) if self.state.names.contains_key(&first.name) => false,
+            Some(_) => self
                 .model
                 .value_path_root(self.module, &self.model.path(self.module, path))
-            && !matches!(
-                self.model.modules[def.module].arena.items[def.item.0 as usize].kind,
-                ItemKind::Static { .. }
-            )
-        {
+                .is_ok_and(|(def, _)| {
+                    !matches!(
+                        self.model.modules[def.module].arena.items[def.item.0 as usize].kind,
+                        ItemKind::Static { .. }
+                    )
+                }),
+        };
+        if no_slot {
             self.error(
                 DiagnosticCode::InvalidExpression,
                 "常量、函数与构造器没有可赋值或取引用的槽",
