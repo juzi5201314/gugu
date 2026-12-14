@@ -151,6 +151,29 @@ fn unresolved_trait_leaves_do_not_hide_siblings_or_enable_negative_impls() {
 }
 
 #[test]
+fn diagnostics_show_trait_arguments_in_erased_and_projected_types() {
+    assert_semantic_errors(
+        include_str!("fixtures/diagnostic_trait_types.gg"),
+        &[
+            (9, 51, "类型不一致：dyn Choice[int] 与 dyn Choice[bool]"),
+            (
+                10,
+                67,
+                "类型不一致：Option[<T as Select[Result[byte, int]]>::Item] 与 int",
+            ),
+            (
+                11,
+                64,
+                "类型不一致：<T as Select[int]>::Item 与 <U as Select[bool]>::Item",
+            ),
+            (12, 39, "dyn Choice[int] 没有适用的方法 `missing`"),
+            (13, 38, "类型不一致：<T as Add[T]>::Output 与 bool"),
+            (15, 13, "Token 不满足 trait Need[&dyn Choice[bool]]"),
+        ],
+    );
+}
+
+#[test]
 fn method_bounds_repeat_only_at_distinct_sites_or_with_distinct_arguments() {
     assert_semantic_errors(
         include_str!("fixtures/method_bound_diagnostics.gg"),

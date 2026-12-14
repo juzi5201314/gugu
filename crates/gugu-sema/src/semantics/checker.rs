@@ -595,8 +595,8 @@ impl<'m, 'a> Checker<'m, 'a> {
             DiagnosticCode::InvalidExpression,
             format!(
                 "类型不一致：{} 与 {}",
-                self.model.describe(&a),
-                self.model.describe(&b)
+                self.model.diagnostic_type(&a),
+                self.model.diagnostic_type(&b)
             ),
             span.clone(),
         );

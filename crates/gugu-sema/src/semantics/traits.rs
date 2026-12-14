@@ -128,7 +128,7 @@ pub struct Method {
 }
 
 impl Model<'_> {
-    fn describe_bound(&self, interface: &TraitRef) -> String {
+    pub(super) fn describe_bound(&self, interface: &TraitRef) -> String {
         let name = &self.traits.interfaces[interface.id].name;
         if interface.arguments.is_empty() {
             return name.clone();
@@ -136,7 +136,7 @@ impl Model<'_> {
         let args = interface
             .arguments
             .iter()
-            .map(|ty| self.describe(ty))
+            .map(|ty| self.diagnostic_type(ty))
             .collect::<Vec<_>>();
         format!("{name}[{}]", args.join(", "))
     }

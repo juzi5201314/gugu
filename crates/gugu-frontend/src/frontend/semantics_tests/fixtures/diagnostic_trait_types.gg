@@ -1,0 +1,15 @@
+//! 同一 trait 不同参数的动态类型与投影不能显示成同一个名字。
+#![allow(dead_code, unused)]
+trait Select[K] { type Item }
+trait Choice[K] { fn pick(self: &Self, value: K) K }
+trait Need[T] {}
+struct Token {}
+fn require[T: Need[&dyn Choice[bool]]](x: T) {}
+
+fn wrong(x: &dyn Choice[int]) &dyn Choice[bool] = x
+fn nested[T: Select[Result[byte, int]]](x: Option[T::Item]) int = x
+fn pair[T: Select[int], U: Select[bool]](x: T::Item) U::Item = x
+fn missing(x: &dyn Choice[int]) int = x.missing()
+fn sum[T: Add[T]](x: T, y: T) bool = x + y
+
+fn main() { require(Token {}) }

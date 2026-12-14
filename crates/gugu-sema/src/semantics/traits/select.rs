@@ -214,7 +214,7 @@ impl Model<'_> {
             0,
             format!(
                 "{} 不满足 trait {}",
-                self.describe(ty),
+                self.diagnostic_type(ty),
                 self.describe_bound(interface)
             ),
         ))
@@ -348,7 +348,7 @@ impl Model<'_> {
                     implementation.definition,
                     format!(
                         "否定 impl 禁止 {} 实现 {}",
-                        self.describe(ty),
+                        self.diagnostic_type(ty),
                         self.describe_bound(interface)
                     ),
                 ));

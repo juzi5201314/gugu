@@ -414,7 +414,7 @@ impl Checker<'_, '_> {
             if ty != Ty::Error {
                 self.error(
                     DiagnosticCode::InvalidExpression,
-                    format!("调用目标不是函数：{}", self.model.describe(&ty)),
+                    format!("调用目标不是函数：{}", self.model.diagnostic_type(&ty)),
                     expr.span.clone(),
                 );
             }

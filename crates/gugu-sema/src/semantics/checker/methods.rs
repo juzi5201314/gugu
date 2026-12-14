@@ -463,7 +463,10 @@ impl Checker<'_, '_> {
             Ok(None) => {
                 self.error(
                     DiagnosticCode::InvalidType,
-                    format!("{} 没有适用的方法 `{name}`", self.model.describe(target)),
+                    format!(
+                        "{} 没有适用的方法 `{name}`",
+                        self.model.diagnostic_type(target)
+                    ),
                     span.clone(),
                 );
                 return Ty::Error;

@@ -131,7 +131,21 @@ impl<'a> Model<'a> {
     pub fn name_fingerprint(&self) -> [u8; 32] {
         self.name_fingerprint
     }
+    // 反射和常量求值继续使用已发布的类型名；仅诊断展开约束中的 trait 实参。
     pub fn describe(&self, ty: &Ty) -> String {
+        self.render_type(ty, |bound| self.traits.interfaces[bound.id].name.clone())
+    }
+
+    pub(super) fn diagnostic_type(&self, ty: &Ty) -> String {
+        self.render_type(ty, |bound| self.describe_bound(bound))
+    }
+
+    fn render_type(
+        &self,
+        ty: &Ty,
+        trait_name: impl Fn(&super::traits::TraitRef) -> String + Copy,
+    ) -> String {
+        let describe = |ty: &Ty| self.render_type(ty, trait_name);
         let length = |n: &ArrayLength| {
             if n.inference_var().is_some() {
                 "_".to_owned()
@@ -139,13 +153,7 @@ impl<'a> Model<'a> {
                 n.to_string()
             }
         };
-        let list = |types: &[Ty]| {
-            types
-                .iter()
-                .map(|ty| self.describe(ty))
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
+        let list = |types: &[Ty]| types.iter().map(describe).collect::<Vec<_>>().join(", ");
         match ty {
             Ty::Error => "<错误类型>".into(),
             Ty::Var(_) => "_".into(),
@@ -175,18 +183,18 @@ impl<'a> Model<'a> {
                 "dyn {}",
                 bounds
                     .iter()
-                    .map(|bound| self.traits.interfaces[bound.id].name.as_str())
+                    .map(trait_name)
                     .collect::<Vec<_>>()
                     .join(" + ")
             ),
-            Ty::Ref(t) => format!("&{}", self.describe(t)),
-            Ty::Ptr(t) => format!("*{}", self.describe(t)),
-            Ty::MaybeUninit(t) => format!("MaybeUninit[{}]", self.describe(t)),
-            Ty::Slice(t) => format!("[{}]", self.describe(t)),
-            Ty::Array(t, n) => format!("[{}; {}]", self.describe(t), length(n)),
+            Ty::Ref(t) => format!("&{}", describe(t)),
+            Ty::Ptr(t) => format!("*{}", describe(t)),
+            Ty::MaybeUninit(t) => format!("MaybeUninit[{}]", describe(t)),
+            Ty::Slice(t) => format!("[{}]", describe(t)),
+            Ty::Array(t, n) => format!("[{}; {}]", describe(t), length(n)),
             Ty::Const(n) => length(n),
             Ty::Tuple(ts) => format!("({}{})", list(ts), if ts.len() == 1 { "," } else { "" }),
-            Ty::Function(ts, ret) => format!("fn({}) {}", list(ts), self.describe(ret)),
+            Ty::Function(ts, ret) => format!("fn({}) {}", list(ts), describe(ret)),
             Ty::Callable(id, arguments, signature) => {
                 let function = &self.modules[id.module].arena.fns[id.function as usize];
                 match function.name {
@@ -194,9 +202,9 @@ impl<'a> Model<'a> {
                         "函数项 {}[{}]: {}",
                         self.name(id.module, name),
                         list(arguments),
-                        self.describe(signature)
+                        describe(signature)
                     ),
-                    None => format!("闭包: {}", self.describe(signature)),
+                    None => format!("闭包: {}", describe(signature)),
                 }
             }
             Ty::Named(def, ts) => {
@@ -208,17 +216,15 @@ impl<'a> Model<'a> {
                 }
             }
             Ty::Param(name) => name.clone(),
-            Ty::Projection(ty, interface, name) => format!(
-                "<{} as {}>::{name}",
-                self.describe(ty),
-                self.traits.interfaces[interface.id].name
-            ),
+            Ty::Projection(ty, interface, name) => {
+                format!("<{} as {}>::{name}", describe(ty), trait_name(interface))
+            }
             Ty::Formatter => "Formatter".into(),
             Ty::Range => "Range".into(),
-            Ty::Option(t) => format!("Option[{}]", self.describe(t)),
-            Ty::Result(t, e) => format!("Result[{}, {}]", self.describe(t), self.describe(e)),
-            Ty::Chan(t) => format!("chan[{}]", self.describe(t)),
-            Ty::Join(t) => format!("Join[{}]", self.describe(t)),
+            Ty::Option(t) => format!("Option[{}]", describe(t)),
+            Ty::Result(t, e) => format!("Result[{}, {}]", describe(t), describe(e)),
+            Ty::Chan(t) => format!("chan[{}]", describe(t)),
+            Ty::Join(t) => format!("Join[{}]", describe(t)),
             Ty::ChanClosed => "ChanClosed".into(),
             Ty::TrySendErr => "TrySendErr".into(),
             Ty::TryRecvErr => "TryRecvErr".into(),
