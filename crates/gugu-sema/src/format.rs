@@ -301,41 +301,98 @@ fn inline_import(output: &str, tokens: &[Token], trivia: &[Trivia]) -> bool {
     false
 }
 
-// 仅把换行后真实的操作数标成续行。左边可能还有调用、取字段或二元运算，
-// 同一起点的表达式取最远终点，后续语句和控制体不继承这一层缩进。
-fn continued_values(arena: &AstArena, buffer: &TokenBuffer) -> Vec<(u32, u32)> {
-    let mut starts: Vec<_> = buffer
-        .tokens
-        .windows(2)
-        .filter(|pair| {
-            let previous = pair[0].kind;
-            previous.continues_line()
-                && !matches!(
-                    previous,
-                    TokenKind::LParen
-                        | TokenKind::LBracket
-                        | TokenKind::LBrace
-                        | TokenKind::Comma
-                        | TokenKind::Question
-                        | TokenKind::Dot
-                        | TokenKind::PathSep
-                )
-                && leading_trivia(&pair[1], &buffer.trivia)
-                    .iter()
-                    .any(|item| item.kind == TriviaKind::Newline)
-        })
-        .map(|pair| (pair[1].start, 0))
-        .collect();
-    if starts.is_empty() {
-        return starts;
-    }
-    for expr in &arena.exprs {
-        if let Ok(i) = starts.binary_search_by_key(&expr.span.start(), |&(start, _)| start) {
-            starts[i].1 = starts[i].1.max(expr.span.end());
+// 续行从第一个换行后的记号起，到同一条链的最后一个后缀为止。
+// 解析器先保存接收者，再由 wrap 添加后缀。反向传递终点只沿接收者走，
+// 不经过调用实参或下标里的独立表达式，也不把 use 或类型路径当成值。
+fn extend_chains(arena: &AstArena, tokens: &[Token], starts: &mut [(u32, u32)]) {
+    let mut mark = |start, end| {
+        if let Ok(i) = starts.binary_search_by_key(&start, |&(pos, _)| pos) {
+            starts[i].1 = starts[i].1.max(end);
+        }
+    };
+    let mut ends = vec![0; arena.exprs.len()];
+    for (i, expr) in arena.exprs.iter().enumerate().rev() {
+        let end = ends[i].max(expr.span.end());
+        let base = match expr.kind {
+            ExprKind::Path(path) | ExprKind::Struct { path, .. } => {
+                // 首次调用前的点号链可能整体解析成路径。
+                let path = &arena.paths[path.0 as usize];
+                for segment in path.segments.as_slice(&arena.segments).iter().skip(1) {
+                    mark(segment.span.start(), end);
+                }
+                continue;
+            }
+            ExprKind::Call { callee: base, .. }
+            | ExprKind::TypeApp { base, .. }
+            | ExprKind::Field { base, .. }
+            | ExprKind::TupleField { base, .. }
+            | ExprKind::Index { base, .. }
+            | ExprKind::TryOp(base) => base,
+            ExprKind::Match { scrutinee, .. }
+                if arena.exprs[scrutinee.0 as usize].span.start() == expr.span.start() =>
+            {
+                scrutinee
+            }
+            _ => continue,
+        };
+        ends[base.0 as usize] = end;
+        let offset = arena.exprs[base.0 as usize].span.end();
+        let index = tokens.partition_point(|token| token.start < offset);
+        if let Some(first) = tokens.get(index) {
+            // read()? 后可以在点号前换行，read(). 后则在名称前换行。
+            mark(first.start, end);
+            if matches!(first.kind, TokenKind::Dot | TokenKind::PathSep)
+                && let Some(next) = tokens.get(index + 1)
+            {
+                mark(next.start, end);
+            }
         }
     }
-    starts.retain(|&(start, end)| start < end);
-    starts
+}
+
+// 同一起点的表达式取最远终点。路径后缀不是独立表达式，单独寻找其边界。
+fn continued_values(arena: &AstArena, buffer: &TokenBuffer) -> Vec<(u32, u32)> {
+    let mut values = Vec::new();
+    let mut chains = Vec::new();
+    for pair in buffer.tokens.windows(2) {
+        let previous = pair[0].kind;
+        if !previous.continues_line()
+            || !leading_trivia(&pair[1], &buffer.trivia)
+                .iter()
+                .any(|item| item.kind == TriviaKind::Newline)
+        {
+            continue;
+        }
+        let start = (pair[1].start, 0);
+        match previous {
+            TokenKind::LParen | TokenKind::LBracket | TokenKind::LBrace | TokenKind::Comma => {}
+            TokenKind::Question
+                if !matches!(
+                    pair[1].kind,
+                    TokenKind::Dot
+                        | TokenKind::PathSep
+                        | TokenKind::LParen
+                        | TokenKind::LBracket
+                        | TokenKind::Question
+                ) => {}
+            TokenKind::Dot | TokenKind::PathSep | TokenKind::Question => chains.push(start),
+            _ => values.push(start),
+        }
+    }
+    if !values.is_empty() {
+        for expr in &arena.exprs {
+            if let Ok(i) = values.binary_search_by_key(&expr.span.start(), |&(start, _)| start) {
+                values[i].1 = values[i].1.max(expr.span.end());
+            }
+        }
+    }
+    if !chains.is_empty() {
+        extend_chains(arena, &buffer.tokens, &mut chains);
+        values.extend(chains);
+        values.sort_unstable();
+    }
+    values.retain(|&(start, end)| start < end);
+    values
 }
 
 struct LayoutGroup {
@@ -382,8 +439,17 @@ fn render(
         } else {
             leading
         };
-        // 当前层直接换行才增加一级。行内调用带有块实参时，块内的换行不影响外层。
-        if let Some(group) = groups.last()
+        let continued = values
+            .binary_search_by_key(&token.start, |&(start, _)| start)
+            .ok();
+        let chain = continued.is_some()
+            && matches!(
+                previous,
+                Some(TokenKind::Question | TokenKind::Dot | TokenKind::PathSep)
+            );
+        // 直接在成员间换行时由链本身缩进，不算外层实参列表换行。
+        if !chain
+            && let Some(group) = groups.last()
             && indent == group.outer_indent
             && leading.iter().any(|item| item.kind == TriviaKind::Newline)
         {
@@ -395,12 +461,12 @@ fn render(
         {
             continuations.pop();
         }
-        // 列表本身已经增加缩进；同一块内连续的运算符也不逐行加深。
-        if matches!(parent, None | Some(TokenKind::LBrace))
+        // 列表本身已经增加缩进；同一块内连续的运算符和链式调用也不逐行加深。
+        if (chain || matches!(parent, None | Some(TokenKind::LBrace)))
             && continuations
                 .last()
                 .is_none_or(|&(_, depth)| depth < groups.len())
-            && let Ok(i) = values.binary_search_by_key(&token.start, |&(start, _)| start)
+            && let Some(i) = continued
         {
             continuations.push((values[i].1, groups.len()));
         }
@@ -667,6 +733,86 @@ mod tests {
                 "{source:?}"
             );
         }
+    }
+
+    #[test]
+    fn postfix_chains_keep_one_indent_until_the_receivers_last_suffix() {
+        assert_formats(&[
+            (
+                "fn main(){let x=foo.\nbar().\nbaz(1).\nqux()\nlet y=1}",
+                "fn main() {\n    let x = foo.\n        bar().\n        baz(1).\n        qux()\n    let y = 1\n}\n",
+            ),
+            (
+                "fn f(){let n =\nitems.\nfirst().\nnext()\n_=n}",
+                "fn f() {\n    let n =\n        items.\n        first().\n        next()\n    _ = n\n}\n",
+            ),
+            (
+                "fn f(){let n=fetch()?.\nlen()\nlet result=read()?\n.map(x).\nlast()\n_=result}",
+                "fn f() {\n    let n = fetch()?.\n        len()\n    let result = read()?\n        .map(x).\n        last()\n    _ = result\n}\n",
+            ),
+            (
+                "fn f(){let x=p.\n0.\n1\nlet z = T::\nmake().\nvalue\n_=z}",
+                "fn f() {\n    let x = p.\n        0.\n        1\n    let z = T::\n        make().\n        value\n    _ = z\n}\n",
+            ),
+            (
+                "fn f(){let n=thing.\nmatch{1=>2,_=>3}\n_=n}",
+                "fn f() {\n    let n = thing.\n        match {\n            1 => 2, _ => 3\n        }\n    _ = n\n}\n",
+            ),
+            (
+                "fn main(){let n=get()?\n[0].\nsize()\n_=n}",
+                "fn main() {\n    let n = get()?\n        [0].\n        size()\n    _ = n\n}\n",
+            ),
+            (
+                "fn f(){let n=convert::\n[int](3).\nget()\n_=n}",
+                "fn f() {\n    let n = convert::\n        [int](3).\n        get()\n    _ = n\n}\n",
+            ),
+            (
+                "fn f(a:Option[int])Option[int]{let n=a?\nlog(n)\nSome(n)}",
+                "fn f(a: Option[int]) Option[int] {\n    let n = a?\n    log(n)\n    Some(n)\n}\n",
+            ),
+            (
+                "fn f(){let x=read().\nunwrap()? // comment\n// unrelated\nuse_it(x)}",
+                "fn f() {\n    let x = read().\n        unwrap()? // comment\n    // unrelated\n    use_it(x)\n}\n",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn continued_members_indent_comments_and_nested_arguments_without_drifting() {
+        assert_formats(&[
+            (
+                "fn f(){let n=values. // keep\n// a\nmap(fn(x:int) int {x + 1}).\n// b\ncount()\n_=n}",
+                "fn f() {\n    let n = values. // keep\n        // a\n        map(fn(x: int) int {\n            x + 1\n        }).\n        // b\n        count()\n    _ = n\n}\n",
+            ),
+            (
+                "fn main(){let n = wrap(\nxs.\nstep().\ncount(),\nys.\nlen(),\n)\n_=n}",
+                "fn main() {\n    let n = wrap(\n        xs.\n            step().\n            count(),\n        ys.\n            len(),\n    )\n    _ = n\n}\n",
+            ),
+            (
+                "fn main(){let n = wrap(xs.\nstep().\ncount(),\n ys)\n_=n}",
+                "fn main() {\n    let n = wrap(xs.\n        step().\n        count(),\n        ys)\n    _ = n\n}\n",
+            ),
+            (
+                "fn f(){let n=foo().\ncall(\n x.\ny(),\n z,\n).\nbar()\n_=n}",
+                "fn f() {\n    let n = foo().\n        call(\n            x.\n                y(),\n            z,\n        ).\n        bar()\n    _ = n\n}\n",
+            ),
+            (
+                "fn f(){let x = source.\nmap(fn(v:int) int{let n=other.\nget()\n n+v}).\nlen()\n_=x}",
+                "fn f() {\n    let x = source.\n        map(fn(v: int) int {\n            let n = other.\n                get()\n            n + v\n        }).\n        len()\n    _ = x\n}\n",
+            ),
+            (
+                "fn f(){let n=foo(x.\ny()).\nz()\n_=n}",
+                "fn f() {\n    let n = foo(x.\n        y()).\n        z()\n    _ = n\n}\n",
+            ),
+            (
+                "fn f(x:std.\nthing.Value)int=x.\nfoo()",
+                "fn f(x: std.\n    thing.Value) int = x.\n    foo()\n",
+            ),
+            (
+                "fn f(){let x=read()? // comment\n// next\n.name\n_=x}",
+                "fn f() {\n    let x = read()? // comment\n        // next\n        .name\n    _ = x\n}\n",
+            ),
+        ]);
     }
 
     #[test]
