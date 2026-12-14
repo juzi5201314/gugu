@@ -19,7 +19,31 @@ fn components() bool {
 }
 
 #[cfg(any(os = "linux", os = "macos"))]
+fn raw_unit_batches() bool {
+    let data: [byte; 35] = [255; 35]
+    data[1] = 128
+    data[31] = 47
+    data[32] = 240
+    data[33] = 159
+    let raw = Bytes::copy_from(&data)
+    for length in [0, 1, 31, 32, 33] {
+        let text = OsString::from_bytes(raw.slice(1..1 + length))
+        let units = text.to_units()
+        if units.len() != length { return false }
+        for i in 0..length {
+            if units[i] != u16(data[1 + i]) { return false }
+        }
+        if length != 0 {
+            units[0] = 9
+            if text.to_units()[0] != 128 { return false }
+        }
+    }
+    true
+}
+
+#[cfg(any(os = "linux", os = "macos"))]
 fn native_units() bool {
+    if !raw_unit_batches() { return false }
     let raw: [byte; 3] = [255, 47, 128]
     let text = OsString::from_bytes(Bytes::copy_from(&raw))
     let units: Vec[u16] = text.to_units()

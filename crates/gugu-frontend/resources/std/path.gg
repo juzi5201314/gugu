@@ -107,9 +107,21 @@ impl OsString {
 
     #[cfg(any(os = "linux", os = "macos"))]
     pub fn to_units(self: &Self) Vec[u16] {
-        let result = Vec[u16]::new()
+        // 原生字节逐一零扩展，不解码 UTF-8。首批直接构造 Vec，后续整批追加。
         let data = unsafe { self.bytes.as_slice() }
-        for index in 0..data.len() { result.push(u16(data[index])) }
+        let length = data.len()
+        if length == 0 { return Vec[u16]::new() }
+        let page: [u16; 32] = [0; 32]
+        let first = if length < 32 { length } else { 32 }
+        for i in 0..first { page[i] = u16(data[i]) }
+        let result = Vec[u16]::from_slice(page[..first])
+        let start = first
+        while start < length {
+            let width = if length - start < 32 { length - start } else { 32 }
+            for i in 0..width { page[i] = u16(data[start + i]) }
+            result.extend_from_slice(page[..width])
+            start += width
+        }
         result
     }
 
