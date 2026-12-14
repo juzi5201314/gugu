@@ -51,7 +51,13 @@ impl BodyBuilder<'_, '_, '_, '_> {
             .names
             .contains_key(self.compiler.model.name(self.module, segments[0].name))
         {
-            if let Some(member) = self.compiler.model.constant_member(self.module, path)? {
+            if self
+                .compiler
+                .model
+                .implicit_unit_owner(self.module, path)
+                .is_none()
+                && let Some(member) = self.compiler.model.constant_member(self.module, path)?
+            {
                 if let crate::semantics::traits::MemberKind::Const {
                     value: Some(value), ..
                 } = member.kind

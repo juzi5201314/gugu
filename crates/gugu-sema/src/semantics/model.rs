@@ -1271,6 +1271,12 @@ impl<'a> Model<'a> {
         (!conflict).then_some((index, variant))
     }
 
+    pub(super) fn implicit_unit_owner(&self, module: usize, path: PathId) -> Option<usize> {
+        self.implicit_variant_owner(module, path)
+            .filter(|(_, variant)| variant.fields.is_empty())
+            .map(|(index, _)| index)
+    }
+
     pub fn constructor(
         &self,
         module: usize,

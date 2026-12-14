@@ -1,0 +1,25 @@
+//! 无载荷变体也可从绑定、函数实参和后续约束确定类型与长度。
+use std.io.{println}
+
+enum Choice[T] { Empty, Hit(T) }
+enum Packet[T, comptime N: int] { Data([T; N]), Void }
+enum Maybe[T] { None, Some(T) }
+
+fn keep[T](x: T) T = x
+fn missing[T](x: Choice[T]) bool {
+    match x { Choice::Empty => true, _ => false }
+}
+fn width[T, comptime N: int](_x: Packet[T, N]) int = N
+fn check(x: Maybe[string]) bool {
+    match x { Maybe::None => true, _ => false }
+}
+fn empty[T]() Choice[T] = Choice::Empty
+
+fn main() {
+    let early: Choice[byte] = Choice::Empty
+    let late = keep(Choice::Empty)
+    let packet = Packet::Void
+    let typed: Packet[int, 9] = packet
+    println(missing(early), ":", missing::[string](late), ":", width(typed))
+    println(check(Maybe::None), ":", missing(empty::[int]()))
+}

@@ -669,6 +669,19 @@ impl Checker<'_, '_> {
         {
             return Ty::int();
         }
+        // 泛型无载荷变体没有可推断的字段，先从上下文取得同一枚举的类型；
+        // 否则留下推断槽，由后续使用约束，而不是按关联常量要求显式实参。
+        if type_args.len == 0
+            && let Some(index) = self.model.implicit_unit_owner(self.module, path)
+        {
+            if let Some(ty) = expected.map(|ty| self.resolve(ty))
+                && matches!(ty.strip_refs(), Ty::Named(id, _) if *id == index)
+            {
+                return ty.strip_refs().clone();
+            }
+            let model = self.model;
+            return model.inferred_nominal(index, || self.fresh());
+        }
         if let Some(ty) = self.associated_constant(path) {
             return ty;
         }

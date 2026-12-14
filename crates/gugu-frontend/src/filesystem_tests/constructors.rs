@@ -99,6 +99,18 @@ fn tuple_variants_keep_unknown_and_conflicting_arguments_distinct() {
 }
 
 #[test]
+fn unit_variants_infer_their_type_and_length_from_context() {
+    let source = include_str!("fixtures/unit_variant_inference.gg");
+    assert_eq!(stdout(source), b"true:true:9\ntrue:true\n");
+}
+
+#[test]
+fn unit_variants_need_a_constraint_for_unwritten_arguments() {
+    let source = include_str!("fixtures/unit_variant_errors.gg");
+    assert_eq!(errors(source), ["声明中的类型变量未能唯一收敛"; 2]);
+}
+
+#[test]
 fn constructor_uses_the_payload_type_before_erasure() {
     let source = include_str!("fixtures/newtype_erasure.gg");
     assert_eq!(stdout(source), b"7:11:13:17\n");

@@ -1,0 +1,6 @@
+//! 没有载荷并不表示可以猜测未给出的类型或长度。
+enum Choice[T] { Empty }
+enum Packet[T, comptime N: int] { Void }
+fn unknown_type() { _ = Choice::Empty }
+fn unknown_length() { _ = Packet::Void }
+fn main() { unknown_type(); unknown_length() }
