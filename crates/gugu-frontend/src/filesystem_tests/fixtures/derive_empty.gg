@@ -1,0 +1,33 @@
+//! 空记录派生应尊重 forbid(unused)，同时保持比较、复制、哈希和打印语义。
+#![forbid(unused)]
+use std.io.{println}
+
+#[derive(Clone, Eq, Ord, Hash, StableHash, StableOrd, Print)]
+struct Empty {}
+
+#[derive(Clone, Eq, Ord, Hash, StableHash, StableOrd, Print)]
+struct Phantom[T] {
+    #[cfg(false)]
+    value: T,
+}
+
+struct Missing {}
+
+comptime source {
+    std.syntax.parse_items("#[derive(Eq, Clone, Print)] struct Made {}")
+}
+
+fn agrees[T: Hash + Eq + StableHash + Ord + StableOrd](value: T) bool {
+    let h = Hasher::with_seed(0)
+    let before = h.finish()
+    value.hash(&h)
+    value == value && !(value < value) && h.finish() == before
+}
+fn main() {
+    let a = Empty {}
+    let b = Phantom[Missing] {}
+    println(a.clone(), ":", agrees(a))
+    println(b.clone(), ":", agrees(b))
+    let x = Made {}
+    println(x.clone(), ":", x == x)
+}

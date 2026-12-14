@@ -267,6 +267,25 @@ fn generated_lints_preserve_source_locations_and_inherit_levels() {
 }
 
 #[test]
+fn empty_record_derives_do_not_exempt_handwritten_unused_parameters() {
+    let found = diagnostics(
+        "#![forbid(unused)]\n#[derive(Eq)] struct Derived {}\nstruct Manual {}\n\
+         impl Eq for Manual { fn eq(self: &Self, other: &Self) bool = true }\n\
+         fn main() { _ = Derived {} == Derived {}\n _ = Manual {} == Manual {} }",
+    );
+    let unused = found
+        .iter()
+        .filter(|d| d.code() == crate::DiagnosticCode::Unused)
+        .collect::<Vec<_>>();
+    assert_eq!(unused.len(), 2, "{found:?}");
+    for diagnostic in unused {
+        assert_eq!(diagnostic.severity(), Severity::Error);
+        let span = diagnostic.span().expect("手写参数带有源码位置");
+        assert_eq!(span.expansion().as_u32(), 0);
+    }
+}
+
+#[test]
 fn derived_local_uses_can_exceed_the_host_source_length() {
     let found = diagnostics(
         "#![deny(unused)]\n#[derive(Eq, Clone, Print)] struct Point { x: int }\n\

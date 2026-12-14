@@ -191,9 +191,24 @@ fn implementation(
     let body = if matches!(item.kind, ItemKind::Enum { .. }) {
         enum_body(module, name, &ty, &shapes, interface)
     } else {
-        shape_body(module, &shapes[0], &ty, interface, "self.", "other.")
+        record_body(module, &shapes[0], &ty, interface)
     };
     format!("impl{generic} {interface} for {ty} {{ {signature} {{ {body} }} }}")
+}
+
+fn record_body(module: &ParsedModule, shape: &Shape<'_>, ty: &str, interface: &str) -> String {
+    let body = shape_body(module, shape, ty, interface, "self.", "other.");
+    if !shape.fields.is_empty() {
+        return body;
+    }
+    // cfg 裁空也走这里。显式消费不再需要的引用，不降低用户继承的 lint 级别。
+    let discard = match interface {
+        "Eq" | "Ord" => "_ = self; _ = other;",
+        "Hash" => "_ = self; _ = hasher;",
+        "Clone" | "Print" => "_ = self;",
+        _ => unreachable!("稳定 marker 不生成方法"),
+    };
+    format!("{discard} {body}")
 }
 
 fn enum_body(

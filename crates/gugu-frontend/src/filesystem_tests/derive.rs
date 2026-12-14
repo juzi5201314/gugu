@@ -8,6 +8,13 @@ fn derive_eq_clone_print_preserve_fields_and_variants() {
 }
 
 #[test]
+fn empty_record_derives_preserve_values_under_forbidden_unused_parameters() {
+    let output = printing::output(include_str!("fixtures/derive_empty.gg"), &[]);
+    let text: Vec<_> = output.into_iter().flat_map(|(_, bytes)| bytes).collect();
+    assert_eq!(text, b"Empty { }:true\nPhantom { }:true\nMade { }:true\n");
+}
+
+#[test]
 fn derive_rejects_unsupported_fields_at_the_field() {
     for (source, field, interface) in [
         (
