@@ -15,6 +15,7 @@ impl Checker<'_, '_> {
                 expr.span.clone(),
             );
         }
+        let first_error = self.errors.len();
         let ty = match expr.kind {
             ExprKind::Literal(lit) => match lit {
                 LitKind::Int { .. } | LitKind::Float { .. } => {
@@ -561,7 +562,11 @@ impl Checker<'_, '_> {
             self.unify(element, wanted, &expr.span);
             Ty::Ref(target.clone())
         } else if let Some(expected) = expected {
-            self.unify(&ty, expected, &expr.span)
+            if matches!(expr.kind, ExprKind::Call { .. }) {
+                self.unify_call_result(&ty, expected, &expr.span, first_error)
+            } else {
+                self.unify(&ty, expected, &expr.span)
+            }
         } else {
             ty.clone()
         };

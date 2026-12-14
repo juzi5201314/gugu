@@ -1,0 +1,19 @@
+//! 重复推断结果只报告一次，实参和不同返回分量仍各自报错。
+fn read() int = 7
+fn pair() (int, bool) = (3, true)
+fn unary(value: int) int = value
+fn take(value: bool) {
+    _ = value
+}
+
+fn main() {
+    let first: string = read()
+    let second: string = read()
+    let mixed: (string, string) = pair()
+    let failed: string = unary(false)
+    take(read())
+    _ = first
+    _ = second
+    _ = mixed
+    _ = failed
+}

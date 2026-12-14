@@ -210,6 +210,37 @@ fn impl_callable_bounds_and_dependent_projections_share_the_generic_scope() {
 }
 
 #[test]
+fn call_result_mismatches_point_to_each_complete_call_once() {
+    let source = include_str!("fixtures/result_mismatch.gg");
+    let errors = frontend(&[("main.gg", source)], &QueryEngine::new()).unwrap_err();
+    let mut details: Vec<_> = errors
+        .iter()
+        .map(|error| {
+            assert_eq!(error.code(), crate::DiagnosticCode::InvalidExpression);
+            let span = error.span().expect("类型不匹配须指出表达式");
+            (
+                span.line(),
+                &source[span.start() as usize..span.end() as usize],
+                error.message(),
+            )
+        })
+        .collect();
+    details.sort_unstable();
+    assert_eq!(
+        details,
+        [
+            (10, "read()", "类型不一致：int 与 string"),
+            (11, "read()", "类型不一致：int 与 string"),
+            (12, "pair()", "类型不一致：bool 与 string"),
+            (12, "pair()", "类型不一致：int 与 string"),
+            (13, "false", "类型不一致：bool 与 int"),
+            (13, "unary(false)", "类型不一致：int 与 string"),
+            (14, "read()", "类型不一致：int 与 bool"),
+        ]
+    );
+}
+
+#[test]
 fn comparison_inference_respects_numeric_ranges_and_explicit_types() {
     for expression in [
         "value == Some(256)",

@@ -2,6 +2,29 @@
 use super::*;
 
 impl Checker<'_, '_> {
+    // 前置返回约束、实参推断后的复核和外层表达式都要参与推断。
+    // 只合并这次调用对同一结果重复产生的表达式错误，不跳过任何一次类型关系检查。
+    pub(super) fn unify_call_result(
+        &mut self,
+        actual: &Ty,
+        expected: &Ty,
+        span: &Span,
+        first_error: usize,
+    ) -> Ty {
+        let before = self.errors.len();
+        let result = self.unify(actual, expected, span);
+        if self.errors.len() > before && self.errors.len() > first_error + 1 {
+            for error in self.errors.split_off(before) {
+                if error.code() != DiagnosticCode::InvalidExpression
+                    || !self.errors[first_error..].contains(&error)
+                {
+                    self.errors.push(error);
+                }
+            }
+        }
+        result
+    }
+
     pub(super) fn call(
         &mut self,
         expression: ExprId,
@@ -216,10 +239,12 @@ impl Checker<'_, '_> {
             dispatch.signature = Ty::Function(parameters.to_vec(), Box::new(result.clone()));
         }
         if let Some((params, ret)) = ty.signature() {
+            let result_span = &self.arena().exprs[self.call_site.unwrap_or(callee).0 as usize].span;
+            let first_error = self.errors.len();
             if let Some(expected) = expected
                 && !matches!(ret, Ty::Projection(..))
             {
-                self.unify(ret, expected, &expr.span);
+                self.unify_call_result(ret, expected, result_span, first_error);
             }
             let offset = usize::from(receiver.is_some());
             if let Some(receiver) = receiver.as_ref()
@@ -266,7 +291,7 @@ impl Checker<'_, '_> {
                 }
             }
             if let Some(expected) = expected {
-                self.unify(ret, expected, &expr.span);
+                self.unify_call_result(ret, expected, result_span, first_error);
             }
             self.require_value_captures(callee);
             if let Ty::Callable(id, _, _) = &ty
