@@ -1,0 +1,63 @@
+//! 形成链表快照后，节点改值、删除和移动不再改变快照内容。
+use std.collections.{LinkedList}
+use std.io.{println}
+
+struct Mark { n: int }
+
+fn moved() int {
+    let source = LinkedList[Mark]::new()
+    let target = LinkedList[Mark]::new()
+    let first = source.push_back(Mark { n: 1 })
+    let second = source.push_back(Mark { n: 2 })
+    let last = source.push_back(Mark { n: 3 })
+    let anchor = target.push_front(Mark { n: 9 })
+    let saved = source.iter()
+    let before = target.iter()
+    if first.update(fn(_: Mark) Mark = Mark { n: 5 }).is_err() {
+        return -1
+    }
+    if target.splice_before(&anchor, &second).is_err() || source.remove(&last).is_err() {
+        return -2
+    }
+    let n = 0
+    for value in saved {
+        n = n * 10 + value.n
+    }
+    for value in before {
+        n = n * 10 + value.n
+    }
+    for value in source {
+        n = n * 10 + value.n
+    }
+    for value in target {
+        n = n * 10 + value.n
+    }
+    n
+}
+
+fn pages() int {
+    let source = LinkedList[Option[int]]::new()
+    if source.iter().next().is_some() {
+        return -1
+    }
+    for i in 0..17 {
+        _ = source.push_back(if i % 2 == 0 { Some(i) } else { None })
+    }
+    let saved = source.iter()
+    source.clear()
+    let n = 0
+    for i in 0..17 {
+        let Some(value) = saved.next_back() else { return -2 }
+        let expected = if i % 2 == 0 { Some(16 - i) } else { None }
+        if value != expected {
+            return -3
+        }
+        n += value.unwrap_or(0)
+    }
+    if saved.next().is_some() || !source.is_empty() { return -4 }
+    n
+}
+
+fn main() {
+    println(moved(), ":", pages())
+}

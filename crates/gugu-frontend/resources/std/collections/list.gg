@@ -11,6 +11,17 @@ pub struct LinkedList[T] { state: &State[T] }
 pub struct ListCursor[T] { owner: &State[T], node: &Node[T], generation: uint }
 pub struct StaleCursor {}
 
+// 只在 iter 返回前消费，不能把仍会变动的节点链接留给调用方。
+struct SnapshotSource[T] { pending: Option[&Node[T]] }
+impl[T] Iter for SnapshotSource[T] {
+    type Item = T
+    fn next(self: &Self) Option[T] {
+        let node = self.pending?
+        self.pending = node.next
+        Some(*payload(node))
+    }
+}
+
 fn same[T](left: &T, right: &T) bool {
     // 两次转换和比较之间没有 safepoint；地址只用于本次比较，不保存为节点身份。
     unsafe { std.mem.transmute[&T, uint](left) == std.mem.transmute[&T, uint](right) }
@@ -123,13 +134,14 @@ impl[T] LinkedList[T] {
         Ok(cursor(self.state, node))
     }
     pub fn iter(self: &Self) VecIter[T] {
-        let values = Vec[T]::new()
-        let next = self.state.first
-        while let Some(node) = next {
-            values.push(*payload(node))
-            next = node.next
+        // 空表和单节点无需初始化整页临时元素或推进批量游标。
+        if self.state.length <= 1 {
+            let Some(node) = self.state.first else { return Vec[T]::new().iter() }
+            let only = [*payload(node)]
+            return Vec[T]::from_slice(&only).iter()
         }
-        values.iter()
+        let source = SnapshotSource[T] { pending: self.state.first }
+        source.collect().iter()
     }
     pub fn for_each_ref[F: Fn(&T)](self: &Self, f: F) {
         self.state.views += 1

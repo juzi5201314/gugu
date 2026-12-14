@@ -244,6 +244,15 @@ fn collection_iterators_enter_for_at_the_current_snapshot_position() {
 }
 
 #[test]
+fn linked_list_snapshot_keeps_values_across_edits_and_splices() {
+    check_iterator_cases(
+        include_str!("fixtures/list_snapshot.gg"),
+        &[("moved", 1239529), ("pages", 72)],
+        &[],
+    );
+}
+
+#[test]
 fn clear_keeps_sequence_snapshots_and_retires_old_list_cursors() {
     check_iterator_cases(
         include_str!("fixtures/clear_sequences.gg"),
