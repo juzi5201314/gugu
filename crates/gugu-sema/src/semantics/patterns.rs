@@ -174,7 +174,12 @@ impl C<'_, '_> {
                 {
                     Some(value) => P::Scalar(value, value),
                     None => {
-                        self.error("模式字面量与目标类型不兼容或超出范围", &pat.span);
+                        let message = if matches!(lit, LitKind::Float { .. }) {
+                            "浮点字面量不能直接用作模式；可在 match 守卫中比较绑定的值"
+                        } else {
+                            "模式字面量与目标类型不兼容或超出范围"
+                        };
+                        self.error(message, &pat.span);
                         P::Any
                     }
                 }

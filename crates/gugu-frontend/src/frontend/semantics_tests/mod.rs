@@ -64,6 +64,25 @@ fn if_without_else_statement_and_value_position_contracts() {
 }
 
 #[test]
+fn float_literal_patterns_explain_why_in_range_values_are_rejected() {
+    let source = "fn main() { _ = match 0.5 { -0.25 => 1, 0.75 => 2, _ => 0 } }";
+    let compilation = Compiler::shared().compile_sema_for_test(CompileRequest::single_file(
+        "main.gg",
+        source,
+        TargetName::X86_64Linux,
+    ));
+    let diagnostics = compilation.diagnostics().items();
+    assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
+    for (error, literal) in diagnostics.iter().zip(["-0.25", "0.75"]) {
+        assert_eq!(error.code(), crate::DiagnosticCode::InvalidPattern);
+        assert!(error.message().contains("浮点字面量"));
+        assert!(error.message().contains("守卫"));
+        let span = error.span().expect("应定位到完整浮点字面量");
+        assert_eq!(&source[span.start() as usize..span.end() as usize], literal);
+    }
+}
+
+#[test]
 fn float_remainder_is_rejected_before_backend_lowering() {
     let compilation = Compiler::shared().compile_sema_for_test(CompileRequest::single_file(
         "main.gg",

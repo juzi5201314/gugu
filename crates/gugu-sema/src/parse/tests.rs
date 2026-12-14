@@ -287,6 +287,34 @@ fn malformed_struct_fields_stop_at_unconsumed_tokens() {
 }
 
 #[test]
+fn string_patterns_report_once_per_literal_and_preserve_following_arms() {
+    let source = include_str!("fixtures/string_patterns.gg");
+    let (parsed, buffer) = parse_with_diagnostics(source);
+    let expected = [
+        (r#""茶""#, "字符串"),
+        (r#"raw"橘子""#, "字符串"),
+        (r#"b"hi""#, "字节串"),
+        (r#"c"ok""#, "C 字符串"),
+        (r#"f"茶{7:04}""#, "字符串"),
+        (r#"f"{1}{2}""#, "字符串"),
+    ];
+    assert_eq!(
+        parsed.diagnostics.len(),
+        expected.len(),
+        "{:?}",
+        parsed.diagnostics
+    );
+    for (diagnostic, (literal, kind)) in parsed.diagnostics.iter().zip(expected) {
+        assert_eq!(diagnostic.code(), DiagnosticCode::ParseUnexpected);
+        assert!(diagnostic.message().contains(kind), "{diagnostic:?}");
+        let span = diagnostic.span().expect("应定位到完整字面量");
+        assert_eq!(&source[span.start() as usize..span.end() as usize], literal);
+    }
+    assert_eq!(parsed.arena.match_arms.len(), expected.len() + 1);
+    assert!(function_block(&parsed, &buffer, "after").1.is_some());
+}
+
+#[test]
 fn mixed_let_chains_point_at_the_conflicting_disjunction_once() {
     let source = include_str!("fixtures/mixed_let_chains.gg");
     let (parsed, _) = parse_with_diagnostics(source);

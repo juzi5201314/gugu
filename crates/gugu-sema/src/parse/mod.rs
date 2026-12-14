@@ -836,9 +836,29 @@ impl<'a> Parser<'a> {
     }
 
     pub(super) fn error_pat(&mut self, mark: Mark) -> super::ast::PatId {
-        self.error_here(DiagnosticCode::ParseUnexpected, "此处需要模式");
-        if !self.at(TokenKind::Eof) {
-            self.bump();
+        let message = match self.kind() {
+            TokenKind::String | TokenKind::RawString | TokenKind::FStringStart => {
+                "字符串字面量不能直接用作模式；可在 match 守卫中比较绑定的值"
+            }
+            TokenKind::ByteString => {
+                "字节串字面量不能直接用作模式；可用字节数组模式，如 [b'a', b'b']"
+            }
+            TokenKind::CString => "C 字符串字面量不能直接用作模式",
+            _ => "此处需要模式",
+        };
+        if self.at(TokenKind::FStringStart) {
+            // 插值和格式说明是同一个无效模式的一部分，不能当成后续匹配臂。
+            self.skip_balanced(TokenKind::FStringStart, TokenKind::FStringEnd);
+            self.error_span(
+                DiagnosticCode::ParseUnexpected,
+                message,
+                self.finish_span(mark),
+            );
+        } else {
+            self.error_here(DiagnosticCode::ParseUnexpected, message);
+            if !self.at(TokenKind::Eof) {
+                self.bump();
+            }
         }
         let span = self.finish_span(mark);
         match self.arena.try_push_pat(super::ast::Pat {
