@@ -1,6 +1,23 @@
+//! 字节、标量与切片视图使用各自的索引边界。
 use std.io.{println}
+use std.test.{assert}
+
+fn scalar_positions() {
+    let raw = "🧪Aé中😀\0e\u{301}🍊"
+    let slice = raw[4..18]
+    raw.clear()
+    let expected = ['A', 'é', '中', '😀', '\0', 'e', '\u{301}']
+    for i in 0..expected.len() {
+        assert(slice.char_at(i) == Some(expected[i]))
+    }
+    assert(slice.char_at(expected.len()) == None)
+    assert(slice.char_at(slice.len() - 1) == None)
+    assert(slice.char_at(9223372036854775807) == None)
+    assert("e\u{301}🍊".char_at(2) == Some('🍊'))
+}
 
 fn main() {
+    scalar_positions()
     let text = "aé中😀"
     let first: Option[byte] = text.byte_at(0)
     let scalar: Option[char] = text.char_at(3)

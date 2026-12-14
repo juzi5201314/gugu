@@ -652,13 +652,17 @@ impl string {
 
     pub fn char_at(self: &Self, scalar_index: int) Option[char] {
         if scalar_index < 0 { panic("string scalar index must not be negative") }
-        let chars = self.chars()
+        let data = string_data(*self)
+        if scalar_index >= data.len() { return None }
+        // string 已是完整 UTF-8。只数标量首字节，不解码跳过的字符。
+        let start = 0
         let index = 0
-        while let Some(value) = chars.next() {
-            if index == scalar_index { return Some(value) }
-            index = index + 1
+        while index < scalar_index {
+            start += 1
+            if start == data.len() { return None }
+            if uint(data[start]) & 0xc0 != 0x80 { index += 1 }
         }
-        None
+        Some(decode_char(data, start, utf8_width(data, start)))
     }
 
     /// 返回首个匹配的 UTF-8 字节偏移，未匹配返回 None；空模式在偏移 0 匹配。
