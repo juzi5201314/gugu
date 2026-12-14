@@ -453,6 +453,11 @@ impl Checker<'_, '_> {
         {
             return self.positional_constructor(ty, &constructor, args, span);
         }
+        // 省略类型路径的泛型实参时，type_head 才会在这里引入新变量。
+        // 查找失败后没有签名可约束它们；值接收者与 trait UFCS 则可能带有独立的未知类型。
+        if !receiver && interface.is_none() && !matches!(selected, Ok(Some(_))) {
+            self.remember_failed_inputs(target, 0);
+        }
         let method = match selected {
             Ok(Some(method)) => method,
             Ok(None) => {

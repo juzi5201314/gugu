@@ -93,6 +93,39 @@ fn missing_or_malformed_arguments_explain_only_their_own_generic_variables() {
 }
 
 #[test]
+fn missing_associated_functions_do_not_leave_unbound_prefix_parameters() {
+    use crate::{CompileRequest, Compiler, TargetName};
+    let output = Compiler::shared().compile_sema_for_test(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/failed_qualified_calls.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(!output.is_success());
+    let mut details: Vec<_> = output
+        .diagnostics()
+        .items()
+        .iter()
+        .map(|error| {
+            let span = error.span().expect("诊断必须保留源码位置");
+            (span.line(), span.column(), error.message())
+        })
+        .collect();
+    details.sort_unstable();
+    assert_eq!(
+        details,
+        [
+            (10, 9, "Vec[_] 没有适用的方法 `absent`"),
+            (11, 9, "Token[_] 没有适用的方法 `absent`"),
+            (12, 9, "HashMap[_, _] 没有适用的方法 `absent`"),
+            (15, 1, "声明中的类型变量未能唯一收敛"),
+            (16, 9, "Token[_] 没有适用的方法 `absent`"),
+            (20, 1, "声明中的类型变量未能唯一收敛"),
+            (21, 9, "Token[byte] 没有适用的方法 `absent`"),
+        ]
+    );
+}
+
+#[test]
 fn failed_arguments_leave_other_bounds_and_inference_failures_visible() {
     use crate::{CompileRequest, Compiler, TargetName};
     let source = include_str!("fixtures/failed_inference.gg");

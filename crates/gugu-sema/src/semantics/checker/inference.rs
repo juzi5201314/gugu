@@ -195,7 +195,7 @@ impl Checker<'_, '_> {
 
     // Fn 只记录约束签名里原有的变量。展开实参的绑定会把其它输入中
     // 独立出现的 None 等未定类型也当成回调失败的后果。
-    fn remember_failed_inputs(&mut self, ty: &Ty, first: usize) {
+    pub(super) fn remember_failed_inputs(&mut self, ty: &Ty, first: usize) {
         ty.any_inference(&mut |id| {
             if id as usize >= first {
                 self.failed_inputs.push(id);

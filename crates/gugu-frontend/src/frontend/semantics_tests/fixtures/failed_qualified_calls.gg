@@ -1,0 +1,23 @@
+//! 未找到关联函数时，省略的类型实参不再产生第二个错误。
+#![allow(unused, dead_code)]
+
+struct Token[T](T)
+impl[T] Token[T] {
+    fn new() Self = panic("empty")
+}
+
+fn omitted() {
+    _ = Vec::absent()
+    _ = Token::absent()
+    _ = HashMap::absent()
+}
+
+fn independent() {
+    _ = Token::absent()
+    _ = None
+}
+
+fn main() {
+    _ = Token[byte]::absent()
+    _ = Token::new()
+}
