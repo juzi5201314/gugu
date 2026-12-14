@@ -1,0 +1,25 @@
+//! 同名局部值和函数数组不能在调用时变回构造器。
+#![allow(non_snake_case)]
+use std.io.{println}
+
+struct Mark[T](T)
+struct Meter(int)
+enum Action { Hit(int), Stop }
+
+fn first(x: int) Mark[int] = Mark(x + 5)
+fn second(x: int) Mark[int] = Mark(x * 2)
+fn stepped(x: int) Meter = Meter(x + 3)
+fn hit(x: int) Action = Action::Hit(x + 1)
+fn read(a: Action) int { match a { Action::Hit(x) => x, Action::Stop => 0 } }
+
+fn main() {
+    let Mark: [fn(int) Mark[int]; 2] = [first, second]
+    let a: Mark[int] = Mark[0](42)
+    let b = Mark[1](42)
+    println(a.0, ":", b.0)
+
+    let original = Meter(42)
+    let Meter = stepped
+    let Hit = hit
+    println(original.0, ":", Meter(42).0, ":", read(Hit(42)), ":", read(Action::Hit(42)))
+}

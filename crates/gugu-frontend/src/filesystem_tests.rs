@@ -9,6 +9,7 @@ mod bench;
 mod collections;
 mod concurrency;
 mod const_generics;
+mod constructors;
 mod copy;
 mod coroutine_locals;
 mod custom_harness;

@@ -1,0 +1,8 @@
+//! 非函数的同名局部值不能偷偷回退到构造器。
+#![allow(non_snake_case)]
+struct Meter(int)
+
+fn main() {
+    let Meter = false
+    _ = Meter(42)
+}

@@ -287,10 +287,13 @@ impl BodyBuilder<'_, '_, '_, '_> {
                     hir::Effects::PANIC,
                 ));
             }
-            if let Some((ty, constructor)) =
-                self.compiler
-                    .model
-                    .constructor(self.module, &names, Some(self.ty(source)?))?
+            // 构造器没有独立的 callee 值。已有检查过的调用目标时，即使结果类型
+            // 恰好与同名构造器吻合，也不能在 lowering 时丢掉这次调用。
+            if self.facts.ty(callee).is_none()
+                && let Some((ty, constructor)) =
+                    self.compiler
+                        .model
+                        .constructor(self.module, &names, Some(self.ty(source)?))?
             {
                 let mut values = Vec::with_capacity(arguments.len());
                 for (&argument, field) in arguments.iter().zip(&constructor.fields) {

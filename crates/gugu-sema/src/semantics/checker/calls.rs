@@ -173,9 +173,15 @@ impl Checker<'_, '_> {
             }
             explicit = self.explicit_constructor_type(path, &expr.span);
             let constructor_expected = explicit.as_ref().or(expected);
-            if let Ok(Some((ty, ctor))) =
-                self.model
-                    .constructor(self.module, &parts, constructor_expected)
+            // 单段值路径已经有局部绑定时，调用它（或它的下标），不要再猜同名构造器。
+            let segments = self.arena().paths[path.0 as usize]
+                .segments
+                .as_slice(&self.arena().segments);
+            let local = matches!(segments, [only] if self.state.names.contains_key(&only.name));
+            if !local
+                && let Ok(Some((ty, ctor))) =
+                    self.model
+                        .constructor(self.module, &parts, constructor_expected)
             {
                 if ctor.record || ctor.fields.len() != args.len() {
                     self.error(
