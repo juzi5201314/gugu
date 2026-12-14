@@ -83,6 +83,7 @@ struct Checker<'m, 'a> {
     pack_elements: BTreeMap<String, String>,
     tries: Vec<TryState>,
     vars: Vec<Option<Ty>>,
+    failed_inputs: Vec<u32>,
     number_kinds: Vec<inference::NumberKind>,
     literals: Vec<(Ty, LitKind, bool, Span)>,
     unsafe_depth: usize,
@@ -326,6 +327,7 @@ impl<'m, 'a> Checker<'m, 'a> {
             loops: Vec::new(),
             tries: Vec::new(),
             vars: Vec::new(),
+            failed_inputs: Vec::new(),
             number_kinds: Vec::new(),
             literals: Vec::new(),
             unsafe_depth: 0,
@@ -481,6 +483,10 @@ impl<'m, 'a> Checker<'m, 'a> {
         let a = self.normalized(actual);
         let b = self.normalized(expected);
         if a == Ty::Error || b == Ty::Error {
+            // 暂不绑定错误类型：后续实参或返回位置仍能确定该变量。
+            if let (Ty::Error, Ty::Var(id)) = (&a, &b) {
+                self.failed_inputs.push(*id);
+            }
             return Ty::Error;
         }
         if a == b || coercion && a == Ty::Never {

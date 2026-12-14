@@ -1,0 +1,26 @@
+//! 错误输入不抢占其它实参和返回类型留下的推断线索。
+struct Mark {}
+
+fn display[T: Print](x: T) {
+    _ = x
+}
+fn both[T: Print](x: T, y: T) {
+    _ = x;
+    _ = y
+}
+fn identity[T](x: T) T = x
+fn call[F: Fn() int](f: F) int = f()
+fn known[T: Print, U: Debug](x: T, y: U) {
+    _ = x;
+    _ = y
+}
+
+fn main() {
+    display(identity(absent))
+    both(bad, Mark {})
+    known(nope, Mark {})
+    _ = call(missing)
+    both(unknown, 4)
+    let x: int = identity(unbound)
+    display(x)
+}

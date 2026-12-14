@@ -3,6 +3,47 @@ use crate::QueryEngine;
 use gugu_sema::semantics::comptime::eval::ConstantValue;
 
 #[test]
+fn failed_arguments_leave_other_bounds_and_inference_failures_visible() {
+    use crate::{CompileRequest, Compiler, TargetName};
+    let source = include_str!("fixtures/failed_inference.gg");
+    let output = Compiler::shared().compile_sema_for_test(CompileRequest::single_file(
+        "main.gg",
+        source,
+        TargetName::X86_64Linux,
+    ));
+    let mut errors: Vec<_> = output
+        .diagnostics()
+        .items()
+        .iter()
+        .map(|error| (error.span().expect("错误须有位置").line(), error.message()))
+        .collect();
+    errors.sort_unstable();
+    assert_eq!(
+        errors,
+        [
+            (19, "未解析名称 `absent`"),
+            (20, "Mark 不满足 trait Print"),
+            (20, "未解析名称 `bad`"),
+            (21, "Mark 不满足 trait Debug"),
+            (21, "未解析名称 `nope`"),
+            (22, "未解析名称 `missing`"),
+            (23, "未解析名称 `unknown`"),
+            (24, "未解析名称 `unbound`"),
+        ]
+    );
+
+    let unrelated = "fn id[T](x: T) T = x\nfn unset[T]() Option[T] = None\n\
+                      fn main() { _ = id(missing); _ = unset() }";
+    let failure = frontend(&[("main.gg", unrelated)], &QueryEngine::new()).unwrap_err();
+    assert!(
+        failure
+            .iter()
+            .any(|error| error.message() == "声明中的类型变量未能唯一收敛"),
+        "{failure:?}"
+    );
+}
+
+#[test]
 fn inferred_constants_accept_comptime_blocks_and_lexical_bindings() {
     let source = include_str!("fixtures/const_comptime_blocks.gg");
     let output = frontend(&[("main.gg", source)], &QueryEngine::new())

@@ -146,6 +146,9 @@ impl Checker<'_, '_> {
     pub(super) fn resolve_callable_constraints(&mut self, finish: bool) {
         for (actual, expected, span) in std::mem::take(&mut self.callable_constraints) {
             let actual = self.resolve(&actual);
+            if actual == Ty::Error && self.has_errors() {
+                continue;
+            }
             if !finish && matches!(actual, Ty::Var(_)) {
                 self.callable_constraints.push((actual, expected, span));
                 continue;
@@ -183,7 +186,24 @@ impl Checker<'_, '_> {
         }
     }
 
+    fn has_errors(&self) -> bool {
+        self.errors
+            .iter()
+            .any(|error| error.severity() == crate::diagnostics::Severity::Error)
+    }
+
     pub(super) fn finish_inference(&mut self) {
+        if !self.failed_inputs.is_empty() && self.has_errors() {
+            // 先用已知的 Fn 签名补全推断，再沿变量链找仍未定且没有数值默认值的根。
+            self.resolve_callable_constraints(false);
+            for id in std::mem::take(&mut self.failed_inputs) {
+                if let Ty::Var(root) = self.resolve(&Ty::Var(id))
+                    && self.number_kinds[root as usize] == NumberKind::Any
+                {
+                    self.vars[root as usize] = Some(Ty::Error);
+                }
+            }
+        }
         self.resolve_callable_constraints(true);
         for index in 0..self.vars.len() {
             if self.vars[index].is_none() {
@@ -194,10 +214,7 @@ impl Checker<'_, '_> {
                 };
             }
         }
-        let recovering = self
-            .errors
-            .iter()
-            .any(|error| error.severity() == crate::diagnostics::Severity::Error);
+        let recovering = self.has_errors();
         for (obligation, assumptions) in std::mem::take(&mut self.trait_constraints) {
             let ty = match self
                 .model
