@@ -1,0 +1,73 @@
+//! 编译期数组遍历逐项取值，投影只求一次，临时块独立保存。
+use std.io.{println}
+
+comptime source {
+    let score = 0
+    for (key, weight) in [(3, 4), (5, 6)] { score += key * weight }
+    std.syntax.parse_items(f"fn generated() int = {score}\n")
+}
+
+fn select_row() int {
+    let rows = [[1, 2], [3, 4]]
+    let index = 0
+    let calls = 0
+    let score = 0
+    for n in rows[{ calls += 1; index }] {
+        index = 1
+        rows[0][1] = 9
+        score = 10 * score + n
+    }
+    calls * 100 + score
+}
+
+fn patterns() int {
+    let score = 0
+    for row in [[1, 2], [3, 4]] {
+        for n in row {
+            if n == 2 { continue }
+            score = score * 10 + n
+        }
+    }
+    for (a, b) in [(2, 3), (4, 5), (6, 7)] {
+        if a == 6 { break }
+        score += a * b
+    }
+    for _ in [1; 0] { score = 0 }
+    score
+}
+
+fn source() int {
+    let data = [3, 4]
+    let score = 0
+    for n in { data } {
+        data[1] = 9
+        score = 10 * score + n
+    }
+    for n in (data) {
+        data[1] = 7
+        score = 10 * score + n
+    }
+    score
+}
+
+fn extent() int {
+    let length = 0
+    for n in [1, 2] { length += n }
+    length
+}
+
+const N = extent()
+fn size(data: [int; N]) int = data.len()
+const A: int = select_row()
+const B: int = patterns()
+const C: int = source()
+const ZERO = type_id_count() - type_id_count()
+const LA: int = select_row() + ZERO
+const LB: int = patterns() + ZERO
+const LC: int = source() + ZERO
+
+fn main() {
+    println(A, ":", LA, ":", select_row(), ":", size([0; 3]), ":", generated())
+    println(B, ":", LB, ":", patterns())
+    println(C, ":", LC, ":", source())
+}

@@ -27,6 +27,7 @@ mod fields;
 mod generics;
 mod group;
 mod hint;
+mod iteration;
 mod operations;
 pub mod shift;
 use hint::Hint;
@@ -1207,15 +1208,11 @@ impl Model<'_> {
                 }
             },
             ExprKind::For { pat, iter, body } => {
-                let Some((start, end)) = self.range_endpoints(module, iter) else {
-                    return Err(fail());
-                };
-                let start = self.int_operand(module, start, state)?;
-                let end = self.int_operand(module, end, state)?;
-                for index in start..end {
+                let mut items = self.for_items(module, iter, state)?;
+                while let Some(item) = items.next(state, &span)? {
                     state.step(&span)?;
                     let result = state.with_scope(|state| {
-                        self.bind_pattern(module, pat, &ConstantValue::Int(index), state)?;
+                        self.bind_pattern(module, pat, &item, state)?;
                         self.value(module, body, state)
                     });
                     match result {

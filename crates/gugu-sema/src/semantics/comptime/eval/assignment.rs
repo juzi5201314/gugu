@@ -1,4 +1,4 @@
-//! 先确定编译期局部槽和投影，再求右值。跨越右侧求值时不能持有帧内引用。
+//! 赋值与固定数组遍历共用局部槽和投影；跨越右侧或循环体求值时不能持有帧内引用。
 use super::*;
 use crate::ast::PathId;
 
@@ -9,7 +9,23 @@ enum Projection<'m> {
     Index(usize),
 }
 
-struct LocalPlace<'m> {
+#[derive(Clone, Copy)]
+pub(super) enum PlaceUse {
+    Write,
+    Iterate,
+}
+
+impl PlaceUse {
+    fn index_error(self) -> &'static str {
+        match self {
+            Self::Write => "comptime 数组赋值要求有效的局部数组和下标",
+            Self::Iterate => "comptime 数组遍历要求有效的局部数组和下标",
+        }
+    }
+}
+
+pub(super) struct LocalPlace<'m> {
+    usage: PlaceUse,
     frame: usize,
     slot: usize,
     path: Vec<Projection<'m>>,
@@ -17,7 +33,7 @@ struct LocalPlace<'m> {
 
 impl LocalPlace<'_> {
     // 右侧可以替换任意一层聚合；写回时从原槽出发，不能覆盖其它字段或元素。
-    fn target<'a>(
+    pub(super) fn target<'a>(
         &self,
         state: &'a mut EvalState,
         span: &crate::Span,
@@ -34,10 +50,11 @@ impl LocalPlace<'_> {
             }
             .ok_or_else(|| {
                 let message = match step {
-                    Projection::Index(_) => "comptime 数组赋值要求有效的局部数组和下标",
-                    Projection::Field(_) | Projection::Tuple(_) => {
-                        "comptime 字段赋值要求有效的局部聚合和字段"
-                    }
+                    Projection::Index(_) => self.usage.index_error(),
+                    Projection::Field(_) | Projection::Tuple(_) => match self.usage {
+                        PlaceUse::Write => "comptime 字段赋值要求有效的局部聚合和字段",
+                        PlaceUse::Iterate => "comptime 数组遍历要求有效的局部聚合和字段",
+                    },
                 };
                 Diagnostic::error(
                     DiagnosticCode::InvalidExpression,
@@ -60,7 +77,7 @@ impl Model<'_> {
         state: &mut EvalState,
     ) -> EvalResult<()> {
         let span = &self.modules[module].arena.exprs[place.0 as usize].span;
-        let Some(destination) = self.assignment_place(module, place, state)? else {
+        let Some(destination) = self.local_place(module, place, state, PlaceUse::Write)? else {
             if op != AssignOp::Assign {
                 return Err(self.fail(module, place, "丢弃赋值只允许使用 `=`"));
             }
@@ -100,14 +117,17 @@ impl Model<'_> {
         Ok(())
     }
 
-    fn assignment_place(
+    pub(super) fn local_place(
         &self,
         module: usize,
         place: ExprId,
         state: &mut EvalState,
+        usage: PlaceUse,
     ) -> EvalResult<Option<LocalPlace<'_>>> {
         let arena = &self.modules[module].arena;
-        let (root, chain) = self.assignment_root(module, place, state)?;
+        let Some((root, chain)) = self.projection_root(module, place, state, usage)? else {
+            return Ok(None);
+        };
         let names = self.path(module, root);
         let [name, fields @ ..] = names.as_slice() else {
             return Err(self.fail(module, place, "comptime 赋值目标必须是局部绑定"));
@@ -115,10 +135,22 @@ impl Model<'_> {
         if fields.is_empty() && chain.is_empty() && *name == "_" {
             return Ok(None);
         }
-        let (frame, slot) = state
-            .slot(name)
-            .ok_or_else(|| self.fail(module, place, "comptime 赋值只能写入局部绑定"))?;
+        let Some((frame, slot)) = state.slot(name) else {
+            if matches!(usage, PlaceUse::Iterate) {
+                // 模块常量和临时值交回普通求值路径，不提前执行任何下标。
+                return Ok(None);
+            }
+            return Err(self.fail(module, place, "comptime 赋值只能写入局部绑定"));
+        };
+        if matches!(usage, PlaceUse::Iterate) {
+            let span = &arena.exprs[place.0 as usize].span;
+            state.step(span)?;
+            if !fields.is_empty() {
+                self.check_capability(module, &names, span, state)?;
+            }
+        }
         let mut destination = LocalPlace {
+            usage,
             frame,
             slot,
             path: Vec::with_capacity(fields.len() + chain.len()),
@@ -140,9 +172,10 @@ impl Model<'_> {
                     // 先检查已有投影，不能在第一层越界后执行下一层下标的副作用。
                     destination.target(state, &expression.span)?;
                     let value = self.int_operand(module, index, state)?;
-                    Projection::Index(usize::try_from(value).map_err(|_| {
-                        self.fail(module, index, "comptime 数组赋值要求有效的局部数组和下标")
-                    })?)
+                    Projection::Index(
+                        usize::try_from(value)
+                            .map_err(|_| self.fail(module, index, usage.index_error()))?,
+                    )
                 }
                 _ => unreachable!("只保存字段和下标"),
             };
@@ -151,19 +184,20 @@ impl Model<'_> {
         Ok(Some(destination))
     }
 
-    fn assignment_root(
+    fn projection_root(
         &self,
         module: usize,
         mut base: ExprId,
         state: &mut EvalState,
-    ) -> EvalResult<(PathId, Vec<ExprId>)> {
+        usage: PlaceUse,
+    ) -> EvalResult<Option<(PathId, Vec<ExprId>)>> {
         let arena = &self.modules[module].arena;
         let mut chain = Vec::new();
         loop {
             let expression = &arena.exprs[base.0 as usize];
             match expression.kind {
                 ExprKind::Path(path) if self.plain_root_name(module, path).is_some() => {
-                    return Ok((path, chain));
+                    return Ok(Some((path, chain)));
                 }
                 ExprKind::Paren(inner) => base = inner,
                 ExprKind::Field { base: parent, .. }
@@ -175,6 +209,7 @@ impl Model<'_> {
                     chain.push(base);
                     base = parent;
                 }
+                _ if matches!(usage, PlaceUse::Iterate) => return Ok(None),
                 _ => return Err(self.fail(module, base, "comptime 赋值目标必须是局部绑定")),
             }
             state.step(&expression.span)?;

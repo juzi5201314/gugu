@@ -693,6 +693,21 @@ fn assignment_checks_each_projection_before_the_next_index() {
 }
 
 #[test]
+fn array_loop_checks_each_projection_before_the_next_index_or_body() {
+    for place in ["a[-1][1 / 0]", "a[2][1 / 0]", "a[0][2]"] {
+        let source = format!(
+            "fn walk() int {{ let a = [[[1], [2]], [[3], [4]]]; for n in {place} {{ return n / 0 }}; 0 }}\nconst OUTPUT: int = walk()"
+        );
+        let error = evaluate_last_constant(&source).unwrap_err();
+        assert_eq!(error.code(), DiagnosticCode::InvalidExpression);
+        assert!(
+            error.message().contains("数组遍历要求有效的局部数组和下标"),
+            "{place}: {error:?}"
+        );
+    }
+}
+
+#[test]
 fn constant_comparison_preserves_signedness_from_either_operand() {
     for expr in [
         "u128(-1) > 0",

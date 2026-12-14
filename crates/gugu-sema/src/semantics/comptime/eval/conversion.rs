@@ -5,6 +5,7 @@ use crate::ast::GenericArg;
 enum BindingType {
     Declared(crate::ast::TyId),
     Inferred(ExprId),
+    ArrayElement(ExprId),
 }
 
 impl Model<'_> {
@@ -60,6 +61,15 @@ impl Model<'_> {
             BindingType::Declared(ty) => self.form_with_context(module, ty, stack)?,
             BindingType::Inferred(init) => {
                 self.constant_type_scoped(module, init, stack, &mut Vec::new(), true)?
+            }
+            BindingType::ArrayElement(iter) => {
+                let Ty::Array(element, _) =
+                    self.constant_type_scoped(module, iter, stack, &mut Vec::new(), true)?
+                else {
+                    let span = &self.modules[module].arena.exprs[iter.0 as usize].span;
+                    return Err(self.error_at(span, "常量循环要求整数范围或固定数组"));
+                };
+                *element
             }
         };
         self.constant_pattern_binding_type(module, pat, name, ty)
@@ -147,7 +157,7 @@ impl Model<'_> {
                         && self.constant_pattern_binds(module, pat, name) =>
                 {
                     let Some((start, _)) = self.range_endpoints(module, iter) else {
-                        return Err(self.error_at(span, "常量循环要求整数范围"));
+                        return Ok(Some((pat, BindingType::ArrayElement(iter))));
                     };
                     Some((pat, start))
                 }

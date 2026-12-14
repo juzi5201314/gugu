@@ -1,24 +1,24 @@
-//! 晚期赋值只保存语义槽和已求出的投影，不重新执行下标表达式。
+//! 晚期赋值和数组遍历只保存语义槽和已求出的投影，不重新执行下标表达式。
 use super::*;
 
 /// 与求值帧分离，允许右侧调用或替换已经定位的聚合。
-struct LocalPlace {
+pub(super) struct LocalPlace {
     local: usize,
     path: Vec<usize>,
 }
 
 impl LocalPlace {
-    fn target<'a>(&self, frame: &'a mut Frame) -> Result<&'a mut Value, Diagnostic> {
+    pub(super) fn target<'a>(&self, frame: &'a mut Frame) -> Result<&'a mut Value, Diagnostic> {
         let mut target = frame.locals[self.local]
             .as_mut()
             .ok_or_else(|| invalid("late comptime 不能读取运行时局部值"))?;
         for &index in &self.path {
             let Value::Aggregate(fields) = target else {
-                return Err(invalid("late 赋值要求固定聚合"));
+                return Err(invalid("late 局部投影要求固定聚合"));
             };
             target = fields
                 .get_mut(index)
-                .ok_or_else(|| invalid("late 赋值下标越界"))?;
+                .ok_or_else(|| invalid("late 局部投影下标越界"))?;
         }
         Ok(target)
     }
@@ -42,7 +42,9 @@ impl Evaluator<'_, '_> {
         op: AssignOp,
         rhs: ExprId,
     ) -> EvalResult<()> {
-        let destination = self.assignment_place(frame, place)?;
+        let destination = self
+            .local_place(frame, place)?
+            .ok_or_else(|| invalid("late 只能修改本次求值的局部槽"))?;
         let old = if op == AssignOp::Assign {
             None
         } else {
@@ -68,7 +70,11 @@ impl Evaluator<'_, '_> {
             .map_err(Into::into)
     }
 
-    fn assignment_place(&mut self, frame: &mut Frame, mut base: ExprId) -> EvalResult<LocalPlace> {
+    pub(super) fn local_place(
+        &mut self,
+        frame: &mut Frame,
+        mut base: ExprId,
+    ) -> EvalResult<Option<LocalPlace>> {
         let owner = self.program.owner(frame.instance)?;
         let mut chain = Vec::new();
         let local = loop {
@@ -82,7 +88,7 @@ impl Evaluator<'_, '_> {
                     chain.push(base);
                     base = *parent;
                 }
-                _ => return Err(invalid("late 只能修改本次求值的局部槽").into()),
+                _ => return Ok(None),
             }
         };
         let mut place = LocalPlace {
@@ -95,15 +101,15 @@ impl Evaluator<'_, '_> {
                 ExprKind::Field { index, .. } => *index as usize,
                 ExprKind::Index { index, .. } => {
                     let Value::Integer(index) = self.value(frame, *index)? else {
-                        return Err(invalid("late 赋值下标不是整数").into());
+                        return Err(invalid("late 局部投影下标不是整数").into());
                     };
-                    usize::try_from(index).map_err(|_| invalid("late 赋值下标越界"))?
+                    usize::try_from(index).map_err(|_| invalid("late 局部投影下标越界"))?
                 }
                 _ => unreachable!("只保存字段和下标"),
             };
             place.path.push(index);
             place.target(frame)?;
         }
-        Ok(place)
+        Ok(Some(place))
     }
 }

@@ -15,6 +15,7 @@ use crate::{
 
 mod assignment;
 mod compare;
+mod iteration;
 
 const MAX_DEPTH: u32 = 128;
 
@@ -314,13 +315,15 @@ impl<'p, 'a> Evaluator<'p, 'a> {
                 pattern,
                 value,
                 body,
+                into_iter: None,
+                next: None,
                 ..
             } => {
-                let Value::Range(start, end) = self.value(frame, *value)? else {
-                    return Err(invalid("late for 要求固定整数范围").into());
-                };
-                for n in start..end {
-                    self.bind(frame, *pattern, &Value::Integer(n as u128))?;
+                let mut items = self.for_items(frame, *value)?;
+                while let Some(item) = items.next(frame)? {
+                    if !self.bind(frame, *pattern, &item)? {
+                        return Err(invalid("late for 循环模式未匹配").into());
+                    }
                     if let Some(value) = loop_exit(expression.scope, self.value(frame, *body))? {
                         return Ok(value);
                     }

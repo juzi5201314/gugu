@@ -121,6 +121,14 @@ fn late_assignments_evaluate_each_projection_once_before_rhs_mutations() {
 }
 
 #[test]
+fn constant_array_loops_copy_live_elements_and_capture_projections_once() {
+    check_order(
+        include_str!("fixtures/constant_array_iteration.gg"),
+        b"119:119:119:3:42\n160:160:160\n3437:3437:3437\n",
+    );
+}
+
+#[test]
 fn grouped_ranges_keep_operand_order_counts_and_array_initialization() {
     check_order(
         include_str!("fixtures/constant_grouped_for.gg"),
