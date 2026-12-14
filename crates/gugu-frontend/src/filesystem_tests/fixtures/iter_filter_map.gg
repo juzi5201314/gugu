@@ -1,0 +1,119 @@
+//! filter_map 忽略映射出的 None；find_map 在首个 Some 处停止。
+use std.io.{println}
+
+fn lazy() int {
+    let values = [1, 2, 3, 4, 5, 6, 7]
+    let source = Vec[int]::from_slice(&values)
+    let it = source.iter()
+    _ = it.next()
+    let trace = 0
+    let odd = it.filter_map(fn(n: int) Option[int] {
+        trace = trace * 10 + n
+        if n % 2 == 1 {
+            Some(n * 10)
+        } else {
+            None
+        }
+    })
+    _ = source.set(2, 90)
+    if trace != 0 || it.next() != Some(2) {
+        return -1
+    }
+    if odd.next() != Some(30) || trace != 23 {
+        return -2
+    }
+    if odd.take(1).next() != Some(50) {
+        return -3
+    }
+    trace
+}
+
+struct Stream {
+    n: int
+}
+impl Iter for Stream {
+    type Item = int
+    fn next(self: &Self) Option[int] {
+        self.n += 1
+        if self.n > 4 {
+            panic("读取了多余的元素")
+        }
+        if self.n == 2 {
+            return None
+        }
+        Some(self.n)
+    }
+}
+
+fn reduced(n: int) Option[int] = if n == 4 {
+    Some(42)
+} else {
+    None
+}
+
+fn pause() int {
+    let iter = Stream {
+        n: 0
+    }.filter_map(reduced)
+    if iter.next() != None {
+        return -1
+    }
+    if iter.next() != Some(42) {
+        return -2
+    }
+    let source = Stream {
+        n: 2
+    }
+    if source.find_map(reduced) != Some(42) {
+        return -3
+    }
+    source.n
+}
+
+fn nested() int {
+    let items = [1, 2, 3]
+    let it = Vec[int]::from_slice(&items).iter()
+    let choose = fn(n: int) Option[Option[int]] {
+        if n == 1 {
+            return None
+        }
+        if n == 2 {
+            return Some(None)
+        }
+        Some(Some(n))
+    }
+    if it.find_map(choose) != Some(None) {
+        return -1
+    }
+    let fields = it.filter_map(choose).collect()
+    if fields.get(0) != Some(None) || fields.get(1) != Some(Some(3)) {
+        return -2
+    }
+    fields.len()
+}
+
+fn no_match() int {
+    let hits = 0
+    let skip = fn(n: int) Option[string] {
+        _ = n;
+        hits += 1;
+        None
+    }
+    let empty = Vec[int]::new().iter()
+    if empty.find_map(skip) != None || empty.filter_map(skip).next() != None {
+        return -1
+    }
+    let items = [2, 3, 4]
+    let it = Vec[int]::from_slice(&items).iter()
+    if it.find_map(skip) != None {
+        return -2
+    }
+    for _value in it.filter_map(skip) {
+        return -3
+    }
+    hits
+}
+
+fn main() {
+    println(lazy(), ":", pause(), ":", nested(), ":", no_match())
+}

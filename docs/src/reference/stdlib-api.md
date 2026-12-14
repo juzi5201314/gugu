@@ -40,6 +40,30 @@
 
 这三个例子都只检查 2 和 3，不会再读取 4。也可以在 `map` 或 `filter` 后直接调用，不必先 `collect()`。
 
+当筛选条件本身就是一次转换时，用 `filter_map` 可以只解析一次。下面按逗号拆分文本，跳过空字段和非整数。`find_map` 找到第一个整数就返回；它按值接收迭代器，所以后面的 `filter_map` 仍从原来位置开始。
+
+```gugu
+//! 从文本中提取能解析的十进制整数。
+use std.io.{println}
+
+fn parse(text: string) Option[int] {
+    match int::parse(text.trim(), 10) { Ok(n) => Some(n), Err(_) => None }
+}
+
+fn main() {
+    let fields = "x, 42 ,,-3,NaN".split(",")
+    println(fields.find_map(parse))
+    for n in fields.filter_map(parse) { println(n) }
+}
+```
+
+<!-- docs-example: output -->
+```text
+Some(42)
+42
+-3
+```
+
 只需要某一段时，`values.iter().skip(1).take(1)` 跳过 2、只产生 3，不读取 4。要收集结果可接 `.collect()`，也可以直接用 `for` 遍历。`skip(0)` 不跳过元素，`take(0)` 连上游的第一个元素也不会读取。
 
 用 `for (i, value) in values.iter().enumerate()` 同时取序号和值。编号取决于调用位置：`values.iter().skip(1).enumerate()` 从 `(0, 3)` 开始，`values.iter().enumerate().skip(1)` 则从 `(1, 3)` 开始。

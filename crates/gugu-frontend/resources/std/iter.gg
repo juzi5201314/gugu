@@ -24,6 +24,8 @@ fn walk() int {
 
 pub struct Map[I, F, U] { source: I, transform: F }
 pub struct Filter[I, F] { source: I, predicate: F }
+/// 将每个输入转换一次，只产生 Some 中的值。
+pub struct FilterMap[I, F, U] { source: I, transform: F }
 /// 按上游产生的元素顺序，从零开始编号。
 pub struct Enumerate[I] { source: I, index: int }
 /// 跳过指定数量的元素后，按原顺序产生后续元素。
@@ -34,6 +36,10 @@ pub struct Take[I] { source: I, remaining: int }
 pub trait IterExt[T] {
     fn map[U, F: Fn(T) U](self: Self, transform: F) Map[Self, F, U]
     fn filter[F: Fn(T) bool](self: Self, predicate: F) Filter[Self, F]
+    /// 惰性跳过转换结果为 None 的输入。
+    fn filter_map[U, F: Fn(T) Option[U]](self: Self, transform: F) FilterMap[Self, F, U]
+    /// 取得第一个 Some 的转换结果，之后不再读取上游。
+    fn find_map[U, F: Fn(T) Option[U]](self: Self, transform: F) Option[U]
     /// 惰性产生 (序号, 元素)，只在上游产生元素时递增序号。
     fn enumerate(self: Self) Enumerate[Self]
     /// 首次读取时跳过前 n 个元素；n 为负数时立即 panic。
@@ -54,6 +60,11 @@ impl[I: Iter] IterExt[I::Item] for I {
     fn filter[F: Fn(I::Item) bool](self: Self, predicate: F) Filter[I, F] {
         Filter[I, F] { source: self, predicate }
     }
+    fn filter_map[U, F: Fn(I::Item) Option[U]](self: Self, transform: F) FilterMap[I, F, U] {
+        FilterMap[I, F, U] { source: self, transform }
+    }
+    fn find_map[U, F: Fn(I::Item) Option[U]](self: Self, transform: F) Option[U] =
+        self.filter_map(transform).next()
     fn enumerate(self: Self) Enumerate[I] = Enumerate[I] { source: self, index: 0 }
     fn skip(self: Self, n: int) Skip[I] {
         if n < 0 { panic("negative skip count") }
@@ -120,6 +131,21 @@ impl[I: Iter, F: Fn(I::Item) bool] Iter for Filter[I, F] {
 impl[I: Iter, F: Fn(I::Item) bool] IntoIter for Filter[I, F] {
     type Item = I::Item
     type Iter = Filter[I, F]
+    fn into_iter(self: Self) Self = self
+}
+
+impl[I: Iter, U, F: Fn(I::Item) Option[U]] Iter for FilterMap[I, F, U] {
+    type Item = U
+    fn next(self: &Self) Option[U] {
+        while let Some(value) = self.source.next() {
+            if let Some(mapped) = (self.transform)(value) { return Some(mapped) }
+        }
+        None
+    }
+}
+impl[I: Iter, U, F: Fn(I::Item) Option[U]] IntoIter for FilterMap[I, F, U] {
+    type Item = U
+    type Iter = FilterMap[I, F, U]
     fn into_iter(self: Self) Self = self
 }
 

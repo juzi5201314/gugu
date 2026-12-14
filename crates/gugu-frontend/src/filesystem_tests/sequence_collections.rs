@@ -34,6 +34,15 @@ fn iterator_predicates_short_circuit_and_preserve_the_value_cursor() {
 }
 
 #[test]
+fn filter_map_and_find_map_preserve_laziness_and_nested_options() {
+    check_iterator_cases(
+        include_str!("fixtures/iter_filter_map.gg"),
+        &[("lazy", 2345), ("pause", 2), ("nested", 2), ("no_match", 6)],
+        &[],
+    );
+}
+
+#[test]
 fn enumerate_numbers_only_yielded_values_starting_at_the_current_cursor() {
     check_iterator_cases(
         include_str!("fixtures/iter_enumerate.gg"),
