@@ -421,6 +421,25 @@ impl Checker<'_, '_> {
             target = inner;
             dereferences += 1;
         };
+        // 约束或方法选择已经有结果时不改写调用；只有无候选的省略前缀才补查元组变体。
+        if !receiver
+            && interface.is_none()
+            && type_args.len == 0
+            && matches!(selected, Ok(None))
+            && let Ty::Named(index, _) = target
+            && let ExprKind::Path(path) = self.arena().exprs[callee.0 as usize].kind
+            && self
+                .model
+                .implicit_variant_owner(self.module, path)
+                .is_some_and(|(owner, v)| owner == *index && !v.fields.is_empty())
+            && let Ok(Some((ty, constructor))) = self.model.constructor(
+                self.module,
+                &self.model.path(self.module, path),
+                Some(target),
+            )
+        {
+            return self.positional_constructor(ty, &constructor, args, span);
+        }
         let method = match selected {
             Ok(Some(method)) => method,
             Ok(None) => {

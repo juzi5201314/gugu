@@ -84,6 +84,21 @@ fn newtype_arguments_are_checked_even_with_a_known_result_type() {
 }
 
 #[test]
+fn tuple_variants_infer_arguments_from_payload_and_later_use() {
+    let source = include_str!("fixtures/tuple_variant_inference.gg");
+    assert_eq!(stdout(source), "42:茶:3\n7:3\n".as_bytes());
+}
+
+#[test]
+fn tuple_variants_keep_unknown_and_conflicting_arguments_distinct() {
+    let source = include_str!("fixtures/tuple_variant_errors.gg");
+    assert_eq!(
+        errors(source),
+        ["声明中的类型变量未能唯一收敛", "类型不一致：3 与 2"]
+    );
+}
+
+#[test]
 fn constructor_uses_the_payload_type_before_erasure() {
     let source = include_str!("fixtures/newtype_erasure.gg");
     assert_eq!(stdout(source), b"7:11:13:17\n");

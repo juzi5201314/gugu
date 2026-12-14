@@ -1,0 +1,27 @@
+//! 限定元组式变体从载荷和稍后用途取得类型、长度。
+use std.io.{println}
+
+enum Choice[T] { Empty, Hit(T) }
+enum Packet[T, comptime N: int] { Empty, Data([T; N]) }
+enum Outcome[T, E] { Ok(T), Err(E) }
+
+fn keep[T](x: T) T = x
+fn value[T](c: Choice[T]) T {
+    match c { Choice::Hit(x) => x, _ => panic("empty") }
+}
+fn width[T, comptime N: int](_p: Packet[T, N]) int = N
+fn show(r: Outcome[int, string]) int {
+    match r { Outcome::Ok(x) => x, Outcome::Err(s) => s.len() }
+}
+
+fn main() {
+    let item = Choice::Hit(42)
+    let items = Vec::new()
+    items.push(Choice::Hit("茶"))
+    let packet = keep(Packet::Data([byte(9); 3]))
+    println(value(item), ":", value(items[0]), ":", width(packet))
+
+    let done = Outcome::Ok(7)
+    let failed = Outcome::Err("茶")
+    println(show(done), ":", show(failed))
+}

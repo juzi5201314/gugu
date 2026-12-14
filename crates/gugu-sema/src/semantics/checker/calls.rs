@@ -191,24 +191,7 @@ impl Checker<'_, '_> {
                     self.model
                         .constructor(self.module, &parts, constructor_expected)
             {
-                if ctor.record || ctor.fields.len() != args.len() {
-                    self.error(
-                        DiagnosticCode::InvalidExpression,
-                        "构造器形状或实参数量不符",
-                        expr.span.clone(),
-                    );
-                }
-                for (&arg, field) in args.iter().zip(&ctor.fields) {
-                    if !field.public && self.model.def_module(&ty) != Some(self.module) {
-                        self.error(
-                            DiagnosticCode::InvalidExpression,
-                            "不能构造私有字段",
-                            expr.span.clone(),
-                        );
-                    }
-                    self.expression(arg, Some(&field.ty));
-                }
-                return ty;
+                return self.positional_constructor(ty, &ctor, &args, &expr.span);
             }
         }
         if let Some(ret) = self.method_call(callee, type_args, &args, expected, explicit) {
@@ -220,6 +203,33 @@ impl Checker<'_, '_> {
             _ => ty,
         };
         self.invoke(callee, ty, args, None, expected)
+    }
+
+    pub(super) fn positional_constructor(
+        &mut self,
+        ty: Ty,
+        constructor: &super::super::model::Constructor,
+        args: &[ExprId],
+        span: &Span,
+    ) -> Ty {
+        if constructor.record || constructor.fields.len() != args.len() {
+            self.error(
+                DiagnosticCode::InvalidExpression,
+                "构造器形状或实参数量不符",
+                span.clone(),
+            );
+        }
+        for (&arg, field) in args.iter().zip(&constructor.fields) {
+            if !field.public && self.model.def_module(&ty) != Some(self.module) {
+                self.error(
+                    DiagnosticCode::InvalidExpression,
+                    "不能构造私有字段",
+                    span.clone(),
+                );
+            }
+            self.expression(arg, Some(&field.ty));
+        }
+        ty
     }
 
     pub(super) fn invoke(

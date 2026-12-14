@@ -1231,6 +1231,46 @@ impl<'a> Model<'a> {
             _ => None,
         }
     }
+    // 只有限定到实际泛型枚举、且枚举头没有类型实参的路径需要这个候选。
+    // 同名关联成员的选择规则不变，尤其不能把某个具体实例的方法改成构造器。
+    pub(super) fn implicit_variant_owner(
+        &self,
+        module: usize,
+        path: PathId,
+    ) -> Option<(usize, &Constructor)> {
+        let arena = &self.modules[module].arena;
+        let node = &arena.paths[path.0 as usize];
+        let (last, prefix) = node.segments.as_slice(&arena.segments).split_last()?;
+        if !last.colon || last.args.len != 0 || prefix.last()?.args.len != 0 {
+            return None;
+        }
+        let parts = self.path(module, path);
+        let (&name, names) = parts.split_last()?;
+        let index = self.nominal_index(self.resolve(module, names).ok()?)?;
+        let owner = &self.nominal[index];
+        if !owner.is_enum
+            || owner.params.is_empty()
+            || matches!(names, [head] if self.parameters_at(module, &node.span).contains_key(*head))
+        {
+            return None;
+        }
+        let variant = owner
+            .variants
+            .iter()
+            .find(|v| v.name == name && !v.record)?;
+        let conflict = self.traits.implementations.iter().any(|implementation| {
+            (matches!(&implementation.self_ty, Ty::Named(id, _) if *id == index)
+                || matches!(&implementation.self_ty, Ty::Param(_)))
+                && (implementation.members.contains_key(name)
+                    || implementation.interface.as_ref().is_some_and(|interface| {
+                        self.traits.interfaces[interface.id]
+                            .members
+                            .contains_key(name)
+                    }))
+        });
+        (!conflict).then_some((index, variant))
+    }
+
     pub fn constructor(
         &self,
         module: usize,

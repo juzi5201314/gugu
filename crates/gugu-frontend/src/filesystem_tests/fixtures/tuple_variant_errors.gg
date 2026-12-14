@@ -1,0 +1,12 @@
+//! 只看见某一载荷时不猜其它参数，显式长度也不能忽略。
+enum Outcome[T, E] { Ok(T), Err(E) }
+enum Packet[T, comptime N: int] { Data([T; N]) }
+fn unknown() {
+    _ = Outcome::Ok(7)
+}
+fn wrong() {
+    let packet = Packet::Data([9; 3])
+    let typed: Packet[int, 2] = packet
+    _ = typed
+}
+fn main() { unknown(); wrong() }
