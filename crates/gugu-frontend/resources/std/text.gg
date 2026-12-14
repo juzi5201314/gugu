@@ -353,6 +353,17 @@ impl Bytes {
         replace_matches(*self, pattern, replacement, false, limit).unwrap_or(*self)
     }
 
+    /// 按顺序重复当前字节区间，不解码或规范化内容。
+    pub fn repeat(self: &Self, count: int) Bytes {
+        if count < 0 { panic("negative repeat count") }
+        if count == 0 { return Bytes::new() }
+        if count == 1 || self.is_empty() { return *self }
+        if count > 9223372036854775807 / self.len() { panic("repeat length overflow") }
+        let out = ByteBuffer::with_capacity(self.len() * count)
+        for _ in 0..count { out.extend(*self) }
+        out.freeze()
+    }
+
     pub fn starts_with(self: &Self, prefix: Bytes) bool {
         if prefix.len() > self.len() { return false }
         for index in 0..prefix.len() {
@@ -844,6 +855,16 @@ impl string {
         match utf8_decode(bytes) {
             Ok(text) => text,
             Err(_) => panic("invalid replacement text"),
+        }
+    }
+
+    /// 按顺序重复整个字符串，保留原始 UTF-8 字节。
+    pub fn repeat(self: &Self, count: int) string {
+        if count == 1 { return *self }
+        let bytes = self.bytes_view().repeat(count)
+        match utf8_decode(bytes) {
+            Ok(text) => text,
+            Err(_) => panic("invalid repeated text"),
         }
     }
 

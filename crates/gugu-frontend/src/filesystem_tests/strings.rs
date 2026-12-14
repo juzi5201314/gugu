@@ -237,7 +237,7 @@ fn char_indices_and_boundary_queries_use_the_current_utf8_snapshot() {
     );
 }
 
-fn check_limited_matches(source: &str, output: &str, reason: &str) {
+fn check_text_and_byte_counts(source: &str, output: &str, reason: &str) {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",
         source,
@@ -262,7 +262,7 @@ fn check_limited_matches(source: &str, output: &str, reason: &str) {
 
 #[test]
 fn splitn_keeps_the_unsplit_remainder_in_the_last_item() {
-    check_limited_matches(
+    check_text_and_byte_counts(
         include_str!("fixtures/split_limit.gg"),
         concat!(
             "0:\n",
@@ -387,7 +387,7 @@ fn byte_stripping_removes_one_exact_edge_without_utf8_alignment() {
 
 #[test]
 fn replacen_leaves_subsequent_and_inserted_matches_alone() {
-    check_limited_matches(
+    check_text_and_byte_counts(
         include_str!("fixtures/replacement_limit.gg"),
         concat!(
             "a:a:a:\n",
@@ -401,6 +401,20 @@ fn replacen_leaves_subsequent_and_inserted_matches_alone() {
             "true:true\n",
         ),
         "negative replacement count",
+    );
+}
+
+#[test]
+fn repeat_keeps_exact_view_contents_and_rejects_negative_counts() {
+    check_text_and_byte_counts(
+        include_str!("fixtures/text_repeat.gg"),
+        concat!(
+            "茶🍵茶🍵:14\n",
+            "true:true:6\n",
+            "true:true\n",
+            "true:true:true\n",
+        ),
+        "negative repeat count",
     );
 }
 

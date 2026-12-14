@@ -1,0 +1,31 @@
+//! 重复完整视图，不能把视图以外的字符或无效 UTF-8 混入文本。
+use std.io.{println}
+use std.text.{Bytes}
+
+#[used]
+fn negative_text_limit() {
+    _ = "".repeat(-1)
+}
+
+#[used]
+fn negative_byte_limit() {
+    _ = Bytes::new().repeat(-1)
+}
+
+fn main() {
+    let source = "A茶🍵Z"
+    let part = source[1..8]
+    let saved = part.repeat(2)
+    source.clear()
+    part.clear()
+    println(saved, ":", saved.len())
+    println("".repeat(3).is_empty(), ":", "abc".repeat(0).is_empty(), ":", "e\u{301}".repeat(2).len())
+    let data: [byte; 5] = [97, 255, 0, 128, 98]
+    let view = Bytes::copy_from(&data).slice(1..4)
+    let copies = view.repeat(3)
+    let expected: [byte; 9] = [255, 0, 128, 255, 0, 128, 255, 0, 128]
+    println(copies == Bytes::copy_from(&expected), ":", view.repeat(0).is_empty())
+    let writer = view.repeat(1).thaw()
+    writer.set(0, 42)
+    println(view.get(0) == Some(255), ":", copies.get(0) == Some(255), ":", writer.get(0) == Some(42))
+}
