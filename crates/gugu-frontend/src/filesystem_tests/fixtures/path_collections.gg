@@ -59,4 +59,54 @@ fn native_units() bool {
         Path::from_string("").as_os().to_units().is_empty()
 }
 
-fn main() { _ = components(); _ = native_units() }
+fn names() bool {
+    let path = Path::from_string("dir.old//茶.🍊.gg//")
+    let name = Path::from_string("leaf").as_os()
+    let ext = Path::from_string("txt").as_os()
+    let empty = Path::from_string("").as_os()
+    let hidden = Path::from_string(".env")
+    let dotted = Path::from_string("file.")
+    let root = Path::from_string("/")
+    if let Some(file) = path.file_name() {
+        if file.to_bytes() != Bytes::from_string("茶.🍊.gg") { return false }
+    } else { return false }
+    if let Some(stem) = path.file_stem() {
+        if stem.to_string_lossy() != "茶.🍊" { return false }
+    } else { return false }
+    if let Some(suffix) = path.extension() {
+        if suffix.to_string_lossy() != "gg" { return false }
+    } else { return false }
+    path.with_extension(ext).to_string_lossy() == "dir.old//茶.🍊.txt//" &&
+        path.with_extension(empty).to_string_lossy() == "dir.old//茶.🍊//" &&
+        path.with_file_name(name).to_string_lossy() == "dir.old//leaf//" &&
+        path.to_string_lossy() == "dir.old//茶.🍊.gg//" &&
+        hidden.extension().is_none() && hidden.with_extension(ext).to_string_lossy() == ".env.txt" &&
+        dotted.extension().is_none() && dotted.with_extension(ext).to_string_lossy() == "file..txt" &&
+        hidden.with_file_name(empty).as_os().is_empty() &&
+        root.file_name().is_none() && root.with_extension(ext).to_string_lossy() == "/" &&
+        root.with_file_name(name).to_string_lossy() == "/leaf"
+}
+
+#[cfg(any(os = "linux", os = "macos"))]
+fn native_names() bool {
+    let source: [byte; 7] = [255, 47, 254, 46, 253, 47, 47]
+    let replacement: [byte; 1] = [128]
+    let changed: [byte; 7] = [255, 47, 254, 46, 128, 47, 47]
+    let renamed: [byte; 5] = [255, 47, 128, 47, 47]
+    let p = Path::from_os(OsString::from_bytes(Bytes::copy_from(&source)))
+    let text = OsString::from_bytes(Bytes::copy_from(&replacement))
+    p.with_extension(text).as_os().to_bytes() == Bytes::copy_from(&changed) &&
+        p.with_file_name(text).as_os().to_bytes() == Bytes::copy_from(&renamed) &&
+        p.as_os().to_bytes() == Bytes::copy_from(&source)
+}
+
+#[cfg(os = "windows")]
+fn native_names() bool {
+    let p = Path::from_string("C:\\茶/文件.🍊\\\\")
+    let text = Path::from_string("猫").as_os()
+    p.with_extension(text).to_string_lossy() == "C:\\茶/文件.猫\\\\" &&
+        p.with_file_name(text).to_string_lossy() == "C:\\茶/猫\\\\" &&
+        p.to_string_lossy() == "C:\\茶/文件.🍊\\\\"
+}
+
+fn main() { _ = components(); _ = native_units(); _ = names(); _ = native_names() }

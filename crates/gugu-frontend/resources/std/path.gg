@@ -187,30 +187,53 @@ fn section(value: OsString, start: int, end: int) OsString {
     OsString { bytes: unsafe { Bytes::from_owned(data[start..end]) } }
 }
 
-fn append(left: OsString, right: OsString, middle: bool, mark: byte) OsString {
-    let extra = 0
-    if middle { extra = 1 }
-    let data = unsafe { alloc_bytes(left.bytes.len() + right.bytes.len() + extra) }
-    _ = left.bytes.copy_to(data)
-    if middle { data[left.bytes.len()] = mark }
-    _ = right.bytes.copy_to(data[left.bytes.len() + extra..])
+// 只拷贝保留的前后缀和新组件。join 把空区间放在末尾，扩展名可同时补点。
+fn splice(value: OsString, start: int, end: int, text: OsString, middle: bool, mark: byte) OsString {
+    let length = value.bytes.len()
+    if !middle && start == 0 && end == length { return text }
+    let offset = if middle { start + 1 } else { start }
+    let tail = offset + text.bytes.len()
+    let data = unsafe { alloc_bytes(tail + (length - end)) }
+    if start == length {
+        _ = value.bytes.copy_to(data)
+    } else if start > 0 {
+        _ = value.bytes.copy_to(data[..start])
+    }
+    if middle { data[start] = mark }
+    _ = text.bytes.copy_to(data[offset..])
+    if end < length { _ = section(value, end, length).bytes.copy_to(data[tail..]) }
     OsString { bytes: unsafe { Bytes::from_owned(data) } }
 }
 
-// 返回最后一个非空组件的半开字节区间；不折叠 . 或 ..。
-fn name_bounds(value: OsString) (int, int) {
+// 只扫描最后一个非空组件，返回起点、词干终点和组件终点。最后一个点在
+// 组件首字符或末尾时不算扩展名分隔符；不折叠 . 或 ..。
+fn name_parts(value: OsString) (int, int, int) {
     let data = unsafe { value.bytes.as_slice() }
     let end = data.len()
     while end > 0 {
         if !separator(data[end - 1]) { break }
-        end = end - 1
+        end -= 1
     }
     let start = end
+    let dot = end
     while start > 0 {
-        if separator(data[start - 1]) { break }
-        start = start - 1
+        let current = data[start - 1]
+        if separator(current) { break }
+        start -= 1
+        if current == 46 {
+            dot = start
+            break
+        }
     }
-    (start, end)
+    // 已定位最后一个点，只需继续找到组件起点，不再逐字节判断点号。
+    if dot < end {
+        while start > 0 {
+            if separator(data[start - 1]) { break }
+            start -= 1
+        }
+    }
+    if dot == start || dot == end - 1 { dot = end }
+    (start, dot, end)
 }
 
 impl Path {
@@ -229,7 +252,8 @@ impl Path {
     pub fn join(self: &Self, child: Path) Path {
         if child.is_absolute() || self.value.is_empty() { return child }
         let data = unsafe { self.value.bytes.as_slice() }
-        Path { value: append(self.value, child.value, !separator(data[data.len() - 1]), native_separator()) }
+        let end = data.len()
+        Path { value: splice(self.value, end, end, child.value, !separator(data[end - 1]), native_separator()) }
     }
 
     pub fn parent(self: &Self) Option[Path] {
@@ -246,49 +270,34 @@ impl Path {
     }
 
     pub fn file_name(self: &Self) Option[OsString] {
-        let (start, end) = name_bounds(self.value)
-        if start == end { None } else { Some(section(self.value, start, end)) }
+        let (start, _, end) = name_parts(self.value)
+        if start != end { return Some(section(self.value, start, end)) }
+        None
     }
 
     pub fn extension(self: &Self) Option[OsString] {
-        let (start, end) = name_bounds(self.value)
-        let data = unsafe { self.value.bytes.as_slice() }
-        let index = end
-        while index > start {
-            index = index - 1
-            if data[index] == 46 {
-                if index == start || index + 1 == end { return None }
-                return Some(section(self.value, index + 1, end))
-            };
-        }
+        let (_, dot, end) = name_parts(self.value)
+        if dot != end { return Some(section(self.value, dot + 1, end)) }
         None
     }
 
     pub fn with_file_name(self: &Self, name: OsString) Path {
-        let (start, end) = name_bounds(self.value)
+        let (start, _, end) = name_parts(self.value)
         if start == end { return self.join(Path::from_os(name)) }
-        let prefix = section(self.value, 0, start)
-        let suffix = section(self.value, end, self.value.bytes.len())
-        Path { value: append(append(prefix, name, false, 0), suffix, false, 0) }
+        Path { value: splice(self.value, start, end, name, false, 0) }
     }
 
     pub fn with_extension(self: &Self, extension: OsString) Path {
-        match self.file_stem() {
-            None => *self,
-            Some(stem) => {
-                let name = append(stem, extension, !extension.is_empty(), 46)
-                self.with_file_name(name)
-            },
-        }
+        let (start, dot, end) = name_parts(self.value)
+        if start == end { return *self }
+        if dot == end && extension.is_empty() { return *self }
+        Path { value: splice(self.value, dot, end, extension, !extension.is_empty(), 46) }
     }
 
     pub fn file_stem(self: &Self) Option[OsString] {
-        let (start, end) = name_bounds(self.value)
+        let (start, dot, end) = name_parts(self.value)
         if start == end { return None }
-        match self.extension() {
-            None => Some(section(self.value, start, end)),
-            Some(extension) => Some(section(self.value, start, end - extension.bytes.len() - 1)),
-        }
+        Some(section(self.value, start, dot))
     }
 
     pub fn components(self: &Self) Vec[OsString] {

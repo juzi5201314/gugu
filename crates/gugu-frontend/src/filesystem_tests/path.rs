@@ -13,7 +13,7 @@ fn assert_path_collections(target: TargetName) {
     );
     let mut harness = Harness::new(&compiled);
     let mut memory = vec![0; 262144];
-    for entry in ["components", "native_units"] {
+    for entry in ["components", "native_units", "names", "native_names"] {
         harness.reset_for_next_call(&mut memory);
         assert_eq!(
             harness.invoke("main.gg", entry, &[], &mut memory),
