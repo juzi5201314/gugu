@@ -62,14 +62,20 @@ fn mapping(index: &[byte], scalar: uint) int {
     -1
 }
 
-fn following_cased(text: &[byte], offset: int) bool {
+// 只在输出实际遇到大写 Σ 时查询两侧；跳过 Case_Ignorable，
+// 以当前 UTF-8 切片为界，不读取切片外的上下文。
+fn adjacent_cased(text: &[byte], offset: int, before: bool) bool {
     let cursor = offset
-    while cursor < text.len() {
+    while (before && cursor > 0) || (!before && cursor < text.len()) {
+        if before {
+            cursor -= 1
+            while cursor > 0 && (text[cursor] & 0xc0) == 0x80 { cursor -= 1 }
+        }
         let scalar = scalar_at(text, cursor)
         if property(bytes(tables.case_ignorable()), scalar) == 0 {
             return property(bytes(tables.cased()), scalar) != 0
         }
-        cursor += utf8_scalar_width(scalar)
+        if !before { cursor += utf8_scalar_width(scalar) }
     }
     false
 }
@@ -82,25 +88,40 @@ fn ascii_case(value: byte, upper: bool) byte {
     value
 }
 
-// 先确认整个输入都是 ASCII；一旦遇到非 ASCII 就交给完整路径，保留开头对 Σ 的上下文。
-pub fn case_mapping(text: string, kind: int) string {
-    let source = bytes(text)
-    let ascii = true
-    let changed = false
+// 首次发现需要转换的 ASCII 字母后，余下部分只需验证仍是 ASCII。
+fn ascii_case_state(source: &[byte], upper: bool) int {
     for i in 0..source.len() {
         let value = source[i]
-        if value >= 128 { ascii = false; break }
-        if !changed && ascii_case(value, kind == 1) != value { changed = true }
+        if value >= 128 { return -1 }
+        if ascii_case(value, upper) != value {
+            for j in i + 1..source.len() {
+                if source[j] >= 128 { return -1 };
+            }
+            return 1
+        }
     }
-    if ascii && !changed { return text }
+    0
+}
+
+// 一旦遇到非 ASCII 就交给完整路径，保留开头对 Σ 的上下文。
+pub fn case_mapping(text: string, kind: int) string {
+    let source = bytes(text)
+    let state = ascii_case_state(source, kind == 1)
+    if state == 0 { return text }
+    let ascii = state > 0
     let index = bytes(if kind == 0 { tables.lower_index() } else if kind == 1 {
         tables.upper_index()
     } else { tables.fold_index() })
     let values = bytes(if kind == 0 { tables.lower_values() } else if kind == 1 {
         tables.upper_values()
     } else { tables.fold_values() })
-    // 完整路径先计算映射后的 UTF-8 大小，两条路径都只分配一次。
-    let length = if ascii { source.len() } else { map_pass(source, kind, index, values, None) }
+    // 计算输出宽度时一并判断是否有映射；未变化时可直接复用原文本。
+    let length = source.len()
+    if !ascii {
+        let (size, mapped) = map_pass(source, kind, index, values, None)
+        if !mapped { return text }
+        length = size
+    }
     let output = unsafe { std.runtime.alloc_bytes(uint(length)) }
     if ascii {
         for i in 0..length { output[i] = ascii_case(source[i], kind == 1) }
@@ -110,28 +131,41 @@ pub fn case_mapping(text: string, kind: int) string {
     unsafe { std.runtime.string_from_utf8_unchecked(output) }
 }
 
-fn map_pass(text: &[byte], kind: int, index: &[byte], values: &[byte], output: Option[&[byte]]) int {
+fn map_pass(text: &[byte], kind: int, index: &[byte], values: &[byte], output: Option[&[byte]]) (int, bool) {
+    let mapped = false
     let cursor = 0
     let written = 0
-    let preceding_cased = false
     while cursor < text.len() {
         let scalar = scalar_at(text, cursor)
+        if scalar < 128 {
+            let value = ascii_case(byte(scalar), kind == 1)
+            if let Some(data) = output { data[written] = value }
+            else if value != byte(scalar) { mapped = true }
+            written += 1
+            cursor += 1
+            continue
+        }
+        let scalar_start = cursor
         cursor += utf8_scalar_width(scalar)
-        let final_sigma = kind == 0 && scalar == 0x03A3 && preceding_cased && !following_cased(text, cursor)
+        if kind == 0 && scalar == 0x03A3 {
+            mapped = true
+            // σ 与 ς 都是两个字节，计算长度时不需要上下文。
+            let final_sigma = output.is_some() && adjacent_cased(text, scalar_start, true) &&
+                !adjacent_cased(text, cursor, false)
+            written = emit(output, written, if final_sigma { 0x03C2 } else { 0x03C3 })
+            continue
+        }
         let entry = mapping(index, scalar)
-        if final_sigma { written = emit(output, written, 0x03C2) }
-        else if entry < 0 { written = emit(output, written, scalar) }
+        if entry < 0 { written = emit(output, written, scalar) }
         else {
+            mapped = true
             let start = int(read21(index, entry + 3)) * 3
             for item in 0..int(index[entry + 6]) {
                 written = emit(output, written, read21(values, start + item * 3))
             }
         }
-        if kind == 0 && property(bytes(tables.case_ignorable()), scalar) == 0 {
-            preceding_cased = property(bytes(tables.cased()), scalar) != 0
-        }
     }
-    written
+    (written, mapped)
 }
 
 fn emit(output: Option[&[byte]], offset: int, scalar: uint) int {

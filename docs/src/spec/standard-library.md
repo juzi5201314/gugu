@@ -443,7 +443,7 @@ fn string.words(self: &Self) impl IntoIter
 fn string.lines(self: &Self) impl IntoIter
 ```
 
-严格 decode 在第一个非法序列处返回包含 byte/code-unit offset 的 EncodingError；lossy decode 以 U+FFFD 替换每个 maximal invalid subsequence。大小写转换采用 Unicode 17.0.0 的完整、与 locale 无关的映射，允许一个 scalar 映射为多个 scalar；小写转换包含 Final_Sigma 上下文规则，case_fold 采用默认完整折叠，不启用 Turkic 特例。三者返回新值，不修改接收者。
+严格 decode 在第一个非法序列处返回包含 byte/code-unit offset 的 EncodingError；lossy decode 以 U+FFFD 替换每个 maximal invalid subsequence。大小写转换采用 Unicode 17.0.0 的完整、与 locale 无关的映射，允许一个 scalar 映射为多个 scalar；小写转换包含 Final_Sigma 上下文规则，case_fold 采用默认完整折叠，不启用 Turkic 特例。三者返回新值，不修改接收者。例如 `"AΣ".to_lowercase()` 得到 `"aς"`，而 `"AΣ'B".to_lowercase()` 得到 `"aσ'b"`：判断词尾时跳过撇号，仍能看到后面的字母。
 
 仅含 ASCII 时，大写只把 `a..z`（含两端）映射到 `A..Z`，小写与默认折叠只做对应的反向映射；其余字节包括 NUL 原样保留。结果不变时可共享原快照，之后修改任一字符串不影响另一方。即使只有末尾是非 ASCII，前面的 ASCII 字母也参与完整的上下文判断，例如 `"AΣ".to_lowercase()` 为 `"aς"`。
 

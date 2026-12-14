@@ -12,6 +12,9 @@ fn check_unicode_full_casing_and_segment_boundaries() {
     for (entry, input, args, expected) in [
         ("lower_probe", "", &[][..], ""),
         ("lower_probe", "abc123", &[], "abc123"),
+        ("lower_probe", "ABC茶", &[], "abc茶"),
+        ("upper_probe", "茶🍵Z", &[], "茶🍵Z"),
+        ("fold_probe", "茶\0🍵", &[], "茶\0🍵"),
         ("upper_probe", "@AZ[\0`az{\u{7f}", &[], "@AZ[\0`AZ{\u{7f}"),
         ("fold_probe", "@AZ[\0`az{\u{7f}", &[], "@az[\0`az{\u{7f}"),
         (
@@ -31,6 +34,24 @@ fn check_unicode_full_casing_and_segment_boundaries() {
             "ABC İ ΟΣ ΟΣΑ ΟΣ\u{301}",
             &[],
             "abc i\u{307} ος οσα ος\u{301}",
+        ),
+        (
+            "lower_probe",
+            "ΣΣ Σ'Σ AΣ'B A.Σ AΣ:1 1Σ AΣ\u{345}Z A\u{345}Σ Σ\u{301}A",
+            &[],
+            "σς σ'ς aσ'b a.ς aς:1 1σ aσ\u{345}z a\u{345}ς σ\u{301}a",
+        ),
+        (
+            "upper_probe",
+            "Aßx 茶Σ ﬃ İst ΣΣΣ",
+            &[],
+            "ASSX 茶Σ FFI İST ΣΣΣ",
+        ),
+        (
+            "fold_probe",
+            "Aßx 茶Σ ﬃ İst ΣΣΣ",
+            &[],
+            "assx 茶σ ffi i\u{307}st σσσ",
         ),
         ("upper_probe", "Straße ﬃ iı", &[], "STRASSE FFI II"),
         ("fold_probe", "Straße ẞ Σς İ", &[], "strasse ss σσ i\u{307}"),
