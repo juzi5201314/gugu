@@ -20,6 +20,7 @@ fn integer_math_preserves_width_overflow_and_radix_contracts() {
     for function in [
         "integer_edges",
         "zero_edges",
+        "word_edges",
         "bits_and_radix",
         "numeric_errors",
     ] {

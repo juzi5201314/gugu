@@ -17,6 +17,20 @@ fn zero_edges() bool {
     i128(both).leading_zeros() == 26 && i128(both).trailing_zeros() == 22
 }
 
+fn word_edges() bool {
+    if byte(0x81).swap_bytes() != 0x81 || i8(-128).reverse_bits() != 1 { return false }
+    if i16(-32767).swap_bytes() != 384 || i16(-2).count_ones() != 15 { return false }
+    if u32::reverse_bits(0x12345678) != 0x1e6a2c48 { return false }
+    if i64(-1).count_ones() != 64 || i128(-1).count_ones() != 128 { return false }
+    let x: u128 = 0x123456789abcdef023456789abcdef01
+    let reversed: u128 = 0x80f7b3d591e6a2c40f7b3d591e6a2c48
+    let swapped: u128 = 0x01efcdab89674523f0debc9a78563412
+    if x.count_ones() != 64 || x.reverse_bits() != reversed || x.swap_bytes() != swapped {
+        return false
+    }
+    i128(reversed).reverse_bits() == i128(x) && swapped.swap_bytes() == x
+}
+
 fn integer_edges() bool {
     let x: int = 100
     if x.checked_add(1) != Some(101) || x.saturating_add(1) != 101 { return false }
@@ -93,6 +107,7 @@ fn numeric_errors() bool =
 fn main() {
     _ = integer_edges()
     _ = zero_edges()
+    _ = word_edges()
     _ = bits_and_radix()
     _ = square_root(2.0)
     _ = square_root32(2.0)

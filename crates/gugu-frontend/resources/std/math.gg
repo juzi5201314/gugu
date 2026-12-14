@@ -104,24 +104,44 @@ fn zero_count(value: u128, bits: uint, leading: bool) uint {
     }
     count
 }
-fn ones(value: u128) uint {
-    let value = value
-    let count: uint = 0
-    while value != 0 { value = value & (value - 1); count += 1 }
-    count
+// 在每个机器字内先按相邻的 2、4、8 位合计，再把 8 个 byte 的计数汇入最高 byte。
+// 各级分组均可容纳组内总数；最后一级使用 uint 的环绕乘法。
+fn ones_word(word: uint) uint {
+    let pairs = word - ((word >> 1) & 0x5555555555555555)
+    let quads = (pairs & 0x3333333333333333) + ((pairs >> 2) & 0x3333333333333333)
+    let bytes = (quads + (quads >> 4)) & 0x0f0f0f0f0f0f0f0f
+    (bytes * 0x0101010101010101) >> 56
 }
-fn reverse(value: u128, bits: uint, bytes: bool) u128 {
-    let step: uint = if bytes { 8 } else { 1 }
-    let unit = mask(step)
-    let value = value
-    let result: u128 = 0
-    let count: uint = 0
-    while count < bits {
-        result = (result << step) | (value & unit)
-        value = value >> step
-        count += step
+fn ones(value: u128) uint {
+    if value == 0 { return 0 }
+    let low = uint(value)
+    let high = uint(value >> 64)
+    if high == 0 { return ones_word(low) }
+    if low == 0 { return ones_word(high) }
+    ones_word(low) + ones_word(high)
+}
+
+fn exchange(word: uint, step: uint, low: uint) uint =
+    ((word >> step) & low) | ((word & low) << step)
+
+fn reverse_word(word: uint, bytes: bool) uint {
+    if !bytes {
+        word = exchange(word, 1, 0x5555555555555555)
+        word = exchange(word, 2, 0x3333333333333333)
+        word = exchange(word, 4, 0x0f0f0f0f0f0f0f0f)
     }
-    result
+    word = exchange(word, 8, 0x00ff00ff00ff00ff)
+    word = exchange(word, 16, 0x0000ffff0000ffff)
+    (word << 32) | (word >> 32)
+}
+
+fn reverse(value: u128, bits: uint, bytes: bool) u128 {
+    if bytes && bits == 8 { return value & 255 }
+    let low = reverse_word(uint(value), bytes)
+    // 窄整数的有效位已移到机器字高端，右移同时丢弃原来的符号扩展。
+    if bits <= 64 { return u128(low >> (64 - bits)) }
+    let high = reverse_word(uint(value >> 64), bytes)
+    (u128(low) << 64) | u128(high)
 }
 fn rotate(value: u128, bits: uint, count: uint, left: bool) u128 {
     let count = count % bits
@@ -222,7 +242,13 @@ comptime source {
         source += "pub fn rotate_right(self, count: uint) Self = " + ty + "(rotate(u128(self), " + width + ", count, false))\n"
         source += "pub fn leading_zeros(self) uint = zero_count(u128(self), " + width + ", true)\n"
         source += "pub fn trailing_zeros(self) uint = zero_count(u128(self), " + width + ", false)\n"
-        source += "pub fn count_ones(self) uint = ones(u128(self) & mask(" + width + "))\n"
+        if width == "128" {
+            source += "pub fn count_ones(self) uint = ones(u128(self))\n"
+        } else {
+            // 窄有符号值先转同宽无符号类型，再零扩展至 uint，不必构造 128 位掩码。
+            let raw = if index % 2 == 0 { types[index + 1] + "(self)" } else { "self" }
+            source += "pub fn count_ones(self) uint = ones_word(uint(" + raw + "))\n"
+        }
         source += "pub fn swap_bytes(self) Self = " + ty + "(reverse(u128(self), " + width + ", true))\n"
         source += "pub fn reverse_bits(self) Self = " + ty + "(reverse(u128(self), " + width + ", false))\n"
         source += "pub fn parse(text: string, radix: uint) Result[Self, ParseIntError] = Ok(" + ty + "(parse_integer(text, radix, " + width + ", " + signed + ")?))\n"
