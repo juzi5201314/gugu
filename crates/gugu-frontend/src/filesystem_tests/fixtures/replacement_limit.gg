@@ -1,0 +1,36 @@
+//! 只替换前几次命中，余下内容和新插入内容都不再参与匹配。
+use std.io.{println}
+use std.text.{Bytes}
+
+#[used]
+fn negative_text_limit() {
+    _ = "".replacen("", "", -1)
+}
+
+#[used]
+fn negative_byte_limit() {
+    let raw = Bytes::new()
+    _ = raw.replacen(raw, raw, -1)
+}
+
+fn main() {
+    let text = "a:a:a:"
+    println(text.replacen(":", "::", 0))
+    println(text.replacen(":", "::", 2))
+    println(text.replacen(":", "", 9223372036854775807))
+    println("ababa".replacen("aba", "X", 2))
+    println("茶🍊e\u{301}".replacen("", "|", 2))
+    println("".replacen("", "*", 7), ":", "é".replacen("e\u{301}", "?", 1))
+    let source = "|茶|茶|茶|"
+    let saved = source.replacen("茶", "🍵", 2)
+    source.clear()
+    println(saved)
+    let raw: [byte; 7] = [8, 255, 0, 255, 0, 255, 9]
+    let part = Bytes::copy_from(&raw).slice(1..6)
+    let key = part.slice(0..1)
+    let deleted = part.replacen(key, Bytes::new(), 1)
+    let inserted = part.replacen(Bytes::new(), key, 1)
+    let expected: [byte; 6] = [255, 255, 0, 255, 0, 255]
+    println(deleted == part.slice(1..5), ":", inserted == Bytes::copy_from(&expected))
+    println(part.replacen(part, key, 0) == part, ":", part.replacen(key, key, 3) == part)
+}

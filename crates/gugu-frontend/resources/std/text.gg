@@ -345,7 +345,13 @@ impl Bytes {
 
     /// 从左到右替换所有不重叠的匹配，空模式匹配每个 byte 边界。
     pub fn replace(self: &Self, pattern: Bytes, replacement: Bytes) Bytes =
-        replace_matches(*self, pattern, replacement, false).unwrap_or(*self)
+        replace_matches(*self, pattern, replacement, false, -1).unwrap_or(*self)
+
+    /// 只替换最先命中的至多 limit 个非重叠字节模式。
+    pub fn replacen(self: &Self, pattern: Bytes, replacement: Bytes, limit: int) Bytes {
+        if limit < 0 { panic("negative replacement count") }
+        replace_matches(*self, pattern, replacement, false, limit).unwrap_or(*self)
+    }
 
     pub fn starts_with(self: &Self, prefix: Bytes) bool {
         if prefix.len() > self.len() { return false }
@@ -458,11 +464,14 @@ impl[T] Split[T] {
 }
 
 // 复用 split 的非重叠匹配和空分隔符规则。没有变化时不创建输出缓冲。
-fn replace_matches(data: Bytes, pattern: Bytes, replacement: Bytes, by_scalar: bool) Option[Bytes] {
-    if pattern.len() > data.len() || pattern == replacement { return None }
+fn replace_matches(data: Bytes, pattern: Bytes, replacement: Bytes, by_scalar: bool, limit: int) Option[Bytes] {
+    if limit == 0 || pattern.len() > data.len() || pattern == replacement { return None }
     let fields = data.split(pattern)
     let (_, first) = fields.bounds(data, by_scalar)?
     if fields.remaining == 0 { return None }
+    // 已读到首个匹配。每多取一段就写一次替换值，最后一段带回全部余项。
+    // 直接使用次数上限，不对最大 int 做 limit + 1。
+    fields.remaining = limit
     let out = ByteBuffer::with_capacity(data.len())
     out.extend(data.slice(0..first))
     while let Some((start, end)) = fields.bounds(data, by_scalar) {
@@ -820,8 +829,17 @@ impl string {
         Split[string]::limited(*self, separator.bytes_view(), limit)
 
     /// 从左到右替换所有不重叠的匹配，空模式匹配每个 Unicode 标量边界。
-    pub fn replace(self: &Self, pattern: string, replacement: string) string {
-        let result = replace_matches(self.bytes_view(), pattern.bytes_view(), replacement.bytes_view(), true)
+    pub fn replace(self: &Self, pattern: string, replacement: string) string =
+        self.replace_limit(pattern, replacement, -1)
+
+    /// 只替换最先命中的至多 limit 个非重叠文本模式。
+    pub fn replacen(self: &Self, pattern: string, replacement: string, limit: int) string {
+        if limit < 0 { panic("negative replacement count") }
+        self.replace_limit(pattern, replacement, limit)
+    }
+
+    fn replace_limit(self: &Self, pattern: string, replacement: string, limit: int) string {
+        let result = replace_matches(self.bytes_view(), pattern.bytes_view(), replacement.bytes_view(), true, limit)
         let Some(bytes) = result else { return *self }
         match utf8_decode(bytes) {
             Ok(text) => text,

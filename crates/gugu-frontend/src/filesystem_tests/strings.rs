@@ -386,6 +386,25 @@ fn byte_stripping_removes_one_exact_edge_without_utf8_alignment() {
 }
 
 #[test]
+fn replacen_leaves_subsequent_and_inserted_matches_alone() {
+    check_limited_matches(
+        include_str!("fixtures/replacement_limit.gg"),
+        concat!(
+            "a:a:a:\n",
+            "a::a::a:\n",
+            "aaa\n",
+            "Xba\n",
+            "|茶|🍊e\u{301}\n",
+            "*:é\n",
+            "|🍵|🍵|茶|\n",
+            "true:true\n",
+            "true:true\n",
+        ),
+        "negative replacement count",
+    );
+}
+
+#[test]
 fn replace_matches_split_rules_without_reprocessing_insertions() {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",

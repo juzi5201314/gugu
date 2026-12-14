@@ -245,6 +245,7 @@ fn rsplit_once(self: &Self, separator: string) Option[(string, string)]
 fn split(self: &Self, separator: string) Split[string]
 fn splitn(self: &Self, limit: int, separator: string) Split[string]
 fn replace(self: &Self, pattern: string, replacement: string) string
+fn replacen(self: &Self, pattern: string, replacement: string, limit: int) string
 fn starts_with(self: &Self, prefix: string) bool
 fn ends_with(self: &Self, suffix: string) bool
 fn strip_prefix(self: &Self, prefix: string) Option[string]
@@ -286,6 +287,8 @@ fn normalize(self: &Self, form: NormalizationForm) string
 `splitn(limit, separator)` 惰性返回至多 `limit` 项。最后一项保留未切分的余下原文，包括其中的分隔符。例如 `"key=a=b".splitn(2, "=")` 产生 `"key"` 和 `"a=b"`；`split("=").take(2)` 则会丢掉末尾的 `"=b"`。上限为 0 时不产生任何项，为 1 时只产生原字符串，负数上限在调用时立即 panic。空分隔符仍按 Unicode 标量边界切分。
 
 `replace(pattern, replacement)` 按 `split` 相同的规则查找所有不重叠的匹配，用 `replacement` 连接各段。只匹配原输入，不再扫描新插入的内容。空模式在每个 Unicode 标量边界插入一次，包括首尾；空串只有一个边界。未匹配时返回原值。与 `replace_range` 不同，`replace` 返回新结果，不修改接收者。
+
+`replacen(pattern, replacement, limit)` 只替换从左到右的前 `limit` 次非重叠匹配，其余原文不变。例如 `"a:a:a".replacen(":", "::", 1)` 得到 `"a::a:a"`。空模式仍按 Unicode 标量边界匹配。上限为 0 时返回原值；负数上限立即 panic。
 
 `std.text.Split[T]` 在 T 为 `string` 或 `Bytes` 时同时实现 `Iter` 和 `IntoIter`，每项为 T。迭代器保留源值和分隔符的快照；复制后各自从复制时的位置继续。耗尽后重复调用 `next()` 返回 `None`。
 
@@ -350,6 +353,7 @@ fn rsplit_once(self: &Self, separator: Bytes) Option[(Bytes, Bytes)]
 fn split(self: &Self, separator: Bytes) Split[Bytes]
 fn splitn(self: &Self, limit: int, separator: Bytes) Split[Bytes]
 fn replace(self: &Self, pattern: Bytes, replacement: Bytes) Bytes
+fn replacen(self: &Self, pattern: Bytes, replacement: Bytes, limit: int) Bytes
 fn starts_with(self: &Self, prefix: Bytes) bool
 fn ends_with(self: &Self, suffix: Bytes) bool
 fn strip_prefix(self: &Self, prefix: Bytes) Option[Bytes]
@@ -374,6 +378,8 @@ fn thaw(self: &Self) ByteBuffer
 `Bytes.splitn(limit, separator)` 最多产生 `limit` 个只读区间，最后一项保留未切分的余下字节。计数规则和负数检查同 `string.splitn`；空分隔符按 byte 切分。
 
 `Bytes.replace` 按 `Bytes.split` 的规则替换所有不重叠的匹配，返回不可变的字节快照。空模式在每个 byte 边界插入一次，包括首尾；不要求输入或结果是合法 UTF-8。
+
+`Bytes.replacen(pattern, replacement, limit)` 最多替换前 `limit` 次匹配。空模式按 byte 边界计次，不要求有效 UTF-8。上限为 0 时返回当前区间；负数上限立即 panic。
 
 `slice(range)` 返回共享同一不可变 backing 的半开区间快照，区间相对于当前 Bytes，嵌套 slice 仍不复制 byte。必须满足 `0 <= range.start <= range.end <= len()`，否则 panic；空区间合法，byte 边界不要求对齐 UTF-8 字符。`iter()` 返回按索引顺序复制 byte 的迭代器，实现 `Iter[Item = byte]` 和 `IntoIter`，迭代器保留创建时快照，耗尽后的 `next()` 始终返回 `None`。
 
