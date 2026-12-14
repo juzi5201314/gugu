@@ -67,6 +67,25 @@ fn rotation_edges() bool {
     wide.rotate_left(top).rotate_right(top) == wide
 }
 
+fn double_word_edges() bool {
+    let w = u128(1) << 64
+    let max = ~u128(0)
+    if (w + 1).checked_mul(w - 1) != Some(max) { return false }
+    // 两个高半部都非零，或只有一个非零但低位进位使高半部溢出。
+    if w.overflowing_mul(w) != (0, true) { return false }
+    if (2 * w - 1).checked_mul((w >> 1)) != Some(max - (w >> 1) + 1) { return false }
+    if ((w >> 1) + 1).overflowing_mul(2 * w - 1) != (w + (w >> 1) - 1, true) { return false }
+    let d = u128(1) << 32
+    if max.checked_div(d) != Some((u128(1) << 96) - 1) || max.checked_rem(d) != Some(d - 1) {
+        return false
+    }
+    if (w + 3).checked_div(max) != Some(0) || (w + 3).checked_rem(max) != Some(w + 3) {
+        return false
+    }
+    let negative = -((i128(7) << 64) + 5)
+    negative.checked_div(i128(d)) == Some(-(i128(7) << 32)) && negative.checked_rem(i128(d)) == Some(-5)
+}
+
 fn integer_edges() bool {
     let x: int = 100
     if x.checked_add(1) != Some(101) || x.saturating_add(1) != 101 { return false }
@@ -170,6 +189,7 @@ fn main() {
     _ = word_edges()
     _ = word_arithmetic()
     _ = rotation_edges()
+    _ = double_word_edges()
     _ = bits_and_radix()
     _ = radix_limits()
     _ = radix_binary()

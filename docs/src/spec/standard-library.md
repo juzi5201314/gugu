@@ -1374,7 +1374,9 @@ fn panic(message: string) !
 
 上述整数方法同时支持值接收者和类型限定调用，例如 `7.checked_add(3)` 与 `int::checked_add(7, 3)`。除数为零时 checked_div/checked_rem 返回 None，saturating/overflowing 的 div/rem panic；有符号最小值除以 -1 属于溢出，余数的环绕值为零。radix 解析入口为 `T::parse(text, radix)`，格式化入口为 `value.format_radix(radix)`；两者返回 Result，`ParseIntError` 区分 `InvalidRadix`、`InvalidDigit` 与 `Overflow`。`ParseIntError` 与 `ParseFloatError` 均实现 `Error`、`Print` 和 `Debug`；`Print` 与供人阅读的中文 `message()` 一致，`source()` 为 `None`，机器处理使用具体错误类型与变体。
 
-`checked_mul` 依据数学乘积能否由返回类型精确表示判断溢出，不以环绕后的低位为准。非零除数下，有符号商向零截断，余数为零或与被除数同号。例如 `int(-19).checked_div(4)` 得到 `Some(-4)`，对应的 `checked_rem(4)` 得到 `Some(-3)`。
+`checked_mul` 依据数学乘积能否由返回类型精确表示判断溢出，不以环绕后的低位为准。例如令 `w = u128(1) << 64`，`(w + 1).checked_mul(w - 1)` 恰好得到 `Some(~u128(0))`，而 `w.overflowing_mul(w)` 返回 `(0, true)`。
+
+非零除数下，有符号商向零截断，余数为零或与被除数同号。例如 `int(-19).checked_div(4)` 得到 `Some(-4)`，对应的 `checked_rem(4)` 得到 `Some(-3)`。
 
 进制格式化使用小写 `a` 到 `z` 表示 10 到 35，不添加进制前缀、正号或多余的前导零；零输出 `0`，负值用 `-` 加绝对值，即使是对应类型的最小值。相同进制下，格式化结果可以由该整数类型原样解析。解析接受大小写字母，恰好等于类型上界或下界的值不会溢出。
 

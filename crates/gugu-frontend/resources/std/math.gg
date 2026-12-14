@@ -43,6 +43,17 @@ fn magnitude(value: u128, bits: uint, signed: bool) u128 {
     if signed && value >> (bits - 1) != 0 { (u128(0) - value) & mask(bits) } else { value }
 }
 
+// 对 128 位乘积，若两个高半部都非零，乘积至少为 2^128。否则只有一项
+// 高低半部交叉积，加上低位乘法的进位（小于 2^64）得到数学乘积的高半部。
+// 截断后的高半部比交叉积小，当且仅当结果溢出 128 位。
+fn product_carry(a: u128, b: u128, product: u128) bool {
+    let top = a >> 64
+    let other = b >> 64
+    if top != 0 && other != 0 { return true }
+    let cross = if top == 0 { a * other } else { top * b }
+    (product >> 64) < cross
+}
+
 // 运算码依次为 add/sub/mul/div/rem；中间表示固定为无符号位型，避免 MIN / -1 陷阱。
 fn integer_op(left: u128, right: u128, bits: uint, signed: bool, operation: uint) (u128, bool) {
     let limit = mask(bits)
@@ -66,16 +77,25 @@ fn integer_op(left: u128, right: u128, bits: uint, signed: bool, operation: uint
     let words = (a | b) >> 64 == 0
     if operation == 2 {
         let bound = if signed { if negative { sign } else { sign - 1 } } else { limit }
-        let overflow = if words { a * b > bound } else { b != 0 && a > bound / b }
-        return ((left * right) & limit, overflow)
+        let product = a * b
+        let overflow = product > bound || (!words && product_carry(a, b, product))
+        let value = if negative { u128(0) - product } else { product }
+        return (value & limit, overflow)
     }
     if b == 0 { return (0, true) }
     let overflow = signed && left == sign && right == limit
+    // 真正需要双字计算时才判断短除。商按两数异号取负，余数只跟随被除数。
     if operation == 3 {
-        let value = if words { u128(uint(a) / uint(b)) } else { a / b }
+        let value = if words { u128(uint(a) / uint(b)) }
+            else if a < b { u128(0) }
+            else if b <= 0x100000000 { divide_small(a, uint(b)).0 }
+            else { a / b }
         return (if negative { (u128(0) - value) & limit } else { value }, overflow)
     }
-    let value = if words { u128(uint(a) % uint(b)) } else { a % b }
+    let value = if words { u128(uint(a) % uint(b)) }
+        else if a < b { a }
+        else if b <= 0x100000000 { u128(divide_small(a, uint(b)).1) }
+        else { a % b }
     (if signed && left & sign != 0 { (u128(0) - value) & limit } else { value }, overflow)
 }
 
@@ -147,21 +167,21 @@ fn reverse(value: u128, bits: uint, bytes: bool) u128 {
     (u128(low) << 64) | u128(high)
 }
 
-// radix 已验证为 2..36。最高 64 位先做一次机器字除法，再分两段接入低 64 位。
-// 每步的余数小于 36，左移 32 位并接入下一段不会溢出 uint；窄整数只需一次除法。
-fn radix_step(value: u128, radix: uint) (u128, uint) {
+// 除数在 1 到 2^32 之间（含端点）。每步余数小于 2^32，接入下一个
+// 32 位数段后仍能放入 uint；每个新商段也都能放入 32 位。
+fn divide_small(value: u128, divisor: uint) (u128, uint) {
     let high = uint(value >> 64)
     let low = uint(value)
     if high == 0 {
-        let quotient = low / radix
-        return (u128(quotient), low - quotient * radix)
+        let quotient = low / divisor
+        return (u128(quotient), low - quotient * divisor)
     }
-    let top = high / radix
-    let middle = ((high - top * radix) << 32) | (low >> 32)
-    let mid = middle / radix
-    let last = ((middle - mid * radix) << 32) | (low & 0xffffffff)
-    let bottom = last / radix
-    ((u128(top) << 64) | u128((mid << 32) | bottom), last - bottom * radix)
+    let top = high / divisor
+    let middle = ((high - top * divisor) << 32) | (low >> 32)
+    let mid = middle / divisor
+    let last = ((middle - mid * divisor) << 32) | (low & 0xffffffff)
+    let bottom = last / divisor
+    ((u128(top) << 64) | u128((mid << 32) | bottom), last - bottom * divisor)
 }
 
 fn parse_integer(text: string, radix: uint, bits: uint, signed: bool) Result[u128, ParseIntError] {
@@ -175,7 +195,7 @@ fn parse_integer(text: string, radix: uint, bits: uint, signed: bool) Result[u12
     if first == 43 || negative { offset = 1 }
     if offset == text.len() { return Err(ParseIntError::InvalidDigit) }
     let limit = if signed { (u128(1) << (bits - 1)) - (if negative { u128(0) } else { u128(1) }) } else { mask(bits) }
-    let (cutoff, last_digit) = radix_step(limit, radix)
+    let (cutoff, last_digit) = divide_small(limit, radix)
     let value: u128 = 0
     while offset < text.len() {
         let ch = uint(data[offset])
@@ -198,7 +218,7 @@ fn format_integer(value: u128, radix: uint, bits: uint, signed: bool) Result[str
     let data: [byte; 128] = [0; 128]
     let cursor = 128
     loop {
-        let (quotient, digit) = radix_step(value, radix)
+        let (quotient, digit) = divide_small(value, radix)
         cursor -= 1
         data[cursor] = byte(if digit < 10 { digit + 48 } else { digit + 87 })
         value = quotient
