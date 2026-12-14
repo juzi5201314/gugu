@@ -1,4 +1,14 @@
 impl[T] Option[T] {
+    /// 返回 Some 的值或已求值的默认值。
+    pub fn unwrap_or(self: Self, fallback: T) T {
+        match self { Some(value) => value, None => fallback }
+    }
+
+    /// 仅在 None 时调用无参函数生成默认值。
+    pub fn unwrap_or_else[F: Fn() T](self: Self, fallback: F) T {
+        match self { Some(value) => value, None => fallback() }
+    }
+
     /// 只转换 Some 中的值；转换结果仍包在 Some 里。
     pub fn map[U, F: Fn(T) U](self: Self, transform: F) Option[U] {
         match self { Some(value) => Some(transform(value)), None => None }

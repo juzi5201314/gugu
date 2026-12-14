@@ -31,6 +31,22 @@ fn option_and_result_conversions_require_explicit_calls() {
             InvalidExpression,
         ),
         (
+            "fn broken(item: Option[int]) int = item.unwrap_or(\"tea\")",
+            InvalidExpression,
+        ),
+        (
+            "fn broken(item: Option[int]) int = item.unwrap_or_else(fn(n: int) int = n)",
+            InvalidExpression,
+        ),
+        (
+            "fn broken(item: Result[int, string]) int = item.unwrap_or_else(fn(n: int) int = n)",
+            InvalidExpression,
+        ),
+        (
+            "fn broken(item: Result[int, string]) int = item.unwrap_or_else(fn(e: string) string = e)",
+            InvalidExpression,
+        ),
+        (
             "fn broken(value: Result[int, int]) Result[int, int] = value.and_then(\
              fn(n: int) Result[int, string] = Ok(n))",
             InvalidExpression,

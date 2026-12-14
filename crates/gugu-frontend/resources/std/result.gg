@@ -1,4 +1,14 @@
 impl[T, E] Result[T, E] {
+    /// 返回 Ok 的值或已求值的默认值。
+    pub fn unwrap_or(self: Self, fallback: T) T {
+        match self { Ok(value) => value, Err(_) => fallback }
+    }
+
+    /// 仅在 Err 时把错误载荷交给回退函数。
+    pub fn unwrap_or_else[F: Fn(E) T](self: Self, fallback: F) T {
+        match self { Ok(value) => value, Err(error) => fallback(error) }
+    }
+
     /// 只转换成功值；失败时保留原错误。
     pub fn map[U, F: Fn(T) U](self: Self, transform: F) Result[U, E] {
         match self { Ok(value) => Ok(transform(value)), Err(error) => Err(error) }

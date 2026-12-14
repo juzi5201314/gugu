@@ -1,6 +1,12 @@
 use super::{CompileRequest, Compiler, TargetName, harness::Harness};
 
 #[test]
+fn fallback_arguments_are_eager_but_recovery_functions_run_only_when_needed() {
+    let actual = super::printing::output(include_str!("fixtures/fallback_values.gg"), &[]);
+    assert_eq!(actual, [(1, b"2:2:8\n".to_vec())]);
+}
+
+#[test]
 fn map_preserves_nesting_and_and_then_propagates_the_next_container() {
     let actual = super::printing::output(include_str!("fixtures/map_success.gg"), &[]);
     assert_eq!(actual, [(1, b"3:3:1\n".to_vec())]);

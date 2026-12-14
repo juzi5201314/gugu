@@ -95,6 +95,10 @@ trait Error {
 | `Option[T]` | `ok_or_else(error: fn() E)` | 与 `ok_or` 一样返回 `Result[T, E]`，但只在 `None` 时调用一次 `error()`。 |
 | `Result[T, E]` | `map_err(convert: fn(E) D)` | 返回 `Result[T, D]`。保留 `Ok(value)`，只对 `Err(e)` 调用一次 `convert(e)` 并返回 `Err`。 |
 
+`Option[T]` 与 `Result[T, E]` 的 `unwrap_or(default: T)` 返回 `Some` 或 `Ok` 内的值，遇到 `None` 或 `Err` 时返回 `default`。与普通方法调用一样，即使最终不用默认值，调用前也会对默认实参求值一次。
+
+`unwrap_or_else` 只在缺值或失败时调用一次回退函数。`Option[T]` 接受 `fn() T`；`Result[T, E]` 接受 `fn(E) T`，回退函数收到 `Err` 中的错误。两种方法都按值接收容器并返回 `T`，不展开内层的 `Option` 或 `Result`。
+
 若只需转换成功值，`Option[T]` 与 `Result[T, E]` 还提供以下固有方法。接收者为 `Some(value)` 或 `Ok(value)` 时只调用一次回调；遇到 `None` 或 `Err(error)` 时不调用回调，保留原来的缺失状态或错误值。
 
 | 接收者 | 方法 | 成功时的返回值 |

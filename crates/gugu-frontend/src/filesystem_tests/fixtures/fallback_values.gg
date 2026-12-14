@@ -1,0 +1,63 @@
+//! 默认实参按正常顺序求值；回退函数只在缺值或出错时调用。
+use std.io.{println}
+
+fn options() int {
+    let none: Option[int] = None
+    let calls = 0
+    let next = fn() int {
+        calls += 1;
+        10 + calls
+    }
+    if Some(7).unwrap_or(next()) != 7 || calls != 1 {
+        return -1
+    }
+    if Some(8).unwrap_or_else(next) != 8 || calls != 1 {
+        return -2
+    }
+    if none.unwrap_or_else(next) != 12 || none.unwrap_or(9) != 9 {
+        return -3
+    }
+    let nested: Option[Option[int]] = Some(None)
+    if nested.unwrap_or(Some(7)) != None {
+        return -4
+    }
+    calls
+}
+
+fn results() int {
+    let ok: Result[int, string] = Ok(8)
+    let err: Result[int, string] = Err("tea")
+    let calls = 0
+    let recover = fn(message: string) int {
+        calls += 1;
+        message.len() + calls
+    }
+    if ok.unwrap_or(recover("x")) != 8 || calls != 1 {
+        return -1
+    }
+    if ok.unwrap_or_else(recover) != 8 || calls != 1 {
+        return -2
+    }
+    if err.unwrap_or_else(recover) != 5 || err.unwrap_or(0) != 0 {
+        return -3
+    }
+    calls
+}
+
+fn snapshots() int {
+    let text = "original"
+    let value = Some(text)
+    let first = value.unwrap_or_else(fn() string = panic("unexpected fallback"))
+    text.clear()
+    let missing: Result[string, int] = Err(4)
+    let second = missing.unwrap_or(first)
+    first.clear()
+    if second != "original" || value.unwrap_or("") != "original" {
+        return -1
+    }
+    second.len()
+}
+
+fn main() {
+    println(options(), ":", results(), ":", snapshots())
+}

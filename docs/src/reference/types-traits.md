@@ -113,6 +113,8 @@ fn main() {
 
 如果只想在缺少等号时拼接原文，可以换成 `ok_or_else(fn() string = f"缺少等号：{line}")`。有匹配时不会调用闭包。
 
+需要一个普通值时，可以给出默认值：`int::parse("no", 10).unwrap_or(7)` 得到 `7`。如果默认值需要计算，用 `unwrap_or_else` 推迟这一步。对 `Option[int]` 可写 `value.unwrap_or_else(fn() int = 7)`；对 `Result[int, string]` 则可以读取错误，如 `value.unwrap_or_else(fn(message: string) int = message.len())`。
+
 回调返回普通值时用 `map`；回调本身也可能失败、希望直接获得它的 `Option` 或 `Result` 时用 `and_then`。例如，昵称字段可能缺失，也可能是空白。下面第一行的 `Some(None)` 区分“提供了字段，但去掉空白后没有内容”和“没提供字段”；第二行的 `None` 把这两种情况合并。第三行的长度按 UTF-8 字节计算。
 
 ```gugu
