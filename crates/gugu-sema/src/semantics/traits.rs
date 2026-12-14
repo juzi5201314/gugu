@@ -47,7 +47,7 @@ impl TraitRef {
         }
     }
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Obligation {
     pub ty: Ty,
     pub interface: TraitRef,
@@ -128,6 +128,19 @@ pub struct Method {
 }
 
 impl Model<'_> {
+    fn describe_bound(&self, interface: &TraitRef) -> String {
+        let name = &self.traits.interfaces[interface.id].name;
+        if interface.arguments.is_empty() {
+            return name.clone();
+        }
+        let args = interface
+            .arguments
+            .iter()
+            .map(|ty| self.describe(ty))
+            .collect::<Vec<_>>();
+        format!("{name}[{}]", args.join(", "))
+    }
+
     /// 按接口成员下标取成员名；成员表为有序 map，下标即键序。
     pub fn interface_member_name(&self, interface: usize, member: u32) -> Option<String> {
         self.traits

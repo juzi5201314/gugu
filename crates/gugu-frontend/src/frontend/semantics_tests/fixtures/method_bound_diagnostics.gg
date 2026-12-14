@@ -1,0 +1,14 @@
+//! 不同调用和同名 trait 的不同实参必须各自保留。
+#![allow(dead_code, unused)]
+use std.collections.{BTreeMap}
+
+struct Key {}
+trait Accept[T] {}
+fn both[T: Accept[int] + Accept[bool]](x: T) {}
+
+fn main() {
+    let m = BTreeMap::new()
+    _ = m.insert(Key {}, 3)
+    _ = m.insert(Key {}, 4)
+    both(Key {})
+}

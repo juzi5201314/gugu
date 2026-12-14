@@ -488,11 +488,7 @@ impl Checker<'_, '_> {
                 span.clone(),
             );
         }
-        self.trait_constraints
-            .extend(method.obligations.into_iter().map(|mut obligation| {
-                obligation.span = span.clone();
-                (obligation, assumptions.clone())
-            }));
+        let bounds_start = self.trait_constraints.len();
         if let Some(interface) = &method.interface
             && let Some(definition) = self.model.traits.interfaces[interface.id]
                 .members
@@ -510,6 +506,15 @@ impl Checker<'_, '_> {
             ),
             None => method.signature,
         };
+        // 实例化具体函数时已经记录了声明上的约束。只在本次调用新增的
+        // 约束内比对完整请求；相同名字的不同 trait 实参和其它调用点都要保留。
+        for mut obligation in method.obligations {
+            obligation.span = span.clone();
+            let request = (obligation, assumptions.clone());
+            if !self.trait_constraints[bounds_start..].contains(&request) {
+                self.trait_constraints.push(request);
+            }
+        }
         let (parameters, _) = callable.signature().expect("方法具有签名");
         let borrow = receiver
             && matches!(parameters.first(), Some(Ty::Ref(inner)) if inner.as_ref() == target);

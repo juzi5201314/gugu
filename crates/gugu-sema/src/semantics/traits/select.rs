@@ -215,7 +215,7 @@ impl Model<'_> {
             format!(
                 "{} 不满足 trait {}",
                 self.describe(ty),
-                self.traits.interfaces[interface.id].name
+                self.describe_bound(interface)
             ),
         ))
     }
@@ -349,7 +349,7 @@ impl Model<'_> {
                     format!(
                         "否定 impl 禁止 {} 实现 {}",
                         self.describe(ty),
-                        self.traits.interfaces[interface.id].name
+                        self.describe_bound(interface)
                     ),
                 ));
             }

@@ -151,6 +151,22 @@ fn unresolved_trait_leaves_do_not_hide_siblings_or_enable_negative_impls() {
 }
 
 #[test]
+fn method_bounds_repeat_only_at_distinct_sites_or_with_distinct_arguments() {
+    assert_semantic_errors(
+        include_str!("fixtures/method_bound_diagnostics.gg"),
+        &[
+            (10, 13, "Key 不满足 trait Ord"),
+            (10, 13, "Key 不满足 trait StableOrd"),
+            (11, 9, "Key 不满足 trait Ord"),
+            (11, 9, "Key 不满足 trait StableOrd"),
+            (12, 9, "BTreeMap[Key, _] 没有适用的方法 `insert`"),
+            (13, 5, "Key 不满足 trait Accept[bool]"),
+            (13, 5, "Key 不满足 trait Accept[int]"),
+        ],
+    );
+}
+
+#[test]
 fn failed_arguments_leave_other_bounds_and_inference_failures_visible() {
     use crate::{CompileRequest, Compiler, TargetName};
     let source = include_str!("fixtures/failed_inference.gg");
