@@ -215,6 +215,8 @@ fn demo(x: int, y: int, p: Point) {
 
 限定的元组式变体也可直接从载荷和后续使用推断。例如对 `enum Packet[T, comptime N: int] { Data([T; N]) }`，`let p = Packet::Data([byte(7); 3])` 得到 `Packet[byte, 3]`。若 `Outcome[T, E]::Ok` 只携带 `T`，可由之后的调用确定 `E`；若始终没有约束，构造仍报推断错误。
 
+用户枚举的变体不是另一层泛型函数。显式实参写在枚举名后，如 `Choice[int]::Hit(42)`；不能写成 `Choice[int]::Hit[bool](42)` 或 `Choice[int]::Hit::[bool](42)`。有上下文标注时同样不接受附在变体上的多余实参。无载荷的 `Choice[int]::Empty` 已经是值，也不能写 `Choice[int]::Empty::[bool]`。
+
 无载荷变体没有字段可供推断，因而需要其它约束。若 `Packet[T, comptime N: int]` 另有变体 `Void`，`let p: Packet[byte, 3] = Packet::Void` 合法；也可先写 `let p = Packet::Void`，再传给接收 `Packet[byte, 3]` 的函数。仅写 `_ = Packet::Void` 则仍不足以确定参数。
 
 即使外层泛型调用还不知道参数类型，记录构造式也可以从自己的字段推断类型实参。例如对 `fn keep[T](x: T) T = x` 和 `struct Cell[T] { value: T }`，`keep(Cell { value: 7 })` 与先把记录绑定到局部变量再传入等价。限定了枚举名的结构体式变体遵循同样规则。若上下文已确定 `Cell[byte]`，仍须检查字面量能否放入 `byte`；既未出现在字段中、也不受其它上下文约束的参数不能凭空确定。

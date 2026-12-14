@@ -93,6 +93,32 @@ impl Checker<'_, '_> {
         Some(model.inferred_nominal(index, || self.fresh()))
     }
 
+    // 只检查已经唯一选定的用户枚举构造器。变体不是第二层泛型函数；
+    // 声明本身有同名成员时仍按原来的关联成员选择规则处理。
+    pub(super) fn check_variant_arguments(
+        &mut self,
+        path: PathId,
+        ty: &Ty,
+        ctor: &super::super::model::Constructor,
+        arguments: AstRange<GenericArg>,
+    ) {
+        let node = &self.arena().paths[path.0 as usize];
+        if let Some(last) = node.segments.as_slice(&self.arena().segments).last()
+            && last.colon
+            && (arguments.len != 0 || last.args.len != 0 && !ctor.fields.is_empty())
+            && !ctor.record
+            && let Ty::Named(index, _) = ty
+            && self.model.nominal[*index].is_enum
+            && !self.model.has_associated_name(*index, &ctor.name)
+        {
+            self.error(
+                DiagnosticCode::InvalidExpression,
+                "枚举构造器的泛型实参必须写在枚举名上",
+                node.span.clone(),
+            );
+        }
+    }
+
     pub(super) fn construct(
         &mut self,
         path: PathId,

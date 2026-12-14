@@ -1258,7 +1258,11 @@ impl<'a> Model<'a> {
             .variants
             .iter()
             .find(|v| v.name == name && !v.record)?;
-        let conflict = self.traits.implementations.iter().any(|implementation| {
+        (!self.has_associated_name(index, name)).then_some((index, variant))
+    }
+
+    pub(super) fn has_associated_name(&self, index: usize, name: &str) -> bool {
+        self.traits.implementations.iter().any(|implementation| {
             (matches!(&implementation.self_ty, Ty::Named(id, _) if *id == index)
                 || matches!(&implementation.self_ty, Ty::Param(_)))
                 && (implementation.members.contains_key(name)
@@ -1267,8 +1271,7 @@ impl<'a> Model<'a> {
                             .members
                             .contains_key(name)
                     }))
-        });
-        (!conflict).then_some((index, variant))
+        })
     }
 
     pub(super) fn implicit_unit_owner(&self, module: usize, path: PathId) -> Option<usize> {

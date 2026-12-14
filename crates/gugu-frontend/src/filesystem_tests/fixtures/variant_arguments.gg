@@ -1,0 +1,15 @@
+//! 变体不是另外一层泛型函数，不能吞掉写错位置的实参。
+enum Choice[T] { Hit(T), Empty }
+enum Signal { Ready }
+enum Flag[comptime N: int] { Value(int) }
+enum Outcome[T, E] { Ok(T), Err(E) }
+
+fn main() {
+    let a: Choice[int] = Choice::Hit[bool](42)
+    let b = Choice[int]::Hit::[bool](42)
+    let c = Flag[3]::Value[4](17)
+    let d = Outcome[int, string]::Ok::[int](7)
+    let e = Choice[int]::Empty::[bool]
+    let f = Signal::Ready::[int]
+    _ = (a, b, c, d, e, f)
+}

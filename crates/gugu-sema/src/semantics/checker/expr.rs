@@ -698,6 +698,7 @@ impl Checker<'_, '_> {
                 .constructor(self.module, &parts, constructor_expected)
             && ctor.fields.is_empty()
         {
+            self.check_variant_arguments(path, &ty, &ctor, type_args);
             return ty;
         }
         match self.model.value_path_root(self.module, &parts) {

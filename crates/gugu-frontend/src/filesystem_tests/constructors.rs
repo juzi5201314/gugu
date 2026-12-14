@@ -111,6 +111,12 @@ fn unit_variants_need_a_constraint_for_unwritten_arguments() {
 }
 
 #[test]
+fn enum_constructors_do_not_ignore_arguments_attached_to_variants() {
+    let source = include_str!("fixtures/variant_arguments.gg");
+    assert_eq!(errors(source), ["枚举构造器的泛型实参必须写在枚举名上"; 6]);
+}
+
+#[test]
 fn constructor_uses_the_payload_type_before_erasure() {
     let source = include_str!("fixtures/newtype_erasure.gg");
     assert_eq!(stdout(source), b"7:11:13:17\n");
