@@ -109,6 +109,12 @@ Some(42)
 
 字符串按 UTF-8 字节比较，所以 `accent == "é"` 为 `false`。要比较规范等价的文本，先用 `use std.text.{NormalizationForm}` 导入规范化形式，再把两边统一成同一种形式。这里 `accent.normalize(NormalizationForm::NFC) == "é"` 为 `true`。详见[字符串规范](../spec/standard-library.md#mutable-cow-string)。
 
+## 时长：总量与秒内余量
+
+`let d = Duration::new(1, 1234567890)` 表示 2 秒加 234567890 纳秒。`d.as_millis()` 为 2234，`d.subsec_millis()` 为 234；`d.as_micros()` 为 2234567，`d.subsec_micros()` 为 234567。用 `Duration::from_micros(250)` 构造 250 微秒。
+
+比较时长可以直接写 `d > Duration::from_secs(2)`。需要知道结果能否表示时，用 `d.checked_add(other)` 或 `d.checked_sub(other)`，例如 `Duration::from_secs(1).checked_sub(d)` 返回 `None`。
+
 ## 常用条目
 
 ```text

@@ -1,0 +1,39 @@
+//! 时长只用确定值，不读取系统时钟。
+use std.time.{Duration}
+use std.io.{println}
+
+fn units() bool {
+    let d = Duration::new(1, 1234567890)
+    if d.as_secs() != 2 || d.as_millis() != 2234 || d.as_micros() != 2234567 { return false }
+    if d.subsec_millis() != 234 || d.subsec_micros() != 234567 { return false }
+    let top = ~uint(0)
+    let max = Duration::new(top, 999999999)
+    if max.as_millis() != u128(top) * 1000 + 999 { return false }
+    if max.as_micros() != u128(top) * 1000000 + 999999 { return false }
+    Duration::from_micros(top).as_nanos() == u128(top) * 1000
+}
+
+fn earlier[T: Ord](a: T, b: T) bool = a < b
+
+fn ordered() bool {
+    let a = Duration::new(1, 1000000001)
+    let b = Duration::new(2, 1)
+    let c = Duration::from_secs(2)
+    let max = Duration::from_secs(~uint(0))
+    a == b && a != c && a > c && earlier(c, a) && earlier(a, max) && max >= max && a <= b
+}
+
+fn arithmetic() bool {
+    let a = Duration::new(3, 999999999)
+    let one = Duration::from_nanos(1)
+    let four = Duration::from_secs(4)
+    if a.checked_add(one) != Some(four) || four.checked_sub(one) != Some(a) { return false }
+    if a.checked_sub(a) != Some(Duration::from_secs(0)) { return false }
+    if a.checked_sub(four) != None || four.checked_sub(Duration::new(4, 1)) != None { return false }
+    let max = Duration::new(~uint(0), 999999999)
+    max.checked_add(one) == None && max.checked_add(four) == None
+}
+
+fn main() {
+    println(units(), ":", ordered(), ":", arithmetic())
+}

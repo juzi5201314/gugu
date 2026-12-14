@@ -18,6 +18,7 @@ mod dependency_tests;
 mod derive;
 mod derive_constraints;
 mod docs_examples;
+mod duration;
 mod dyn_erasure;
 mod enum_discriminants;
 mod float_arithmetic;
