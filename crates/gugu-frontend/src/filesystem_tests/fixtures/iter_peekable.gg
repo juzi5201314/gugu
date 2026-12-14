@@ -1,0 +1,76 @@
+//! 预读以一次上游结果为单位，不丢掉不匹配的项或短暂停顿。
+use std.io.{println}
+
+struct Stream { n: int, reads: &int }
+impl Iter for Stream {
+    type Item = int
+    fn next(self: &Self) Option[int] {
+        *self.reads += 1
+        self.n += 1
+        if self.n == 2 { return None }
+        Some(self.n)
+    }
+}
+
+fn calls() int {
+    let reads = 0
+    let source = Stream { n: 0, reads: &reads }
+    let view = source.peekable()
+    if reads != 0 || view.peek() != Some(1) || view.peek() != Some(1) || reads != 1 {
+        return -1
+    }
+    let checks = 0
+    let below = fn(n: int) bool {
+        checks += 1
+        n < 1
+    }
+    if view.next_if(below) != None || view.peek() != Some(1) || checks != 1 {
+        return -2
+    }
+    if view.next_if(fn(n: int) bool = n == 1) != Some(1) || reads != 1 {
+        return -3
+    }
+    if view.peek() != None || view.next_if(below) != None || checks != 1 || reads != 2 {
+        return -4
+    }
+    if view.next() != None || reads != 2 || view.next() != Some(3) {
+        return -5
+    }
+    if source.next() != Some(1) { return -6 }
+    reads * 10 + checks
+}
+
+fn nested() int {
+    let input: [Option[int]; 3] = [None, Some(7), Some(8)]
+    let items = Vec[Option[int]]::from_slice(&input)
+    let view = items.iter().peekable()
+    items.clear()
+    if view.peek() != Some(None) || view.next_if(fn(x: Option[int]) bool = x.is_none()) != Some(None) {
+        return -1
+    }
+    if view.peek() != Some(Some(7)) { return -2 }
+    let copy = view
+    let n = 0
+    for value in view {
+        n = n * 10 + value.unwrap_or(0)
+    }
+    if copy.next() != Some(Some(7)) || view.peek() != Some(Some(7)) { return -3 }
+    n
+}
+
+fn text() int {
+    let input = "A茶🍵".chars()
+    _ = input.next()
+    let view = input.peekable()
+    if view.next_if(fn(c: char) bool = c == 'A') != None || view.peek() != Some('茶') {
+        return -1
+    }
+    if input.next() != Some('茶') || view.next() != Some('茶') { return -2 }
+    if view.next_if(fn(c: char) bool = c == '🍵') != Some('🍵') { return -3 }
+    if view.peek() != None || view.next() != None { return -4 }
+    1
+}
+
+fn main() {
+    println(calls(), ":", nested(), ":", text())
+}

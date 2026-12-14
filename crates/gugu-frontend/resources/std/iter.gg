@@ -30,6 +30,8 @@ pub struct FilterMap[I, F, U] { source: I, transform: F }
 pub struct Enumerate[I] { source: I, index: int }
 /// 按先左后右的顺序从两个游标取值。
 pub struct Zip[I, J] { left: I, right: J, done: bool }
+/// 预读一个上游结果。未预读与已预读到 None 由外层 Option 区分。
+pub struct Peekable[I, T] { source: I, pending: Option[Option[T]] }
 /// 跳过满足谓词的开头部分，之后直通剩余元素。
 pub struct SkipWhile[I, F] { source: I, predicate: F, skipping: bool }
 /// 读取满足谓词的开头部分，遇到首个不满足的元素后停止。
@@ -50,6 +52,8 @@ pub trait IterExt[T] {
     fn enumerate(self: Self) Enumerate[Self]
     /// 惰性配对两个迭代器；任一端首次结束后停止读取。
     fn zip[J: Iter](self: Self, other: J) Zip[Self, J]
+    /// 首次 peek 才读取上游，同一位置重复查看时复用缓存。
+    fn peekable(self: Self) Peekable[Self, T]
     /// 跳过连续满足谓词的前缀，保留首个不满足的元素。
     fn skip_while[F: Fn(T) bool](self: Self, predicate: F) SkipWhile[Self, F]
     /// 只产生连续满足谓词的前缀，读到首个不满足的元素后停止。
@@ -88,6 +92,9 @@ impl[I: Iter] IterExt[I::Item] for I {
     fn find_map[U, F: Fn(I::Item) Option[U]](self: Self, transform: F) Option[U] =
         self.filter_map(transform).next()
     fn enumerate(self: Self) Enumerate[I] = Enumerate[I] { source: self, index: 0 }
+    fn peekable(self: Self) Peekable[I, I::Item] {
+        Peekable[I, I::Item] { source: self, pending: None }
+    }
     fn zip[J: Iter](self: Self, other: J) Zip[I, J] {
         Zip[I, J] { left: self, right: other, done: false }
     }
@@ -236,6 +243,49 @@ impl[I: Iter] Iter for Enumerate[I] {
 impl[I: Iter] IntoIter for Enumerate[I] {
     type Item = (int, I::Item)
     type Iter = Enumerate[I]
+    fn into_iter(self: Self) Self = self
+}
+
+// 把迭代器的关联类型和缓存的元素类型联系起来；字段本身不需要 Default 或 Clone。
+trait PeekSource[T] {
+    fn read_next(self: &Self) Option[T]
+}
+impl[I: Iter] PeekSource[I::Item] for I {
+    fn read_next(self: &Self) Option[I::Item] = self.next()
+}
+
+impl[T, I: PeekSource[T]] Peekable[I, T] {
+    /// 查看下一个结果。即使结果是 None，也保留到下一次 next。
+    pub fn peek(self: &Self) Option[T] {
+        if let Some(value) = self.pending { return value }
+        let value = self.source.read_next()
+        self.pending = Some(value)
+        value
+    }
+    /// 有元素且符合条件时取出；不匹配时保留供下次读取。
+    pub fn next_if[F: Fn(T) bool](self: &Self, predicate: F) Option[T] {
+        if let Some(value) = self.peek() {
+            if predicate(value) {
+                self.pending = None
+                return Some(value)
+            }
+        }
+        None
+    }
+}
+impl[T, I: PeekSource[T]] Iter for Peekable[I, T] {
+    type Item = T
+    fn next(self: &Self) Option[T] {
+        if let Some(value) = self.pending {
+            self.pending = None
+            return value
+        }
+        self.source.read_next()
+    }
+}
+impl[T, I: PeekSource[T]] IntoIter for Peekable[I, T] {
+    type Item = T
+    type Iter = Peekable[I, T]
     fn into_iter(self: Self) Self = self
 }
 

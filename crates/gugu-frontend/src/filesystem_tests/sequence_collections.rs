@@ -43,6 +43,15 @@ fn reduce_merges_from_the_current_position_and_keeps_nested_absence() {
 }
 
 #[test]
+fn peekable_buffers_one_upstream_result_including_temporary_absence() {
+    check_iterator_cases(
+        include_str!("fixtures/iter_peekable.gg"),
+        &[("calls", 41), ("nested", 78), ("text", 1)],
+        &[],
+    );
+}
+
+#[test]
 fn terminal_queries_stop_at_the_first_absence_and_keep_the_original_cursor() {
     check_iterator_cases(
         include_str!("fixtures/iter_terminal.gg"),

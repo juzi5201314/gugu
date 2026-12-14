@@ -80,6 +80,8 @@ Some(42)
 
 用 `zip` 把两个迭代器一一配对。若 `names` 是 `"tea,plum,unused".split(",")`，`quantities` 是依次产生 2、3 的迭代器，`for (name, n) in names.zip(quantities)` 会得到 `("tea", 2)` 和 `("plum", 3)`。两边长度不同时，以较短的一边为准。
 
+如果要先看一个字符再决定是否取走，用 `let it = "-42".chars().peekable()`。`it.next_if(fn(c: char) bool = c == '-')` 取走负号，`it.peek()` 和随后一次 `it.next()` 都返回 `Some('4')`。换成 `"42"` 时，检查负号得到 `None`，第一个数字仍留在游标上。
+
 ## 字符串：字节、字符与切片
 
 `string` 用 UTF-8 存储文本，不能用 `s[i]` 取单个字符。以 `let s = "A茶🍵"` 为例，`A` 占 1 个字节，`茶` 占 3 个，`🍵` 占 4 个。下标从 0 开始：
