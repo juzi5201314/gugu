@@ -25,6 +25,20 @@ impl Checker<'_, '_> {
         result
     }
 
+    // 只标记此形参中直接出现的泛型变量，不追入其它实参已经提供的类型。
+    // 到推断结束时仍然未知，才把它视为实参错误的后果。
+    fn failed_argument(&mut self, callable: &Ty, parameter: &Ty) {
+        if let Ty::Callable(_, bindings, _) = callable {
+            for binding in bindings {
+                if let Ty::Var(id) = binding
+                    && parameter.any_inference(&mut |candidate| candidate == *id)
+                {
+                    self.failed_inputs.push(*id);
+                }
+            }
+        }
+    }
+
     pub(super) fn call(
         &mut self,
         expression: ExprId,
@@ -274,6 +288,9 @@ impl Checker<'_, '_> {
                     "调用实参数量不符",
                     expr.span.clone(),
                 );
+                for parameter in params.iter().take(fixed).skip(count) {
+                    self.failed_argument(&ty, parameter);
+                }
             }
             let mut pack_types = Vec::new();
             for (i, &arg) in args.iter().enumerate() {
@@ -286,6 +303,11 @@ impl Checker<'_, '_> {
                         .or(variadic)
                 };
                 let argument = self.expression(arg, expected);
+                if argument == Ty::Error
+                    && let Some(parameter) = expected
+                {
+                    self.failed_argument(&ty, parameter);
+                }
                 if heterogeneous && i >= fixed {
                     pack_types.push(argument);
                 }

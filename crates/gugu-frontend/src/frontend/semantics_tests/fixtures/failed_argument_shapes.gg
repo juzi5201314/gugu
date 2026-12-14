@@ -1,0 +1,24 @@
+//! 只有依赖错误实参的泛型变量不再额外报告推断失败。
+struct Mark {}
+
+fn only[T](x: Option[T]) bool = x.is_some()
+fn pair[T](x: Option[T], y: Option[T]) bool = x.is_some() && y.is_some()
+fn unique[T](x: (T, bool)) T = x.0
+fn boxed[T: Print](x: Option[T], y: T) T = x.unwrap_or(y)
+fn other[T, U](x: Option[T], y: Option[U]) bool = x.is_some() && y.is_some()
+
+fn main() {
+    _ = only(true)
+    _ = only(missing)
+    _ = only(7)
+    _ = only()
+    _ = unique(false)
+    _ = pair(None, true)
+    _ = pair(unknown, Some(4))
+    _ = boxed(true, Mark {})
+    independent()
+}
+
+fn independent() {
+    _ = other(false, None)
+}

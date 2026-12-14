@@ -63,6 +63,36 @@ fn failed_callback_signatures_do_not_mask_independent_inference_and_trait_errors
 }
 
 #[test]
+fn missing_or_malformed_arguments_explain_only_their_own_generic_variables() {
+    let source = include_str!("fixtures/failed_argument_shapes.gg");
+    let errors = frontend(&[("main.gg", source)], &QueryEngine::new()).unwrap_err();
+    let mut details: Vec<_> = errors
+        .iter()
+        .map(|error| {
+            let span = error.span().expect("泛型实参错误须有位置");
+            (span.line(), span.column(), error.message())
+        })
+        .collect();
+    details.sort_unstable();
+    assert_eq!(
+        details,
+        [
+            (11, 14, "类型不一致：bool 与 Option[_]"),
+            (12, 14, "未解析名称 `missing`"),
+            (13, 14, "数值字面量不能隐式转换到目标类型"),
+            (14, 9, "调用实参数量不符"),
+            (15, 16, "类型不一致：bool 与 (_, bool)"),
+            (16, 20, "类型不一致：bool 与 Option[_]"),
+            (17, 14, "未解析名称 `unknown`"),
+            (18, 9, "Mark 不满足 trait Print"),
+            (18, 15, "类型不一致：bool 与 Option[_]"),
+            (22, 1, "声明中的类型变量未能唯一收敛"),
+            (23, 15, "类型不一致：bool 与 Option[_]"),
+        ]
+    );
+}
+
+#[test]
 fn failed_arguments_leave_other_bounds_and_inference_failures_visible() {
     use crate::{CompileRequest, Compiler, TargetName};
     let source = include_str!("fixtures/failed_inference.gg");
