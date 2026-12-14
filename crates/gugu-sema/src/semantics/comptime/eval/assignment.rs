@@ -1,4 +1,4 @@
-//! 赋值与固定数组遍历共用局部槽和投影；跨越右侧或循环体求值时不能持有帧内引用。
+//! 赋值、下标读取与固定数组遍历共用局部槽和投影；跨越右侧或循环体求值时不能持有帧内引用。
 use super::*;
 use crate::ast::PathId;
 
@@ -12,6 +12,7 @@ enum Projection<'m> {
 #[derive(Clone, Copy)]
 pub(super) enum PlaceUse {
     Write,
+    Read,
     Iterate,
 }
 
@@ -19,6 +20,7 @@ impl PlaceUse {
     fn index_error(self) -> &'static str {
         match self {
             Self::Write => "comptime 数组赋值要求有效的局部数组和下标",
+            Self::Read => "comptime 数组读取要求有效的局部数组和下标",
             Self::Iterate => "comptime 数组遍历要求有效的局部数组和下标",
         }
     }
@@ -46,6 +48,11 @@ impl LocalPlace<'_> {
                 (Projection::Index(index), ConstantValue::Array(elements)) => {
                     elements.get_mut(index)
                 }
+                (Projection::Index(index), ConstantValue::Tuple(elements))
+                    if matches!(self.usage, PlaceUse::Read) =>
+                {
+                    elements.get_mut(index)
+                }
                 _ => None,
             }
             .ok_or_else(|| {
@@ -53,6 +60,7 @@ impl LocalPlace<'_> {
                     Projection::Index(_) => self.usage.index_error(),
                     Projection::Field(_) | Projection::Tuple(_) => match self.usage {
                         PlaceUse::Write => "comptime 字段赋值要求有效的局部聚合和字段",
+                        PlaceUse::Read => "comptime 字段读取要求有效的局部聚合和字段",
                         PlaceUse::Iterate => "comptime 数组遍历要求有效的局部聚合和字段",
                     },
                 };
@@ -136,15 +144,18 @@ impl Model<'_> {
             return Ok(None);
         }
         let Some((frame, slot)) = state.slot(name) else {
-            if matches!(usage, PlaceUse::Iterate) {
+            if !matches!(usage, PlaceUse::Write) {
                 // 模块常量和临时值交回普通求值路径，不提前执行任何下标。
                 return Ok(None);
             }
             return Err(self.fail(module, place, "comptime 赋值只能写入局部绑定"));
         };
-        if matches!(usage, PlaceUse::Iterate) {
+        if !matches!(usage, PlaceUse::Write) {
             let span = &arena.exprs[place.0 as usize].span;
-            state.step(span)?;
+            // 普通下标读取已在 hinted_value 中计过最外层一步。
+            if matches!(usage, PlaceUse::Iterate) {
+                state.step(span)?;
+            }
             if !fields.is_empty() {
                 self.check_capability(module, &names, span, state)?;
             }
@@ -209,7 +220,7 @@ impl Model<'_> {
                     chain.push(base);
                     base = parent;
                 }
-                _ if matches!(usage, PlaceUse::Iterate) => return Ok(None),
+                _ if !matches!(usage, PlaceUse::Write) => return Ok(None),
                 _ => return Err(self.fail(module, base, "comptime 赋值目标必须是局部绑定")),
             }
             state.step(&expression.span)?;

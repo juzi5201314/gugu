@@ -1,0 +1,68 @@
+//! 下标固定访问的局部槽，而不是下标求值前的整个数组副本。
+use std.io.{println}
+
+comptime source {
+    let values = [1, 2]
+    let result = values[{
+        values[0] = 7;
+        0
+    }]
+    std.syntax.parse_items(f"fn generated() int = {result}\n")
+}
+
+struct Table {
+    rows: [([int; 2], int); 2]
+}
+
+fn current() int {
+    let grid = Table {
+        rows: [([1, 2], 3), ([4, 5], 6)]
+    }
+    let row = 0
+    let trace = 0
+    let picked = grid.rows[{
+        trace = trace * 10 + 1;
+        row
+    }].0[{
+        trace = trace * 10 + 2
+        row = 1
+        grid.rows = [([7, 8], 3), ([9, 0], 6)]
+        0
+    }]
+    picked * 1000 + trace * 10 + grid.rows[row].0[0]
+}
+
+fn saved() int {
+    let a = [1, 2]
+    let copy = {
+        a
+    } [{
+        a[1] = 6;
+        1
+    }]
+    let live = (a)[{
+        a[1] = 9;
+        1
+    }]
+    copy * 10 + live
+}
+
+fn length() int {
+    let a = [1, 2]
+    a[{
+        a[0] = 7;
+        0
+    }]
+}
+
+const FIRST: int = current()
+const SECOND: int = saved()
+const LATE: int = current() + type_id_count() - type_id_count()
+const TEMP: int = saved() + type_id_count() - type_id_count()
+const SIZE: int = length()
+
+fn main() {
+    let a = [0; SIZE]
+    println(FIRST, ":", LATE, ":", current())
+    println(SECOND, ":", TEMP, ":", saved(), ":", a.len(), ":", generated())
+}

@@ -121,6 +121,14 @@ fn late_assignments_evaluate_each_projection_once_before_rhs_mutations() {
 }
 
 #[test]
+fn constant_array_reads_keep_the_slot_while_evaluating_indices() {
+    check_order(
+        include_str!("fixtures/constant_index_reads.gg"),
+        b"7129:7129:7129\n29:29:29:7:7\n",
+    );
+}
+
+#[test]
 fn constant_array_loops_copy_live_elements_and_capture_projections_once() {
     check_order(
         include_str!("fixtures/constant_array_iteration.gg"),

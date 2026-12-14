@@ -1148,6 +1148,13 @@ impl Model<'_> {
                 base,
                 index: IndexKind::Expr(index),
             } => {
+                if let Some(place) =
+                    self.local_place(module, expression, state, assignment::PlaceUse::Read)?
+                {
+                    let bytes = place.target(state, &span)?.heap_bytes();
+                    state.alloc(bytes, &span)?;
+                    return Ok(place.target(state, &span)?.clone());
+                }
                 let base = self.value(module, base, state)?;
                 let index = self.int_operand(module, index, state)?;
                 let index = usize::try_from(index).map_err(|_| fail())?;

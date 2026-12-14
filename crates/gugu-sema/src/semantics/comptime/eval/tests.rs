@@ -693,6 +693,18 @@ fn assignment_checks_each_projection_before_the_next_index() {
 }
 
 #[test]
+fn array_reads_check_the_outer_projection_before_evaluating_the_next_index() {
+    for index in [-1, 2] {
+        let source = format!(
+            "fn read(i: int) int {{ let a = [[1], [2]]; a[i][1 / 0] }}\nconst OUTPUT: int = read({index})"
+        );
+        let error = evaluate_last_constant(&source).unwrap_err();
+        assert_eq!(error.code(), DiagnosticCode::InvalidExpression);
+        assert!(error.message().contains("数组读取要求有效的局部数组和下标"));
+    }
+}
+
+#[test]
 fn array_loop_checks_each_projection_before_the_next_index_or_body() {
     for place in ["a[-1][1 / 0]", "a[2][1 / 0]", "a[0][2]"] {
         let source = format!(

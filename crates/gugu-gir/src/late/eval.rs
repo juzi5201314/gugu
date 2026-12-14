@@ -180,6 +180,9 @@ impl<'p, 'a> Evaluator<'p, 'a> {
                     .ok_or_else(|| invalid("late 字段越界").into())
             }
             ExprKind::Index { base, index, .. } => {
+                if let Some(place) = self.local_place(frame, id)? {
+                    return Ok(place.target(frame)?.clone());
+                }
                 let Value::Aggregate(fields) = self.value(frame, *base)? else {
                     return Err(invalid("late 下标要求数组或元组").into());
                 };
