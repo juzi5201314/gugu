@@ -1,6 +1,8 @@
 use std::path::Path;
 
-use super::ast::{AstArena, AstFile, AttrKind, BoundKind, ExprKind, PatKind, TyId, TyKind};
+use super::ast::{
+    AstArena, AstFile, AttrKind, BoundKind, ExprId, ExprKind, FnBody, PatKind, TyId, TyKind,
+};
 use super::lex;
 use super::parse;
 use super::token::{Token, TokenKind, Trivia, TriviaKind};
@@ -70,6 +72,7 @@ pub fn format_source(path: impl AsRef<Path>, source: &str) -> Result<String, For
     }
     let prefixes = prefix_positions(&parsed.arena);
     let returns = return_delimiters(&parsed.arena, &buffer.tokens);
+    let bodies = body_starts(&parsed.arena, &buffer.tokens);
     let attr_lines = attribute_lines(&parsed.file, &parsed.arena, &buffer.tokens);
     Ok(render(
         snapshot.content(),
@@ -78,6 +81,7 @@ pub fn format_source(path: impl AsRef<Path>, source: &str) -> Result<String, For
         &prefixes,
         &returns,
         &attr_lines,
+        &bodies,
     ))
 }
 
@@ -153,6 +157,51 @@ fn return_delimiters(arena: &AstArena, tokens: &[Token]) -> Vec<u32> {
     }
     positions.sort_unstable();
     positions
+}
+
+// 只合并语法树标明的控制体和函数体。独立的块表达式不能接到上一条语句上。
+fn body_starts(arena: &AstArena, tokens: &[Token]) -> Vec<u32> {
+    let start = |id: ExprId| arena.exprs[id.0 as usize].span.start();
+    let mut positions = Vec::new();
+    for function in &arena.fns {
+        if let FnBody::Block(body) = function.body {
+            positions.push(start(body));
+        }
+    }
+    for expr in &arena.exprs {
+        match expr.kind {
+            ExprKind::If { then_block, .. } => positions.push(start(then_block)),
+            ExprKind::While { body, .. }
+            | ExprKind::For { body, .. }
+            | ExprKind::Loop(body)
+            | ExprKind::Try(body) => positions.push(start(body)),
+            ExprKind::Match { scrutinee, .. } => {
+                // match 的分支列表不是块表达式，匹配对象外围还可能有冗余圆括号。
+                let end = arena.exprs[scrutinee.0 as usize].span.end();
+                let index = tokens.partition_point(|token| token.start < end);
+                if let Some(open) = tokens[index..]
+                    .iter()
+                    .take_while(|token| token.start < expr.span.end())
+                    .find(|token| token.kind == TokenKind::LBrace)
+                {
+                    positions.push(open.start);
+                }
+            }
+            _ => {}
+        }
+    }
+    positions.sort_unstable();
+    positions
+}
+
+fn joins_body(previous: Option<TokenKind>, token: &Token, starts: &[u32]) -> bool {
+    match (previous, token.kind) {
+        (Some(TokenKind::RBrace), TokenKind::KwElse)
+        | (Some(TokenKind::KwElse), TokenKind::KwIf | TokenKind::LBrace)
+        | (Some(TokenKind::KwSelect), TokenKind::LBrace) => true,
+        (_, TokenKind::LBrace) => starts.binary_search(&token.start).is_ok(),
+        _ => false,
+    }
 }
 
 // 只切分模块、声明和语句的属性。参数、表达式和导入列表内的属性不提升到外层。
@@ -251,6 +300,7 @@ fn render(
     prefixes: &[u32],
     returns: &[u32],
     attr_lines: &[u32],
+    bodies: &[u32],
 ) -> String {
     let mut output = String::with_capacity(source.len() + 16);
     let mut indent = 0usize;
@@ -269,6 +319,16 @@ fn render(
             token.kind = TokenKind::RBracket;
         }
         let leading = leading_trivia(&token, trivia);
+        // 先合并纯空白，再计算外层括号的续行缩进。注释所在的间隔保留原换行。
+        let leading = if joins_body(previous, &token, bodies)
+            && leading
+                .iter()
+                .all(|item| matches!(item.kind, TriviaKind::Whitespace | TriviaKind::Newline))
+        {
+            &[]
+        } else {
+            leading
+        };
         // 当前层直接换行才增加一级。行内调用带有块实参时，块内的换行不影响外层。
         if let Some(group) = groups.last()
             && indent == group.outer_indent
@@ -824,6 +884,28 @@ mod tests {
                 "use std.io\n\nuse app.lib\n\nfn main() {}\n",
             ),
             ("fn x(){}\nfn y(){}", "fn x() {}\nfn y() {}\n"),
+        ]);
+    }
+
+    #[test]
+    fn body_headers_and_else_chains_join_only_across_plain_whitespace() {
+        assert_formats(&[
+            (
+                "fn f(x:int)int\n{if x<0\n{1}\nelse\nif x==0\n{2}\n\nelse\n{3}}",
+                "fn f(x: int) int {\n    if x < 0 {\n        1\n    } else if x == 0 {\n        2\n    } else {\n        3\n    }\n}\n",
+            ),
+            (
+                "fn main(){for x in xs\n{}\nwhile ready\n{}\nloop\n{break}\nmatch ((x))\n{}\n{work()}}",
+                "fn main() {\n    for x in xs {}\n    while ready {}\n    loop {\n        break\n    }\n    match ((x)) {}\n    {\n        work()\n    }\n}\n",
+            ),
+            (
+                "fn main(){if cond // note\n{}\n// keep\nelse\n{}\nif other\n/* why */\n{}}",
+                "fn main() {\n    if cond // note\n    {}\n    // keep\n    else {}\n    if other\n    /* why */\n    {}\n}\n",
+            ),
+            (
+                "fn main(){run(if ok\n{1}\nelse\n{2})}",
+                "fn main() {\n    run(if ok {\n        1\n    } else {\n        2\n    })\n}\n",
+            ),
         ]);
     }
 
