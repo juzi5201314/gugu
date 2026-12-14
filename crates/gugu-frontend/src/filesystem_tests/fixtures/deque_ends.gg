@@ -67,6 +67,42 @@ fn edges() int {
     code
 }
 
+fn split_sides() int {
+    let queue = Deque[int]::new()
+    let alias = queue
+    for i in 0..17 {
+        queue.push_back(i)
+    }
+    let before = queue.iter()
+    if alias.pop_front() != Some(0) || queue.pop_back() != Some(16) {
+        return -1
+    }
+    for i in 1..16 {
+        if queue.pop_front() != Some(i) {
+            return -2
+        }
+    }
+    if !queue.is_empty() || before.next() != Some(0) || before.next_back() != Some(16) {
+        return -3
+    }
+    for i in 0..18 {
+        alias.push_front(i)
+    }
+    let full = alias.iter()
+    if queue.pop_back() != Some(0) || queue.front() != Some(17) {
+        return -4
+    }
+    if !queue.set(8, 41) || alias.get(8) != Some(41) {
+        return -5
+    }
+    for i in 0..18 {
+        if full.next_back() != Some(i) {
+            return -6
+        }
+    }
+    queue.len()
+}
+
 fn main() {
-    println(mixed(), ":", edges())
+    println(mixed(), ":", edges(), ":", split_sides())
 }

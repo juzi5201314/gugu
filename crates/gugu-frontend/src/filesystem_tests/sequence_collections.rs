@@ -247,7 +247,7 @@ fn binary_heap_from_slice_heapifies_once_and_preserves_every_value() {
 fn deque_snapshot_shares_the_remaining_range_across_both_ends() {
     check_iterator_cases(
         include_str!("fixtures/deque_ends.gg"),
-        &[("mixed", 3), ("edges", 1234)],
+        &[("mixed", 3), ("edges", 1234), ("split_sides", 17)],
         &[],
     );
 }

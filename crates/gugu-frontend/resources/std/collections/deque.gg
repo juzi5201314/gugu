@@ -5,6 +5,12 @@ struct State[T] { front: Vec[T], back: Vec[T] }
 pub struct Deque[T] { state: &State[T] }
 pub struct DequeIter[T] { front: VecIter[T], back: VecIter[T] }
 
+struct Backward[T] { cursor: VecIter[T] }
+impl[T] Iter for Backward[T] {
+    type Item = T
+    fn next(self: &Self) Option[T] = self.cursor.next_back()
+}
+
 impl[T] Deque[T] {
     pub fn new() Self {
         let state = State[T] { front: Vec[T]::new(), back: Vec[T]::new() }
@@ -29,34 +35,31 @@ impl[T] Deque[T] {
         else { self.state.back.set(index - front, value) }
     }
     pub fn pop_front(self: &Self) Option[T] {
-        if self.state.front.is_empty() {
-            if self.state.back.len() <= 1 { return self.state.back.pop() }
-            self.rebalance(true)
-        }
+        if self.state.front.is_empty() { return self.rebalance(true) }
         self.state.front.pop()
     }
     pub fn pop_back(self: &Self) Option[T] {
-        if self.state.back.is_empty() {
-            if self.state.front.len() <= 1 { return self.state.front.pop() }
-            self.rebalance(false)
-        }
+        if self.state.back.is_empty() { return self.rebalance(false) }
         self.state.back.pop()
     }
-    fn rebalance(self: &Self, toward_front: bool) {
-        let count = self.len()
-        let middle = count / 2 + (if toward_front { count % 2 } else { 0 })
-        let front = Vec[T]::new()
-        let back = Vec[T]::new()
-        let index = middle
-        while index > 0 {
-            index -= 1
-            if let Some(value) = self.get(index) { front.push(value) }
+    fn rebalance(self: &Self, toward_front: bool) Option[T] {
+        // 另一端的存储顺序从即将弹出的元素开始。跳过它再平分，避免复制后又弹出。
+        let source = if toward_front { self.state.back } else { self.state.front }
+        let count = source.len()
+        if count <= 1 { return source.pop() }
+        let remaining = source.iter()
+        let first = remaining.next()
+        let keep = count / 2
+        let moved = Backward[T] { cursor: remaining }.skip(keep).collect()
+        let retained = remaining.skip(count - 1 - keep).collect()
+        if toward_front {
+            self.state.front = moved
+            self.state.back = retained
+        } else {
+            self.state.back = moved
+            self.state.front = retained
         }
-        for index in middle..count {
-            if let Some(value) = self.get(index) { back.push(value) }
-        }
-        self.state.front = front
-        self.state.back = back
+        first
     }
     pub fn iter(self: &Self) DequeIter[T] = DequeIter {
         front: self.state.front.iter(), back: self.state.back.iter(),
