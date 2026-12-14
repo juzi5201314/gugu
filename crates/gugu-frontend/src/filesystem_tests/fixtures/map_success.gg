@@ -1,0 +1,86 @@
+//! map 保留嵌套层，and_then 直接返回下一步给出的容器。
+use std.io.{println}
+
+fn positive(n: int) Option[string] = if n > 0 {
+    Some("yes")
+} else {
+    None
+}
+fn required(n: int) Result[string, int] = if n > 0 {
+    Ok("yes")
+} else {
+    Err(-1)
+}
+
+fn option_paths() int {
+    let some = Some(0)
+    let none: Option[int] = None
+    let calls = 0
+    let f = fn(n: int) Option[string] {
+        calls += 1;
+        positive(n)
+    }
+    if some.map(f) != Some(None) || some.and_then(f) != None {
+        return -1
+    }
+    if none.map(f) != None || none.and_then(f) != None {
+        return -2
+    }
+    if Some(2).and_then(f).map(fn(s: string) int = s.len()) != Some(3) {
+        return -3
+    }
+    calls
+}
+
+fn result_paths() int {
+    let ok: Result[int, int] = Ok(0)
+    let err: Result[int, int] = Err(404)
+    let calls = 0
+    let f = fn(n: int) Result[string, int] {
+        calls += 1;
+        required(n)
+    }
+    if ok.map(f) != Ok(Err(-1)) || ok.and_then(f) != Err(-1) {
+        return -1
+    }
+    if err.map(f) != Err(404) || err.and_then(f) != Err(404) {
+        return -2
+    }
+    let yes = Some(1).ok_or(100).and_then(f).map(fn(s: string) int = s.len())
+    if yes != Ok(3) {
+        return -3
+    }
+    calls
+}
+
+fn snapshots() int {
+    let before = "original"
+    let failed: Result[int, string] = Err(before)
+    let changed = failed.map(fn(n: int) int {
+        _ = n;
+        panic("called on Err")
+    })
+    before.clear()
+    if changed != Err("original") {
+        return -1
+    }
+    let wrapped = failed.and_then(fn(n: int) Result[string, string] {
+        _ = n;
+        panic("called on Err")
+    })
+    if wrapped != Err("original") {
+        return -2
+    }
+    let value = Some(4)
+    if value.map(positive) != Some(Some("yes")) {
+        return -3
+    }
+    if value.ok_or(3).and_then(required) != Ok("yes") {
+        return -4
+    }
+    1
+}
+
+fn main() {
+    println(option_paths(), ":", result_paths(), ":", snapshots())
+}

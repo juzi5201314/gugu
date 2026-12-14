@@ -95,6 +95,15 @@ trait Error {
 | `Option[T]` | `ok_or_else(error: fn() E)` | 与 `ok_or` 一样返回 `Result[T, E]`，但只在 `None` 时调用一次 `error()`。 |
 | `Result[T, E]` | `map_err(convert: fn(E) D)` | 返回 `Result[T, D]`。保留 `Ok(value)`，只对 `Err(e)` 调用一次 `convert(e)` 并返回 `Err`。 |
 
+若只需转换成功值，`Option[T]` 与 `Result[T, E]` 还提供以下固有方法。接收者为 `Some(value)` 或 `Ok(value)` 时只调用一次回调；遇到 `None` 或 `Err(error)` 时不调用回调，保留原来的缺失状态或错误值。
+
+| 接收者 | 方法 | 成功时的返回值 |
+| --- | --- | --- |
+| `Option[T]` | `map(f: fn(T) U)` | `Some(f(value))` |
+| `Option[T]` | `and_then(f: fn(T) Option[U])` | 直接返回 `f(value)` |
+| `Result[T, E]` | `map(f: fn(T) U)` | `Ok(f(value))` |
+| `Result[T, E]` | `and_then(f: fn(T) Result[U, E])` | 直接返回 `f(value)`；错误类型必须仍为 E |
+
 ## comptime capability registry {#comptime-capability-registry}
 
 官方编译器维护一份 compiler-owned、封闭的 comptime capability registry。凡是 lang item、

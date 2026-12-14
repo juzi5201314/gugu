@@ -1,6 +1,12 @@
 use super::{CompileRequest, Compiler, TargetName, harness::Harness};
 
 #[test]
+fn map_preserves_nesting_and_and_then_propagates_the_next_container() {
+    let actual = super::printing::output(include_str!("fixtures/map_success.gg"), &[]);
+    assert_eq!(actual, [(1, b"3:3:1\n".to_vec())]);
+}
+
+#[test]
 fn explicit_error_conversion_keeps_successes_and_only_calls_needed_callbacks() {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",

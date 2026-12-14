@@ -1,4 +1,14 @@
 impl[T] Option[T] {
+    /// 只转换 Some 中的值；转换结果仍包在 Some 里。
+    pub fn map[U, F: Fn(T) U](self: Self, transform: F) Option[U] {
+        match self { Some(value) => Some(transform(value)), None => None }
+    }
+
+    /// 回调已返回 Option，直接使用其结果，不再嵌套。
+    pub fn and_then[U, F: Fn(T) Option[U]](self: Self, transform: F) Option[U] {
+        match self { Some(value) => transform(value), None => None }
+    }
+
     /// 将 Some(value) 转成 Ok(value)，None 转成携带给定错误的 Err。
     pub fn ok_or[E](self: Self, error: E) Result[T, E] {
         match self { Some(value) => Ok(value), None => Err(error) }

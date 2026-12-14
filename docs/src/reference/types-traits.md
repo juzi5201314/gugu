@@ -113,6 +113,33 @@ fn main() {
 
 如果只想在缺少等号时拼接原文，可以换成 `ok_or_else(fn() string = f"缺少等号：{line}")`。有匹配时不会调用闭包。
 
+回调返回普通值时用 `map`；回调本身也可能失败、希望直接获得它的 `Option` 或 `Result` 时用 `and_then`。例如，昵称字段可能缺失，也可能是空白。下面第一行的 `Some(None)` 区分“提供了字段，但去掉空白后没有内容”和“没提供字段”；第二行的 `None` 把这两种情况合并。第三行的长度按 UTF-8 字节计算。
+
+```gugu
+//! 将可选字段转换为长度，并保留缺失状态。
+use std.io.{println}
+
+fn nickname(value: string) Option[string] {
+    let name = value.trim()
+    if name.is_empty() { None } else { Some(name) }
+}
+
+fn main() {
+    let raw = Some("   ")
+    println(raw.map(nickname))
+    println(raw.and_then(nickname))
+    let valid = Some("  茶  ")
+    println(valid.and_then(nickname).map(fn(name: string) int = name.len()))
+}
+```
+
+<!-- docs-example: output -->
+```text
+Some(None)
+None
+Some(3)
+```
+
 ## 布局属性
 
 `#[repr(C)]` C 布局、`#[repr(packed)]` 去填充、`#[repr(transparent)]` 单字段透明、`#[repr(u8)]`（或其它整数 repr）枚举定判别值并关 niche 压缩。size/align 语义见[类型系统](../spec/types.md)。

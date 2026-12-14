@@ -230,7 +230,7 @@ doc_example_groups! {
         "reference/stdlib-api.md": 1..=1;
     }
     reference_types_and_traits {
-        "reference/types-traits.md": 1..=2;
+        "reference/types-traits.md": 1..=3;
     }
     spec_comptime_1 {
         "spec/comptime.md": 1..=3;

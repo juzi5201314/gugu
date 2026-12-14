@@ -30,6 +30,19 @@ fn option_and_result_conversions_require_explicit_calls() {
             "fn wrong(value: Result[int, int]) Result[int, string] = Ok(value?)",
             InvalidExpression,
         ),
+        (
+            "fn broken(value: Result[int, int]) Result[int, int] = value.and_then(\
+             fn(n: int) Result[int, string] = Ok(n))",
+            InvalidExpression,
+        ),
+        (
+            "fn broken(value: Option[int]) Option[int] = value.and_then(fn(n: int) int = n)",
+            InvalidExpression,
+        ),
+        (
+            "fn broken(value: Option[int]) Option[int] = value.map(fn(n: int) Option[int] = Some(n))",
+            InvalidExpression,
+        ),
     ] {
         let compilation =
             crate::Compiler::shared().compile_sema_for_test(crate::CompileRequest::single_file(
