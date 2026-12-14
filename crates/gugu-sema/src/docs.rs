@@ -4,7 +4,7 @@
 //! 源位置保留文件 ID 与行号，供渲染层生成源位置链接。`missing_docs` lint
 //! 按 `format-style` 规范对缺少有意义 `///` 文档的对外可见项发出诊断。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ParsedModule;
 use crate::ast::{
@@ -13,6 +13,7 @@ use crate::ast::{
 };
 use crate::attr::{self, LintLevel};
 use crate::diagnostics::{Diagnostic, DiagnosticCode, Severity};
+use crate::intern::Symbol;
 use crate::source::Span;
 use crate::source::{SourceFileId, SourceMap};
 use crate::token::{Token, TokenKind};
@@ -450,6 +451,26 @@ fn field_members(
         .collect()
 }
 
+// 文档与 missing_docs 只遍历类型自身的实现，不重复处理 trait 实现的成员。
+fn inherent_impl(module: &ParsedModule, item: &Item) -> Option<(Symbol, AstRange<ItemId>)> {
+    let ItemKind::Impl {
+        self_ty,
+        trait_ty: None,
+        negative: false,
+        items,
+        ..
+    } = item.kind
+    else {
+        return None;
+    };
+    let TyKind::Path(path) = module.arena.tys[self_ty.0 as usize].kind else {
+        return None;
+    };
+    let path = &module.arena.paths[path.0 as usize];
+    let target = path.segments.as_slice(&module.arena.segments).last()?;
+    Some((target.name, items))
+}
+
 // 固有 impl 本身没有名字和 pub 可见性。先收齐公共类型，再按实现块顺序追加公开成员，
 // 这样 impl 可以先于类型声明，字段/变体的顺序也不会改变。
 fn append_inherent_members(module: &ParsedModule, source: &DocSource<'_>, entries: &mut [DocItem]) {
@@ -466,24 +487,10 @@ fn append_inherent_members(module: &ParsedModule, source: &DocSource<'_>, entrie
             continue;
         }
         let item = &module.arena.items[id.0 as usize];
-        let ItemKind::Impl {
-            self_ty,
-            trait_ty: None,
-            negative: false,
-            items,
-            ..
-        } = item.kind
-        else {
+        let Some((target, items)) = inherent_impl(module, item) else {
             continue;
         };
-        let TyKind::Path(path) = module.arena.tys[self_ty.0 as usize].kind else {
-            continue;
-        };
-        let path = &module.arena.paths[path.0 as usize];
-        let Some(target) = path.segments.as_slice(&module.arena.segments).last() else {
-            continue;
-        };
-        let Some(members) = owners.get_mut(module.tokens.intern.get_str(target.name)) else {
+        let Some(members) = owners.get_mut(module.tokens.intern.get_str(target)) else {
             continue;
         };
         let header = item_signature(module, source, item);
@@ -533,11 +540,40 @@ pub fn missing_docs_lints(modules: &[ParsedModule], source_map: &SourceMap) -> V
             continue;
         }
         lint_module_docs(module, source_map, &mut diagnostics);
-        for item_id in module.file.items.as_slice(&module.arena.item_ids) {
-            if !module.configured.item_active(*item_id) {
+        let items = module.file.items.as_slice(&module.arena.item_ids);
+        // impl 可以出现在类型定义之前；私有类型的 pub 成员不属于对外 API。
+        let public_types: BTreeSet<_> = items
+            .iter()
+            .filter(|&&id| module.configured.item_active(id))
+            .map(|id| &module.arena.items[id.0 as usize])
+            .filter(|item| {
+                item.visibility == Visibility::Pub
+                    && matches!(
+                        item.kind,
+                        ItemKind::Struct { .. }
+                            | ItemKind::Enum { .. }
+                            | ItemKind::Union { .. }
+                            | ItemKind::TypeAlias { .. }
+                    )
+            })
+            .filter_map(|item| item.name)
+            .collect();
+        for &id in items {
+            if !module.configured.item_active(id) {
                 continue;
             }
-            lint_item(module, source_map, *item_id, &mut diagnostics);
+            let item = &module.arena.items[id.0 as usize];
+            if let Some((owner, members)) = inherent_impl(module, item) {
+                if public_types.contains(&owner) {
+                    for &member in members.as_slice(&module.arena.item_ids) {
+                        if module.configured.item_active(member) {
+                            lint_item(module, source_map, member, &mut diagnostics);
+                        }
+                    }
+                }
+            } else {
+                lint_item(module, source_map, id, &mut diagnostics);
+            }
         }
     }
     diagnostics
@@ -636,20 +672,8 @@ fn lint_item(
             }
             "trait"
         }
-        ItemKind::Impl { items, .. } => {
-            for member_id in items.as_slice(&module.arena.item_ids) {
-                if !module.configured.item_active(*member_id) {
-                    continue;
-                }
-                lint_item(module, source_map, *member_id, diagnostics);
-            }
-            "impl"
-        }
         _ => return,
     };
-    if kind == "impl" {
-        return;
-    }
     if doc_text(source_map, item.attributes, &module.arena.attrs).is_some() {
         return;
     }

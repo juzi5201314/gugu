@@ -1,0 +1,62 @@
+//! 固有关联项的可见性取决于类型和成员，而不是 impl 块自身。
+#![deny(missing_docs)]
+
+impl Point {
+    pub fn origin() Point = Point {}
+
+    #[allow(missing_docs)]
+    pub fn ignored() int = 0
+
+    fn internal() int = 0
+}
+
+/// 位置。
+pub struct Point {}
+
+/// 位置的别名。
+pub type Position = Point
+impl Position {
+    pub const ZERO: int = 0
+    pub type Coordinate = int
+}
+
+#[cfg(test)]
+impl Point {
+    pub fn excluded_block() int = 0
+}
+
+#[allow(missing_docs)]
+impl Point {
+    pub fn allowed() int = 1
+    #[deny(missing_docs)]
+    pub fn required() int = 2
+}
+
+struct Hidden {}
+impl Hidden {
+    pub fn hidden() int = 0
+}
+
+/// 带值的容器。
+pub struct Cell[T] { value: T }
+impl[T] Cell[T] {
+    /// 读取值。
+    pub fn get(self: &Self) T = self.value
+
+    #[cfg(test)]
+    pub fn excluded(self: &Self) T = self.value
+}
+impl Cell[int] {
+    pub fn doubled(self: &Self) int = self.value * 2
+}
+
+/// 提供值。
+pub trait Show {
+    /// 读取。
+    fn read(self: &Self) int
+}
+impl Show for Point {
+    fn read(self: &Self) int { _ = self; 1 }
+}
+
+fn main() {}

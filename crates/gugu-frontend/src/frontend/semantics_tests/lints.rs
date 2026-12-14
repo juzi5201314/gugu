@@ -63,6 +63,26 @@ fn inactive_first_items_do_not_set_module_doc_lint_levels_or_locations() {
 }
 
 #[test]
+fn inherent_docs_follow_public_types_and_member_lint_levels() {
+    let source = include_str!("../fixtures/inherent_docs.gg");
+    let found = diagnostics(source);
+    let mut sites = found
+        .iter()
+        .map(|d| {
+            assert_eq!(d.code(), crate::DiagnosticCode::MissingDocs, "{d:?}");
+            assert_eq!(d.severity(), Severity::Error, "{d:?}");
+            let span = d.span().expect("定位缺少文档的关联项名称");
+            &source[span.start() as usize..span.end() as usize]
+        })
+        .collect::<Vec<_>>();
+    sites.sort_unstable();
+    assert_eq!(
+        sites,
+        ["Coordinate", "ZERO", "doubled", "origin", "required"]
+    );
+}
+
+#[test]
 fn unused_reports_bindings_parameters_and_individual_imports() {
     let found = diagnostics(
         "use std.io.{print, println}\nfn f(x: int) int = 1\n\
