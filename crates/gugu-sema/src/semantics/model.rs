@@ -1329,6 +1329,40 @@ impl<'a> Model<'a> {
         Ok(constructor.map(|ctor| (ty, ctor)))
     }
 
+    // 无载荷变体作为方法接收者时，最后一段是方法，不属于枚举类型头。
+    // 显式实参的种类和数量在这里检查；没有显式实参时保留原值路径的候选。
+    pub(super) fn unit_receiver(
+        &self,
+        module: usize,
+        path: PathId,
+        parts: &[&str],
+    ) -> Result<Option<(Ty, Constructor)>, Diagnostic> {
+        let arena = &self.modules[module].arena;
+        let node = &arena.paths[path.0 as usize];
+        let constructor = if let [.., owner, variant, _] = node.segments.as_slice(&arena.segments)
+            && variant.colon
+            && owner.args.len != 0
+            && variant.args.len == 0
+        {
+            let scope = self.parameters_at(module, &node.span);
+            let Some(ty) = self.type_prefix(module, path, parts, &scope, None)? else {
+                return Ok(None);
+            };
+            if let Ty::Named(index, _) = &ty
+                && self.has_associated_name(*index, self.name(module, variant.name))
+            {
+                return Ok(None);
+            }
+            self.constructor(module, parts, Some(&ty))?
+        } else {
+            // 普通路径还可能是同名的模块常量或静态值，由调用者继续查找。
+            self.constructor_at(module, path, parts, None)
+                .ok()
+                .flatten()
+        };
+        Ok(constructor.filter(|(_, variant)| variant.fields.is_empty()))
+    }
+
     pub fn constructor(
         &self,
         module: usize,

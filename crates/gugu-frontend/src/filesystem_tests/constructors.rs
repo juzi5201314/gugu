@@ -155,6 +155,25 @@ fn self_constructors_check_fields_patterns_and_reapplied_arguments() {
 }
 
 #[test]
+fn unit_variant_receivers_keep_type_and_length_arguments() {
+    let source = include_str!("fixtures/unit_variant_receiver.gg");
+    assert_eq!(stdout(source), b"42:7:3\n9:12:8\n");
+}
+
+#[test]
+fn unit_variant_method_calls_validate_arguments_on_the_enum() {
+    let source = include_str!("fixtures/unit_variant_receiver_errors.gg");
+    assert_eq!(
+        errors(source),
+        [
+            "关联路径的类型实参数量不符",
+            "整数字面量超出目标类型范围",
+            "类型与 comptime 泛型实参种类不符",
+        ]
+    );
+}
+
+#[test]
 fn constructor_uses_the_payload_type_before_erasure() {
     let source = include_str!("fixtures/newtype_erasure.gg");
     assert_eq!(stdout(source), b"7:11:13:17\n");

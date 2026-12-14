@@ -1,0 +1,12 @@
+//! 括号不能决定是否检查枚举头上的类型或长度。
+#![allow(dead_code, unused)]
+enum Choice[T] { Empty, Filled(T) }
+impl[T] Choice[T] { fn pick(self, x: T) T = x }
+enum Slot[comptime N: int] { Empty, Data([int; N]) }
+impl[comptime N: int] Slot[N] { fn width(self) int = N }
+
+fn main() {
+    _ = Choice[byte]::Empty.pick(256)
+    _ = Choice[int, bool]::Empty.pick(42)
+    _ = Slot[int]::Empty.width()
+}

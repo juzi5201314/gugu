@@ -295,13 +295,11 @@ impl BodyBuilder<'_, '_, '_, '_> {
                 let first = self.compiler.model.name(self.module, segments[0].name);
                 if !self.names.contains_key(first) {
                     let parts = self.compiler.model.path(self.module, path);
-                    if let Some((ty, constructor)) = self.compiler.model.constructor_at(
+                    if let Some((ty, constructor)) = self.compiler.model.unit_receiver(
                         self.module,
                         path,
                         &parts[..parts.len() - 1],
-                        None,
-                    )? && constructor.fields.is_empty()
-                    {
+                    )? {
                         let id = self.reserve(&ty)?;
                         self.set_expression(
                             id,

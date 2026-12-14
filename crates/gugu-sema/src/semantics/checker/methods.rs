@@ -154,11 +154,13 @@ impl Checker<'_, '_> {
         parts: &[&str],
         segments: &[crate::ast::PathSegment],
     ) -> Option<Ty> {
-        if let Ok(Some((ty, constructor))) =
-            self.model.constructor_at(self.module, path, parts, None)
-            && constructor.fields.is_empty()
-        {
-            return Some(ty);
+        match self.model.unit_receiver(self.module, path, parts) {
+            Ok(Some((ty, _))) => return Some(ty),
+            Err(error) => {
+                self.errors.push(error);
+                return Some(Ty::Error);
+            }
+            Ok(None) => {}
         }
         let (definition, root_len) = self.model.value_path_root(self.module, parts).ok()?;
         if !matches!(
@@ -289,7 +291,14 @@ impl Checker<'_, '_> {
     fn type_head(&mut self, path: PathId, span: &Span) -> Option<Ty> {
         let params = self.model.parameters_at(self.module, span);
         let model = self.model;
-        match model.type_prefix(self.module, path, &params, Some(&mut || self.fresh())) {
+        let parts = model.path(self.module, path);
+        match model.type_prefix(
+            self.module,
+            path,
+            &parts,
+            &params,
+            Some(&mut || self.fresh()),
+        ) {
             Ok(Some(Ty::Formatter)) => Some(model.formatter_type()),
             Ok(ty) => ty,
             Err(error) => {

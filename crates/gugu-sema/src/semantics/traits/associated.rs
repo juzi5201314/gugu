@@ -44,10 +44,10 @@ impl Model<'_> {
         &self,
         module: usize,
         path: PathId,
+        parts: &[&str],
         params: &BTreeMap<String, Ty>,
         infer: Option<&mut dyn FnMut() -> Ty>,
     ) -> Result<Option<Ty>, Diagnostic> {
-        let parts = self.path(module, path);
         if parts.len() < 2 {
             return Ok(None);
         }
@@ -55,9 +55,7 @@ impl Model<'_> {
         let arena = &self.modules[module].arena;
         let node = &arena.paths[path.0 as usize];
         let segments = node.segments.as_slice(&arena.segments);
-        let arguments = segments[segments.len() - 2]
-            .args
-            .as_slice(&arena.generic_args);
+        let arguments = segments[parts.len() - 2].args.as_slice(&arena.generic_args);
         if let [name] = prefix {
             if let Some(ty) = params.get(*name) {
                 if matches!(ty, Ty::Const(_)) {
@@ -126,10 +124,10 @@ impl Model<'_> {
         params: &BTreeMap<String, Ty>,
         assumptions: &[Obligation],
     ) -> Result<Option<(Ty, Option<TraitRef>)>, Diagnostic> {
-        if let Some(ty) = self.type_prefix(module, path, params, None)? {
+        let parts = self.path(module, path);
+        if let Some(ty) = self.type_prefix(module, path, &parts, params, None)? {
             return Ok(Some((ty, None)));
         }
-        let parts = self.path(module, path);
         let prefix = &parts[..parts.len() - 1];
         let definition = self.resolve(module, prefix).ok();
         let Some((id, interface)) =
