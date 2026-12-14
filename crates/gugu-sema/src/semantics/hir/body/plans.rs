@@ -36,6 +36,19 @@ impl BodyBuilder<'_, '_, '_, '_> {
         }
     }
 
+    pub(super) fn indexed_variant_receiver(
+        &self,
+        source: ast::ExprId,
+    ) -> Option<(&Ty, ast::ExprId)> {
+        let index = self.arena().qualified_call_index(source)?;
+        self.dispatch_indices(source).iter().find_map(|&id| {
+            let dispatch = &self.facts.body.dispatches[id];
+            dispatch
+                .implicit_receiver
+                .then_some((&dispatch.self_ty, index))
+        })
+    }
+
     fn dispatch_indices(&self, source: ast::ExprId) -> &[usize] {
         let order = &self.facts.dispatch_order;
         let start = order

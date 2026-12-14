@@ -1313,8 +1313,8 @@ impl<'a> Model<'a> {
                     return Ok(None);
                 };
                 let variant = &owner.variants[position];
-                // 元组式变体的多余参数由调用检查统一报告。其余形式不能吞掉参数。
-                if (segments[1].args.len != 0 && (variant.record || variant.fields.is_empty()))
+                // 记录构造只接受类型头实参；下标后接调用时由调用检查区分变体形状。
+                if (segments[1].args.len != 0 && variant.record)
                     || self.has_associated_name(*index, name)
                 {
                     return Ok(None);

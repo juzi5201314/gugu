@@ -745,7 +745,7 @@ impl Checker<'_, '_> {
         }
     }
 
-    fn path_index(
+    pub(super) fn path_index(
         &mut self,
         expression: ExprId,
         ty: &Ty,

@@ -174,6 +174,25 @@ fn unit_variant_method_calls_validate_arguments_on_the_enum() {
 }
 
 #[test]
+fn indexed_unit_variants_call_the_selected_function_not_the_constructor() {
+    let source = include_str!("fixtures/variant_index_call.gg");
+    assert_eq!(stdout(source), b"42:1:43\n42:2:43\n");
+}
+
+#[test]
+fn indexed_variant_calls_require_index_and_a_callable_result() {
+    let source = include_str!("fixtures/variant_index_call_errors.gg");
+    assert_eq!(
+        errors(source),
+        [
+            "没有适用的 Index 实现",
+            "类型不一致：bool 与 int",
+            "调用目标不是函数：int",
+        ]
+    );
+}
+
+#[test]
 fn constructor_uses_the_payload_type_before_erasure() {
     let source = include_str!("fixtures/newtype_erasure.gg");
     assert_eq!(stdout(source), b"7:11:13:17\n");

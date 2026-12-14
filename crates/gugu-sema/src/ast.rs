@@ -813,6 +813,22 @@ impl AstArena {
         }
     }
 
+    // T::Unit[i](x) 的末段还可能是构造器或关联函数。只有先查明
+    // 该次派发带隐式接收者，才能把它解释为取函数值的下标操作。
+    pub(crate) fn qualified_call_index(&self, callee: ExprId) -> Option<ExprId> {
+        let ExprKind::Path(path) = self.exprs[callee.0 as usize].kind else {
+            return None;
+        };
+        let last = self.paths[path.0 as usize]
+            .segments
+            .as_slice(&self.segments)
+            .last()?;
+        let [GenericArg::Expr(index)] = last.args.as_slice(&self.generic_args) else {
+            return None;
+        };
+        last.colon.then_some(*index)
+    }
+
     pub(crate) fn condition_part(&self, id: ExprId) -> Option<ConditionPart> {
         match self.exprs[id.0 as usize].kind {
             ExprKind::Binary {

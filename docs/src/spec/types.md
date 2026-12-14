@@ -40,6 +40,8 @@
 
 同一路径里也可先写类型实参再取下标。若 `Lookup[T]` 实现了 `Index`，`Lookup[int]::Front[i]` 等价于 `(Lookup[int]::Front)[i]`：`int` 指定类型，`i` 是求值一次的下标。没有适用的 `Index` 时不能跳过下标直接返回变体。
 
+若下标返回函数值，可以立即调用。例如 `Lookup[int]::Front[next(&n)]()` 与 `(Lookup[int]::Front)[next(&n)]()` 等价：先调用一次 `next`，再取出函数并调用它。即使丢弃返回值，也不能省略下标求值。下标的参数类型与取出函数的调用签名分别检查。限定调用中的 `Lookup` 是枚举类型名，不受同名局部值影响。
+
 每段路径的泛型实参只属于该段：`Box[int]::new()` 中 `int` 绑定 `Box`，不会移到 `new` 上；`Box[int]::method::[string](...)` 中第二组实参才绑定方法自己的泛型参数。关联类型投影同样保留前缀 trait 或类型的实参。
 
 关键字构造器例外：`chan[T](n)`、`size_of[T]()`、`align_of[T]()`、`offset_of[T](field)`、`type_id[T]()` 仍允许，因为这些名字是关键字，不可能是下标目标。`offset_of` 的 `field` 是字段名（具名标识符或 `0`），不按值表达式求值。`type_id_count()` 无类型实参。

@@ -47,6 +47,24 @@ impl BodyBuilder<'_, '_, '_, '_> {
             let ty = self.type_id(&ty)?;
             return Ok((hir::ExprKind::Resolved(hir::Res::ConstParameter(ty)), 0));
         }
+        // 下标派发已确定变体的类型。即使当前有同名局部值，限定调用也不是字段访问。
+        if let Some((owner, index)) = self.indexed_variant_receiver(source) {
+            let (ty, constructor) = self
+                .compiler
+                .model
+                .constructor_at(self.module, path, &parts, Some(owner))?
+                .ok_or_else(|| self.error("被下标访问的变体缺少构造器"))?;
+            let base = self.unit_base(&ty, constructor.index, span)?;
+            return Ok((
+                hir::ExprKind::Index {
+                    base,
+                    index: self.expression(index)?,
+                    read: self.index_dispatch(source, false)?,
+                    write: None,
+                },
+                hir::Effects::READ,
+            ));
+        }
         if !self
             .names
             .contains_key(self.compiler.model.name(self.module, segments[0].name))
@@ -281,6 +299,26 @@ impl BodyBuilder<'_, '_, '_, '_> {
         unreachable!("值路径至少有一个步骤")
     }
 
+    fn unit_base(
+        &mut self,
+        ty: &Ty,
+        variant: usize,
+        span: &Span,
+    ) -> Result<hir::ExprId, Diagnostic> {
+        let id = self.reserve(ty)?;
+        self.set_expression(
+            id,
+            hir::ExprKind::Construct {
+                variant: checked_id(variant)?,
+                fields: 0..0,
+            },
+            self.scope,
+            span,
+            0,
+        )?;
+        Ok(id)
+    }
+
     pub(super) fn receiver(&mut self, callee: ast::ExprId) -> Result<hir::ExprId, Diagnostic> {
         match self.arena().exprs[callee.0 as usize].kind {
             ast::ExprKind::Field { base, .. } | ast::ExprKind::TupleField { base, .. } => {
@@ -300,18 +338,7 @@ impl BodyBuilder<'_, '_, '_, '_> {
                         path,
                         &parts[..parts.len() - 1],
                     )? {
-                        let id = self.reserve(&ty)?;
-                        self.set_expression(
-                            id,
-                            hir::ExprKind::Construct {
-                                variant: checked_id(constructor.index)?,
-                                fields: 0..0,
-                            },
-                            self.scope,
-                            span,
-                            0,
-                        )?;
-                        return Ok(id);
+                        return self.unit_base(&ty, constructor.index, span);
                     }
                 }
                 let (steps, ty) = self.path_steps(&segments[..segments.len() - 1], None)?;

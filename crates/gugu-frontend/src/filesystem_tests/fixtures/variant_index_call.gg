@@ -1,0 +1,44 @@
+//! 先取出无载荷变体下标选中的函数，再使用独立的调用签名。
+#![allow(dead_code, unused, non_snake_case)]
+use std.io.{println}
+
+fn first() int = 9
+fn second() int = 42
+fn plus(x: int) int = x + 1
+fn twice(x: int) int = x * 2
+fn next(n: &int) int {
+    *n += 1
+    1
+}
+
+enum Route[T] { Front, Back(T) }
+impl[T] Index for Route[T] {
+    type Output = fn() int
+    fn index(self: &Self, i: int) fn() int {
+        if i == 0 { first } else { second }
+    }
+    fn index_set(self: &Self, _i: int, _v: fn() int) {}
+}
+
+enum Map { Start, End }
+impl Index for Map {
+    type Output = fn(int) int
+    fn index(self: &Self, i: int) fn(int) int {
+        if i == 0 { twice } else { plus }
+    }
+    fn index_set(self: &Self, _i: int, _v: fn(int) int) {}
+}
+impl Map {
+    fn apply(i: int) int = Self::Start[i](42)
+}
+
+fn main() {
+    let Route = 40
+    let n = 0
+    let first = Route[int]::Front[next(&n)]()
+    let i = 1
+    println(first, ":", n, ":", Map::Start[i](42))
+    let slots = [0, 1]
+    let second = Map::Start[next(&n)](Route + 1)
+    println(second, ":", n, ":", Map::apply(slots[1]))
+}

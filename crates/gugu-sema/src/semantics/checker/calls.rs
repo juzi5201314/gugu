@@ -192,6 +192,19 @@ impl Checker<'_, '_> {
                         .constructor_at(self.module, path, &parts, constructor_expected)
             {
                 self.check_variant_arguments(path, &ty, &ctor, type_args);
+                // 有载荷的变体可直接调用。无载荷变体本身却是一个值；
+                // T::Unit[i](x) 要先取出函数，不能按零参数构造吞掉 i。
+                if ctor.fields.is_empty()
+                    && !ctor.record
+                    && let Some(last) = segments.last()
+                    && last.colon
+                    && last.args.len != 0
+                    && !matches!(&ty, Ty::Named(id, _) if self.model.has_associated_name(*id, &ctor.name))
+                {
+                    let target = self.path_index(callee, &ty, last.args, false, &expr.span);
+                    self.expressions.push((callee, target.clone()));
+                    return self.invoke_value(callee, target, args, expected);
+                }
                 return self.positional_constructor(ty, &ctor, &args, &expr.span);
             }
         }
@@ -199,6 +212,16 @@ impl Checker<'_, '_> {
             return ret;
         }
         let ty = self.typed_callable(callee, type_args, None);
+        self.invoke_value(callee, ty, args, expected)
+    }
+
+    fn invoke_value(
+        &mut self,
+        callee: ExprId,
+        ty: Ty,
+        args: Vec<ExprId>,
+        expected: Option<&Ty>,
+    ) -> Ty {
         let ty = match &ty {
             Ty::Param(name) => self.callable_bounds.get(name).cloned().unwrap_or(ty),
             _ => ty,
@@ -268,12 +291,14 @@ impl Checker<'_, '_> {
         {
             *recorded = ty.clone();
         }
-        if self.arena().may_dispatch_method(callee)
+        let arena = self.arena();
+        if arena.may_dispatch_method(callee)
             && let Some(dispatch) = self
                 .dispatches
                 .iter_mut()
                 .rev()
                 .find(|dispatch| dispatch.expression == callee)
+            && !(dispatch.implicit_receiver && arena.qualified_call_index(callee).is_some())
             && let Some((parameters, result)) = ty.signature()
         {
             dispatch.signature = Ty::Function(parameters.to_vec(), Box::new(result.clone()));

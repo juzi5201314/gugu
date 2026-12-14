@@ -682,7 +682,7 @@ impl Parser<'_> {
                 break;
             };
             // 只改写刚解析、还没有交给其他节点的末段单参数。
-            if last.colon || id.0 as usize + 1 != self.arena.tys.len() {
+            if (last.colon && !pending.is_empty()) || id.0 as usize + 1 != self.arena.tys.len() {
                 break;
             }
             let TyKind::Path(inner) = self.arena.tys[id.0 as usize].kind else {

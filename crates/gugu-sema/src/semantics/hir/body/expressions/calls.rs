@@ -346,7 +346,9 @@ impl BodyBuilder<'_, '_, '_, '_> {
                 hir::Effects::READ,
             ));
         }
-        let selected = if self.arena().may_dispatch_method(callee) {
+        let selected = if self.arena().may_dispatch_method(callee)
+            && self.indexed_variant_receiver(callee).is_none()
+        {
             self.selected_dispatch(callee, None, None)?
         } else {
             None
