@@ -648,9 +648,12 @@ fn lint_item(
                     continue;
                 }
                 let member = &module.arena.items[member_id.0 as usize];
-                if !matches!(member.kind, ItemKind::Function(_)) {
-                    continue;
-                }
+                let kind = match member.kind {
+                    ItemKind::Function(_) => "方法",
+                    ItemKind::TypeAlias { .. } => "关联类型",
+                    ItemKind::Const { .. } => "关联常量",
+                    _ => continue,
+                };
                 if doc_text(source_map, member.attributes, &module.arena.attrs).is_some() {
                     continue;
                 }
@@ -666,7 +669,7 @@ fn lint_item(
                     module,
                     source_map,
                     &span,
-                    &format!("公共 trait 方法 `{name}` 缺少 `///` 文档"),
+                    &format!("公共 trait {kind} `{name}` 缺少 `///` 文档"),
                     diagnostics,
                 );
             }

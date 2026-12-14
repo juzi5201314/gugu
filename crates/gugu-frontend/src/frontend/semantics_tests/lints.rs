@@ -62,9 +62,7 @@ fn inactive_first_items_do_not_set_module_doc_lint_levels_or_locations() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-#[test]
-fn inherent_docs_follow_public_types_and_member_lint_levels() {
-    let source = include_str!("../fixtures/inherent_docs.gg");
+fn missing_member_docs(source: &str) -> Vec<&str> {
     let found = diagnostics(source);
     let mut sites = found
         .iter()
@@ -76,9 +74,22 @@ fn inherent_docs_follow_public_types_and_member_lint_levels() {
         })
         .collect::<Vec<_>>();
     sites.sort_unstable();
+    sites
+}
+
+#[test]
+fn inherent_docs_follow_public_types_and_member_lint_levels() {
     assert_eq!(
-        sites,
+        missing_member_docs(include_str!("../fixtures/inherent_docs.gg")),
         ["Coordinate", "ZERO", "doubled", "origin", "required"]
+    );
+}
+
+#[test]
+fn public_trait_docs_include_associated_types_and_constants_with_or_without_defaults() {
+    assert_eq!(
+        missing_member_docs(include_str!("../fixtures/trait_docs.gg")),
+        ["Item", "Offset", "REQUIRED", "SIZE", "START"]
     );
 }
 

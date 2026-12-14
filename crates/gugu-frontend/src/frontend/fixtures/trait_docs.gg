@@ -1,0 +1,39 @@
+//! 公共 trait 的关联类型与常量各自提供文档。
+#![deny(missing_docs)]
+#![allow(dead_code)]
+
+/// 定长读接口。
+pub trait Reader {
+    type Item
+    type Offset = int
+    const SIZE: int
+    const START: int = 0
+
+    /// 首个元素。
+    fn first(self: &Self) int
+
+    /// 位置类型。
+    type Cursor = int
+
+    #[allow(missing_docs)]
+    const INTERNAL: int = 4
+
+    #[cfg(test)]
+    type Disabled
+    #[cfg(test)]
+    const UNUSED: int
+}
+
+trait Hidden {
+    type Value
+    const LIMIT: int
+}
+
+#[allow(missing_docs)]
+pub trait Public {
+    type Skipped
+    #[deny(missing_docs)]
+    const REQUIRED: int
+}
+
+fn main() {}
