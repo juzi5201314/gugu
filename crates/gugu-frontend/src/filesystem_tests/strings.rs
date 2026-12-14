@@ -306,6 +306,10 @@ fn rightmost_search_keeps_overlaps_and_splits_original_views() {
             "Some(3):Some(6):None\n",
             "true\n",
             "true\n",
+            "Some(0):Some(2):true\n",
+            "Some(0):None\n",
+            "Some(0):Some(2)\n",
+            "true\n",
         )
     );
 }

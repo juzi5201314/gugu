@@ -159,14 +159,15 @@ pub unsafe fn alloc_bytes(length: int) &[byte] {
 }
 
 // Two-Way 查找的临界分解：分别按正序、逆序求最大后缀的起点与周期。
-fn maximal_suffix(data: &[byte], ascending: bool) (int, int) {
+fn maximal_suffix[comptime REVERSE: int](data: &[byte], ascending: bool) (int, int) {
+    let last = data.len() - 1
     let start = 0
     let candidate = 1
     let matched = 0
     let period = 1
     while candidate + matched < data.len() {
-        let a = data[start + matched]
-        let b = data[candidate + matched]
+        let a = if REVERSE == 0 { data[start + matched] } else { data[last - start - matched] }
+        let b = if REVERSE == 0 { data[candidate + matched] } else { data[last - candidate - matched] }
         if a == b {
             matched += 1
             if matched == period { candidate += period; matched = 0 }
@@ -237,46 +238,70 @@ impl Bytes {
     }
 
     /// 返回首个匹配在当前视图内的字节偏移，未匹配返回 None；空模式在偏移 0 匹配。
-    pub fn find(self: &Self, pattern: Bytes) Option[int] = self.search(pattern, false)
+    pub fn find(self: &Self, pattern: Bytes) Option[int] = self.search::[0](pattern)
 
     /// 返回最右匹配的字节偏移；空模式匹配当前区间的末端。
-    pub fn rfind(self: &Self, pattern: Bytes) Option[int] = self.search(pattern, true)
+    pub fn rfind(self: &Self, pattern: Bytes) Option[int] = self.search::[1](pattern)
 
-    fn search(self: &Self, pattern: Bytes, last: bool) Option[int] {
-        let size = pattern.len()
-        if size == 0 { return Some(if last { self.len() } else { 0 }) }
-        if size > self.len() { return None }
+    fn search[comptime REVERSE: int](self: &Self, pattern: Bytes) Option[int] {
+        let last = REVERSE != 0
+        let size = pattern.data.len()
+        let length = self.data.len()
+        if size == 0 { return Some(if last { length } else { 0 }) }
+        if size > length { return None }
         if size == 1 {
             if last {
-                let i = self.len()
+                let i = length
                 while i > 0 {
                     i -= 1
                     if self.data[i] == pattern.data[0] { return Some(i) };
                 }
             } else {
-                for i in 0..self.len() {
+                for i in 0..length {
                     if self.data[i] == pattern.data[0] { return Some(i) };
                 }
             }
             return None
         }
-        if last && self.ends_with(pattern) { return Some(self.len() - size) }
-        // 先从临界点向右比较，再回查左半段。周期模式沿用重叠前缀，避免反复扫描。
-        let (split, shift) = maximal_suffix(pattern.data, true)
-        let (other, period) = maximal_suffix(pattern.data, false)
+        let end = length - size
+        if last && self.ends_with(pattern) { return Some(end) }
+        // 临界点依查找方向计算。逆向只映射下标，不复制模式或待查文本。
+        let (split, shift) = maximal_suffix::[REVERSE](pattern.data, true)
+        let (other, period) = maximal_suffix::[REVERSE](pattern.data, false)
         if other > split { split = other; shift = period }
         let overlap = size - shift
+        let offset = if last { size - shift - split } else { 0 }
         for i in 0..split {
-            if pattern.data[i] != pattern.data[i + shift] {
+            if pattern.data[offset + i] != pattern.data[offset + i + shift] {
                 shift = if split > size - split { split } else { size - split }
                 overlap = 0
                 break
             };
         }
+        if last {
+            // 将反向临界点映回正向下标。known 及之后的后缀无需再比较。
+            split = size - split
+            let known = size
+            let start = end
+            while start >= 0 {
+                let i = if split < known { split } else { known }
+                while i > 0 && self.data[start + i - 1] == pattern.data[i - 1] { i -= 1 }
+                if i > 0 {
+                    start -= split - i + 1
+                    known = size
+                    continue
+                }
+                i = split
+                while i < known && self.data[start + i] == pattern.data[i] { i += 1 }
+                if i >= known { return Some(start) }
+                start -= shift
+                known = size - overlap
+            }
+            return None
+        }
         let start = 0
         let known = 0
-        let result: Option[int] = None
-        while start <= self.len() - size {
+        while start <= end {
             let i = if split > known { split } else { known }
             while i < size && self.data[start + i] == pattern.data[i] { i += 1 }
             if i < size {
@@ -286,15 +311,11 @@ impl Bytes {
             }
             i = split
             while i > known && self.data[start + i - 1] == pattern.data[i - 1] { i -= 1 }
-            // 命中后仍按周期前进，不跳过与本次重叠的候选位置。
-            if i <= known {
-                if !last { return Some(start) }
-                result = Some(start)
-            }
+            if i <= known { return Some(start) }
             start += shift
             known = overlap
         }
-        result
+        None
     }
 
     /// 判断当前视图是否包含原始字节模式，不要求 UTF-8。
@@ -303,14 +324,14 @@ impl Bytes {
 
     /// 返回首个分隔符前后的只读字节区间，分隔符本身不在结果中。
     pub fn split_once(self: &Self, separator: Bytes) Option[(Bytes, Bytes)] =
-        self.split_match(separator, false)
+        self.split_match::[0](separator)
 
     /// 返回最右分隔符前后的只读字节区间。
     pub fn rsplit_once(self: &Self, separator: Bytes) Option[(Bytes, Bytes)] =
-        self.split_match(separator, true)
+        self.split_match::[1](separator)
 
-    fn split_match(self: &Self, separator: Bytes, last: bool) Option[(Bytes, Bytes)] {
-        let index = self.search(separator, last)?
+    fn split_match[comptime REVERSE: int](self: &Self, separator: Bytes) Option[(Bytes, Bytes)] {
+        let index = self.search::[REVERSE](separator)?
         Some((self.slice(0..index), self.slice(index + separator.len()..self.len())))
     }
 
@@ -331,9 +352,10 @@ impl Bytes {
     }
 
     pub fn ends_with(self: &Self, suffix: Bytes) bool {
-        if suffix.len() > self.len() { return false }
-        let start = self.len() - suffix.len()
-        for index in 0..suffix.len() {
+        let size = suffix.data.len()
+        let start = self.data.len() - size
+        if start < 0 { return false }
+        for index in 0..size {
             if self.data[start + index] != suffix.data[index] { return false };
         }
         true
@@ -757,14 +779,14 @@ impl string {
 
     /// 返回首个分隔符前后的文本快照，找不到时返回 None。
     pub fn split_once(self: &Self, separator: string) Option[(string, string)] =
-        self.split_match(separator, false)
+        self.split_match::[0](separator)
 
     /// 返回最右分隔符前后的文本快照，找不到时返回 None。
     pub fn rsplit_once(self: &Self, separator: string) Option[(string, string)] =
-        self.split_match(separator, true)
+        self.split_match::[1](separator)
 
-    fn split_match(self: &Self, separator: string, last: bool) Option[(string, string)] {
-        let index = self.bytes_view().search(separator.bytes_view(), last)?
+    fn split_match[comptime REVERSE: int](self: &Self, separator: string) Option[(string, string)] {
+        let index = self.bytes_view().search::[REVERSE](separator.bytes_view())?
         let text = *self
         Some((text[..index], text[index + separator.len()..]))
     }

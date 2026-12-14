@@ -23,4 +23,13 @@ fn main() {
     println(middle.rfind(pattern), ":", middle.rfind(Bytes::new()), ":", middle.rfind(bytes.slice(6..8)))
     println(middle.rsplit_once(pattern) == Some((middle.slice(0..3), Bytes::new())))
     println(middle.rsplit_once(Bytes::new()) == Some((middle, Bytes::new())))
+    // 尾部多次出现近似候选，仍然保留前面的重叠命中。
+    let repeat = "bababaaabaa"
+    println(repeat.find("bab"), ":", repeat.rfind("bab"), ":", repeat.rsplit_once("bab") == Some(("ba", "aaabaa")))
+    println("abaa".rfind("ab"), ":", "abaa".rfind("baab"))
+    let raw: [byte; 13] = [7, 255, 0, 255, 0, 255, 0, 0, 0, 255, 0, 0, 8]
+    let region = Bytes::copy_from(&raw).slice(1..12)
+    let key = region.slice(0..3)
+    println(region.find(key), ":", region.rfind(key))
+    println(region.rsplit_once(key) == Some((region.slice(0..2), region.slice(5..11))))
 }
