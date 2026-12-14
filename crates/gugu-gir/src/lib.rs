@@ -479,6 +479,10 @@ fn check_sources(
     )?;
     expansion_inputs.budget.extend(suffix_inputs.budget);
     expansion_inputs.macros.extend(suffix_inputs.macros);
+    // 运行器为跨模块调用临时提升用例可见性。宏已展开，提前保留声明本身的文档视图。
+    let source_docs = cfg
+        .harness()
+        .then(|| SourceDocs::collect(&modules, source_map));
     // harness 域：收集测试/bench 与 doctest，生成 `__gugu_harness` 模块并把入口指向它。
     // doctest 模块按展开登记，其诊断回锚到文档围栏所在行。
     let harness_entry = harness::apply(&mut modules, source_map, cfg, entry)
@@ -533,7 +537,6 @@ fn check_sources(
             let mut lints = semantics::must_use_lints(&modules, &sema.checked, source_map)
                 .map_err(|errors| expand::reanchor_errors(errors, source_map))?;
             lints.extend(sema.lints);
-            lints.extend(docs::missing_docs_lints(&modules, source_map));
             (
                 sema.layouts,
                 sema.registry_identity,
@@ -558,6 +561,7 @@ fn check_sources(
             gir::empty_world(),
             gir::pass::GirPassStats::default(),
             lints,
+            source_docs,
         ));
     }
     let (names, derived) = derive_world(
@@ -582,7 +586,6 @@ fn check_sources(
         gir::large_copy_lints(&modules, &derived.gir, source_map)
             .map_err(|errors| expand::reanchor_errors(errors, source_map))?,
     );
-    lints.extend(docs::missing_docs_lints(&modules, source_map));
     Ok(frontend_output(
         entry,
         source_map,
@@ -599,6 +602,7 @@ fn check_sources(
         derived.gir,
         derived.gir_stats,
         lints,
+        source_docs,
     ))
 }
 
@@ -804,6 +808,20 @@ pub fn derive_builtin(
     })
 }
 
+struct SourceDocs {
+    world: docs::DocWorld,
+    lints: Vec<Diagnostic>,
+}
+
+impl SourceDocs {
+    fn collect(modules: &[ParsedModule], source_map: &SourceMap) -> Self {
+        Self {
+            world: docs::world(modules, source_map),
+            lints: docs::missing_docs_lints(modules, source_map),
+        }
+    }
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "汇总所有前端阶段的 world 与诊断，参数即各阶段产物"
@@ -823,10 +841,13 @@ fn frontend_output(
     mono: mono::MonoWorldV1,
     gir: gir::GirWorldV1,
     gir_stats: gir::pass::GirPassStats,
-    lints: Vec<Diagnostic>,
+    mut lints: Vec<Diagnostic>,
+    source_docs: Option<SourceDocs>,
 ) -> FrontendOutput {
     #[cfg(not(any(test, feature = "test-support")))]
     drop(semantics);
+    let docs = source_docs.unwrap_or_else(|| SourceDocs::collect(&modules, source_map));
+    lints.extend(docs.lints);
     FrontendOutput {
         path: Some(PathBuf::from(entry)),
         source_len: source_map
@@ -846,7 +867,7 @@ fn frontend_output(
             .iter()
             .map(|module| u64::from(module.arena.next_node))
             .sum(),
-        docs: docs::world(&modules, source_map),
+        docs: docs.world,
         modules,
         names,
         types,

@@ -279,6 +279,34 @@ fn doc_signatures_keep_alias_targets_but_not_value_initializers() {
 }
 
 #[test]
+fn harness_collection_keeps_documentation_at_source_visibility() {
+    let compiler = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS);
+    let source = include_str!("../fixtures/doc_harness_visibility.gg");
+    let target = TargetName::X86_64Linux;
+    for (request, public) in [
+        (
+            CompileRequest::single_file_test("lib.gg", source, target),
+            "public_case",
+        ),
+        (
+            CompileRequest::single_file_bench("lib.gg", source, target),
+            "public_bench",
+        ),
+    ] {
+        let output = compile(&compiler, request);
+        assert!(output.is_success(), "{:?}", output.diagnostics().items());
+        let docs = output.docs().expect("缺少文档");
+        let library = docs.modules.iter().find(|m| m.path == "lib").unwrap();
+        let names: Vec<_> = library
+            .items
+            .iter()
+            .map(|item| item.name.as_str())
+            .collect();
+        assert_eq!(names, ["twice", public]);
+    }
+}
+
+#[test]
 fn doc_world_and_missing_docs_contracts() {
     let compiler = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS);
 

@@ -1,0 +1,30 @@
+//! 私有测试与基准只供运行器收集，不是公共接口。
+#![deny(missing_docs)]
+
+/// 供测试和基准调用的公共函数。
+pub fn twice(value: int) int = value * 2
+
+#[test]
+fn private_case() {
+    std.test.assert(twice(21) == 42)
+}
+
+/// 公开标记仍按源码可见性收集。
+#[test]
+pub fn public_case() {
+    std.test.assert(twice(0) == 0)
+}
+
+#[cfg(bench)]
+use std.test.{Bencher, black_box}
+
+#[bench]
+fn private_bench(b: &Bencher) {
+    b.iter(fn() { _ = black_box(twice(4)) })
+}
+
+/// 对外提供的基准入口。
+#[bench]
+pub fn public_bench(b: &Bencher) {
+    b.iter(fn() { _ = black_box(twice(5)) })
+}
