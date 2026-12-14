@@ -26,8 +26,7 @@ pub fn write_utf8_scalar(data: &[byte], start: int, code: uint, length: int) {
 fn read21(data: &[byte], offset: int) uint =
     uint(data[offset]) | (uint(data[offset + 1]) << 7) | (uint(data[offset + 2]) << 14)
 
-fn property(table: string, scalar: uint) int {
-    let data = bytes(table)
+fn property(data: &[byte], scalar: uint) int {
     let low = 0
     let high = data.len() / 7
     while low < high {
@@ -40,8 +39,7 @@ fn property(table: string, scalar: uint) int {
     0
 }
 
-fn scalar_at(text: string, offset: int) uint {
-    let data = bytes(text)
+fn scalar_at(data: &[byte], offset: int) uint {
     let first = uint(data[offset])
     if first < 128 { return first }
     let width = if first < 224 { 2 } else if first < 240 { 3 } else { 4 }
@@ -64,12 +62,12 @@ fn mapping(index: &[byte], scalar: uint) int {
     -1
 }
 
-fn following_cased(text: string, offset: int) bool {
+fn following_cased(text: &[byte], offset: int) bool {
     let cursor = offset
     while cursor < text.len() {
         let scalar = scalar_at(text, cursor)
-        if property(tables.case_ignorable(), scalar) == 0 {
-            return property(tables.cased(), scalar) != 0
+        if property(bytes(tables.case_ignorable()), scalar) == 0 {
+            return property(bytes(tables.cased()), scalar) != 0
         }
         cursor += utf8_scalar_width(scalar)
     }
@@ -102,17 +100,17 @@ pub fn case_mapping(text: string, kind: int) string {
         tables.upper_values()
     } else { tables.fold_values() })
     // 完整路径先计算映射后的 UTF-8 大小，两条路径都只分配一次。
-    let length = if ascii { source.len() } else { map_pass(text, kind, index, values, None) }
+    let length = if ascii { source.len() } else { map_pass(source, kind, index, values, None) }
     let output = unsafe { std.runtime.alloc_bytes(uint(length)) }
     if ascii {
         for i in 0..length { output[i] = ascii_case(source[i], kind == 1) }
     } else {
-        _ = map_pass(text, kind, index, values, Some(output))
+        _ = map_pass(source, kind, index, values, Some(output))
     }
     unsafe { std.runtime.string_from_utf8_unchecked(output) }
 }
 
-fn map_pass(text: string, kind: int, index: &[byte], values: &[byte], output: Option[&[byte]]) int {
+fn map_pass(text: &[byte], kind: int, index: &[byte], values: &[byte], output: Option[&[byte]]) int {
     let cursor = 0
     let written = 0
     let preceding_cased = false
@@ -129,8 +127,8 @@ fn map_pass(text: string, kind: int, index: &[byte], values: &[byte], output: Op
                 written = emit(output, written, read21(values, start + item * 3))
             }
         }
-        if kind == 0 && property(tables.case_ignorable(), scalar) == 0 {
-            preceding_cased = property(tables.cased(), scalar) != 0
+        if kind == 0 && property(bytes(tables.case_ignorable()), scalar) == 0 {
+            preceding_cased = property(bytes(tables.cased()), scalar) != 0
         }
     }
     written
@@ -154,10 +152,11 @@ impl Iter for TextSegments {
     fn next(self: &Self) Option[string] {
         if self.empty_line { self.empty_line = false; return Some("") }
         let start = self.offset
-        if start >= self.text.len() { return None }
-        let end = if self.kind == 0 { grapheme_end(self.text, start) }
-            else if self.kind == 1 { word_end(self.text, start) }
-            else { line_end(self.text, start) }
+        let source = bytes(self.text)
+        if start >= source.len() { return None }
+        let end = if self.kind == 0 { grapheme_end(source, start) }
+            else if self.kind == 1 { word_end(source, start) }
+            else { line_end(source, start) }
         self.offset = end
         Some(self.text[start..end])
     }
@@ -185,7 +184,20 @@ fn grapheme_pair(left: int, right: int) bool {
     right == 9 || right == 10 || right == 11 || left == 12
 }
 
-fn grapheme_end(text: string, start: int) int {
+fn grapheme_end(text: &[byte], start: int) int {
+    // 相邻的 ASCII 标量中只有 CR LF 组成一个字素。下一项为非 ASCII 时
+    // 仍从首项开始扫描，以便组合符或 ZWJ 参与同一套边界判断。
+    if text[start] < 128 {
+        let next = start + 1
+        if next == text.len() { return next }
+        if text[next] < 128 {
+            if text[start] == 13 && text[next] == 10 { return next + 1 }
+            return next
+        }
+    }
+    let grapheme = bytes(tables.grapheme())
+    let incb = bytes(tables.incb())
+    let extended = bytes(tables.pictographic())
     let cursor = start
     let previous = 0
     let regional = 0
@@ -195,9 +207,9 @@ fn grapheme_end(text: string, start: int) int {
     let linker = false
     while cursor < text.len() {
         let scalar = scalar_at(text, cursor)
-        let category = property(tables.grapheme(), scalar)
-        let indic = property(tables.incb(), scalar)
-        let emoji = property(tables.pictographic(), scalar) != 0
+        let category = property(grapheme, scalar)
+        let indic = property(incb, scalar)
+        let emoji = property(extended, scalar) != 0
         if cursor > start {
             let joined = grapheme_pair(previous, category) || (
                 !control(previous) && !control(category) && (
@@ -227,11 +239,11 @@ fn mid_letter(category: int) bool = category == 13 || category == 15 || category
 fn mid_number(category: int) bool = category == 14 || category == 15 || category == 16
 fn extended_word(category: int) bool = letter(category) || category == 10 || category == 11 || category == 12
 
-fn following_word(text: string, offset: int) int {
+fn following_word(text: &[byte], offset: int, words: &[byte]) int {
     let cursor = offset
     while cursor < text.len() {
         let scalar = scalar_at(text, cursor)
-        let category = property(tables.word(), scalar)
+        let category = property(words, scalar)
         if !ignored(category) { return category }
         cursor += utf8_scalar_width(scalar)
     }
@@ -257,7 +269,8 @@ fn word_pair(before: int, left: int, right: int, after: int, regional: int) bool
     left == 18 && right == 18 && regional % 2 == 1
 }
 
-fn word_end(text: string, start: int) int {
+fn word_end(text: &[byte], start: int) int {
+    let words = bytes(tables.word())
     let cursor = start
     let raw_previous = 0
     let previous = 0
@@ -265,16 +278,17 @@ fn word_end(text: string, start: int) int {
     let regional = 0
     while cursor < text.len() {
         let scalar = scalar_at(text, cursor)
-        let category = property(tables.word(), scalar)
+        let category = property(words, scalar)
         let next = cursor + utf8_scalar_width(scalar)
         if cursor > start {
             let joined = raw_previous == 1 && category == 2
             if !control(raw_previous) && !control(category) {
-                joined = (raw_previous == 6 && property(tables.pictographic(), scalar) != 0) ||
+                joined = (raw_previous == 6 &&
+                    property(bytes(tables.pictographic()), scalar) != 0) ||
                     (raw_previous == 7 && category == 7) || ignored(category)
                 if !joined {
                     let after = if mid_letter(category) || mid_number(category) || category == 17 {
-                        following_word(text, next)
+                        following_word(text, next, words)
                     } else { 0 }
                     joined = word_pair(before, previous, category, after, regional)
                 }
@@ -292,7 +306,7 @@ fn word_end(text: string, start: int) int {
     cursor
 }
 
-fn line_end(text: string, start: int) int {
+fn line_end(text: &[byte], start: int) int {
     let cursor = start
     while cursor < text.len() {
         let scalar = scalar_at(text, cursor)

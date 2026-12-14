@@ -54,6 +54,18 @@ fn check_unicode_full_casing_and_segment_boundaries() {
             &[1],
             "[a\u{301}][ ][b][\r\n][c]",
         ),
+        (
+            "segment_probe",
+            "\0A\r\n\u{7f}a\u{301}👩\u{200d}🔬",
+            &[0],
+            "[\0][A][\r\n][\u{7f}][a\u{301}][👩\u{200d}🔬]",
+        ),
+        (
+            "segment_probe",
+            "a:b 7;8\"ab\"\u{7f}z\u{301}_2",
+            &[1],
+            "[a:b][ ][7;8][\"][ab][\"][\u{7f}][z\u{301}_2]",
+        ),
         ("segment_probe", "", &[2], "[]"),
         (
             "segment_probe",
