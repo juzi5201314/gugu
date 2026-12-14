@@ -3,8 +3,7 @@ use super::super::body::{
     IntrinsicOp, LocalId, Operand, Place, Projection, Rvalue, Statement, StatementKind, Terminator,
 };
 use super::{
-    ConcreteCall, Diagnostic, InstanceSummaryV1, MonoContext, MonoWorldV1, id, index, invalid,
-    layout,
+    ConcreteCall, Diagnostic, InstanceSummaryV1, MonoContext, MonoWorldV1, id, invalid, layout,
 };
 use crate::semantics::{Ty, comptime::eval::ConstantValue};
 
@@ -314,14 +313,7 @@ fn definition_value(
     if let Some(value) = context
         .checked
         .early_constants
-        .constants
-        .iter()
-        .find(|entry| {
-            index(entry.key.module) == source.module
-                && entry.key.item == source.item.0
-                && entry.key.expr == u32::MAX
-        })
-        .map(|entry| &entry.value)
+        .item_value(source.module, source.item.0)
     {
         let ty = context.type_at(ty, &instance.substitutions)?;
         return early_value(context, value, &ty);

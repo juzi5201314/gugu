@@ -8,6 +8,8 @@ pub mod eval;
 mod format;
 mod phase;
 pub mod registry;
+#[cfg(test)]
+mod tests;
 
 use std::collections::BTreeMap;
 
@@ -24,7 +26,7 @@ use super::comptime::eval::ConstantValue;
 /// EarlyConst 结果 schema 版本。
 pub const EARLY_SCHEMA_VERSION: u32 = 5;
 
-/// 表内条目的规范身份；`expr` 为 `u32::MAX` 表示项级初始化器。
+/// 表内条目的规范身份；项级初始化器没有 `expr`，形状表达式没有 `item`，缺位以 `u32::MAX` 表示。
 #[derive(
     Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize,
 )]
@@ -43,10 +45,10 @@ impl ConstKey {
         }
     }
 
-    fn expression(module: usize, item: u32, expr: u32) -> Self {
+    fn expression(module: usize, expr: u32) -> Self {
         Self {
             module: module as u32,
-            item,
+            item: u32::MAX,
             expr,
         }
     }
@@ -84,13 +86,36 @@ impl EarlyConstTable {
         (self.registry_revision, self.registry_summary)
     }
 
+    /// 按定义位置查询项级初始化器的值。
+    #[inline]
+    pub fn item_value(&self, module: usize, item: u32) -> Option<&ConstantValue> {
+        self.value(ConstKey::item(module, item))
+    }
+
     /// 按表达式位置查询已求值常量。
+    #[inline]
     pub fn expression_value(&self, module: usize, expr: u32) -> Option<&ConstantValue> {
-        let key = ConstKey::expression(module, u32::MAX, expr);
-        self.constants
-            .iter()
-            .find(|entry| entry.key.module == key.module && entry.key.expr == key.expr)
-            .map(|entry| &entry.value)
+        self.value(ConstKey::expression(module, expr))
+    }
+
+    #[inline]
+    fn value(&self, key: ConstKey) -> Option<&ConstantValue> {
+        // 两段合起来严格递增，比较一次分界键便能排除另一段。
+        let prefix = self.constants.prefix();
+        let entries = if prefix.last().is_some_and(|entry| key <= entry.key) {
+            prefix
+        } else {
+            self.constants.suffix()
+        };
+        // 短段直接顺序比较完整键，避免逐层二分的固定开销。
+        if entries.len() <= 32 {
+            return entries
+                .iter()
+                .find(|entry| entry.key == key)
+                .map(|entry| &entry.value);
+        }
+        let index = entries.binary_search_by(|entry| entry.key.cmp(&key)).ok()?;
+        Some(&entries[index].value)
     }
 
     /// 校验表的规范顺序与 registry 身份。
@@ -244,7 +269,7 @@ fn collect(
         .filter(|((module, _), _)| !covered(*module))
         .map(|((module, expr), value)| {
             (
-                ConstKey::expression(module, u32::MAX, expr),
+                ConstKey::expression(module, expr),
                 ConstantValue::Int(value),
             )
         })
