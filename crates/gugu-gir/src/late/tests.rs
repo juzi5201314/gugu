@@ -117,6 +117,20 @@ fn late_values_cannot_feed_early_shapes_or_macros() {
 }
 
 #[test]
+fn late_array_init_loops_fill_proven_slots_including_empty_instances() {
+    let source = include_str!("fixtures/array_init.gg");
+    let queries = crate::QueryEngine::new();
+    let output = compile(source, &queries).unwrap();
+    assert_eq!(constant(&output, "SCORE"), &Value::Integer(72));
+    assert_eq!(constant(&output, "EMPTY"), &Value::Aggregate(vec![]));
+    assert_eq!(
+        constant(&output, "VALUES"),
+        &Value::Aggregate((2..=5).map(Value::Integer).collect())
+    );
+    assert_eq!(output.mono, compile(source, &queries).unwrap().mono);
+}
+
+#[test]
 fn late_array_parameters_and_bindings_keep_order_and_value_semantics() {
     let source = include_str!("fixtures/fixed_array_patterns.gg");
     let queries = crate::QueryEngine::new();

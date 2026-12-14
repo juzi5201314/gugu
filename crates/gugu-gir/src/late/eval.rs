@@ -317,9 +317,10 @@ impl<'p, 'a> Evaluator<'p, 'a> {
                 body,
                 into_iter: None,
                 next: None,
-                ..
+                initializations,
             } => {
                 let mut items = self.for_items(frame, *value)?;
+                self.prepare_array_stores(frame, &items, initializations)?;
                 while let Some(item) = items.next(frame)? {
                     if !self.bind(frame, *pattern, &item)? {
                         return Err(invalid("late for 循环模式未匹配").into());

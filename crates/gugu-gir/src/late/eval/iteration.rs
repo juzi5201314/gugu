@@ -10,6 +10,37 @@ pub(super) enum Items {
 }
 
 impl Evaluator<'_, '_> {
+    /// 只为 HIR 已证明完整初始化的数组预留槽，普通赋值和已有数组不走此路。
+    pub(super) fn prepare_array_stores(
+        &mut self,
+        frame: &mut Frame,
+        items: &Items,
+        plans: &[hir::ArrayInitLoop],
+    ) -> EvalResult<()> {
+        if plans.is_empty() {
+            return Ok(());
+        }
+        let Items::Range(range) = items else {
+            return Err(invalid("late 数组初始化要求内建整数范围").into());
+        };
+        let owner = self.program.owner(frame.instance)?;
+        for plan in plans {
+            let ty = owner.locals[plan.array.index()].ty;
+            let key = self.program.ty(frame.instance, ty)?;
+            let Shape::Array(_, count) = self.program.world.universe.record(&key)?.shape else {
+                return Err(invalid("late 初始化要求已冻结的数组形状").into());
+            };
+            if range.start != 0 || range.end != i128::from(count) {
+                return Err(invalid("late 初始化范围与冻结数组长度不符").into());
+            }
+            let len = usize::try_from(count).map_err(|_| budget())?;
+            self.allocate(len)?;
+            // 证明保证循环只能整项写入，不会在完成前读出这些占位值。
+            frame.locals[plan.array.index()] = Some(Value::Aggregate(vec![Value::Unit; len]));
+        }
+        Ok(())
+    }
+
     pub(super) fn for_items(&mut self, frame: &mut Frame, iter: ExprId) -> EvalResult<Items> {
         let owner = self.program.owner(frame.instance)?;
         let ty = owner.expression_types[iter.index()];

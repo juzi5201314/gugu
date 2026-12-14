@@ -1,0 +1,40 @@
+//! 晚期常量按已证明的完整循环构造数组；零长数组也能作为完整值返回。
+const WIDTH: int = 3
+
+fn rows(seed: int) int {
+    let total = 0
+    for row in 0..2 {
+        let pairs: [(int, int); WIDTH]
+        let weights: [int; WIDTH]
+        for i in (0..WIDTH) {
+            pairs[i] = (seed + row, i + 1)
+            weights[i] = 1 + i
+        }
+        let copy = pairs
+        pairs[0].0 += 1
+        for i in 0..WIDTH {
+            total += copy[i].0 * pairs[i].1 * weights[i]
+        }
+        total += pairs[0].0 - copy[0].0
+    }
+    total
+}
+
+fn fill(comptime n: int, seed: int) [int; n] {
+    let values: [int; n]
+    for i in 0..n {
+        values[i] = seed + i
+    }
+    values
+}
+
+const START: int = type_id_count() - type_id_count() + 2
+const SCORE: int = rows(START)
+const EMPTY: [int; 0] = fill(0, START)
+const VALUES: [int; 4] = fill(4, START)
+
+fn main() {
+    _ = SCORE
+    _ = EMPTY
+    _ = VALUES
+}
