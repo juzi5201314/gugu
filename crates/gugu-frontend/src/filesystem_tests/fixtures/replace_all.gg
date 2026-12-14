@@ -1,0 +1,26 @@
+//! 替换只匹配原输入；部分匹配、重叠候选和替换内容不重新扫描。
+use std.io.{println}
+use std.text.{Bytes}
+
+fn main() {
+    println("ababa".replace("aba", "X"))
+    println("aaaaa".replace("aa", ""))
+    println("茶🍊茶".replace("茶", "茶!"))
+    println("e\u{301}🍵".replace("", "|"))
+    println("".replace("", "|"), ":", "é".replace("e\u{301}", "E"))
+    let value = "a:a:a"
+    let snapshot = value.replace(value[..1], value[..2])
+    println(value)
+    value.clear()
+    println(snapshot)
+    let source: [byte; 8] = [0, 255, 128, 1, 255, 128, 2, 13]
+    let raw = Bytes::copy_from(&source)
+    let middle = raw.slice(1..7)
+    let needle = raw.slice(1..3)
+    let sub = raw.slice(0..1)
+    let expected: [byte; 4] = [0, 1, 0, 2]
+    let boundaries: [byte; 5] = [0, 255, 0, 128, 0]
+    println(middle.replace(needle, sub) == Bytes::copy_from(&expected))
+    println(needle.replace(Bytes::new(), sub) == Bytes::copy_from(&boundaries))
+    println(middle.replace(raw, sub) == middle, ":", middle.replace(needle, needle) == middle)
+}

@@ -318,6 +318,10 @@ impl Bytes {
     pub fn split(self: &Self, separator: Bytes) Split[Bytes] =
         Split[Bytes]::new(*self, separator)
 
+    /// 从左到右替换所有不重叠的匹配，空模式匹配每个 byte 边界。
+    pub fn replace(self: &Self, pattern: Bytes, replacement: Bytes) Bytes =
+        replace_matches(*self, pattern, replacement, false).unwrap_or(*self)
+
     pub fn starts_with(self: &Self, prefix: Bytes) bool {
         if prefix.len() > self.len() { return false }
         for index in 0..prefix.len() {
@@ -409,6 +413,21 @@ impl[T] Split[T] {
         self.finished = true
         Some((start, data.len()))
     }
+}
+
+// 复用 split 的非重叠匹配和空分隔符规则。没有变化时不创建输出缓冲。
+fn replace_matches(data: Bytes, pattern: Bytes, replacement: Bytes, by_scalar: bool) Option[Bytes] {
+    if pattern.len() > data.len() || pattern == replacement { return None }
+    let fields = data.split(pattern)
+    let (_, first) = fields.bounds(data, by_scalar)?
+    if fields.finished { return None }
+    let out = ByteBuffer::with_capacity(data.len())
+    out.extend(data.slice(0..first))
+    while let Some((start, end)) = fields.bounds(data, by_scalar) {
+        out.extend(replacement)
+        out.extend(data.slice(start..end))
+    }
+    Some(out.freeze())
 }
 
 impl Iter for Split[string] {
@@ -730,6 +749,16 @@ impl string {
     /// 逐个返回文本片段；空分隔符按 Unicode 标量切分。
     pub fn split(self: &Self, separator: string) Split[string] =
         Split[string]::new(*self, separator.bytes_view())
+
+    /// 从左到右替换所有不重叠的匹配，空模式匹配每个 Unicode 标量边界。
+    pub fn replace(self: &Self, pattern: string, replacement: string) string {
+        let result = replace_matches(self.bytes_view(), pattern.bytes_view(), replacement.bytes_view(), true)
+        let Some(bytes) = result else { return *self }
+        match utf8_decode(bytes) {
+            Ok(text) => text,
+            Err(_) => panic("invalid replacement text"),
+        }
+    }
 
     pub fn starts_with(self: &Self, prefix: string) bool =
         self.bytes_view().starts_with(prefix.bytes_view())

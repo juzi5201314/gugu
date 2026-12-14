@@ -336,6 +336,35 @@ fn byte_stripping_removes_one_exact_edge_without_utf8_alignment() {
 }
 
 #[test]
+fn replace_matches_split_rules_without_reprocessing_insertions() {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/replace_all.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    assert_eq!(
+        run_case(&compiled, "main"),
+        concat!(
+            "Xba\n",
+            "a\n",
+            "茶!🍊茶!\n",
+            "|e|́|🍵|\n",
+            "|:é\n",
+            "a:a:a\n",
+            "a::a::a:\n",
+            "true\n",
+            "true\n",
+            "true:true\n",
+        )
+    );
+}
+
+#[test]
 fn substring_search_returns_the_first_byte_offset_in_the_current_view() {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",
