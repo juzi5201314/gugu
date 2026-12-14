@@ -130,6 +130,8 @@ Some(42)
 
 比较时长可以直接写 `d > Duration::from_secs(2)`。需要知道结果能否表示时，用 `d.checked_add(other)` 或 `d.checked_sub(other)`，例如 `Duration::from_secs(1).checked_sub(d)` 返回 `None`。
 
+按倍数调整时长可用 `checked_mul` 和 `checked_div`。例如把 1 秒分成 4 份，`Duration::from_secs(1).checked_div(4)` 得到 `Some(Duration::from_millis(250))`。乘法溢出或除数为零时得到 `None`。
+
 ## 常用条目
 
 ```text

@@ -34,6 +34,21 @@ fn arithmetic() bool {
     max.checked_add(one) == None && max.checked_add(four) == None
 }
 
+fn scaling() bool {
+    let zero = Duration::from_secs(0)
+    let one = Duration::from_nanos(1)
+    let top = ~uint(0)
+    let max = Duration::new(top, 999999999)
+    let half = Duration::new(top >> 1, 999999999)
+    if max.checked_div(2) != Some(half) || max.checked_div(0) != None { return false }
+    if half.checked_mul(2) != max.checked_sub(one) { return false }
+    if max.checked_mul(0) != Some(zero) || max.checked_mul(1) != Some(max) { return false }
+    if max.checked_mul(2) != None || max.checked_mul(top) != None { return false }
+    if one.checked_mul(top) != Some(Duration::from_nanos(top)) { return false }
+    if one.checked_div(2) != Some(zero) { return false }
+    Duration::new(1, 1).checked_div(3) == Some(Duration::from_nanos(333333333))
+}
+
 fn main() {
-    println(units(), ":", ordered(), ":", arithmetic())
+    println(units(), ":", ordered(), ":", arithmetic(), ":", scaling())
 }

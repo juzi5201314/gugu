@@ -46,6 +46,17 @@ impl Duration {
         }
         Some(Self { seconds, nanoseconds: nanoseconds - rhs.nanoseconds })
     }
+    fn checked_total(nanos: u128) Option[Self] {
+        let seconds = nanos / 1000000000
+        if seconds > u128(~uint(0)) { return None }
+        Some(Self { seconds: uint(seconds), nanoseconds: uint(nanos % 1000000000) })
+    }
+    /// 按非负整数倍缩放，超过最大可表示时长返回 None。
+    pub fn checked_mul(self: &Self, factor: uint) Option[Self] =
+        Self::checked_total(self.as_nanos().checked_mul(u128(factor))?)
+    /// 按总纳秒数整除，舍去不足一纳秒的部分；除数为零返回 None。
+    pub fn checked_div(self: &Self, divisor: uint) Option[Self] =
+        Self::checked_total(self.as_nanos().checked_div(u128(divisor))?)
 }
 impl Eq for Duration {
     fn eq(self: &Self, other: &Self) bool =
