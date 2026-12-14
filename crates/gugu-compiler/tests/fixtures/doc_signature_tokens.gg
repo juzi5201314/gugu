@@ -1,0 +1,50 @@
+//! 注释中的符号和空白不是声明边界。
+
+/// 求和。
+pub /* = */ fn add(a: int, b: int) int = a + b
+
+/// 下一项。
+pub fn next(n: int) /* [ */ int { n + 1 }
+
+/// 点。
+pub struct /* = */ Point {
+    /// 横坐标。
+    pub x: /* ; */ int
+}
+
+/// 文本标识。
+pub type TextKey = (string, /* (, */ u32)
+
+impl /* } /* = */ */ Point {
+    /// 读取。
+    pub fn read(self: &Self) /* , */ int = self.x
+}
+
+/// 用户编号。
+pub const ID: /* { */ int = 42
+
+/// 行注释内的括号。
+pub fn size(
+    items: &[int], // ] ) = ;
+    extra: int
+) int = items.len() + extra
+
+comptime source {
+    std.syntax.parse_items(raw"""/// 生成的别名。
+pub type Generated = (/* ) = */ int, int)
+""")
+}
+
+comptime source {
+    std.syntax.parse_items(raw"""/// 生成的构造函数。
+pub /* = */ fn make(x: int) Point = Point { x }
+""")
+}
+
+/// 字节串。
+pub type Buffer = [byte; if "a  ] /* = b" == "a  ] /* = b" { 3 } else { 2 }]
+
+/// 另一个字节串。
+pub type CharArray = [byte; if ']' == ']' { 2 } else { 1 }]
+
+fn main() {}

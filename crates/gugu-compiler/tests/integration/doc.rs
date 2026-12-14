@@ -12,6 +12,41 @@ fn single_file(compiler: &Compiler, source: &str) -> gugu_compiler::Compilation 
 }
 
 #[test]
+fn signatures_ignore_comment_delimiters_and_keep_literal_contents() {
+    let compiler = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS);
+    let output = single_file(
+        &compiler,
+        include_str!("../fixtures/doc_signature_tokens.gg"),
+    );
+    assert!(output.is_success(), "{:?}", output.diagnostics().items());
+    let world = output.docs().expect("缺少文档");
+    let module = world.modules.iter().find(|m| m.path == "main").unwrap();
+    let signatures: Vec<_> = module
+        .items
+        .iter()
+        .flat_map(|item| std::iter::once(item).chain(&item.members))
+        .map(|item| item.signature.as_str())
+        .collect();
+    assert_eq!(
+        signatures,
+        [
+            "pub fn add(a: int, b: int) int",
+            "pub fn next(n: int) int",
+            "pub struct Point",
+            "pub x: int",
+            "impl Point { pub fn read(self: &Self) int }",
+            "pub type TextKey = (string, u32)",
+            "pub const ID: int",
+            "pub fn size( items: &[int], extra: int ) int",
+            "pub type Generated = ( int, int)",
+            "pub fn make(x: int) Point",
+            "pub type Buffer = [byte; if \"a  ] /* = b\" == \"a  ] /* = b\" { 3 } else { 2 }]",
+            "pub type CharArray = [byte; if ']' == ']' { 2 } else { 1 }]",
+        ]
+    );
+}
+
+#[test]
 fn api_docs_attach_visible_inherent_members_to_the_declared_public_type() {
     let compiler = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS);
     let output = single_file(&compiler, include_str!("../fixtures/doc_inherent.gg"));

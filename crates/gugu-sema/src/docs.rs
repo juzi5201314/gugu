@@ -13,8 +13,9 @@ use crate::ast::{
 };
 use crate::attr::{self, LintLevel};
 use crate::diagnostics::{Diagnostic, DiagnosticCode, Severity};
-use crate::source::SourceMap;
 use crate::source::Span;
+use crate::source::{SourceFileId, SourceMap};
+use crate::token::{Token, TokenKind};
 
 /// 一个 package 的公共 API 文档表；模块按模块路径稳定排序。
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -124,51 +125,77 @@ impl CodeFence {
     }
 }
 
-/// 声明签名：item 头部文本到第一个顶层 `{`、`=`、`;`、`,` 为止，空白折叠。
-fn signature_text(source_map: &SourceMap, span: &Span) -> String {
-    let Some(source) = source_map
-        .snapshot(span.file())
-        .map(|snapshot| snapshot.content())
-    else {
-        return String::new();
-    };
-    let text = &source[span.start() as usize..span.end() as usize];
-    let mut depth = 0_u32;
-    let mut cut = text.len();
-    for (offset, ch) in text.char_indices() {
-        match ch {
-            '(' | '[' => depth += 1,
-            ')' | ']' => depth = depth.saturating_sub(1),
-            '{' | '=' | ';' | ',' if depth == 0 => {
-                cut = offset;
+/// TokenBuffer 依次保存宿主文件和每个宏展开片段，偏移只在各自的文件内有序。
+struct DocSource<'a> {
+    map: &'a SourceMap,
+    path: &'a str,
+    tokens: BTreeMap<SourceFileId, &'a [Token]>,
+}
+
+impl<'a> DocSource<'a> {
+    fn new(
+        module: &'a ParsedModule,
+        map: &'a SourceMap,
+        path: &'a str,
+        fragments: Vec<SourceFileId>,
+    ) -> Self {
+        let mut tokens = BTreeMap::new();
+        if fragments.is_empty() {
+            tokens.insert(module.file.source, module.tokens.tokens.as_slice());
+        } else {
+            let files = std::iter::once(module.file.source).chain(fragments);
+            let groups = module
+                .tokens
+                .tokens
+                .split_inclusive(|token| token.kind == TokenKind::Eof);
+            tokens.extend(files.zip(groups));
+        }
+        Self { map, path, tokens }
+    }
+
+    // 只看声明的词法记号：注释中的括号不参与配对，字面量内的空白不折叠。
+    fn signature(&self, span: &Span) -> String {
+        let Some(snapshot) = self.map.snapshot(span.file()) else {
+            return String::new();
+        };
+        let Some(tokens) = self.tokens.get(&span.file()) else {
+            return String::new();
+        };
+        let start = tokens.partition_point(|token| token.start < span.start());
+        let mut text = String::new();
+        let mut depth = 0_u32;
+        let mut previous = span.start();
+        for token in &tokens[start..] {
+            if token.start >= span.end() || token.end > span.end() {
                 break;
             }
-            _ => {}
+            match token.kind {
+                TokenKind::LParen | TokenKind::LBracket => depth += 1,
+                TokenKind::RParen | TokenKind::RBracket => depth = depth.saturating_sub(1),
+                TokenKind::LBrace | TokenKind::Eq | TokenKind::Semi | TokenKind::Comma
+                    if depth == 0 =>
+                {
+                    break;
+                }
+                _ => {}
+            }
+            if previous < token.start && !text.is_empty() {
+                text.push(' ');
+            }
+            text.push_str(token.text(snapshot.content()));
+            previous = token.end;
         }
+        text
     }
-    let mut signature = String::new();
-    let mut pending_space = false;
-    for ch in text[..cut].trim().chars() {
-        if ch.is_whitespace() {
-            pending_space = true;
-            continue;
-        }
-        if pending_space && !signature.is_empty() {
-            signature.push(' ');
-        }
-        pending_space = false;
-        signature.push(ch);
-    }
-    signature
 }
 
 /// 类型别名和关联类型的右侧也是签名；函数体和常量初值仍不展示。
-fn item_signature(module: &ParsedModule, source_map: &SourceMap, item: &Item) -> String {
-    let mut signature = signature_text(source_map, &item.span);
+fn item_signature(module: &ParsedModule, source: &DocSource<'_>, item: &Item) -> String {
+    let mut signature = source.signature(&item.span);
     if let ItemKind::TypeAlias { ty: Some(ty), .. } = item.kind {
         let target = &module.arena.tys[ty.0 as usize];
         signature.push_str(" = ");
-        signature.push_str(&signature_text(source_map, &target.span));
+        signature.push_str(&source.signature(&target.span));
     }
     signature
 }
@@ -181,6 +208,15 @@ fn is_generated(module: &ParsedModule) -> bool {
 /// 收集一个 package 的公共 API 文档表；内建与生成模块不进入文档。
 pub fn world(modules: &[ParsedModule], source_map: &SourceMap) -> DocWorld {
     let mut result = DocWorld::default();
+    // 每次 parse_fragment 都保留一个独立的 EOF；派生和嵌套宏也按注册顺序追加。
+    let mut fragments = BTreeMap::<_, Vec<_>>::new();
+    for expansion in source_map.expansions() {
+        let owner = source_map.outermost_call(expansion.macro_call()).file();
+        fragments
+            .entry(owner)
+            .or_default()
+            .push(expansion.generated_source());
+    }
     for module in modules {
         if is_generated(module)
             || module
@@ -193,7 +229,12 @@ pub fn world(modules: &[ParsedModule], source_map: &SourceMap) -> DocWorld {
         let Some(snapshot) = source_map.snapshot(module.file.source) else {
             continue;
         };
-        let source_path = snapshot.logical_path().to_owned();
+        let source = DocSource::new(
+            module,
+            source_map,
+            snapshot.logical_path(),
+            fragments.remove(&module.file.source).unwrap_or_default(),
+        );
         let docs = doc_text(
             source_map,
             module.file.inner_attributes,
@@ -206,15 +247,15 @@ pub fn world(modules: &[ParsedModule], source_map: &SourceMap) -> DocWorld {
                 continue;
             }
             let item = &module.arena.items[item_id.0 as usize];
-            if let Some(doc_item) = item_doc(module, source_map, &source_path, item) {
+            if let Some(doc_item) = item_doc(module, &source, item) {
                 items.push(doc_item);
             }
         }
-        append_inherent_members(module, source_map, &source_path, &mut items);
+        append_inherent_members(module, &source, &mut items);
         result.modules.push(DocModule {
             path: module.path.clone(),
             docs,
-            source_path,
+            source_path: source.path.to_owned(),
             items,
         });
     }
@@ -224,12 +265,7 @@ pub fn world(modules: &[ParsedModule], source_map: &SourceMap) -> DocWorld {
     result
 }
 
-fn item_doc(
-    module: &ParsedModule,
-    source_map: &SourceMap,
-    source_path: &str,
-    item: &Item,
-) -> Option<DocItem> {
+fn item_doc(module: &ParsedModule, source: &DocSource<'_>, item: &Item) -> Option<DocItem> {
     if item.visibility != Visibility::Pub {
         return None;
     }
@@ -238,12 +274,10 @@ fn item_doc(
         ItemKind::Struct { body, .. } => (
             "struct",
             match body {
-                StructBody::Newtype(field) => field_doc(module, source_map, source_path, field)
-                    .into_iter()
-                    .collect(),
-                StructBody::Record(fields) => {
-                    field_members(module, source_map, source_path, *fields)
+                StructBody::Newtype(field) => {
+                    field_doc(module, source, field).into_iter().collect()
                 }
+                StructBody::Record(fields) => field_members(module, source, *fields),
             },
         ),
         ItemKind::Enum { variants, .. } => (
@@ -252,19 +286,16 @@ fn item_doc(
                 .map(|variant| DocItem {
                     name: module.tokens.intern.get_str(variant.name).to_owned(),
                     kind: "variant",
-                    signature: signature_text(source_map, &variant.span),
-                    docs: doc_text(source_map, variant.attributes, &module.arena.attrs)
+                    signature: source.signature(&variant.span),
+                    docs: doc_text(source.map, variant.attributes, &module.arena.attrs)
                         .unwrap_or_default(),
-                    source_path: source_path.to_owned(),
-                    line: source_map.outermost_call(&variant.name_span).line(),
+                    source_path: source.path.to_owned(),
+                    line: source.map.outermost_call(&variant.name_span).line(),
                     members: Vec::new(),
                 })
                 .collect(),
         ),
-        ItemKind::Union { fields, .. } => (
-            "union",
-            field_members(module, source_map, source_path, *fields),
-        ),
+        ItemKind::Union { fields, .. } => ("union", field_members(module, source, *fields)),
         ItemKind::TypeAlias { .. } => ("type", Vec::new()),
         ItemKind::Const { .. } => ("const", Vec::new()),
         ItemKind::Static { .. } => ("static", Vec::new()),
@@ -275,7 +306,7 @@ fn item_doc(
                 .iter()
                 .filter(|id| module.configured.item_active(**id))
                 .map(|id| &module.arena.items[id.0 as usize])
-                .filter_map(|member| associated_doc(module, source_map, source_path, member))
+                .filter_map(|member| associated_doc(module, source, member))
                 .collect(),
         ),
         _ => return None,
@@ -284,32 +315,29 @@ fn item_doc(
     Some(DocItem {
         name: module.tokens.intern.get_str(name).to_owned(),
         kind,
-        signature: item_signature(module, source_map, item),
-        docs: doc_text(source_map, item.attributes, &module.arena.attrs).unwrap_or_default(),
-        source_path: source_path.to_owned(),
-        line: source_map
+        signature: item_signature(module, source, item),
+        docs: doc_text(source.map, item.attributes, &module.arena.attrs).unwrap_or_default(),
+        source_path: source.path.to_owned(),
+        line: source
+            .map
             .outermost_call(item.name_span.as_ref().unwrap_or(&item.span))
             .line(),
         members,
     })
 }
 
-fn field_doc(
-    module: &ParsedModule,
-    source_map: &SourceMap,
-    source_path: &str,
-    field: &Field,
-) -> Option<DocItem> {
+fn field_doc(module: &ParsedModule, source: &DocSource<'_>, field: &Field) -> Option<DocItem> {
     if field.visibility != Visibility::Pub {
         return None;
     }
     Some(DocItem {
         name: module.tokens.intern.get_str(field.name?).to_owned(),
         kind: "field",
-        signature: signature_text(source_map, &field.span),
-        docs: doc_text(source_map, field.attributes, &module.arena.attrs).unwrap_or_default(),
-        source_path: source_path.to_owned(),
-        line: source_map
+        signature: source.signature(&field.span),
+        docs: doc_text(source.map, field.attributes, &module.arena.attrs).unwrap_or_default(),
+        source_path: source.path.to_owned(),
+        line: source
+            .map
             .outermost_call(field.name_span.as_ref().unwrap_or(&field.span))
             .line(),
         members: Vec::new(),
@@ -352,23 +380,17 @@ pub fn active_variants(
 
 fn field_members(
     module: &ParsedModule,
-    source_map: &SourceMap,
-    source_path: &str,
+    source: &DocSource<'_>,
     fields: AstRange<Field>,
 ) -> Vec<DocItem> {
     active_fields(module, fields)
-        .filter_map(|field| field_doc(module, source_map, source_path, field))
+        .filter_map(|field| field_doc(module, source, field))
         .collect()
 }
 
 // 固有 impl 本身没有名字和 pub 可见性。先收齐公共类型，再按实现块顺序追加公开成员，
 // 这样 impl 可以先于类型声明，字段/变体的顺序也不会改变。
-fn append_inherent_members(
-    module: &ParsedModule,
-    source_map: &SourceMap,
-    source_path: &str,
-    entries: &mut [DocItem],
-) {
+fn append_inherent_members(module: &ParsedModule, source: &DocSource<'_>, entries: &mut [DocItem]) {
     let mut owners: BTreeMap<_, _> = entries
         .iter_mut()
         .filter(|entry| matches!(entry.kind, "struct" | "enum" | "union" | "type"))
@@ -402,12 +424,12 @@ fn append_inherent_members(
         let Some(members) = owners.get_mut(module.tokens.intern.get_str(target.name)) else {
             continue;
         };
-        let header = item_signature(module, source_map, item);
+        let header = item_signature(module, source, item);
         for id in items.as_slice(&module.arena.item_ids) {
             let member = &module.arena.items[id.0 as usize];
             if module.configured.item_active(*id)
                 && member.visibility == Visibility::Pub
-                && let Some(mut doc) = associated_doc(module, source_map, source_path, member)
+                && let Some(mut doc) = associated_doc(module, source, member)
             {
                 doc.signature = format!("{header} {{ {} }}", doc.signature);
                 members.push(doc);
@@ -416,12 +438,7 @@ fn append_inherent_members(
     }
 }
 
-fn associated_doc(
-    module: &ParsedModule,
-    source_map: &SourceMap,
-    source_path: &str,
-    member: &Item,
-) -> Option<DocItem> {
+fn associated_doc(module: &ParsedModule, source: &DocSource<'_>, member: &Item) -> Option<DocItem> {
     let kind = match &member.kind {
         ItemKind::Function(_) => "method",
         ItemKind::Const { .. } => "const",
@@ -431,10 +448,11 @@ fn associated_doc(
     Some(DocItem {
         name: module.tokens.intern.get_str(member.name?).to_owned(),
         kind,
-        signature: item_signature(module, source_map, member),
-        docs: doc_text(source_map, member.attributes, &module.arena.attrs).unwrap_or_default(),
-        source_path: source_path.to_owned(),
-        line: source_map
+        signature: item_signature(module, source, member),
+        docs: doc_text(source.map, member.attributes, &module.arena.attrs).unwrap_or_default(),
+        source_path: source.path.to_owned(),
+        line: source
+            .map
             .outermost_call(member.name_span.as_ref().unwrap_or(&member.span))
             .line(),
         members: Vec::new(),
