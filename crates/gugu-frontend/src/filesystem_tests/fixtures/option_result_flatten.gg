@@ -1,0 +1,44 @@
+//! 合并最外两层时须保留其它嵌套和原错误。
+use std.io.{println}
+
+fn maybe[T](x: Option[Option[T]]) Option[T] = x.flatten()
+fn attempt[T, E](x: Result[Result[T, E], E]) Result[T, E] = x.flatten()
+
+fn optional() int {
+    let a: Option[Option[int]] = Some(Some(8))
+    let b: Option[Option[int]] = Some(None)
+    let c: Option[Option[int]] = None
+    let nested: Option[Option[Option[int]]] = Some(Some(None))
+    if maybe(a) != Some(8) || maybe(b) != None || maybe(c) != None {
+        return -1
+    }
+    if nested.flatten() != Some(None) || nested.flatten().flatten() != None {
+        return -2
+    }
+    let choose = fn(x: int) Option[int] = if x > 2 {
+        Some(x + 1)
+    } else {
+        None
+    }
+    if a.flatten().map(choose).flatten() != maybe(a).and_then(choose) {
+        return -3
+    }
+    a.flatten().map(choose).flatten().unwrap_or(-4)
+}
+
+fn fallible(input: Result[Result[int, string], string]) Result[int, string] {
+    let x = attempt(input)?
+    Ok(x + 1)
+}
+
+fn nested_errors() bool {
+    let a: Result[Result[Option[int], Option[int]], Option[int]] = Ok(Err(None))
+    let b: Result[Result[Option[int], Option[int]], Option[int]] = Err(Some(4))
+    let c: Result[Result[Option[int], Option[int]], Option[int]] = Ok(Ok(None))
+    a.flatten() == Err(None) && b.flatten() == Err(Some(4)) && c.flatten() == Ok(None)
+}
+
+fn main() {
+    println(optional(), ":", fallible(Ok(Ok(41))), ":", fallible(Ok(Err("inner"))), ":",
+        fallible(Err("outer")), ":", nested_errors())
+}

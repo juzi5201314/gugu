@@ -118,6 +118,11 @@ trait Error {
 | `Some(Ok(value))` | `Ok(Some(value))` |
 | `Some(Err(error))` | `Err(error)` |
 
+`flatten()` 按值合并同类容器的最外两层。
+
+- `Option[Option[T]]` 返回 `Option[T]`。`Some(inner)` 返回 `inner`，外层为 `None` 也返回 `None`。
+- `Result[Result[T, E], E]` 返回 `Result[T, E]`。`Ok(inner)` 返回 `inner`，外层为 `Err(error)` 时保留该错误。两层错误类型必须相同，不做隐式转换。
+
 `Option[T]` 与 `Result[T, E]` 的 `unwrap_or(default: T)` 返回 `Some` 或 `Ok` 内的值，遇到 `None` 或 `Err` 时返回 `default`。与普通方法调用一样，即使最终不用默认值，调用前也会对默认实参求值一次。
 
 `unwrap_or_else` 只在缺值或失败时调用一次回退函数。`Option[T]` 接受 `fn() T`；`Result[T, E]` 接受 `fn(E) T`，回退函数收到 `Err` 中的错误。两种方法都按值接收容器并返回 `T`，不展开内层的 `Option` 或 `Result`。

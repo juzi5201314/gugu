@@ -123,6 +123,8 @@ fn main() {
 
 回调返回普通值时用 `map`；回调本身也可能失败、希望直接获得它的 `Option` 或 `Result` 时用 `and_then`。例如，昵称字段可能缺失，也可能是空白。下面第一行的 `Some(None)` 区分“提供了字段，但去掉空白后没有内容”和“没提供字段”；第二行的 `None` 把这两种情况合并。第三行的长度按 UTF-8 字节计算。
 
+已有两层 `Option` 或错误类型相同的两层 `Result` 时，用 `flatten()` 合并一层。比如 `Some(Some(None))` 的类型是 `Option[Option[Option[int]]]` 时，合并一次得到 `Some(None)`，再合并一次才是 `None`。若回调返回同类容器，`value.map(f).flatten()` 的结果和 `value.and_then(f)` 相同。
+
 ```gugu
 //! 将可选字段转换为长度，并保留缺失状态。
 use std.io.{println}

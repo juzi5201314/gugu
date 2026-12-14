@@ -59,3 +59,10 @@ impl[T, E] Option[Result[T, E]] {
         }
     }
 }
+
+impl[T] Option[Option[T]] {
+    /// 只合并最外两层，任一层为 None 时返回 None。
+    pub fn flatten(self: Self) Option[T] {
+        match self { Some(inner) => inner, None => None }
+    }
+}

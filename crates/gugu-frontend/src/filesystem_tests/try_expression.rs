@@ -54,6 +54,15 @@ fn transpose_preserves_missing_success_and_error_in_both_directions() {
 }
 
 #[test]
+fn flatten_merges_one_layer_and_propagates_the_original_error() {
+    let actual = super::printing::output(include_str!("fixtures/option_result_flatten.gg"), &[]);
+    assert_eq!(
+        actual,
+        [(1, b"9:Ok(42):Err(\"inner\"):Err(\"outer\"):true\n".to_vec())]
+    );
+}
+
+#[test]
 fn variant_predicates_only_inspect_the_outer_tag_and_keep_payloads_accessible() {
     let output: Vec<_> =
         super::printing::output(include_str!("fixtures/variant_predicates.gg"), &[])

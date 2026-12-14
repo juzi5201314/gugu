@@ -63,3 +63,10 @@ impl[T, E] Result[Option[T], E] {
         }
     }
 }
+
+impl[T, E] Result[Result[T, E], E] {
+    /// 只合并同一错误类型的两层结果，保留先遇到的错误。
+    pub fn flatten(self: Self) Result[T, E] {
+        match self { Ok(inner) => inner, Err(error) => Err(error) }
+    }
+}
