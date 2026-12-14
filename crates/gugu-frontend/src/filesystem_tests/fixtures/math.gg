@@ -1,3 +1,4 @@
+//! 整数位宽、进制转换、舍入和数值解析边界。
 use std.math.{ParseIntError}
 
 fn parsed[T](result: Result[T, ParseIntError]) T {
@@ -132,6 +133,20 @@ fn radix_limits() bool {
     true
 }
 
+fn radix_groups() bool {
+    let hex = (u128(1) << 64) + 1
+    let decimal: i128 = -1000000000000000000000000000000000007
+    let base36: u128 = 22452257707354557240087211123792674851
+    if parsed(hex.format_radix(16)) != "10000000000000001" { return false }
+    if parsed(decimal.format_radix(10)) != "-1000000000000000000000000000000000007" { return false }
+    if parsed(base36.format_radix(36)) != "100000000000000000000000z" { return false }
+    if parsed(u8(0).format_radix(2)) != "0" { return false }
+    match i128(1).format_radix(37) {
+        Err(ParseIntError::InvalidRadix) => true,
+        _ => false,
+    }
+}
+
 fn radix_binary() bool {
     let max = ~u128(0)
     let text = parsed(max.format_radix(2))
@@ -213,6 +228,7 @@ fn main() {
     _ = bits_and_radix()
     _ = radix_limits()
     _ = radix_binary()
+    _ = radix_groups()
     _ = square_root(2.0)
     _ = square_root32(2.0)
     _ = rounding(2.5)

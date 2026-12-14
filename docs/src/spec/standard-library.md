@@ -1419,6 +1419,7 @@ fn panic(message: string) !
 非零除数下，有符号商向零截断，余数为零或与被除数同号。例如 `int(-19).checked_div(4)` 得到 `Some(-4)`，对应的 `checked_rem(4)` 得到 `Some(-3)`。
 
 进制格式化使用小写 `a` 到 `z` 表示 10 到 35，不添加进制前缀、正号或多余的前导零；零输出 `0`，负值用 `-` 加绝对值，即使是对应类型的最小值。相同进制下，格式化结果可以由该整数类型原样解析。解析接受大小写字母，恰好等于类型上界或下界的值不会溢出。
+格式化只去掉整个数字左侧的多余零，不省去中间或末尾的零。例如 `((u128(1) << 64) + 1).format_radix(16)` 得到 `Ok("10000000000000001")`。
 
 浮点接口至少包括 abs、copysign、floor、ceil、trunc、round、round_ties_even、fract、sqrt、cbrt、hypot、pow、exp/exp2/expm1、ln/log2/log10/log1p、sin/cos/tan、asin/acos/atan/atan2、sinh/cosh/tanh、asinh/acosh/atanh、erf/erfc、gamma/lgamma，以及 e、pi、tau、sqrt2 和相应常量。基本算术遵循 IEEE 754；超越函数对有限结果的误差不超过 1 ulp，NaN、infinity、signed zero 与 domain error 由函数的 IEEE 规则决定，不返回 Result。
 

@@ -27,6 +27,7 @@ fn integer_math_preserves_width_overflow_and_radix_contracts() {
         "bits_and_radix",
         "radix_limits",
         "radix_binary",
+        "radix_groups",
         "error_equality",
         "numeric_errors",
     ] {

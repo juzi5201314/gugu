@@ -210,6 +210,19 @@ fn parse_integer(text: string, radix: uint, bits: uint, signed: bool) Result[u12
     Ok(if negative { (u128(0) - value) & mask(bits) } else { value })
 }
 
+// 从缓冲末端写一个机器字。低位整组要补足前导零，最高组至少写一位。
+fn write_radix_word(data: &[byte], end: int, word: uint, radix: uint, width: int) int {
+    let cursor = end
+    loop {
+        let quotient = word / radix
+        let digit = word - quotient * radix
+        cursor -= 1
+        data[cursor] = byte(if digit < 10 { digit + 48 } else { digit + 87 })
+        word = quotient
+        if word == 0 && cursor <= end - width { return cursor }
+    }
+}
+
 // 128 字节的定长数字缓冲只在本次格式化中初始化，后续通过切片读取。
 #[allow(large_copy)]
 fn format_integer(value: u128, radix: uint, bits: uint, signed: bool) Result[string, ParseIntError] {
@@ -219,13 +232,21 @@ fn format_integer(value: u128, radix: uint, bits: uint, signed: bool) Result[str
     // 任意 128 位整数的绝对值最多 128 个二进制数字，符号单独作为文本前缀。
     let data: [byte; 128] = [0; 128]
     let cursor = 128
-    loop {
-        let (quotient, digit) = divide_small(value, radix)
-        cursor -= 1
-        data[cursor] = byte(if digit < 10 { digit + 48 } else { digit + 87 })
-        value = quotient
-        if value == 0 { break }
+    if value >> 64 != 0 {
+        // 选取不超过 2^32 的最大 radix 幂，满足 divide_small 的短除前提。
+        let base = radix
+        let digits = 1
+        while base * radix <= 0x100000000 {
+            base *= radix
+            digits += 1
+        }
+        while value >> 64 != 0 {
+            let (quotient, part) = divide_small(value, base)
+            cursor = write_radix_word(&data, cursor, part, radix, digits)
+            value = quotient
+        }
     }
+    cursor = write_radix_word(&data, cursor, uint(value), radix, 1)
     // 复用文本层的 UTF-8 拼接入口；此处写入的数字和负号全是 ASCII。
     let view: &[byte] = &data
     let minus: [byte; 1] = [45]
