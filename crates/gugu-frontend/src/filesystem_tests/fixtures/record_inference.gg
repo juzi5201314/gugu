@@ -1,0 +1,31 @@
+//! 记录实参先由字段确定类型，也能利用返回位置和后续使用。
+use std.io.{println}
+
+struct Cell[T] { value: T }
+struct Block[T, comptime N: int] { items: [T; N] }
+struct Tag[comptime N: int] { id: int }
+enum Choice[T] { Other(int), Rec { value: T } }
+enum Page[T, comptime N: int] { Empty, Data { items: [T; N] } }
+
+fn keep[T](x: T) T = x
+fn choose[T](x: T, _y: T) T = x
+fn known(x: Tag[7]) int = x.id
+fn width[T, comptime N: int](_b: Block[T, N]) int = N
+fn read[T](c: Choice[T]) T {
+    match c { Choice::Rec { value } => value, _ => panic("record") }
+}
+fn length[T, comptime N: int](_p: Page[T, N]) int = N
+
+fn main() {
+    let nested = keep(Cell { value: Cell { value: 7 } })
+    let first = Cell[byte] { value: 21 }
+    let pair = choose(first, Cell { value: 255 })
+    let tagged = keep(Tag { id: 14 })
+    println(nested.value.value, ":", pair.value, ":", known(tagged))
+
+    let rows = Vec::new()
+    rows.push(Choice::Rec { value: "茶" })
+    let block = keep(Block { items: [2, 3, 7] })
+    let page = Page::Data { items: [4; 5] }
+    println(read(rows[0]), ":", width(block), ":", length(page))
+}

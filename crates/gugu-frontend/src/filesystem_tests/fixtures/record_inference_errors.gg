@@ -1,0 +1,12 @@
+//! 省略记录实参不允许丢掉缺失的常量或绕过字段类型。
+struct Cell[T] { value: T }
+struct Tag[comptime N: int] { id: int }
+fn keep[T](x: T) T = x
+fn choose[T](x: T, _y: T) T = x
+
+fn missing() { _ = keep(Tag { id: 2 }) }
+fn conflict() {
+    let x = Cell[int] { value: 2 }
+    _ = choose(x, Cell { value: true })
+}
+fn main() { missing(); conflict() }

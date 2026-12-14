@@ -1,5 +1,39 @@
 use super::*;
 impl Checker<'_, '_> {
+    // 形参可能还是待推断的 T，也可能已从更早的实参得到了具体类型。
+    // 前者不能遮住源码中的构造器，后者则要继续约束字段里的字面量。
+    fn record_target(&mut self, parts: &[&str], expected: Option<&Ty>) -> Option<Ty> {
+        if let Some(ty) = expected.map(|ty| self.resolve(ty))
+            && !matches!(ty, Ty::Var(_) | Ty::Dyn(_) | Ty::Opaque(..))
+        {
+            return Some(ty);
+        }
+        let model = self.model;
+        let nominal = |path: &[&str]| {
+            model
+                .resolve(self.module, path)
+                .ok()
+                .and_then(|def| model.nominal_index(def))
+        };
+        let index = nominal(parts)
+            .filter(|&id| !model.nominal[id].is_enum)
+            .or_else(|| {
+                let (&name, prefix) = parts.split_last()?;
+                if prefix.is_empty() {
+                    return None;
+                }
+                let index = nominal(prefix)?;
+                let owner = &model.nominal[index];
+                (owner.is_enum
+                    && owner
+                        .variants
+                        .iter()
+                        .any(|ctor| ctor.record && ctor.name == name))
+                .then_some(index)
+            })?;
+        Some(model.inferred_nominal(index, || self.fresh()))
+    }
+
     pub(super) fn construct(
         &mut self,
         path: PathId,
@@ -32,16 +66,12 @@ impl Checker<'_, '_> {
                 }
             }
         } else if let Some(ty) = self.explicit_constructor_type(path, span) {
+            if ty == Ty::Error {
+                return ty;
+            }
             Some(ty)
-        } else if expected.is_some() {
-            expected.cloned()
         } else {
-            let model = self.model;
-            model
-                .resolve(self.module, &parts)
-                .ok()
-                .and_then(|definition| model.nominal_index(definition))
-                .map(|index| model.inferred_nominal(index, || self.fresh()))
+            self.record_target(&parts, expected)
         };
         if parts == ["Self"]
             && let Some(Ty::Named(index, _)) = &target

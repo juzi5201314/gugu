@@ -29,6 +29,45 @@ fn check_frontend_error(source: &str, needle: &str) {
 }
 
 #[test]
+fn record_arguments_and_qualified_variants_infer_types_and_lengths_from_fields() {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/record_inference.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    assert_eq!(
+        run_stdout(&compiled, "main"),
+        "7:21:14\n茶:3:5\n".as_bytes()
+    );
+}
+
+#[test]
+fn record_arguments_still_reject_missing_lengths_and_conflicting_field_types() {
+    let compiled = Compiler::shared().compile_sema_for_test(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/record_inference_errors.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(!compiled.is_success());
+    let mut messages: Vec<_> = compiled
+        .diagnostics()
+        .items()
+        .iter()
+        .map(|diagnostic| diagnostic.message())
+        .collect();
+    messages.sort_unstable();
+    assert_eq!(
+        messages,
+        ["声明中的类型变量未能唯一收敛", "类型不一致：bool 与 int"]
+    );
+}
+
+#[test]
 fn nominal_const_parameters_stay_typed_until_associated_calls_are_constrained() {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",
