@@ -29,6 +29,45 @@ fn check_frontend_error(source: &str, needle: &str) {
 }
 
 #[test]
+fn nominal_const_arguments_share_inference_with_arrays_and_expected_results() {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/nominal_const_args.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    assert_eq!(
+        run_stdout(&compiled, "main"),
+        b"3:9:7:3:8\n3:9:3:9\n42:6:0\n10:3:7\n"
+    );
+}
+
+#[test]
+fn nominal_const_arguments_reject_conflicts_and_unconstrained_calls() {
+    let compiled = Compiler::shared().compile_sema_for_test(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/nominal_const_args_invalid.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(!compiled.is_success());
+    let mut messages: Vec<_> = compiled
+        .diagnostics()
+        .items()
+        .iter()
+        .map(|diagnostic| diagnostic.message())
+        .collect();
+    messages.sort_unstable();
+    assert_eq!(
+        messages,
+        ["声明中的类型变量未能唯一收敛", "类型不一致：3 与 2"]
+    );
+}
+
+#[test]
 fn const_generics_runtime_dependent_and_early_contracts() {
     let source = r#"
 use std.io.{println}

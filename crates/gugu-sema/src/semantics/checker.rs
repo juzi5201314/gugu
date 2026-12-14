@@ -479,9 +479,18 @@ impl<'m, 'a> Checker<'m, 'a> {
         }
     }
 
+    // 选择方法时，待定的常量仍要按常量形参匹配。只在两个实参槽
+    // 真正建立约束时，将常量占位符解开成与数组长度共用的推断变量。
+    fn relation_input(&mut self, ty: &Ty) -> Ty {
+        match self.normalized(ty) {
+            Ty::Const(length) => self.length_type(&length),
+            ty => ty,
+        }
+    }
+
     fn relate(&mut self, actual: &Ty, expected: &Ty, span: &Span, coercion: bool) -> Ty {
-        let a = self.normalized(actual);
-        let b = self.normalized(expected);
+        let a = self.relation_input(actual);
+        let b = self.relation_input(expected);
         if a == Ty::Error || b == Ty::Error {
             // 暂不绑定错误类型：后续实参或返回位置仍能确定该变量。
             if let (Ty::Error, Ty::Var(id)) = (&a, &b) {

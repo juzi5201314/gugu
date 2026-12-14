@@ -4,12 +4,7 @@ use super::*;
 
 impl Checker<'_, '_> {
     pub(super) fn length_type(&self, length: &super::super::model::ArrayLength) -> Ty {
-        use super::super::model::ArrayLength;
-        if let ArrayLength::Param(name) = length
-            && let Some(id) = name
-                .strip_prefix("$const-var:")
-                .and_then(|s| s.parse().ok())
-        {
+        if let Some(id) = length.inference_var() {
             return self.resolve(&Ty::Var(id));
         }
         Ty::Const(length.clone())
@@ -21,6 +16,7 @@ impl Checker<'_, '_> {
     ) -> super::super::model::ArrayLength {
         match self.length_type(length) {
             Ty::Const(value) => value,
+            Ty::Var(id) => super::super::model::ArrayLength::inferred(id),
             _ => length.clone(),
         }
     }

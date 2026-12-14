@@ -79,10 +79,11 @@ impl Ty {
     pub(in super::super) fn any_inference(&self, visit: &mut impl FnMut(u32) -> bool) -> bool {
         match self {
             Self::Var(id) => visit(*id),
+            Self::Const(n) => n.inference_var().is_some_and(visit),
+            Self::Array(ty, n) => ty.any_inference(visit) || n.inference_var().is_some_and(visit),
             Self::Ref(ty)
             | Self::Ptr(ty)
             | Self::Slice(ty)
-            | Self::Array(ty, _)
             | Self::Option(ty)
             | Self::Chan(ty)
             | Self::Join(ty)

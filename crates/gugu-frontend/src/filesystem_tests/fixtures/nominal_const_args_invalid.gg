@@ -1,0 +1,9 @@
+//! 冲突、证据不足和非法参数仍然要报错。
+struct Tag[comptime N: int] { id: int }
+fn make[comptime N: int]() Tag[N] = Tag[N] { id: 1 }
+fn same[comptime N: int](_a: Tag[N], _b: Tag[N]) int = N
+
+fn main() {
+    _ = same(Tag[2] { id: 0 }, Tag[3] { id: 0 })
+    _ = make()
+}

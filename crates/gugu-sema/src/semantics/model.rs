@@ -132,6 +132,13 @@ impl<'a> Model<'a> {
         self.name_fingerprint
     }
     pub fn describe(&self, ty: &Ty) -> String {
+        let length = |n: &ArrayLength| {
+            if n.inference_var().is_some() {
+                "_".to_owned()
+            } else {
+                n.to_string()
+            }
+        };
         let list = |types: &[Ty]| {
             types
                 .iter()
@@ -176,8 +183,8 @@ impl<'a> Model<'a> {
             Ty::Ptr(t) => format!("*{}", self.describe(t)),
             Ty::MaybeUninit(t) => format!("MaybeUninit[{}]", self.describe(t)),
             Ty::Slice(t) => format!("[{}]", self.describe(t)),
-            Ty::Array(t, n) => format!("[{}; {n}]", self.describe(t)),
-            Ty::Const(n) => n.to_string(),
+            Ty::Array(t, n) => format!("[{}; {}]", self.describe(t), length(n)),
+            Ty::Const(n) => length(n),
             Ty::Tuple(ts) => format!("({}{})", list(ts), if ts.len() == 1 { "," } else { "" }),
             Ty::Function(ts, ret) => format!("fn({}) {}", list(ts), self.describe(ret)),
             Ty::Callable(id, arguments, signature) => {

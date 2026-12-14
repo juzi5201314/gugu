@@ -1,11 +1,22 @@
 use super::*;
 
 impl ArrayLength {
+    pub(in super::super) fn inferred(id: u32) -> Self {
+        Self::Param(format!("$const-var:{id}"))
+    }
+
+    pub(in super::super) fn inference_var(&self) -> Option<u32> {
+        let Self::Param(name) = self else {
+            return None;
+        };
+        name.strip_prefix("$const-var:")?.parse().ok()
+    }
+
     pub fn substitute(&self, bindings: &BTreeMap<String, Ty>) -> Self {
         match self {
             Self::Param(name) => match bindings.get(name) {
                 Some(Ty::Const(value)) => value.clone(),
-                Some(Ty::Var(id)) => Self::Param(format!("$const-var:{id}")),
+                Some(Ty::Var(id)) => Self::inferred(*id),
                 _ => self.clone(),
             },
             Self::Known(_) => self.clone(),

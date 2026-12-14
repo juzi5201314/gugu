@@ -1,0 +1,36 @@
+//! 名义类型的编译期实参与数组长度共同约束同一变量。
+use std.collections.{SmallVec}
+use std.io.{println}
+
+struct Tag[comptime N: int] { id: int }
+struct Packet[T, comptime N: int] { value: T }
+enum Choice[comptime N: int] { Hit(int), Miss }
+
+fn make[comptime N: int]() Tag[N] = Tag[N] { id: 7 }
+fn size[comptime N: int](_tag: Tag[N]) int = N
+fn both[comptime N: int](_x: Tag[N], _y: Tag[N]) int = N
+fn paired[comptime N: int](_x: Tag[N], _a: [int; N]) int = N
+fn reversed[comptime N: int](_a: [byte; N], _x: Tag[N]) int = N
+fn run[comptime M: int](value: Tag[M]) int = size(value)
+fn cap[comptime N: int](_v: SmallVec[int, N]) int = N
+fn width[T, comptime N: int](_p: Packet[T, N]) int = N
+fn which[comptime N: int](_v: Choice[N]) int = N
+
+impl[comptime N: int] Tag[N] {
+    fn score(self: &Self) int = self.id + N
+    fn repeat(self: &Self) [int; N] = [self.id; N]
+}
+
+fn main() {
+    let x = Tag[3] { id: 4 }
+    let y: Tag[9] = make()
+    let p = Packet[bool, 42] { value: true }
+    let s = SmallVec[int, 8]::new()
+    println(size(x), ":", size(y), ":", y.id, ":", run(x), ":", cap(s))
+    println(both(make(), x), ":", both(y, make()), ":", paired(x, [7; 3]), ":", reversed([byte(5); 9], y))
+    println(width(p), ":", which(Choice[6]::Hit(7)), ":", size(make::[0]()))
+    let later = make()
+    let score = later.score()
+    let data: [int; 3] = later.repeat()
+    println(score, ":", data.len(), ":", data[2])
+}
