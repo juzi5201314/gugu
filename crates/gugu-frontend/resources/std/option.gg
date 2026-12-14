@@ -29,6 +29,17 @@ impl[T] Option[T] {
         match self { Some(value) => Ok(value), None => Err(error()) }
     }
 
+    /// 只在 Some 时调用一次谓词，None 直接返回 false。
+    pub fn is_some_and[F: Fn(T) bool](self: Self, predicate: F) bool {
+        match self { Some(value) => predicate(value), None => false }
+    }
+
+    /// 保留满足谓词的 Some，不改变值本身；None 不调用谓词。
+    pub fn filter[F: Fn(T) bool](self: Self, predicate: F) Self {
+        if let Some(value) = self && predicate(value) { return self }
+        None
+    }
+
     /// 有值时返回 true，不读取或比较 Some 中的值。
     pub fn is_some(self: &Self) bool {
         match *self { Some(_) => true, None => false }

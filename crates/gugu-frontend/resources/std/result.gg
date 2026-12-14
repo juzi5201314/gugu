@@ -24,6 +24,16 @@ impl[T, E] Result[T, E] {
         match self { Ok(value) => Ok(value), Err(error) => Err(convert(error)) }
     }
 
+    /// 只在 Ok 时把成功值交给谓词，Err 直接返回 false。
+    pub fn is_ok_and[F: Fn(T) bool](self: Self, predicate: F) bool {
+        match self { Ok(value) => predicate(value), Err(_) => false }
+    }
+
+    /// 只在 Err 时把错误交给谓词，Ok 直接返回 false。
+    pub fn is_err_and[F: Fn(E) bool](self: Self, predicate: F) bool {
+        match self { Ok(_) => false, Err(error) => predicate(error) }
+    }
+
     /// 成功时返回 true，不读取或比较 Ok 中的值。
     pub fn is_ok(self: &Self) bool {
         match *self { Ok(_) => true, Err(_) => false }

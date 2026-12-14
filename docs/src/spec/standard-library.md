@@ -87,6 +87,17 @@ trait Error {
 
 只需判断外层变体时，`Option[T]` 提供 `is_some()` 和 `is_none()`，`Result[T, E]` 提供 `is_ok()` 和 `is_err()`。它们接收 `&Self`，返回 `bool`；匹配相应变体时为真，不比较载荷，也不要求 `T` 或 `E` 实现相等比较。
 
+若还要检查载荷，可用下面的固有方法。它们按值接收容器。谓词实参与普通调用一样求值；只有外层变体匹配时才调用一次谓词，不展开嵌套容器。
+
+| 接收者 | 方法 | 匹配的变体 | 不匹配时 |
+| --- | --- | --- | --- |
+| `Option[T]` | `is_some_and(f: fn(T) bool)` | `Some(v)` 返回 `f(v)` | `false` |
+| `Result[T, E]` | `is_ok_and(f: fn(T) bool)` | `Ok(v)` 返回 `f(v)` | `false` |
+| `Result[T, E]` | `is_err_and(f: fn(E) bool)` | `Err(e)` 返回 `f(e)` | `false` |
+| `Option[T]` | `filter(f: fn(T) bool)` | `Some(v)` 在 `f(v)` 为真时保留原值，否则返回 `None` | `None` |
+
+`filter` 返回 `Option[T]`，不额外调用 `clone`。传给谓词的引用或共享句柄仍然指向原来的对象。
+
 `?` 仍按[表达式与语句](expressions.md)要求传播相同错误类型。可以先用下列固有方法显式转换，再用 `?`；标准库不提供隐式错误装箱。
 
 | 接收者 | 方法 | 结果 |

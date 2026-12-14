@@ -1,0 +1,80 @@
+//! 仅在外层变体相符时检查载荷；筛选保留原来的值。
+use std.io.{println}
+
+struct Tag {
+    name: string
+}
+
+fn option_cases() int {
+    let calls = 0
+    let keep = fn(v: Tag) bool {
+        calls += 1
+        v.name.trim().len() > 0
+    }
+    let none: Option[Tag] = None
+    let blank = Some(Tag {
+        name: "  "
+    })
+    let entry = Some(Tag {
+        name: " 茶 "
+    })
+    if none.is_some_and(keep) || none.filter(keep).is_some() {
+        return -1
+    }
+    if blank.is_some_and(keep) || blank.filter(keep).is_some() {
+        return -2
+    }
+    let Some(old) = entry.filter(keep) else {
+        return -3
+    }
+    if old.name != " 茶 " || !entry.is_some_and(keep) {
+        return -4
+    }
+    calls
+}
+
+fn result_cases() int {
+    let calls = 0
+    let positive = fn(n: int) bool {
+        calls += 1;
+        n > 0
+    }
+    let missing = fn(err: Tag) bool {
+        calls += 10;
+        err.name == "空"
+    }
+    let good: Result[int, Tag] = Ok(2)
+    let bad: Result[int, Tag] = Err(Tag {
+        name: "空"
+    })
+    if !good.is_ok_and(positive) || good.is_err_and(missing) {
+        return -1
+    }
+    if bad.is_ok_and(positive) || !bad.is_err_and(missing) {
+        return -2
+    }
+    if good.unwrap_or(0) != 2 || bad.is_err_and(fn(e: Tag) bool = e.name == "错") {
+        return -3
+    }
+    calls
+}
+
+fn nested() int {
+    let wrapped: Option[Option[int]] = Some(None)
+    let missing = fn(value: Option[int]) bool = value.is_none()
+    if !wrapped.is_some_and(missing) || wrapped.filter(missing) != Some(None) {
+        return -1
+    }
+    let values = Vec[int]::new()
+    let kept = Some(values).filter(fn(v: Vec[int]) bool {
+        v.push(9)
+        true
+    })
+    if !kept.is_some_and(fn(v: Vec[int]) bool = v.get(0) == Some(9)) {
+        return -2
+    }
+    values.len()
+}
+fn main() {
+    println(option_cases(), ":", result_cases(), ":", nested())
+}

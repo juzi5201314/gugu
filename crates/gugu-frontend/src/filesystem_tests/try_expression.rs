@@ -36,6 +36,12 @@ fn explicit_error_conversion_keeps_successes_and_only_calls_needed_callbacks() {
 }
 
 #[test]
+fn variant_conditions_only_test_matching_payloads_and_filter_retains_original_values() {
+    let actual = super::printing::output(include_str!("fixtures/variant_conditions.gg"), &[]);
+    assert_eq!(actual, [(1, b"4:11:1\n".to_vec())]);
+}
+
+#[test]
 fn variant_predicates_only_inspect_the_outer_tag_and_keep_payloads_accessible() {
     let output: Vec<_> =
         super::printing::output(include_str!("fixtures/variant_predicates.gg"), &[])
