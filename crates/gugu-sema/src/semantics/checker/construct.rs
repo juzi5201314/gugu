@@ -36,23 +36,12 @@ impl Checker<'_, '_> {
         } else if expected.is_some() {
             expected.cloned()
         } else {
-            self.model
+            let model = self.model;
+            model
                 .resolve(self.module, &parts)
                 .ok()
-                .and_then(|definition| {
-                    self.model
-                        .nominal
-                        .iter()
-                        .position(|nominal| nominal.definition == definition)
-                })
-                .map(|index| {
-                    Ty::Named(
-                        index,
-                        (0..self.model.nominal[index].params.len())
-                            .map(|_| self.fresh())
-                            .collect(),
-                    )
-                })
+                .and_then(|definition| model.nominal_index(definition))
+                .map(|index| model.inferred_nominal(index, || self.fresh()))
         };
         if parts == ["Self"]
             && let Some(Ty::Named(index, _)) = &target

@@ -90,8 +90,7 @@ impl Model<'_> {
             if args.is_empty()
                 && let Some(fresh) = infer
             {
-                let types = std::iter::repeat_with(fresh).take(count).collect();
-                return Ok(Some(Ty::Named(id, types)));
+                return Ok(Some(self.inferred_nominal(id, fresh)));
             }
             if count != args.len() {
                 return Err(self.error_at(&node.span, "关联路径的类型实参数量不符"));

@@ -1,0 +1,29 @@
+//! 关联函数从返回位置和输入数组收到常量约束。
+use std.collections.{SmallVec}
+use std.io.{println}
+
+struct Tag[comptime N: int] { id: int }
+impl[comptime N: int] Tag[N] {
+    fn new() Self = Self { id: N }
+    fn from_array(_values: [int; N]) Self = Self { id: N }
+    fn size(self: &Self) int = N + self.id
+    fn values(self: &Self) [int; N] = [self.id; N]
+}
+fn read(x: Tag[7]) int = x.size()
+
+fn main() {
+    let typed: Tag[3] = Tag::new()
+    let delayed = Tag::new()
+    let prior = delayed.size()
+    let data: [int; 4] = delayed.values()
+    let from_input = Tag::from_array([1; 6])
+    let formed = Tag { id: 2 }
+    let first = formed.size()
+    println(typed.id, ":", prior, ":", data.len(), ":", from_input.id)
+    println(read(Tag::new()), ":", read(formed), ":", first)
+    let small = SmallVec::new()
+    small.push(11)
+    let alias: SmallVec[int, 1] = small
+    alias.push(31)
+    println(small.len(), ":", small.get(0).unwrap_or(0) + alias.get(1).unwrap_or(0))
+}

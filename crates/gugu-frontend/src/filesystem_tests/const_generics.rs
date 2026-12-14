@@ -29,6 +29,34 @@ fn check_frontend_error(source: &str, needle: &str) {
 }
 
 #[test]
+fn nominal_const_parameters_stay_typed_until_associated_calls_are_constrained() {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/nominal_const_heads.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    assert_eq!(run_stdout(&compiled, "main"), b"3:8:4:6\n14:9:9\n2:42\n");
+}
+
+#[test]
+fn nominal_const_parameters_do_not_guess_a_missing_capacity() {
+    let compiled = Compiler::shared().compile_sema_for_test(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/nominal_const_heads_missing.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(!compiled.is_success());
+    let diagnostics = compiled.diagnostics().items();
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    assert_eq!(diagnostics[0].message(), "声明中的类型变量未能唯一收敛");
+}
+
+#[test]
 fn nominal_const_arguments_share_inference_with_arrays_and_expected_results() {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",

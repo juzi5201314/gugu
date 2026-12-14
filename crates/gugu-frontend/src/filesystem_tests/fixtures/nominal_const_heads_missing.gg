@@ -1,0 +1,8 @@
+//! 切片长度不能替代内联容量。
+use std.collections.{SmallVec}
+
+fn main() {
+    let data = [1, 2, 3]
+    let v = SmallVec::from_slice(&data)
+    _ = v.len()
+}

@@ -283,25 +283,45 @@ impl Model<'_> {
         }
         Ok(())
     }
-    pub(in super::super) fn check_generic_kinds(
-        &self,
-        definition: DefRef,
-        arguments: &[Ty],
-        span: &crate::Span,
-    ) -> Result<(), Diagnostic> {
+    fn type_parameters(&self, definition: DefRef) -> &[GenericParam] {
         let parsed = &self.modules[definition.module];
         let generics = match parsed.arena.items[definition.item.0 as usize].kind {
             ItemKind::Struct { generics, .. }
             | ItemKind::Enum { generics, .. }
             | ItemKind::Union { generics, .. }
             | ItemKind::TypeAlias { generics, .. } => generics,
-            _ => return Ok(()),
+            _ => return &[],
         };
-        for (parameter, argument) in generics
-            .as_slice(&parsed.arena.generic_params)
+        generics.as_slice(&parsed.arena.generic_params)
+    }
+
+    // 省略的是整个实参列表，不是声明中的种类信息。保持常量槽，
+    // 让关联函数和记录构造器能在约束尚未收敛时匹配通用 impl。
+    pub(in super::super) fn inferred_nominal(
+        &self,
+        index: usize,
+        mut fresh: impl FnMut() -> Ty,
+    ) -> Ty {
+        let args = self
+            .type_parameters(self.nominal[index].definition)
             .iter()
-            .zip(arguments)
-        {
+            .map(|parameter| match (&parameter.kind, fresh()) {
+                (GenericParamKind::Comptime { .. }, Ty::Var(id)) => {
+                    Ty::Const(ArrayLength::inferred(id))
+                }
+                (_, ty) => ty,
+            })
+            .collect();
+        Ty::Named(index, args)
+    }
+
+    pub(in super::super) fn check_generic_kinds(
+        &self,
+        definition: DefRef,
+        arguments: &[Ty],
+        span: &crate::Span,
+    ) -> Result<(), Diagnostic> {
+        for (parameter, argument) in self.type_parameters(definition).iter().zip(arguments) {
             if matches!(parameter.kind, GenericParamKind::Comptime { .. })
                 != matches!(argument, Ty::Const(_))
             {
