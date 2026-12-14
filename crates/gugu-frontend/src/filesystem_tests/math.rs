@@ -22,6 +22,7 @@ fn integer_math_preserves_width_overflow_and_radix_contracts() {
         "zero_edges",
         "word_edges",
         "word_arithmetic",
+        "rotation_edges",
         "bits_and_radix",
         "radix_limits",
         "radix_binary",

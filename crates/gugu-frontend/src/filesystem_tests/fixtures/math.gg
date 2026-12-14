@@ -53,6 +53,20 @@ fn word_arithmetic() bool {
     (base + 3).checked_div(base) == Some(1) && (base + 3).checked_rem(base) == Some(3)
 }
 
+fn rotation_edges() bool {
+    let top = ~uint(0)
+    if i8(-128).rotate_left(1) != 1 || i8::rotate_right(-127, 9) != -64 { return false }
+    if i16(-32767).rotate_left(top) != -16384 { return false }
+    if u32(0x80000001).rotate_right(top) != 3 { return false }
+    let sign: int = -9223372036854775808
+    if sign.rotate_right(64) != sign || sign.rotate_left(65) != 1 { return false }
+    let wide = (u128(1) << 127) | (u128(1) << 65) | 2
+    let swapped = (u128(2) << 64) | (u128(1) << 63) | 2
+    if wide.rotate_left(64) != swapped || wide.rotate_right(192) != swapped { return false }
+    if i128(wide).rotate_left(0) != i128(wide) || wide.rotate_right(128) != wide { return false }
+    wide.rotate_left(top).rotate_right(top) == wide
+}
+
 fn integer_edges() bool {
     let x: int = 100
     if x.checked_add(1) != Some(101) || x.saturating_add(1) != 101 { return false }
@@ -155,6 +169,7 @@ fn main() {
     _ = zero_edges()
     _ = word_edges()
     _ = word_arithmetic()
+    _ = rotation_edges()
     _ = bits_and_radix()
     _ = radix_limits()
     _ = radix_binary()

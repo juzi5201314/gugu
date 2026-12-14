@@ -146,13 +146,6 @@ fn reverse(value: u128, bits: uint, bytes: bool) u128 {
     let high = reverse_word(uint(value >> 64), bytes)
     (u128(low) << 64) | u128(high)
 }
-fn rotate(value: u128, bits: uint, count: uint, left: bool) u128 {
-    let count = count % bits
-    let value = value & mask(bits)
-    if count == 0 { return value }
-    let shift = if left { count } else { bits - count }
-    ((value << shift) | (value >> (bits - shift))) & mask(bits)
-}
 
 // radix 已验证为 2..36。最高 64 位先做一次机器字除法，再分两段接入低 64 位。
 // 每步的余数小于 36，左移 32 位并接入下一段不会溢出 uint；窄整数只需一次除法。
@@ -256,15 +249,18 @@ comptime source {
         source += "pub fn min(self, other: Self) Self = if self < other { self } else { other }\n"
         source += "pub fn max(self, other: Self) Self = if self > other { self } else { other }\n"
         source += "pub fn clamp(self, low: Self, high: Self) Self { if low > high { panic(\"clamp 边界倒置\") }; self.max(low).min(high) }\n"
-        source += "pub fn rotate_left(self, count: uint) Self = " + ty + "(rotate(u128(self), " + width + ", count, true))\n"
-        source += "pub fn rotate_right(self, count: uint) Self = " + ty + "(rotate(u128(self), " + width + ", count, false))\n"
+        // 先按实际位宽去掉符号扩展。位宽都是 2 的幂，反向步数对位宽取模后，
+        // 整圈时两个移位量都是零，不会发生按位宽本身移位。
+        let raw = if index % 2 == 0 { types[index + 1] + "(self)" } else { "self" }
+        let turns = "let x = " + raw + "\n let step = count & (" + width + " - 1)\n"
+        turns += "let other = (uint(0) - count) & (" + width + " - 1)\n " + ty
+        source += "pub fn rotate_left(self, count: uint) Self { " + turns + "((x << step) | (x >> other)) }\n"
+        source += "pub fn rotate_right(self, count: uint) Self { " + turns + "((x >> step) | (x << other)) }\n"
         source += "pub fn leading_zeros(self) uint = zero_count(u128(self), " + width + ", true)\n"
         source += "pub fn trailing_zeros(self) uint = zero_count(u128(self), " + width + ", false)\n"
         if width == "128" {
             source += "pub fn count_ones(self) uint = ones(u128(self))\n"
         } else {
-            // 窄有符号值先转同宽无符号类型，再零扩展至 uint，不必构造 128 位掩码。
-            let raw = if index % 2 == 0 { types[index + 1] + "(self)" } else { "self" }
             source += "pub fn count_ones(self) uint = ones_word(uint(" + raw + "))\n"
         }
         source += "pub fn swap_bytes(self) Self = " + ty + "(reverse(u128(self), " + width + ", true))\n"
