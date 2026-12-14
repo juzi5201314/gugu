@@ -403,6 +403,7 @@ fn string.lines(self: &Self) impl IntoIter
 
 UTF-16 编解码不附加或删除 BOM，也不把 U+0000 当作终止符；非 BMP scalar 编码为高、低代理各一个 code unit。严格解码报告首个未配对 surrogate 的 code-unit offset；宽松解码每个未配对 surrogate 替换一个 U+FFFD，保留其后的合法代理对。空输入解码为空 string，空 string 编码为空 Vec。
 即使 `0xFEFF` 是切片的第一个码元，也解码为 U+FEFF；解码范围和错误偏移都只相对于传入的切片。
+`utf16_encode` 按码元计长并保持标量顺序。例如 31 个 `A` 后接 `🍵`，结果的长度为 33，最后两个码元依次为 `0xD83C` 和 `0xDF75`。
 
 ASCII 与其它字符遵循同一套 Unicode 分段规则。例如 `"a:b 7;8".words()` 产生 `"a:b"`、`" "`、`"7;8"`；`"a\u{301}\r\n".graphemes()` 产生 `"a\u{301}"` 和 `"\r\n"`，不是逐个字节返回。
 

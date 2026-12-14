@@ -620,16 +620,39 @@ pub fn utf16_decode_lossy(source: &[u16]) string {
     }
 }
 
-pub fn utf16_encode(source: string) Vec[u16] {
-    let result = Vec[u16]::new()
-    for value in source.chars() {
-        let scalar = uint(value)
-        if scalar >= 0x10000 {
-            result.push(u16(0xD800 + ((scalar - 0x10000) >> 10)))
-            result.push(u16(0xDC00 + ((scalar - 0x10000) & 0x3FF)))
-        } else { result.push(u16(scalar)) }
+fn append_utf16(result: Option[Vec[u16]], units: &[u16]) Vec[u16] {
+    if let Some(values) = result {
+        values.extend_from_slice(units)
+        return values
     }
-    result
+    Vec[u16]::from_slice(units)
+}
+
+/// 按标量顺序编码为 UTF-16 码元，不附加 BOM 或终止符。
+pub fn utf16_encode(source: string) Vec[u16] {
+    let data = string_data(source)
+    if data.len() == 0 { return Vec[u16]::new() }
+    let result: Option[Vec[u16]] = None
+    let units: [u16; 32] = [0; 32]
+    let used = 0
+    let offset = 0
+    while offset < data.len() {
+        let width = utf8_width(data, offset)
+        let scalar = uint(decode_char(data, offset, width))
+        offset += width
+        // 按页批量追加，代理对始终在同一批次写入。
+        if used == 32 || (used == 31 && scalar >= 0x10000) {
+            result = Some(append_utf16(result, units[..used]))
+            used = 0
+        }
+        if scalar >= 0x10000 {
+            units[used] = u16(0xD800 + ((scalar - 0x10000) >> 10))
+            used += 1
+            units[used] = u16(0xDC00 + ((scalar - 0x10000) & 0x3FF))
+        } else { units[used] = u16(scalar) }
+        used += 1
+    }
+    append_utf16(result, units[..used])
 }
 
 pub enum NormalizationForm { NFC, NFD, NFKC, NFKD }

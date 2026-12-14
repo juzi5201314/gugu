@@ -2,7 +2,22 @@
 use std.text.{unicode_version, utf16_decode, utf16_decode_lossy, utf16_encode}
 use std.test.{assert}
 
+fn check_batch_edges() {
+    let pad = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    for n in [30, 31, 32, 33, 62, 63, 64, 65] {
+        let units = utf16_encode(pad[..n] + "𐀀茶\u{10ffff}")
+        assert(units.len() == n + 5)
+        for i in 0..n {
+            assert(units[i] == 65)
+        }
+        assert(units[n] == 0xd800 && units[n + 1] == 0xdc00)
+        assert(units[n + 2] == 0x8336)
+        assert(units[n + 3] == 0xdbff && units[n + 4] == 0xdfff)
+    }
+}
+
 fn main() {
+    check_batch_edges()
     let version = unicode_version()
     assert(version.major == 17 && version.minor == 0 && version.patch == 0)
     // U+A7DD 在 18.0.0 的 CaseFolding.txt 才新增映射，目标程序仍使用 17.0.0。
@@ -43,7 +58,9 @@ fn main() {
     assert(utf16_decode_lossy(units[..]) == decoded)
     let encoded = utf16_encode(decoded)
     assert(encoded.len() == units.len())
-    for index in 0..units.len() { assert(encoded[index] == units[index]) }
+    for index in 0..units.len() {
+        assert(encoded[index] == units[index])
+    }
     let invalid: [u16; 8] = [65, 0xD800, 66, 0xDC00, 0xD800, 0xD83D, 0xDE00, 0xDFFF]
     match utf16_decode(invalid[..]) {
         Ok(_) => panic("非法 UTF-16 被接受"),
