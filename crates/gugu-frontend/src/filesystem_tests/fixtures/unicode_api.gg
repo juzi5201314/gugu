@@ -1,8 +1,12 @@
 //! Unicode 大小写、分段快照与 UTF-16 码元边界回归。
-use std.text.{utf16_decode, utf16_decode_lossy, utf16_encode}
+use std.text.{unicode_version, utf16_decode, utf16_decode_lossy, utf16_encode}
 use std.test.{assert}
 
 fn main() {
+    let version = unicode_version()
+    assert(version.major == 17 && version.minor == 0 && version.patch == 0)
+    // U+A7DD 在 18.0.0 的 CaseFolding.txt 才新增映射，目标程序仍使用 17.0.0。
+    assert("\u{a7dd}".case_fold() == "\u{a7dd}")
     let source = "Straße İ ΟΣ"
     assert(source.to_uppercase() == "STRASSE İ ΟΣ")
     assert(source.to_lowercase() == "straße i\u{307} ος")

@@ -74,6 +74,8 @@
 | 按字节范围取中间的字 | `s[1..4]` | `"茶"` |
 | 从字节偏移 4 取到末尾 | `s[4..]` | `"🍵"` |
 
+需要确认程序实际使用的 Unicode 版本时，从 `std.text` 导入 `unicode_version`，取 `let v = unicode_version()`，再读 `v.major`、`v.minor` 和 `v.patch`。当前会得到 `17.0.0`。`gugu version` 中的 `unicode: 18.0.0` 描述的是编译器，不是这段程序使用的表。
+
 去掉两端的空白用 `"　茶 🍵\n".trim()`，结果为 `"茶 🍵"`。只去掉一端用 `trim_start()` 或 `trim_end()`。数值解析不会自动忽略空白，读取带换行的输入时可用 `int::parse(line.trim(), 10)`。
 
 `byte_at` 和 `char_at` 对非负越界下标返回 `None`，负下标会触发 panic。切片的起止位置都是**字节偏移**，不包含终点，且必须落在 UTF-8 字符边界上。`s[1..2]` 会截断 `茶`，因此会触发 panic。

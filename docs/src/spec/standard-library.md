@@ -366,7 +366,7 @@ UTF-16 编解码不附加或删除 BOM，也不把 U+0000 当作终止符；非 
 
 graphemes 按 UAX #29 返回 extended grapheme cluster，words 按同版本的默认 word boundary 返回全部分段（包括空白和标点），均返回 COW string 快照。lines 按 Unicode 强制换行边界切分，保留终止符，CR LF 作为一个终止符；LF、CR、VT、FF、NEL、LS、PS 均结束当前行，不在末尾终止符后额外产生空行。空 string 的 graphemes/words 为空迭代器，lines 产生一个空行。三种迭代器都固定创建时的文本快照，后续修改原 string 不改变结果。
 
-工具链升级可以升级 Unicode 数据并改变属性、case mapping、normalization 或 segmentation 结果；`unicode_version` 使程序能够记录该版本，当前返回 17.0.0。string 的默认 Eq、Ord 与 Hash 始终按原始 UTF-8 byte，不随 Unicode 表改变。
+工具链升级可以升级 Unicode 数据并改变属性、case mapping、normalization 或 segmentation 结果；`std.text.unicode_version()` 返回当前程序使用的数据版本，三个整数字段 `major`、`minor`、`patch` 目前分别是 `17`、`0`、`0`。`gugu version` 报告的是宿主工具链的 Unicode 版本，不可代替程序内查询。string 的默认 Eq、Ord 与 Hash 始终按原始 UTF-8 byte，不随 Unicode 表改变。
 
 ## 静态格式化 {#static-formatting}
 
