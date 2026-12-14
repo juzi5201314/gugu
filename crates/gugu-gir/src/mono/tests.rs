@@ -255,7 +255,9 @@ fn strictly_growing_generic_chain_reports_mono_divergence() {
         .find(|error| error.code() == crate::DiagnosticCode::MonoDivergence)
         .unwrap();
     let span = error.span().expect("单态化失败必须携带增长调用的位置");
-    assert_eq!((span.line(), span.column()), (1, 23));
+    // 偏移从零开始，诊断列从一开始；第 23 列是调用前的空格。
+    assert_eq!(span.start(), 23);
+    assert_eq!((span.line(), span.column()), (1, 24));
     assert_eq!(
         &source[span.start() as usize..span.end() as usize],
         "wrap([value])"

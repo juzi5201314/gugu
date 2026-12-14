@@ -1006,7 +1006,7 @@ const CASES: &[Case] = &[
             path: "src/main.gg",
             text: "fn wrap[T](value: T) { wrap([value]) }\nfn main() { wrap(1) }",
         },
-        (1, 23),
+        (1, 24),
         "src/main.gg",
         0,
         "严格增长",
