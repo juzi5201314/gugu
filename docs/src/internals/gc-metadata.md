@@ -356,6 +356,8 @@ flags 位固定为：
 
 其余位必须为 0。name 是规范要求的 UTF-8 `TypeId.name()` 文本，指向 type section 的 name pool；同名不代表同一类型。
 
+固定数组 `[T; 0]` 没有元素，因而不从 `T` 继承 `HAS_HEAP_DIRECT` 或 `HAS_HEAP_INTERIOR`。这与空数组的 trace 描述一致。嵌套时也只合并实际存在的槽；同一聚合里的非空数组、引用等其它字段仍按各自的描述贡献标志。
+
 `name_offset/len` 相对 name pool，`trace_offset/len` 相对 trace pool，`value_program_offset/len` 相对 value pool。每个 pool 长度不得超过 `u32::MAX`，每个非空半开范围都必须 checked 位于对应 pool 内；空范围的 offset 和 len 必须同时为 0。`value_program` 描述字段级 copy/drop/publish/resource 动作。三个 glue RVA 为 0 分别表示 bitwise copy、无 drop、无 publish；非零时必须指向本镜像只使用 Gugu 内部 ABI 的 compiler-generated 函数。
 
 ## type section

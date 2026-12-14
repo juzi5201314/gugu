@@ -72,6 +72,23 @@ fn constant_aggregate_projects_read_only_data_and_preserves_mutable_copies() {
 }
 
 #[test]
+fn empty_arrays_of_handles_do_not_hide_live_fields() {
+    let output = Compiler::shared().compile_full_for_test(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/empty_typed_arrays.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(output.is_success(), "{:?}", output.diagnostics().items());
+    let mut harness = Harness::new(&output);
+    for (function, expected) in [("empty_counts", 0), ("live_slot", 77)] {
+        assert_eq!(
+            harness.invoke("main.gg", function, &[], &mut vec![0; 65536]),
+            [expected]
+        );
+    }
+}
+
+#[test]
 fn concrete_generic_and_empty_arrays_execute() {
     let output = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",

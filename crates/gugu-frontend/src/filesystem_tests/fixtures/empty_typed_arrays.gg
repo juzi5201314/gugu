@@ -1,0 +1,34 @@
+//! 零长度数组即使以字符串、引用和句柄为元素，也不占用元素槽。
+use std.collections.{SmallVec}
+use std.io.{println}
+
+struct Fields {
+    empty: [string; 0],
+    live: &int,
+    tail: [Vec[int]; 0],
+}
+
+fn empty_counts() int {
+    let refs: [&int; 0] = []
+    let nested: [[Option[&int]; 0]; 2] = [[], []]
+    let text: [string; 0] = []
+    refs.len() + text.len() + nested[0].len() + nested[1].len()
+}
+
+fn live_slot() int {
+    let n = 2
+    let fields = Fields {
+        empty: [], live: &n, tail: []
+    }
+    let values = SmallVec[&int, 0]::new()
+    values.push(&n)
+    n = 7
+    let Some(last) = values.pop() else {
+        return -1
+    }
+    *fields.live * 10 + *last + fields.empty.len() + fields.tail.len()
+}
+
+fn main() {
+    println(empty_counts(), ":", live_slot())
+}

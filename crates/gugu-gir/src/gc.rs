@@ -358,7 +358,8 @@ fn encode_trace_program(program: &[u8]) -> Vec<u8> {
 
 fn trace_flags(shape: &MetadataShape, universe: &TypeUniverse) -> Result<(bool, bool), Diagnostic> {
     Ok(match shape {
-        MetadataShape::None => (false, false),
+        // 零长度数组没有元素槽，位图和程序都不包含元素的指针。
+        MetadataShape::None | MetadataShape::Array { count: 0, .. } => (false, false),
         MetadataShape::Interior(_) | MetadataShape::String => (false, true),
         MetadataShape::Pointers { count, .. } => (*count > 0, false),
         MetadataShape::Array { element, .. } => {
