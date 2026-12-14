@@ -328,6 +328,15 @@ fn binary_heap_from_slice_heapifies_once_and_preserves_every_value() {
 }
 
 #[test]
+fn deque_slice_appends_preserve_both_ends_and_existing_snapshots() {
+    check_iterator_cases(
+        include_str!("fixtures/deque_slices.gg"),
+        &[("mixed", 98), ("nested", 2), ("handles", 24)],
+        &[],
+    );
+}
+
+#[test]
 fn deque_snapshot_shares_the_remaining_range_across_both_ends() {
     check_iterator_cases(
         include_str!("fixtures/deque_ends.gg"),

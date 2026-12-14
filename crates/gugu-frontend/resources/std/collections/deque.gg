@@ -12,9 +12,17 @@ impl[T] Iter for Backward[T] {
 }
 
 impl[T] Deque[T] {
-    pub fn new() Self {
-        let state = State[T] { front: Vec[T]::new(), back: Vec[T]::new() }
+    pub fn new() Self = Self::with_back(Vec[T]::new())
+    /// 按切片的原顺序构造队列，不保留源槽。
+    pub fn from_slice(values: &[T]) Self = Self::with_back(Vec[T]::from_slice(values))
+    fn with_back(back: Vec[T]) Self {
+        let state = State[T] { front: Vec[T]::new(), back }
         Self { state: &state }
+    }
+    /// 在队尾追加整个切片；逆序保存的队首和原有快照无需重建。
+    pub fn extend_from_slice(self: &Self, values: &[T]) {
+        if values.len() > 9223372036854775807 - self.len() { panic("Deque 长度溢出") }
+        self.state.back.extend_from_slice(values)
     }
     pub fn len(self: &Self) int = self.state.front.len() + self.state.back.len()
     pub fn is_empty(self: &Self) bool = self.len() == 0

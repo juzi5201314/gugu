@@ -1,0 +1,79 @@
+//! 切片按顺序进入队尾，原有队首和已经取出的快照保持不变。
+use std.collections.{Deque}
+use std.io.{println}
+
+#[allow(large_copy)]
+fn mixed() int {
+    let source = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    let q = Deque[int]::from_slice(source[1..6])
+    let alias = q
+    let old = q.iter()
+    source[2] = 42
+    if alias.pop_front() != Some(1) || q.front() != Some(2) {
+        return -1
+    }
+    q.push_front(0)
+    let middle = alias.iter()
+    alias.extend_from_slice(source[6..])
+    source[8] = 43
+    if q.len() != 9 || q.get(7) != Some(8) || q.back() != Some(9) {
+        return -2
+    }
+    if !q.set(6, 70) || source[7] != 7 {
+        return -3
+    }
+    if old.next() != Some(1) || old.next_back() != Some(5) {
+        return -4
+    }
+    if middle.next_back() != Some(5) || middle.next() != Some(0) {
+        return -5
+    }
+    let full = q.iter()
+    alias.clear()
+    q.extend_from_slice(source[..0])
+    if !alias.is_empty() || full.next_back() != Some(9) || full.next() != Some(0) {
+        return -6
+    }
+    full.fold(0, fn(sum: int, n: int) int = sum + n)
+}
+
+fn nested() int {
+    let source: [Option[int]; 3] = [Some(1), None, Some(3)]
+    let q = Deque::from_slice(source[..0])
+    if !q.is_empty() {
+        return -1
+    }
+    q.extend_from_slice(&source)
+    q.extend_from_slice(source[2..2])
+    if q.pop_back() != Some(Some(3)) || q.pop_front() != Some(Some(1)) {
+        return -2
+    }
+    if q.pop_front() != Some(None) || q.pop_back() != None {
+        return -3
+    }
+    q.extend_from_slice(source[1..])
+    q.len()
+}
+
+fn handles() int {
+    let a = 1
+    let b = 2
+    let source = [&a, &b, &a]
+    let q = Deque[&int]::from_slice(source[..2])
+    let old = q.iter()
+    q.extend_from_slice(source[1..])
+    source[1] = &a
+    b = 7
+    let sum = 0
+    for p in old {
+        sum += *p
+    }
+    for p in q {
+        sum += *p
+    }
+    sum
+}
+
+fn main() {
+    println(mixed(), ":", nested(), ":", handles())
+}
