@@ -489,6 +489,13 @@ fn missing_initializer_fields_only_name_visible_declarations() {
 }
 
 #[test]
+fn deferred_closures_still_require_initialization_on_each_path() {
+    let source = include_str!("fixtures/deferred_local_captures.gg");
+    let partial = source.replace("value = 42", "_ = 42");
+    assert_semantic_errors(&partial, &[(20, 16, "调用闭包时捕获槽尚未初始化")]);
+}
+
+#[test]
 fn deferred_blocks_report_each_error_once_across_exits() {
     assert_semantic_errors(
         include_str!("fixtures/deferred_diagnostics.gg"),

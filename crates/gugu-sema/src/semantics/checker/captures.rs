@@ -341,6 +341,35 @@ impl Checker<'_, '_> {
         }
     }
 
+    fn required_capture_slots(&self, callable: CallableId) -> Vec<usize> {
+        let mut required = Vec::new();
+        let mut repeated = false;
+        for plan in &self.capture_plans {
+            if plan.function != Some(callable) {
+                continue;
+            }
+            repeated |= !required.is_empty();
+            required.extend(
+                plan.captures
+                    .iter()
+                    .filter(|capture| capture.read_before_write)
+                    .map(|capture| capture.slot),
+            );
+        }
+        if repeated {
+            // 同一清理块在注册和各条退出路径上重复检查。按 HIR 的源码绑定
+            // 身份保留本轮的槽，不让此前检查创建的临时槽成为调用前置条件。
+            let mut bindings = BTreeSet::new();
+            required.reverse();
+            required.retain(|&id| {
+                let slot = &self.slots[id];
+                bindings.insert((slot.name, slot.location))
+            });
+            required.reverse();
+        }
+        required
+    }
+
     pub(super) fn require_captures(&mut self, callable: CallableId, span: &Span) {
         let mut pending = vec![callable];
         let mut visited = Vec::new();
@@ -349,18 +378,7 @@ impl Checker<'_, '_> {
                 continue;
             }
             visited.push(callable);
-            let required: Vec<_> = self
-                .capture_plans
-                .iter()
-                .filter(|plan| plan.function == Some(callable))
-                .flat_map(|plan| {
-                    plan.captures
-                        .iter()
-                        .filter(|capture| capture.read_before_write)
-                        .map(|capture| capture.slot)
-                })
-                .collect();
-            for slot in required {
+            for slot in self.required_capture_slots(callable) {
                 let captured = self.capture_slot(slot, true);
                 if !captured && self.reads_uninitialized(slot) {
                     self.error(

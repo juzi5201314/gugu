@@ -1,0 +1,41 @@
+//! 同一清理块在早退和正常结束处都检查自己声明的槽。
+use std.io.{println}
+
+fn invoke(callback: fn()) {
+    callback()
+}
+
+fn work(early: bool) {
+    defer {
+        let value: int
+        let read = fn() {
+            println(value)
+        }
+        if early {
+            value = 17
+        } else {
+            value = 42
+        }
+        let value = 3
+        invoke(read)
+        println(value)
+    }
+    defer ret {
+        let (x, y) = (10, 20)
+        let add = fn() {
+            println(x + y)
+        }
+        let call = fn() {
+            add()
+        }
+        call()
+    }
+    if early {
+        return
+    }
+}
+
+fn main() {
+    work(false)
+    work(true)
+}

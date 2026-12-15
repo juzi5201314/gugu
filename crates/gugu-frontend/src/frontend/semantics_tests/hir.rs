@@ -8,6 +8,45 @@ fn compile(source: &str) -> hir::Validated {
 }
 
 #[test]
+fn deferred_closures_capture_the_binding_before_shadowing() {
+    let source = include_str!("fixtures/deferred_local_captures.gg");
+    let hir = compile(source);
+    let module = hir.module();
+    let work = module
+        .owners
+        .iter()
+        .find(|owner| {
+            let def = &module.definitions[owner.definition.index()];
+            def.name == "work"
+                && def.kind == hir::DefinitionKind::Function
+                && def.location.is_some_and(|location| {
+                    module.sources[location.source as usize].path == "main.gg"
+                })
+        })
+        .expect("缺少清理块所在的函数");
+    assert_eq!(work.cleanup.len(), 2);
+    let mut locals = work.locals.iter().filter(|slot| slot.name == "value");
+    let earlier = locals.next().unwrap();
+    let shadow = locals.next().unwrap();
+    assert!(locals.next().is_none());
+    assert!(earlier.location.start < shadow.location.start);
+    let captured: Vec<_> = module
+        .owners
+        .iter()
+        .flat_map(|owner| &owner.captures)
+        .filter(|capture| capture.owner == work.definition)
+        .filter(|capture| work.locals[capture.source.index()].name == "value")
+        .collect();
+    assert_eq!(captured.len(), 1);
+    assert!(captured[0].read_before_write);
+    assert!(!captured[0].written);
+    assert_eq!(
+        work.locals[captured[0].source.index()].location,
+        earlier.location
+    );
+}
+
+#[test]
 fn deferred_expressions_use_their_own_control_flow() {
     let hir = compile(include_str!("fixtures/deferred_expressions.gg"));
     let module = hir.module();
