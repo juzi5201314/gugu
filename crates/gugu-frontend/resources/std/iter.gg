@@ -88,6 +88,8 @@ pub trait IterExt[T] {
     /// 以首项为初值从左向右合并；没有首项时返回 None。
     fn reduce[F: Fn(T, T) T](self: Self, combine: F) Option[T]
     fn fold[A, F: Fn(A, T) A](self: Self, initial: A, combine: F) A
+    /// 一次遍历，将匹配和不匹配的元素分别按原顺序收集。
+    fn partition[F: Fn(T) bool](self: Self, predicate: F) (Vec[T], Vec[T])
     fn collect(self: Self) Vec[T]
 }
 
@@ -180,6 +182,28 @@ impl[I: Iter] IterExt[I::Item] for I {
         let result = initial
         while let Some(value) = self.next() { result = combine(result, value) }
         result
+    }
+    fn partition[F: Fn(I::Item) bool](self: Self, predicate: F) (Vec[I::Item], Vec[I::Item]) {
+        let groups = [Vec[I::Item]::new(), Vec[I::Item]::new()]
+        let Some(value) = self.next() else { return (groups[0], groups[1]) }
+        // 两侧各暂存一页，不要求元素可默认构造。只写入实际读到的部分。
+        let pages: [[I::Item; 8]; 2] = [[value; 8]; 2]
+        let used = [0, 0]
+        loop {
+            let side = if predicate(value) { 0 } else { 1 }
+            pages[side][used[side]] = value
+            used[side] += 1
+            if used[side] == 8 {
+                groups[side].extend_from_slice(&pages[side])
+                used[side] = 0
+            }
+            let Some(next) = self.next() else { break }
+            value = next
+        }
+        for i in 0..2 {
+            if used[i] != 0 { groups[i].extend_from_slice(pages[i][..used[i]]) }
+        }
+        (groups[0], groups[1])
     }
     fn collect(self: Self) Vec[I::Item] {
         let Some(first) = self.next() else { return Vec[I::Item]::new() }

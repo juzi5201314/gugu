@@ -123,6 +123,15 @@ fn prefix_adapters_stop_testing_after_the_first_false_and_resume_after_pauses() 
 }
 
 #[test]
+fn partition_routes_each_remaining_item_once_into_independent_ordered_vectors() {
+    check_iterator_cases(
+        include_str!("fixtures/iter_partition.gg"),
+        &[("cursor", 809), ("edges", 42), ("rows", 2)],
+        &[],
+    );
+}
+
+#[test]
 fn collect_stops_at_first_none_and_keeps_partial_pages_and_nested_options() {
     check_iterator_cases(
         include_str!("fixtures/iter_collect_pages.gg"),

@@ -113,6 +113,8 @@ Some(42)
 
 只需要某一段时，`values.iter().skip(1).take(1)` 跳过 2、只产生 3，不读取 4。要收集结果可接 `.collect()`，也可以直接用 `for` 遍历。`skip(0)` 不跳过元素，`take(0)` 连上游的第一个元素也不会读取。
 
+要同时保留两组，用 `let (even, odd) = values.iter().partition(fn(n: int) bool = n % 2 == 0)`。例如输入 `[2, 3, 4]`，`even` 依次保存 2 和 4，`odd` 保存 3。和分别调用两次 `filter` 不同，每项只判断一次。
+
 按固定间隔取值用 `step_by`。对 2、3、4，`values.iter().step_by(2)` 依次产生 2 和 4；先调用 `skip(1)` 再接 `step_by(2)` 则只产生 3。
 
 只想跳过开头连续的偶数，可以用 `values.iter().skip_while(fn(n: int) bool = n % 2 == 0)`。对 2、3、4，它会返回 3 **和 4**，因为遇到 3 就停止判断。换成 `take_while` 则只得到开头的 2。

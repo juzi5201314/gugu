@@ -1,0 +1,100 @@
+//! 单次遍历分成两组；组内保持原顺序，首次 None 后不再读取。
+use std.io.{println}
+
+struct Numbers {
+    first: int, end: int, reads: &int
+}
+impl Iter for Numbers {
+    type Item = int
+    fn next(self: &Self) Option[int] {
+        *self.reads += 1
+        if self.first == self.end {
+            self.first += 1
+            return None
+        }
+        if self.first > self.end {
+            panic("unexpected second read")
+        }
+        self.first += 1
+        Some(self.first - 1)
+    }
+}
+
+fn cursor() int {
+    let reads = 0
+    let calls = 0
+    let it = Numbers {
+        first: 3, end: 20, reads: &reads
+    }
+    let (even, odd) = it.partition(fn(n: int) bool {
+        if n != calls + 3 {
+            panic("order")
+        }
+        calls += 1
+        n % 2 == 0
+    })
+    if reads != 18 || calls != 17 || it.first != 3 {
+        return -1
+    }
+    for i in 0..8 {
+        if odd[i] != i * 2 + 3 || even[i] != i * 2 + 4 {
+            return -2
+        }
+    }
+    if odd[8] != 19 {
+        return -3
+    }
+    even.len() * 100 + odd.len()
+}
+
+fn edges() int {
+    let empty = Vec[int]::new()
+    let (a, b) = empty.iter().partition(fn(_: int) bool {
+        panic("empty")
+    })
+    a.push(1)
+    if !empty.is_empty() || !b.is_empty() {
+        return -1
+    }
+    let data = [None, Some(42), None, Some(7)]
+    let source = Vec[Option[int]]::from_slice(&data)
+    let it = source.iter()
+    _ = it.next()
+    let (present, missing) = it.partition(fn(n: Option[int]) bool {
+        source.clear()
+        n.is_some()
+    })
+    if !source.is_empty() || it.next() != Some(Some(42)) {
+        return -2
+    }
+    if missing.len() != 1 || missing[0].is_some() {
+        return -3
+    }
+    if present.len() != 2 || present[1] != Some(7) {
+        return -4
+    }
+    present[0].unwrap_or(-5)
+}
+
+struct Item {
+    name: string
+}
+
+fn rows() int {
+    let entries = [Item {
+        name: "甲"
+    }, Item {
+        name: "乙"
+    }]
+    let items = Vec[Item]::from_slice(&entries)
+    let (yes, no) = items.iter().partition(fn(_: Item) bool = true)
+    items.clear()
+    if yes[0].name != "甲" || yes[1].name != "乙" || !no.is_empty() {
+        return -1
+    }
+    yes.len()
+}
+
+fn main() {
+    println(cursor(), ":", edges(), ":", rows())
+}
