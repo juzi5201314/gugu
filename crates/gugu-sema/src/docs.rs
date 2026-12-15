@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::ParsedModule;
 use crate::ast::{
     AstRange, AttrKind, Attribute, Field, Item, ItemId, ItemKind, StructBody, TyKind, UseTreeKind,
-    Variant, Visibility,
+    Variant, VariantKind, Visibility,
 };
 use crate::attr::{self, LintLevel};
 use crate::diagnostics::{Diagnostic, DiagnosticCode, Severity};
@@ -52,7 +52,7 @@ pub struct DocItem {
     pub source_path: String,
     /// 1-based 行号，源位置链接的锚点。
     pub line: u32,
-    /// 公共成员：字段、变体、trait 声明与固有关联项。
+    /// 公共成员：字段、变体、trait 声明与固有关联项。具名变体下列出公共字段。
     pub members: Vec<DocItem>,
 }
 
@@ -156,6 +156,10 @@ impl<'a> DocSource<'a> {
 
     // 只看声明的词法记号：注释中的括号不参与配对，字面量内的空白不折叠。
     fn signature(&self, span: &Span) -> String {
+        self.signature_to(span, span.end())
+    }
+
+    fn signature_to(&self, span: &Span, end: u32) -> String {
         let Some(snapshot) = self.map.snapshot(span.file()) else {
             return String::new();
         };
@@ -167,7 +171,7 @@ impl<'a> DocSource<'a> {
         let mut depth = 0_u32;
         let mut previous = span.start();
         for token in &tokens[start..] {
-            if token.start >= span.end() || token.end > span.end() {
+            if token.start >= end || token.end > end {
                 break;
             }
             match token.kind {
@@ -346,16 +350,7 @@ fn item_doc(module: &ParsedModule, source: &DocSource<'_>, item: &Item) -> Optio
         ItemKind::Enum { variants, .. } => (
             "enum",
             active_variants(module, *variants)
-                .map(|variant| DocItem {
-                    name: module.tokens.intern.get_str(variant.name).to_owned(),
-                    kind: "variant",
-                    signature: source.signature(&variant.span),
-                    docs: doc_text(source.map, variant.attributes, &module.arena.attrs)
-                        .unwrap_or_default(),
-                    source_path: source.path.to_owned(),
-                    line: source.map.outermost_call(&variant.name_span).line(),
-                    members: Vec::new(),
-                })
+                .map(|variant| variant_doc(module, source, variant))
                 .collect(),
         ),
         ItemKind::Union { fields, .. } => ("union", field_members(module, source, *fields)),
@@ -387,6 +382,36 @@ fn item_doc(module: &ParsedModule, source: &DocSource<'_>, item: &Item) -> Optio
             .line(),
         members,
     })
+}
+
+fn variant_doc(module: &ParsedModule, source: &DocSource<'_>, variant: &Variant) -> DocItem {
+    // 变体头可含属性；位置载荷只展示本次构造真正接收的类型。
+    let mut signature = source.signature_to(&variant.span, variant.name_span.end());
+    let members = match variant.kind {
+        VariantKind::Unit => Vec::new(),
+        VariantKind::Tuple(fields) => {
+            signature.push('(');
+            for (index, field) in active_fields(module, fields).enumerate() {
+                if index != 0 {
+                    signature.push_str(", ");
+                }
+                let ty = &module.arena.tys[field.ty.0 as usize];
+                signature.push_str(&source.signature(&ty.span));
+            }
+            signature.push(')');
+            Vec::new()
+        }
+        VariantKind::Struct(fields) => field_members(module, source, fields),
+    };
+    DocItem {
+        name: module.tokens.intern.get_str(variant.name).to_owned(),
+        kind: "variant",
+        signature,
+        docs: doc_text(source.map, variant.attributes, &module.arena.attrs).unwrap_or_default(),
+        source_path: source.path.to_owned(),
+        line: source.map.outermost_call(&variant.name_span).line(),
+        members,
+    }
 }
 
 fn field_doc(module: &ParsedModule, source: &DocSource<'_>, field: &Field) -> Option<DocItem> {

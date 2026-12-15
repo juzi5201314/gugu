@@ -204,6 +204,55 @@ fn generated_doc_links_use_the_host_macro_but_signatures_keep_their_own_source()
 }
 
 #[test]
+fn variant_signatures_and_public_fields_follow_the_configured_payload() {
+    let compiler = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS);
+    let output = single_file(
+        &compiler,
+        include_str!("../fixtures/doc_variant_payloads.gg"),
+    );
+    assert!(output.is_success(), "{:?}", output.diagnostics().items());
+    let world = output.docs().expect("缺少文档");
+    let module = world.modules.iter().find(|m| m.path == "main").unwrap();
+    let variants = &module.items[0].members;
+    let signatures: Vec<_> = variants
+        .iter()
+        .map(|item| (item.signature.as_str(), item.line))
+        .collect();
+    assert_eq!(
+        signatures,
+        [
+            ("Empty", 5),
+            ("#[cfg(not(test))] Values(T, [T; 2], (T, byte))", 8),
+            ("Record", 15),
+            ("Other", 26),
+            ("Blank()", 31),
+        ]
+    );
+    let fields: Vec<_> = variants
+        .iter()
+        .flat_map(|item| {
+            item.members.iter().map(move |field| {
+                (
+                    item.name.as_str(),
+                    field.name.as_str(),
+                    field.docs.as_str(),
+                    field.line,
+                )
+            })
+        })
+        .collect();
+    assert_eq!(
+        fields,
+        [
+            ("Record", "name", "标题。", 18),
+            ("Record", "code", "记录值。", 23),
+            ("Other", "code", "状态码。", 28),
+        ]
+    );
+    assert_eq!(variants[2].members[1].signature, "pub code: T");
+}
+
+#[test]
 fn documentation_and_missing_docs_filter_members_using_their_arena_indices() {
     let compiler = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS);
     let source = include_str!("../fixtures/doc_cfg_members.gg");

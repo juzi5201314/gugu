@@ -373,7 +373,7 @@ table{border-collapse:collapse}td,th{padding:.2em .8em .2em 0;text-align:left;ve
 .src{white-space:pre;overflow:auto;font-family:ui-monospace,monospace}\
 .src .line{display:inline-block;min-width:100%}\
 .src .l{color:#6e7781;display:inline-block;width:4em}\
-h3:target,h4:target,.src .line:target{background:#fff3bf;scroll-margin-top:1em}\
+h3:target,h4:target,h5:target,.src .line:target{background:#fff3bf;scroll-margin-top:1em}\
 a{color:#0969da;text-decoration:none}a:hover,a:focus-visible{text-decoration:underline}";
 
 fn esc(text: &str) -> String {
@@ -509,6 +509,10 @@ fn item_html(item: &DocItem, module: &DocModule) -> String {
             name.push_str(&format!("-{number}"));
         }
         out.push_str(&declaration_html(member, module, 4, &name));
+        for field in &member.members {
+            let qualified = format!("{name}.{}", field.name);
+            out.push_str(&declaration_html(field, module, 5, &qualified));
+        }
     }
     out
 }
@@ -1041,6 +1045,43 @@ required-features = ["extra"]
         assert!(page.contains("id=\"i-Count.value-2\""));
         assert!(page.contains("href=\"#i-Count.value-2\""));
         assert!(page.contains("href=\"src/lib.html#L7\""));
+    }
+
+    #[test]
+    fn record_variant_fields_link_back_to_their_own_source_lines() {
+        let item = |kind, name: &str, line, members| DocItem {
+            name: name.to_owned(),
+            kind,
+            signature: name.to_owned(),
+            docs: String::new(),
+            source_path: "src/lib.gg".into(),
+            line,
+            members,
+        };
+        let variants = vec![
+            item(
+                "variant",
+                "First",
+                2,
+                vec![item("field", "code", 3, vec![])],
+            ),
+            item("variant", "Last", 5, vec![item("field", "code", 6, vec![])]),
+        ];
+        let module = DocModule {
+            path: "lib".to_owned(),
+            docs: String::new(),
+            source_path: "src/lib.gg".into(),
+            items: vec![item("enum", "Entry", 1, variants)],
+        };
+        let page = module_html(&module, "example");
+        for (variant, line) in [("First", 3), ("Last", 6)] {
+            let id = format!("i-Entry.{variant}.code");
+            assert_eq!(page.matches(&format!("id=\"{id}\"")).count(), 1);
+            let (_, rest) = page.split_once(&format!("<h5 id=\"{id}\">")).unwrap();
+            let (heading, _) = rest.split_once("</h5>").unwrap();
+            assert!(heading.contains(&format!("href=\"#{id}\"")));
+            assert!(heading.contains(&format!("href=\"src/lib.html#L{line}\"")));
+        }
     }
 
     #[test]

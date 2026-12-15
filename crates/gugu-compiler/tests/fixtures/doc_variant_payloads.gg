@@ -1,0 +1,38 @@
+//! 不同变体的载荷各自按当前配置取舍。
+/// 消息。
+pub enum Message[T] {
+    /// 无载荷。
+    Empty,
+    /// 位置载荷。
+    #[cfg(not(test))]
+    Values(
+        T,
+        #[cfg(test)] bool,
+        #[cfg(not(test))][T; 2],
+        (T, byte),
+    ),
+    /// 具名载荷。
+    Record {
+        /// 标题。
+        #[cfg(not(test))]
+        pub name: string,
+        #[cfg(test)]
+        pub excluded: bool,
+        secret: int,
+        /// 记录值。
+        pub code: T,
+    },
+    /// 同名字段属于另一个变体。
+    Other {
+        /// 状态码。
+        pub code: int,
+    },
+    /// 当前配置下没有启用的位置载荷。
+    Blank(#[cfg(test)] int),
+    #[cfg(test)]
+    Removed {
+        pub unavailable: int
+    },
+}
+
+fn main() {}
