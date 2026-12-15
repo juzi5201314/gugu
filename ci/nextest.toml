@@ -8,3 +8,8 @@ global-timeout = "600s"
 # Inherit the same per-test timeout and scheduling rules as every other CI worker.
 inherits = "ci"
 global-timeout = "1200s"
+
+[profile.ci-macos-arm64]
+# Reserve more time for the full macOS ARM64 Rust suite, not for any one test.
+inherits = "ci"
+global-timeout = "1200s"
