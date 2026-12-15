@@ -17,6 +17,7 @@ struct SavedExecution {
     loops: Vec<LoopState>,
     tries: Vec<TryState>,
     defers: Vec<defer::Deferred>,
+    first_cleanup: usize,
     cleanup_phase: Option<defer::Phase>,
     unsafe_depth: usize,
     discarded_expression: Option<ExprId>,
@@ -38,6 +39,7 @@ impl Checker<'_, '_> {
             loops: std::mem::take(&mut self.loops),
             tries: std::mem::take(&mut self.tries),
             defers: std::mem::take(&mut self.defers),
+            first_cleanup: self.cleanup_plan.len(),
             cleanup_phase: self.cleanup_phase.take(),
             unsafe_depth: std::mem::replace(&mut self.unsafe_depth, 0),
             discarded_expression: self.discarded_expression.take(),
@@ -65,6 +67,13 @@ impl Checker<'_, '_> {
         signature: Ty,
     ) {
         let frame = self.capture_frames.pop().expect("捕获 frame 成对进入退出");
+        // 注册时尚不知道闭包会捕获哪些外层槽。只在捕获集合完整后，
+        // 才能区分可传给清理动作的外层槽与仅仅在外层可见的名字。
+        for action in &mut self.cleanup_plan[saved.first_cleanup..] {
+            action
+                .captures
+                .retain(|&slot| frame.slots.get(slot).is_none_or(Option::is_some));
+        }
         let captures: Vec<_> = frame.slots.into_iter().flatten().collect();
         let type_parameters = self
             .pack_elements

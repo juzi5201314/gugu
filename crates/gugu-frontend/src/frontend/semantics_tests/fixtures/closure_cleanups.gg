@@ -1,0 +1,45 @@
+//! 清理块只能引用当前闭包实际拥有的局部槽和捕获槽。
+fn consume(n: int) {
+    _ = n
+}
+
+fn main() {
+    let value: int
+    let other = 9
+    let empty = fn() {
+        defer ret {
+            _ = 42
+        }
+    }
+    let reader = fn() {
+        defer {
+            _ = value
+        }
+    }
+    let writer = fn() {
+        defer {
+            value = 7
+        }
+    }
+    let shadow = fn() {
+        let value = 5
+        defer {
+            _ = value
+        }
+    }
+    let call = fn(argument: int) {
+        defer consume(argument)
+    }
+    value = other
+    empty()
+    reader()
+    writer()
+    shadow()
+    call(8)
+    let job = async {
+        defer ret {
+            _ = value
+        }
+    }
+    _ = job.wait()
+}

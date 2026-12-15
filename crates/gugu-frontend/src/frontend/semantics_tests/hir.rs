@@ -50,6 +50,58 @@ fn deferred_expressions_use_their_own_control_flow() {
 }
 
 #[test]
+fn deferred_blocks_in_closures_only_keep_available_slots() {
+    let hir = compile(include_str!("fixtures/closure_cleanups.gg"));
+    let module = hir.module();
+    let mut observed = Vec::new();
+    for owner in &module.owners {
+        let body = &owner.expressions[owner.body.index()];
+        let kind = module.definitions[owner.definition.index()].kind;
+        if module.sources[body.location.source as usize].path != "main.gg"
+            || !matches!(
+                kind,
+                hir::DefinitionKind::Closure | hir::DefinitionKind::Async
+            )
+        {
+            continue;
+        }
+        assert_eq!(owner.cleanup.len(), 1);
+        let cleanup = &owner.cleanup[0];
+        let mut locals: Vec<_> = cleanup
+            .captures
+            .iter()
+            .map(|id| owner.locals[id.index()].name.as_str())
+            .collect();
+        locals.sort_unstable();
+        let captures: Vec<_> = owner
+            .captures
+            .iter()
+            .map(|capture| (capture.read_before_write, capture.written))
+            .collect();
+        let asynchronous = kind == hir::DefinitionKind::Async;
+        assert!(
+            owner
+                .captures
+                .iter()
+                .all(|capture| capture.coroutine == asynchronous)
+        );
+        observed.push((asynchronous, locals, captures));
+    }
+    observed.sort_unstable();
+    assert_eq!(
+        observed,
+        [
+            (false, vec![], vec![]),
+            (false, vec!["argument"], vec![]),
+            (false, vec!["value"], vec![]),
+            (false, vec!["value"], vec![(false, true)]),
+            (false, vec!["value"], vec![(true, false)]),
+            (true, vec!["value"], vec![(true, false)]),
+        ]
+    );
+}
+
+#[test]
 #[ignore = "slow test: 15s+"]
 fn hir_preserves_real_bodies_and_isolates_nested_owners() {
     let hir = compile(
