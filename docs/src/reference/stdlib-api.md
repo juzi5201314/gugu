@@ -156,6 +156,8 @@ Some(7):2
 
 如果不需要保留 `Option`，可用 `miss.unwrap_or(7)` 直接拿到整数 7。`Result` 也支持这两类操作；区别是 `or_else` 的回调接收原错误，可以改用另一种错误类型，而 `unwrap_or_else` 的回调直接返回成功值。
 
+若希望缺值时使用成功类型本身的默认值，调用 `unwrap_or_default()`。上例中 `hit.unwrap_or_default()` 是 7，`miss.unwrap_or_default()` 是 0。对 `Result[T, E]` 只要求 `T: Default`，不要求错误类型 `E` 提供默认值。
+
 ## 字符串：字节、字符与切片
 
 `string` 用 UTF-8 存储文本，不能用 `s[i]` 取单个字符。以 `let s = "A茶🍵"` 为例，`A` 占 1 个字节，`茶` 占 3 个，`🍵` 占 4 个。下标从 0 开始：

@@ -69,6 +69,13 @@ impl[T] Option[T] {
     pub fn is_none(self: &Self) bool = !self.is_some()
 }
 
+impl[T: Default] Option[T] {
+    /// 仅在没有值时调用一次 T 的默认实现。
+    pub fn unwrap_or_default(self: Self) T {
+        match self { Some(value) => value, None => T::default() }
+    }
+}
+
 impl[T, E] Option[Result[T, E]] {
     /// 将可选操作中的错误提到外层；没有值时返回 Ok(None)。
     pub fn transpose(self: Self) Result[Option[T], E] {

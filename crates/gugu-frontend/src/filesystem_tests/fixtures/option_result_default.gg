@@ -1,0 +1,49 @@
+//! 只有缺值或失败才构造默认值；错误类型不需要实现 Default。
+use std.io.{println}
+
+struct Bare {}
+struct Count {
+    n: int
+}
+static CALLS: int = 0
+impl Default for Count {
+    fn default() Self {
+        CALLS += 1
+        Count {
+            n: CALLS
+        }
+    }
+}
+fn optional[T: Default](x: Option[T]) T = x.unwrap_or_default()
+fn result[T: Default, E](x: Result[T, E]) T = x.unwrap_or_default()
+
+fn main() {
+    let hit = Some(7)
+    let miss: Option[int] = None
+    let absent: Result[int, Bare] = Err(Bare {})
+    if hit.unwrap_or_default() != 7 || miss.unwrap_or_default() != 0 || absent.unwrap_or_default() != 0 {
+        panic("integer default")
+    }
+    let yes = Some(Count {
+        n: 21
+    })
+    let ok: Result[Count, Bare] = Ok(Count {
+        n: 42
+    })
+    let no: Option[Count] = None
+    let err: Result[Count, Bare] = Err(Bare {})
+    if optional(yes).n != 21 || result(ok).n != 42 || CALLS != 0 {
+        panic("eager default")
+    }
+    let first = optional(no)
+    let second = result(err)
+    let missing: Option[(Count, [Count; 2])] = None
+    let group = missing.unwrap_or_default()
+    let nested: Result[Option[Bare], Bare] = Err(Bare {})
+    if nested.unwrap_or_default().is_some() {
+        panic("nested")
+    }
+    let unit: Option[()] = None
+    let _: () = unit.unwrap_or_default()
+    println(first.n, ":", second.n, ":", group.0.n, ":", group.1[0].n, ":", group.1[1].n, ":", CALLS)
+}

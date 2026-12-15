@@ -7,6 +7,12 @@ fn alternate_containers_keep_success_or_recover_with_a_new_error_type() {
 }
 
 #[test]
+fn defaults_construct_only_the_missing_success_payload() {
+    let actual = super::printing::output(include_str!("fixtures/option_result_default.gg"), &[]);
+    assert_eq!(actual, [(1, b"1:2:3:4:5:5\n".to_vec())]);
+}
+
+#[test]
 fn fallback_arguments_are_eager_but_recovery_functions_run_only_when_needed() {
     let actual = super::printing::output(include_str!("fixtures/fallback_values.gg"), &[]);
     assert_eq!(actual, [(1, b"2:2:8\n".to_vec())]);

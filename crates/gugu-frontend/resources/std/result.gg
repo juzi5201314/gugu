@@ -73,6 +73,13 @@ impl[T, E] Result[T, E] {
     pub fn is_err(self: &Self) bool = !self.is_ok()
 }
 
+impl[T: Default, E] Result[T, E] {
+    /// 仅在失败时构造 T 的默认值，不要求 E 具有默认实现。
+    pub fn unwrap_or_default(self: Self) T {
+        match self { Ok(value) => value, Err(_) => T::default() }
+    }
+}
+
 impl[T, E] Result[Option[T], E] {
     /// 保留错误和存在的值；只有 Ok(None) 转为外层 None。
     pub fn transpose(self: Self) Option[Result[T, E]] {
