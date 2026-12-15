@@ -63,6 +63,76 @@ fn failed_callback_signatures_do_not_mask_independent_inference_and_trait_errors
 }
 
 #[test]
+fn calls_report_only_argument_counts_visible_in_source() {
+    assert_semantic_errors(
+        include_str!("fixtures/visible_call_arity.gg"),
+        &[
+            (21, 9, "调用实参数量不符：需要 2 个，实际提供 1 个"),
+            (22, 9, "调用实参数量不符：需要 0 个，实际提供 2 个"),
+            (23, 9, "调用实参数量不符：需要 2 个，实际提供 3 个"),
+            (24, 9, "调用实参数量不符：需要 1 个，实际提供 0 个"),
+            (25, 9, "调用实参数量不符：需要 1 个，实际提供 0 个"),
+            (26, 9, "调用实参数量不符：需要 2 个，实际提供 1 个"),
+            (27, 9, "调用实参数量不符：需要 1 个，实际提供 0 个"),
+            (28, 9, "调用实参数量不符：需要 2 个，实际提供 1 个"),
+            (29, 9, "调用实参数量不符：至少需要 1 个，实际提供 0 个"),
+            (30, 9, "调用实参数量不符：至少需要 1 个，实际提供 0 个"),
+            (31, 9, "调用实参数量不符：至少需要 1 个，实际提供 0 个"),
+            (32, 9, "调用实参数量不符：需要 3 个，实际提供 2 个"),
+            (33, 9, "调用实参数量不符：需要 2 个，实际提供 3 个"),
+            (34, 9, "调用实参数量不符：需要 2 个，实际提供 3 个"),
+            (34, 19, "未解析名称 `missing`"),
+            (35, 9, "调用实参数量不符：需要 2 个，实际提供 1 个"),
+            (36, 9, "调用实参数量不符：需要 2 个，实际提供 3 个"),
+            (37, 9, "调用实参数量不符：需要 1 个，实际提供 0 个"),
+            (38, 9, "调用实参数量不符：需要 2 个，实际提供 1 个"),
+        ],
+    );
+}
+
+#[test]
+fn explicit_pack_arity_keeps_independent_errors_without_a_tuple_mismatch() {
+    assert_semantic_errors(
+        include_str!("fixtures/explicit_pack_arity.gg"),
+        &[
+            (6, 25, "数值字面量不能隐式转换到目标类型"),
+            (7, 9, "调用实参数量不符：需要 2 个，实际提供 3 个"),
+            (7, 25, "数值字面量不能隐式转换到目标类型"),
+            (8, 9, "调用实参数量不符：需要 3 个，实际提供 2 个"),
+            (8, 30, "数值字面量不能隐式转换到目标类型"),
+            (9, 9, "调用实参数量不符：需要 2 个，实际提供 3 个"),
+            (9, 31, "未解析名称 `unknown`"),
+            (10, 25, "未解析名称 `nope`"),
+            (11, 9, "调用实参数量不符：需要 2 个，实际提供 0 个"),
+            (12, 25, "类型不一致：Quiet 与 bool"),
+            (13, 9, "Quiet 不满足 trait Print"),
+            (13, 9, "调用实参数量不符：需要 2 个，实际提供 1 个"),
+            (14, 9, "Quiet 不满足 trait Print"),
+            (14, 9, "调用实参数量不符：需要 2 个，实际提供 3 个"),
+            (15, 9, "调用实参数量不符：需要 2 个，实际提供 3 个"),
+            (16, 9, "Quiet 不满足 trait Print"),
+        ],
+    );
+}
+
+#[test]
+fn unmatched_arguments_leave_outer_and_inner_inference_errors_visible() {
+    assert_semantic_errors(
+        include_str!("fixtures/unmatched_call_values.gg"),
+        &[
+            (5, 9, "调用实参数量不符：需要 1 个，实际提供 2 个"),
+            (8, 9, "调用实参数量不符：需要 2 个，实际提供 3 个"),
+            (10, 1, "声明中的类型变量未能唯一收敛"),
+            (11, 9, "调用实参数量不符：需要 1 个，实际提供 2 个"),
+            (13, 1, "声明中的类型变量未能唯一收敛"),
+            (15, 9, "调用实参数量不符：需要 1 个，实际提供 2 个"),
+            (18, 9, "调用实参数量不符：需要 1 个，实际提供 2 个"),
+            (18, 18, "未解析名称 `no_such_argument`"),
+        ],
+    );
+}
+
+#[test]
 fn missing_or_malformed_arguments_explain_only_their_own_generic_variables() {
     let source = include_str!("fixtures/failed_argument_shapes.gg");
     let errors = frontend(&[("main.gg", source)], &QueryEngine::new()).unwrap_err();
@@ -80,7 +150,7 @@ fn missing_or_malformed_arguments_explain_only_their_own_generic_variables() {
             (11, 14, "类型不一致：bool 与 Option[_]"),
             (12, 14, "未解析名称 `missing`"),
             (13, 14, "数值字面量不能隐式转换到目标类型"),
-            (14, 9, "调用实参数量不符"),
+            (14, 9, "调用实参数量不符：需要 1 个，实际提供 0 个"),
             (15, 16, "类型不一致：bool 与 (_, bool)"),
             (16, 20, "类型不一致：bool 与 Option[_]"),
             (17, 14, "未解析名称 `unknown`"),

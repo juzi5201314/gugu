@@ -1,0 +1,17 @@
+//! 显式参数包实参数量错误不再泄露内部元组；独立的类型、名称和约束错误仍须报告。
+fn wide[Ts...](start: int, ..._values: Ts) int = start
+fn show[Ts: Print...](start: int, ..._values: Ts) int = start
+struct Quiet {}
+fn main() {
+    _ = wide::[bool](1, 2)
+    _ = wide::[bool](1, 2, "")
+    _ = wide::[bool, int](1, 2)
+    _ = wide::[bool](1, true, unknown)
+    _ = wide::[bool](1, nope)
+    _ = wide::[bool]()
+    _ = show::[bool](1, Quiet {})
+    _ = show::[Quiet](1)
+    _ = show::[Quiet](1, Quiet {}, 2)
+    _ = show::[bool](1, true, Quiet {})
+    _ = show(1, Quiet {})
+}

@@ -1,0 +1,39 @@
+//! 用户在括号中写出的实参数量，不含点号接收者或调用位置。
+fn add(left: int, right: int) int = left + right
+fn none() int = 0
+fn tail(start: int, ...values: &[int]) int = start + values.len()
+fn wide[Ts...](start: int, ..._values: Ts) int = start
+#[track_caller]
+fn located(x: int) int = x
+struct Counter { n: int }
+impl Counter {
+    fn plus(self: &Self, x: int) int = self.n + x
+    fn delta(self: &Self, first: int, ...rest: &[int]) int = self.n + first + rest.len()
+}
+trait Scaled { fn scale(self: &Self, x: int) int }
+impl Scaled for Counter {
+    fn scale(self: &Self, x: int) int = self.n * x
+}
+
+fn main() {
+    let c = Counter { n: 4 }
+    let f: fn(int, int) int = add
+    _ = add(1)
+    _ = none(1, 2)
+    _ = f(1, 2, 3)
+    _ = located()
+    _ = c.plus()
+    _ = Counter::plus(&c)
+    _ = c.scale()
+    _ = Scaled::scale(&c)
+    _ = tail()
+    _ = c.delta()
+    _ = wide()
+    _ = wide::[int, bool](1, 2)
+    _ = wide::[bool](1, true, "s")
+    _ = add(1, 2, missing)
+    _ = add(1, #[cfg(false)] 2)
+    _ = add(#[cfg(false)] missing, 1, 2, 3)
+    _ = c.plus(#[cfg(false)] 1)
+    _ = Scaled::scale(&c, #[cfg(false)] 7)
+}

@@ -173,14 +173,6 @@ impl Checker<'_, '_> {
         }
     }
 
-    // 缺少目标字段时仍检查表达式本身，仅收束因此失去类型提示的新结果变量。
-    // 不能掩盖外层绑定或表达式内部与结果无关的推断失败。
-    pub(super) fn check_unmatched_constructor_value(&mut self, arg: ExprId) {
-        let first = self.vars.len();
-        let value = self.expression(arg, None);
-        self.remember_failed_inputs(&self.resolve(&value), first);
-    }
-
     fn report_initializer_fields(
         &mut self,
         ty: &Ty,
@@ -297,7 +289,7 @@ impl Checker<'_, '_> {
                             unknown.push((name, f.span.clone()));
                         }
                         if let Some(value) = f.value {
-                            self.check_unmatched_constructor_value(value);
+                            self.unmatched_argument(value);
                         }
                     }
                 }

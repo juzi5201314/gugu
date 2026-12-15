@@ -262,6 +262,28 @@ impl Checker<'_, '_> {
         ty
     }
 
+    // 点号接收者已并入 count，Trait::method(x, ...) 的接收者则是用户写出的实参。
+    // count 已过滤 cfg 未启用的实参，不从未裁剪的语法树重新计数。
+    fn call_arity_message(
+        &self,
+        callee: ExprId,
+        count: usize,
+        required: usize,
+        minimum: bool,
+    ) -> String {
+        let hidden = usize::from(
+            self.dispatches
+                .iter()
+                .rev()
+                .find(|dispatch| dispatch.expression == callee)
+                .is_some_and(|dispatch| dispatch.implicit_receiver),
+        );
+        let given = count.saturating_sub(hidden);
+        let expected = required.saturating_sub(hidden);
+        let qualifier = if minimum { "至少需要" } else { "需要" };
+        format!("调用实参数量不符：{qualifier} {expected} 个，实际提供 {given} 个")
+    }
+
     pub(super) fn invoke(
         &mut self,
         callee: ExprId,
@@ -336,13 +358,12 @@ impl Checker<'_, '_> {
             } else {
                 None
             };
-            if count < fixed
-                || variadic.is_none() && !heterogeneous && count != fixed
-                || explicit_pack.is_some_and(|types| count != fixed + types.len())
-            {
+            let required = fixed + explicit_pack.map_or(0, <[Ty]>::len);
+            let minimum = variadic.is_some() || heterogeneous && explicit_pack.is_none();
+            if count < required || !minimum && count > required {
                 self.error(
                     DiagnosticCode::InvalidExpression,
-                    "调用实参数量不符",
+                    self.call_arity_message(callee, count, required, minimum),
                     expr.span.clone(),
                 );
                 for parameter in params.iter().take(fixed).skip(count) {
@@ -359,7 +380,11 @@ impl Checker<'_, '_> {
                         .and_then(|types| types.get(i - fixed))
                         .or(variadic)
                 };
-                let argument = self.expression(arg, expected);
+                let argument = if !minimum && i >= required {
+                    self.unmatched_argument(arg)
+                } else {
+                    self.expression(arg, expected)
+                };
                 if argument == Ty::Error
                     && let Some(parameter) = expected
                 {
@@ -386,7 +411,12 @@ impl Checker<'_, '_> {
                 self.require_value_captures(argument);
             }
             if heterogeneous {
-                self.constrain_parameter_pack(&ty, &pack_types, &expr.span);
+                // 已显式实例化的参数包发生数量错误时，各个位置已分别检查过。
+                // 用声明的包检查约束，不把多出的表达式当成包元素再报元组长度不匹配。
+                let checked = explicit_pack
+                    .filter(|types| types.len() != pack_types.len())
+                    .unwrap_or(&pack_types);
+                self.constrain_parameter_pack(&ty, checked, &expr.span);
                 self.variadic_calls
                     .push(super::super::output::VariadicCall {
                         callee,

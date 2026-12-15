@@ -187,6 +187,15 @@ impl Checker<'_, '_> {
         }
     }
 
+    // 没有对应形参或字段时仍检查表达式本身，只收束失去类型提示的新结果变量。
+    // 外层绑定和表达式内部与结果无关的推断失败仍应报告。
+    pub(super) fn unmatched_argument(&mut self, arg: ExprId) -> Ty {
+        let first = self.vars.len();
+        let value = self.expression(arg, None);
+        self.remember_failed_inputs(&self.resolve(&value), first);
+        value
+    }
+
     // Eq / Ord 两侧共用 Self。只记录本次比较新建且出现在另一侧结果中的变量，
     // 不能掩盖外围绑定或操作数内部与结果无关的推断失败。
     pub(super) fn failed_comparison_inputs(&mut self, peer: &Ty, first: usize) {

@@ -99,7 +99,7 @@ impl DiagnosticCode {
                 "声明、绑定或初始化数据流不合法。请检查声明约束，确保绑定在读取前已初始化。"
             }
             Self::InvalidExpression => {
-                "表达式或控制流不满足类型与作用域要求。请检查操作数、返回类型和 break、continue、return 的位置。"
+                "表达式或控制流不满足类型与作用域要求。调用实参数量不符时，请对照括号内的实参；点号接收者不计入数量。也请检查操作数、返回类型和 break、continue、return 的位置。"
             }
             Self::InvalidPattern => {
                 "模式结构不合法或 match 未穷尽。请检查模式的字段与绑定，并补齐遗漏分支。带守卫的臂不计入覆盖，因为守卫可能为假。例如 Some(x) if x > 0 不能代替 Some(_)。"

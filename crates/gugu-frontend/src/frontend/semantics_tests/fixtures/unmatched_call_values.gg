@@ -1,0 +1,20 @@
+//! 多出的实参本身仍须检查，不能无故引入或压掉其它推断失败。
+fn fixed(x: int) int = x
+fn wide[Ts...](x: int, ..._tail: Ts) int = x
+fn unused_result() {
+    _ = fixed(1, None)
+}
+fn explicit_pack() {
+    _ = wide::[int](1, 2, None)
+}
+fn block_local() {
+    _ = fixed(1, { let x = None; 7 })
+}
+fn outer_local() {
+    let x = None
+    _ = fixed(1, x)
+}
+fn missing() {
+    _ = fixed(1, no_such_argument)
+}
+fn main() {}
