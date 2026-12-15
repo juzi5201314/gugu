@@ -478,7 +478,9 @@ fn covered(model: &Model<'_>, types: &[Ty], rows: &[Vec<P>]) -> bool {
     let rows = expand(rows);
     if rows.iter().all(|row| matches!(row[0], P::Any)) {
         let remaining: Vec<_> = rows.iter().map(|row| row[1..].to_vec()).collect();
-        return covered(model, &types[1..], &remaining);
+        // 这一列虽然无需检查，但整行仍需要对应类型的值才能构造。
+        return covered(model, &types[1..], &remaining)
+            || uninhabited(model, &types[0], &mut Vec::new());
     }
     let ty = types[0].strip_refs();
     if *ty == Ty::Never {
@@ -566,7 +568,9 @@ fn covered(model: &Model<'_>, types: &[Ty], rows: &[Vec<P>]) -> bool {
                 }
                 let mut ts = vec![(**elem).clone(); indices.len()];
                 ts.extend_from_slice(&types[1..]);
+                // 仅有 [] 或 [..] 时没有投影列，不能因此假定非空长度可构造。
                 covered(model, &ts, &specialized)
+                    || (n != 0 && indices.is_empty() && uninhabited(model, elem, &mut Vec::new()))
             });
         }
         _ => {}

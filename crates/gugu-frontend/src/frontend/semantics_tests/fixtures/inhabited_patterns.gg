@@ -1,0 +1,13 @@
+//! 即使有其它不可能的情形，能构造的值仍需覆盖。
+enum Void {}
+
+fn present(x: Option[((), bool)]) int = match x { None => 1, Some((_, true)) => 2 }
+fn zero(x: Option[([Void; 0], bool)]) int = match x { None => 1, Some(([..], true)) => 2 }
+fn nested(x: Option[(Option[Void], bool)]) int = match x { None => 1, Some((_, true)) => 2 }
+fn missing(x: Option[(!, bool)]) int = match x { Some((_, true)) => 2 }
+fn guarded(x: Option[(!, bool)]) int = match x { None if false => 1, Some((_, true)) => 2 }
+fn empty(x: &[Void]) int = match x { [_, ..] => 1 }
+fn nonempty(x: &[Option[Void]]) int = match x { [] => 1 }
+fn ordinary(x: &[bool]) { let [] = x }
+
+fn main() {}

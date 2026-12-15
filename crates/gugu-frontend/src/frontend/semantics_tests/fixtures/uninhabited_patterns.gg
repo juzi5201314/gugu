@@ -1,0 +1,31 @@
+//! 不可达变体中的部分条件不改变穷尽性，元素类型为空的切片只能为空。
+use std.io.{println}
+
+enum Void {}
+struct Impossible { slot: Void, flag: bool }
+
+fn nested(value: Option[(!, bool)]) int {
+    match value { None => 1, Some((_, true)) => 99 }
+}
+
+fn failure(value: Result[int, (Void, bool)]) int {
+    match value { Ok(n) => n, Err((_, false)) => 99 }
+}
+
+fn record(value: Option[Impossible]) int {
+    match value { None => 4, Some(Impossible { flag: true, .. }) => 99 }
+}
+
+fn array(value: Option[([Void; 1], bool)]) int {
+    match value { None => 8, Some(([..], true)) => 99 }
+}
+
+fn sequence(items: &[Void]) int {
+    let [] = items
+    match items { [] => 16 }
+}
+
+fn main() {
+    let empty: [Void; 0] = []
+    println(nested(None) + failure(Ok(2)) + record(None) + array(None) + sequence(&empty))
+}

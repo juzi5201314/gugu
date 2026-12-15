@@ -64,6 +64,43 @@ fn if_without_else_statement_and_value_position_contracts() {
 }
 
 #[test]
+fn pattern_coverage_preserves_impossible_payloads_behind_ignored_fields() {
+    assert!(accepts(include_str!("fixtures/uninhabited_patterns.gg")));
+}
+
+#[test]
+fn pattern_coverage_still_requires_inhabited_alternatives_and_empty_sequences() {
+    let compilation = Compiler::shared().compile_sema_for_test(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/inhabited_patterns.gg"),
+        TargetName::X86_64Linux,
+    ));
+    let mut errors: Vec<_> = compilation
+        .diagnostics()
+        .items()
+        .iter()
+        .map(|error| {
+            let span = error.span().expect("模式错误须有位置");
+            (span.line(), span.column(), error.message())
+        })
+        .collect();
+    errors.sort_unstable();
+    assert_eq!(
+        errors,
+        [
+            (4, 47, "match 未穷尽"),
+            (5, 51, "match 未穷尽"),
+            (6, 56, "match 未穷尽"),
+            (7, 46, "match 未穷尽"),
+            (8, 46, "match 未穷尽"),
+            (9, 34, "match 未穷尽"),
+            (10, 45, "match 未穷尽"),
+            (11, 31, "此处必须使用不可驳模式"),
+        ]
+    );
+}
+
+#[test]
 fn failed_pattern_inputs_leave_local_bindings_and_independent_errors_visible() {
     let compilation = Compiler::shared().compile_sema_for_test(CompileRequest::single_file(
         "main.gg",
