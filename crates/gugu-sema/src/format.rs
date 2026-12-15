@@ -627,8 +627,19 @@ fn write_comment(
     write_indent(output, indent, line_start);
     let text = &source[usize::try_from(item.start).expect("偏移可表示")
         ..usize::try_from(item.end).expect("偏移可表示")];
-    output.push_str(text);
-    let ends_line = item.kind != TriviaKind::BlockComment;
+    let marker_len = match item.kind {
+        TriviaKind::LineComment => 2,
+        TriviaKind::DocComment | TriviaKind::InnerDocComment => 3,
+        _ => 0,
+    };
+    let (marker, body) = text.split_at(marker_len);
+    output.push_str(marker);
+    // doc_line 只去掉标记后的一个空格。不能吞掉 Markdown 缩进、制表符或行尾空格。
+    if !marker.is_empty() && !body.is_empty() && !body.starts_with(' ') {
+        output.push(' ');
+    }
+    output.push_str(body);
+    let ends_line = !marker.is_empty();
     if ends_line {
         output.push('\n');
     }
@@ -1209,6 +1220,43 @@ mod tests {
                 "fn first() {\r\n}\r\nfn second() { }",
                 "fn first() {}\nfn second() {}\n",
             ),
+        ]);
+    }
+
+    #[test]
+    fn line_comment_markers_add_only_a_missing_separator() {
+        for marker in ["//", "///", "//!"] {
+            for (body, formatted) in [
+                ("", ""),
+                ("已读", " 已读"),
+                ("space", " space"),
+                ("  Markdown  ", "  Markdown  "),
+                ("\tcode", " \tcode"),
+                (
+                    "https://example.invalid/a///b",
+                    " https://example.invalid/a///b",
+                ),
+                ("```gugu", " ```gugu"),
+            ] {
+                let before = format!("{marker}{body}");
+                let after = format!("{marker}{formatted}");
+                assert_formats(&[(
+                    &format!("{before}\r\nfn main() {{}}\r\n"),
+                    &format!("{after}\nfn main() {{}}\n"),
+                )]);
+                if marker != "//" {
+                    assert_eq!(
+                        crate::docs::doc_line(&before),
+                        crate::docs::doc_line(&after)
+                    );
+                }
+            }
+        }
+        assert_formats(&[
+            ("////path\nfn main() {}", "/// /path\nfn main() {}\n"),
+            ("fn main(){}//end", "fn main() {} // end\n"),
+            ("//last  ", "// last  \n"),
+            ("/*//not a line*/", "/*//not a line*/\n"),
         ]);
     }
 
