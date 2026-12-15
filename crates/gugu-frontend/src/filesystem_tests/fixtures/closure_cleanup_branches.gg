@@ -1,0 +1,25 @@
+//! 早退和正常返回共同使用带两个闭包的函数退出块。
+use std.io.{println}
+
+fn work(early: bool) {
+    let v = 42
+    let w = 9
+    defer ret {
+        let first = fn() {
+            println(v)
+        }
+        let second = fn() {
+            println(w)
+        }
+        second()
+        first()
+    }
+    if early {
+        return
+    }
+}
+
+fn main() {
+    work(false)
+    work(true)
+}

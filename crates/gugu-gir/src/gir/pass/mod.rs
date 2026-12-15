@@ -2,6 +2,7 @@
 //!
 //! 顺序在编译期固定；每跑一个 pass 立即运行 `ConcreteBody::verify` 与
 //! `gir::verify`，失败包成 `GirInvariant`。
+mod anchors;
 pub mod bounds;
 pub mod cfg;
 pub mod constants;
@@ -38,7 +39,7 @@ pub const GIR_PASS_ORDER: &[GirPass] = &[
 ];
 
 /// 管线 revision，进入 action key。
-pub const GIR_PIPELINE_REVISION: u32 = 9;
+pub const GIR_PIPELINE_REVISION: u32 = 10;
 
 impl GirPass {
     pub fn name(self) -> &'static str {
@@ -216,6 +217,11 @@ pub(crate) fn run_with_cache(
                 GirPass::CowAndResourceElision => cow::run(&mut editor),
             }
             .map_err(|error| vec![pack(pass.name(), error)])?;
+            if outcome.changed
+                && !anchors::preserved(&editor.blocks, &world.placement, concrete.generic_body)
+            {
+                continue;
+            }
             stats.inlined += outcome.inlined;
             stats.checks_elided += outcome.checks_elided;
             if !cacheable.is_empty() {

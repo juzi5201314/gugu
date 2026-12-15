@@ -25,6 +25,14 @@ fn parameter_patterns_keep_argument_positions_and_bind_on_entry() {
 }
 
 #[test]
+fn closure_allocation_sites_survive_cleanup_branch_merges() {
+    check_order(
+        include_str!("fixtures/closure_cleanup_branches.gg"),
+        b"9\n42\n9\n42\n",
+    );
+}
+
+#[test]
 fn blocks_save_tail_values_before_deferred_writes_and_later_projections() {
     check_order(
         include_str!("fixtures/block_tail_defer.gg"),
