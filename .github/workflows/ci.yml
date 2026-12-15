@@ -65,7 +65,10 @@ jobs:
         with:
           tool: nextest@0.9.115
       - if: needs.changes.outputs.code == 'true'
-        run: cargo nextest run --workspace --no-fail-fast --profile ci --tool-config-file "ci:$PWD/ci/nextest.toml"
+        run: >-
+          cargo nextest run --workspace --no-fail-fast
+          --profile ${{ matrix.target == 'x86_64-windows' && 'ci-windows' || 'ci' }}
+          --tool-config-file "ci:$PWD/ci/nextest.toml"
       - if: needs.changes.outputs.code != 'true'
         run: >-
           cargo nextest run -p gugu-frontend -p gugu-compiler --lib --test docs_links

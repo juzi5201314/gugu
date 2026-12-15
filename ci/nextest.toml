@@ -2,3 +2,9 @@
 # Hosted runners need more wall-clock headroom than local development runs.
 slow-timeout = { period = "10s", terminate-after = 1, grace-period = "1s", on-timeout = "fail" }
 global-timeout = "600s"
+
+[profile.ci-windows]
+# The Windows workspace can exhaust 10 minutes with no individual test near its limit.
+# Inherit the same per-test timeout and scheduling rules as every other CI worker.
+inherits = "ci"
+global-timeout = "1200s"
