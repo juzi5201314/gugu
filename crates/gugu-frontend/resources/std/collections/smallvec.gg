@@ -46,6 +46,10 @@ impl[T, comptime N: int] SmallVec[T, N] {
     }
     pub fn len(self: &Self) int = self.state.length
     pub fn is_empty(self: &Self) bool = self.len() == 0
+    /// 读取首项，不移除；空集合返回 None。
+    pub fn first(self: &Self) Option[T] = self.get(0)
+    /// 读取末项，不移除；空集合返回 None。
+    pub fn last(self: &Self) Option[T] = self.get(self.len() - 1)
     pub fn get(self: &Self, index: int) Option[T] {
         if index < 0 || index >= self.len() { return None }
         match self.state.heap { Some(values) => values.get(index), None => self.state.slots[index] }
@@ -169,6 +173,11 @@ impl[T, comptime N: int] SmallVec[T, N] {
             None => self.copy_inline().iter(),
         }
     }
+}
+impl[T: Eq, comptime N: int] SmallVec[T, N] {
+    /// 从头到尾比较，第一次相等时停止。
+    pub fn contains(self: &Self, value: &T) bool =
+        self.iter().any(fn(item: T) bool = item == *value)
 }
 impl[T, comptime N: int] IntoIter for SmallVec[T, N] {
     type Item = T

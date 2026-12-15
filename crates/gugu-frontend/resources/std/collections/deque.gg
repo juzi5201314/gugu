@@ -95,6 +95,11 @@ impl[T] IntoIter for DequeIter[T] {
     type Iter = DequeIter[T]
     fn into_iter(self: Self) DequeIter[T] = self
 }
+impl[T: Eq] Deque[T] {
+    /// 从头到尾比较，第一次相等时停止。
+    pub fn contains(self: &Self, value: &T) bool =
+        self.iter().any(fn(item: T) bool = item == *value)
+}
 impl[T] IntoIter for Deque[T] {
     type Item = T
     type Iter = DequeIter[T]

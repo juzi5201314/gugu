@@ -1,0 +1,81 @@
+//! 两端读取不删除元素，成员查询从头到尾并在首次命中时停止。
+use std.collections.{SmallVec, Deque}
+use std.io.{println}
+
+fn edges() int {
+    let v = Vec[Option[int]]::new()
+    let s = SmallVec[Option[int], 2]::new()
+    if v.first() != None || v.last() != None || s.first() != None || s.last() != None {
+        return -1
+    }
+    let a = v
+    let b = s
+    let missing: Option[int] = None
+    v.push(None)
+    s.push(None)
+    if a.first() != Some(None) || b.last() != Some(None) {
+        return -2
+    }
+    if !v.contains(&missing) || !s.contains(&missing) {
+        return -3
+    }
+    for n in 1..10 {
+        a.push(Some(n))
+        b.push(Some(n))
+    }
+    if v.last() != Some(Some(9)) || s.last() != Some(Some(9)) {
+        return -4
+    }
+    if !s.set(0, Some(0)) || !v.set(0, Some(0)) {
+        return -5
+    }
+    if b.contains(&missing) || a.contains(&missing) || b.first() != Some(Some(0)) {
+        return -6
+    }
+    v.len() + s.len()
+}
+
+struct Entry {
+    id: int,
+    calls: &int,
+}
+impl Eq for Entry {
+    fn eq(self: &Self, other: &Self) bool {
+        *self.calls += 1
+        self.id == other.id
+    }
+}
+
+fn searches() int {
+    let calls = 0
+    let x = Entry { id: 5, calls: &calls }
+    let y = Entry { id: 6, calls: &calls }
+    let z = Entry { id: 7, calls: &calls }
+    let data = [x, y, y]
+    let v = Vec::from_slice(&data)
+    let s = SmallVec[Entry, 3]::from_slice(&data)
+    let q = Deque[Entry]::from_slice(data[1..])
+    q.push_front(x)
+    if !v.contains(&y) || !s.contains(&y) || !q.contains(&y) || calls != 6 {
+        return -1
+    }
+    if v.contains(&z) || s.contains(&z) || q.contains(&z) {
+        return -2
+    }
+    calls
+}
+
+struct Token(int)
+fn unbounded() int {
+    let v = Vec[Token]::new()
+    let s = SmallVec[Token, 0]::new()
+    v.push(Token(2))
+    s.push(Token(4))
+    let Some(Token(a)) = v.first() else { return -1 }
+    let Some(Token(b)) = s.last() else { return -2 }
+    a + b
+}
+
+fn main() {
+    println(edges(), ":", searches(), ":", unbounded())
+}

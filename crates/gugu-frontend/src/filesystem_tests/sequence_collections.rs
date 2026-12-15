@@ -208,6 +208,15 @@ fn smallvec_inline_snapshots_keep_occupied_slots_before_spill_and_skip_clone() {
 }
 
 #[test]
+fn vector_endpoints_and_sequence_search_have_distinct_type_requirements() {
+    check_iterator_cases(
+        include_str!("fixtures/sequence_queries.gg"),
+        &[("edges", 20), ("searches", 15), ("unbounded", 6)],
+        &[],
+    );
+}
+
+#[test]
 fn ordered_vector_edits_preserve_prefix_suffix_and_existing_snapshots() {
     check_iterator_cases(
         include_str!("fixtures/vec_ordered_edits.gg"),
