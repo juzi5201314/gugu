@@ -1,0 +1,20 @@
+//! 展开片段内的清理块仍按各自的源码范围保留诊断。
+comptime source {
+    std.syntax.parse_items(raw"""fn first(done: bool) {
+    defer { _ = missing; _ = missing }
+    if done { return }
+}
+""")
+}
+comptime source {
+    std.syntax.parse_items(raw"""fn other(done: bool) {
+    defer { _ = missing; _ = missing }
+    if done { return }
+}
+""")
+}
+
+fn main() {
+    first(false)
+    other(true)
+}

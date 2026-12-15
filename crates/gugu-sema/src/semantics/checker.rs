@@ -179,6 +179,7 @@ pub(super) fn check(
                 checker.finish_native_checks(function);
             }
             checker.finish_must_use();
+            checker.finish_cleanup_diagnostics();
             checker.local_uses.sort_unstable();
             checker.local_uses.dedup();
             let expressions = checker.expressions;

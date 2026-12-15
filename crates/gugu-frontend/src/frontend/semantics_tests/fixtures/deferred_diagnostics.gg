@@ -1,0 +1,43 @@
+//! 注册与多条退出路径都检查同一个块，但不重复同一条错误。
+fn repeated(early: bool, skip: bool) {
+    let amount: int
+    defer {
+        _ = absent
+        _ = amount
+        _ = absent
+        let value: int = false
+        _ = value
+    }
+    if early {
+        return
+    }
+    if skip {
+        return
+    }
+    amount = 7
+}
+
+fn on_return(early: bool) {
+    let pending: int
+    {
+        defer ret {
+            _ = unresolved
+            _ = pending
+        }
+        if early {
+            return
+        }
+    }
+    pending = 2
+}
+
+fn main() {
+    repeated(false, false)
+    on_return(false)
+    defer {
+        _ = absent
+    }
+    defer {
+        _ = absent
+    }
+}

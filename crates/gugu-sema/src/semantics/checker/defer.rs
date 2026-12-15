@@ -94,6 +94,36 @@ impl Checker<'_, '_> {
             });
     }
 
+    pub(super) fn finish_cleanup_diagnostics(&mut self) {
+        if self.cleanup_plan.is_empty() || self.errors.len() < 2 {
+            return;
+        }
+        let arena = self.arena();
+        let blocks: Vec<_> = self
+            .cleanup_plan
+            .iter()
+            .filter_map(|plan| {
+                let body = &arena.exprs[plan.body.0 as usize];
+                matches!(body.kind, ExprKind::Block { .. }).then_some(&body.span)
+            })
+            .collect();
+        // 各条路径仍独立检查；推断与错误恢复依赖本轮新增的诊断数。
+        // 最后才合并同一源码范围和展开上下文内完全相同的重复报告。
+        let mut seen = BTreeSet::new();
+        self.errors.retain(|error| {
+            let Some(span) = error.span() else {
+                return true;
+            };
+            !blocks.iter().any(|block| block.contains(span))
+                || seen.insert((
+                    crate::hir::Location::from_span(span),
+                    error.severity(),
+                    error.code(),
+                    error.message().to_owned(),
+                ))
+        });
+    }
+
     pub(super) fn run_cleanups(&mut self, floor: usize, function_exit: bool) {
         if self.cleanup_phase.is_some() || !self.state.reachable {
             return;

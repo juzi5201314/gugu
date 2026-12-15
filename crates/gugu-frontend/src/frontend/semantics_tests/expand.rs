@@ -175,6 +175,36 @@ fn constant_paths_are_len_receivers_in_source_macro_scripts() {
 }
 
 #[test]
+fn deferred_errors_preserve_independent_generated_positions() {
+    let output = compile(include_str!("fixtures/deferred_generated_diagnostics.gg"));
+    assert!(!output.is_success());
+    let mut primary = Vec::new();
+    let mut generated = std::collections::BTreeMap::<_, Vec<_>>::new();
+    let diagnostics = output.diagnostics().items();
+    for diagnostic in diagnostics {
+        let span = diagnostic.span().unwrap();
+        if diagnostic.severity() == crate::Severity::Error {
+            assert_eq!(diagnostic.message(), "未解析名称 `missing`");
+            primary.push((span.line(), span.column()));
+        } else if span.expansion() != crate::source::ExpansionId::ROOT {
+            assert_eq!(diagnostic.severity(), crate::Severity::Note);
+            generated
+                .entry((span.file().as_u32(), span.expansion().as_u32()))
+                .or_default()
+                .push((span.line(), span.column()));
+        }
+    }
+    primary.sort_unstable();
+    // 每次宏调用都生成两处独立错误，主诊断显示在同一个调用点。
+    assert_eq!(primary, [(2, 1), (2, 1), (9, 1), (9, 1)]);
+    assert_eq!(generated.len(), 2);
+    for positions in generated.values_mut() {
+        positions.sort_unstable();
+        assert_eq!(positions.as_slice(), [(2, 17), (2, 30)]);
+    }
+}
+
+#[test]
 fn type_error_in_generated_code_anchors_at_macro_call() {
     // 生成代码类型错误：主诊断 span 锚定在宏调用点（原始源码），附注携带展开链。
     let compilation = compile(

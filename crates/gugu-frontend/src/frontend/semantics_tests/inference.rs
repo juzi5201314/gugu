@@ -489,6 +489,23 @@ fn missing_initializer_fields_only_name_visible_declarations() {
 }
 
 #[test]
+fn deferred_blocks_report_each_error_once_across_exits() {
+    assert_semantic_errors(
+        include_str!("fixtures/deferred_diagnostics.gg"),
+        &[
+            (5, 13, "未解析名称 `absent`"),
+            (6, 13, "读取未初始化的局部槽"),
+            (7, 13, "未解析名称 `absent`"),
+            (8, 26, "类型不一致：bool 与 int"),
+            (24, 17, "未解析名称 `unresolved`"),
+            (25, 17, "读取未初始化的局部槽"),
+            (38, 13, "未解析名称 `absent`"),
+            (41, 13, "未解析名称 `absent`"),
+        ],
+    );
+}
+
+#[test]
 fn local_suggestions_respect_scope_shadowing_and_initialization() {
     assert_semantic_errors(
         include_str!("fixtures/local_near_spelling.gg"),
