@@ -1,0 +1,49 @@
+//! 枚举载荷沿用公共字段文档要求。
+#![deny(missing_docs)]
+
+/// 前项占用字段序号。
+pub struct Prefix {
+    /// 编号。
+    pub id: int,
+    #[cfg(test)]
+    pub removed: int,
+}
+
+/// 公开的结果。
+pub enum Signal[T] {
+    None,
+    Pair(T, int),
+    #[cfg(test)]
+    Removed {
+        pub inactive: int,
+    },
+    Data {
+        /// 载荷。
+        pub value: T,
+        #[cfg(test)]
+        pub excluded: int,
+        internal: int,
+        #[allow(missing_docs)]
+        pub quiet: int,
+        pub code: int,
+    },
+    #[allow(missing_docs)]
+    Ignored {
+        pub quiet: string,
+    },
+    Other {
+        pub code: int,
+    },
+}
+
+enum Private {
+    Hidden {
+        pub secret: int,
+    },
+}
+
+fn main() {
+    _ = Private::Hidden {
+        secret: 1
+    }
+}

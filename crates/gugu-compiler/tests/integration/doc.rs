@@ -253,6 +253,49 @@ fn variant_signatures_and_public_fields_follow_the_configured_payload() {
 }
 
 #[test]
+fn missing_docs_checks_active_public_fields_of_public_record_variants() {
+    let compiler = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS);
+    let source = include_str!("../fixtures/doc_variant_field_lints.gg");
+    let check = |src: &str, expected: &[(u32, u32, &str)]| {
+        let output = single_file(&compiler, src);
+        assert_eq!(
+            output.is_success(),
+            expected.is_empty(),
+            "{:?}",
+            output.diagnostics().items()
+        );
+        let actual: Vec<_> = output
+            .diagnostics()
+            .items()
+            .iter()
+            .map(|diagnostic| {
+                assert_eq!(diagnostic.code().to_string(), "E0063");
+                assert_eq!(diagnostic.severity(), Severity::Error);
+                let span = diagnostic.span().unwrap();
+                (span.line(), span.column(), diagnostic.message())
+            })
+            .collect();
+        assert_eq!(actual, expected);
+    };
+    let code = "公共字段 `code` 缺少 `///` 文档";
+    check(source, &[(28, 13, code), (35, 13, code)]);
+    check(
+        &source.replace("cfg(test)", "cfg(not(test))"),
+        &[
+            (9, 9, "公共字段 `removed` 缺少 `///` 文档"),
+            (18, 13, "公共字段 `inactive` 缺少 `///` 文档"),
+            (24, 13, "公共字段 `excluded` 缺少 `///` 文档"),
+            (28, 13, code),
+            (35, 13, code),
+        ],
+    );
+    check(
+        &source.replace("pub code:", "/// 状态。\n        pub code:"),
+        &[],
+    );
+}
+
+#[test]
 fn documentation_and_missing_docs_filter_members_using_their_arena_indices() {
     let compiler = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS);
     let source = include_str!("../fixtures/doc_cfg_members.gg");

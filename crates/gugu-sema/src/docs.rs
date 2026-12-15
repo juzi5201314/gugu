@@ -659,7 +659,14 @@ fn lint_item(
             }
             "类型"
         }
-        ItemKind::Enum { .. } => "类型",
+        ItemKind::Enum { variants, .. } => {
+            for variant in active_variants(module, *variants) {
+                if let VariantKind::Struct(fields) = variant.kind {
+                    lint_field_range(module, source_map, fields, diagnostics);
+                }
+            }
+            "类型"
+        }
         ItemKind::Union { fields, .. } => {
             lint_field_range(module, source_map, *fields, diagnostics);
             "类型"
