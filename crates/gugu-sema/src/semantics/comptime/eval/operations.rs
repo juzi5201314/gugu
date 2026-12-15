@@ -1,6 +1,27 @@
 //! 早期二元表达式和复合赋值共享按需的操作数类型恢复，不重复执行操作数。
 use super::*;
 
+/// 两阶段的整数位型不同；只把有效的固定数组下标转换为宿主索引。
+pub fn checked_array_index<T>(
+    raw: T,
+    len: usize,
+    span: impl FnOnce() -> Option<crate::Span>,
+) -> Result<usize, Diagnostic>
+where
+    usize: TryFrom<T>,
+{
+    usize::try_from(raw)
+        .ok()
+        .filter(|index| *index < len)
+        .ok_or_else(|| {
+            Diagnostic::error(
+                DiagnosticCode::ComptimePanic,
+                "编译期求值 panic：数组下标越界",
+                span(),
+            )
+        })
+}
+
 /// 只有实际执行且类型成立的整数运算才报告 panic，不能把它当作缺失的常量结果。
 pub fn integer_panic(op: BinOp, span: Option<crate::Span>) -> Diagnostic {
     let reason = match op {

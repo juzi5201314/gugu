@@ -357,6 +357,41 @@ fn invalid_wide_operands_keep_type_errors_instead_of_overflow() {
 }
 
 #[test]
+fn constant_array_panics_point_to_the_first_failed_index() {
+    for (body, index) in [
+        ("[10, 20][-1]", "-1"),
+        ("let a = [10, 20]; a[1 + 1]", "1 + 1"),
+        ("let a = [10, 20]; a[2] = 1 / 0; a[0]", "2"),
+        ("let a = [10, 20]; a[-1] += 1; a[0]", "-1"),
+        ("let a = [[10, 20]]; a[1][1 / 0]", "1"),
+        ("let a = [[10, 20]]; for n in a[1] { _ = n }; 0", "1"),
+    ] {
+        for late in ["", " + type_id_count() - type_id_count()"] {
+            let source = format!(
+                "fn calc() int {{ {body} }}\nconst OUTPUT: int = calc(){late}\nfn main() {{ _ = OUTPUT }}"
+            );
+            let compilation = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+                "main.gg",
+                &source,
+                TargetName::X86_64Linux,
+            ));
+            let [error] = compilation.diagnostics().items() else {
+                panic!("{source}: {:?}", compilation.diagnostics().items());
+            };
+            assert_eq!(error.code(), DiagnosticCode::ComptimePanic, "{source}");
+            assert!(
+                error.message().contains("数组下标越界"),
+                "{source}: {error:?}"
+            );
+            let span = error.span().expect("保留下标位置");
+            let start = source.find(&format!("[{index}]")).unwrap() + 1;
+            assert_eq!(span.start() as usize, start, "{source}");
+            assert_eq!(span.end() as usize, start + index.len(), "{source}");
+        }
+    }
+}
+
+#[test]
 fn late_panics_keep_the_innermost_executed_source_range() {
     for (operation, target) in [
         ("n + (n + 1)", "1"),

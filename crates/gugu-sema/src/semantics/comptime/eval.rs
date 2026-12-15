@@ -31,7 +31,7 @@ mod iteration;
 mod operations;
 pub mod shift;
 use hint::Hint;
-pub use operations::{integer_arithmetic, integer_overflow, integer_panic};
+pub use operations::{checked_array_index, integer_arithmetic, integer_overflow, integer_panic};
 #[cfg(test)]
 mod source_tests;
 #[cfg(test)]
@@ -1156,10 +1156,16 @@ impl Model<'_> {
                     return Ok(place.target(state, &span)?.clone());
                 }
                 let base = self.value(module, base, state)?;
-                let index = self.int_operand(module, index, state)?;
-                let index = usize::try_from(index).map_err(|_| fail())?;
+                let raw = self.int_operand(module, index, state)?;
                 match base {
-                    ConstantValue::Array(elements) | ConstantValue::Tuple(elements) => {
+                    ConstantValue::Array(mut elements) => {
+                        let index = checked_array_index(raw, elements.len(), || {
+                            Some(arena.exprs[index.0 as usize].span.clone())
+                        })?;
+                        Ok(elements.swap_remove(index))
+                    }
+                    ConstantValue::Tuple(elements) => {
+                        let index = usize::try_from(raw).map_err(|_| fail())?;
                         elements.into_iter().nth(index).ok_or_else(fail)
                     }
                     _ => Err(fail()),

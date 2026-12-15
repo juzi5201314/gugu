@@ -5,7 +5,9 @@ use super::{
 };
 use crate::{
     Diagnostic, DiagnosticCode, SourceMap,
-    semantics::comptime::eval::{integer_arithmetic, integer_overflow, integer_panic, shift},
+    semantics::comptime::eval::{
+        checked_array_index, integer_arithmetic, integer_overflow, integer_panic, shift,
+    },
     source::Span,
 };
 use crate::{
@@ -183,16 +185,16 @@ impl<'p, 'a> Evaluator<'p, 'a> {
                 if let Some(place) = self.local_place(frame, id)? {
                     return Ok(place.target(frame)?.clone());
                 }
-                let Value::Aggregate(fields) = self.value(frame, *base)? else {
+                let Value::Aggregate(mut fields) = self.value(frame, *base)? else {
                     return Err(invalid("late 下标要求数组或元组").into());
                 };
-                let Value::Integer(index) = self.value(frame, *index)? else {
+                let Value::Integer(raw) = self.value(frame, *index)? else {
                     return Err(invalid("late 下标要求整数").into());
                 };
-                fields
-                    .into_iter()
-                    .nth(usize::try_from(index).map_err(|_| invalid("late 下标越界"))?)
-                    .ok_or_else(|| invalid("late 下标越界").into())
+                let index = checked_array_index(raw, fields.len(), || {
+                    self.span(owner.expressions[index.index()].location)
+                })?;
+                Ok(fields.swap_remove(index))
             }
             ExprKind::Block {
                 statements, tail, ..

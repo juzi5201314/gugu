@@ -97,18 +97,25 @@ impl Evaluator<'_, '_> {
         };
         // HIR 自外向内链接；实际求值从根走向叶，每层检查完成后才求下一层。
         for part in chain.into_iter().rev() {
-            let index = match &owner.expressions[part.index()].kind {
-                ExprKind::Field { index, .. } => *index as usize,
+            match &owner.expressions[part.index()].kind {
+                ExprKind::Field { index, .. } => {
+                    place.path.push(*index as usize);
+                    place.target(frame)?;
+                }
                 ExprKind::Index { index, .. } => {
-                    let Value::Integer(index) = self.value(frame, *index)? else {
+                    let Value::Integer(raw) = self.value(frame, *index)? else {
                         return Err(invalid("late 局部投影下标不是整数").into());
                     };
-                    usize::try_from(index).map_err(|_| invalid("late 局部投影下标越界"))?
+                    let Value::Aggregate(fields) = place.target(frame)? else {
+                        return Err(invalid("late 局部投影要求固定聚合").into());
+                    };
+                    let index = checked_array_index(raw, fields.len(), || {
+                        self.span(owner.expressions[index.index()].location)
+                    })?;
+                    place.path.push(index);
                 }
                 _ => unreachable!("只保存字段和下标"),
-            };
-            place.path.push(index);
-            place.target(frame)?;
+            }
         }
         Ok(Some(place))
     }

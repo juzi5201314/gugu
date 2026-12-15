@@ -6,7 +6,7 @@ use crate::ast::PathId;
 enum Projection<'m> {
     Field(&'m str),
     Tuple(usize),
-    Index(usize),
+    Index(i128, &'m crate::Span),
 }
 
 #[derive(Clone, Copy)]
@@ -45,19 +45,22 @@ impl LocalPlace<'_> {
             value = match (step, value) {
                 (Projection::Field(name), ConstantValue::Struct(fields)) => fields.get_mut(name),
                 (Projection::Tuple(index), ConstantValue::Tuple(fields)) => fields.get_mut(index),
-                (Projection::Index(index), ConstantValue::Array(elements)) => {
-                    elements.get_mut(index)
+                (Projection::Index(raw, site), ConstantValue::Array(elements)) => {
+                    let index = checked_array_index(raw, elements.len(), || Some(site.clone()))?;
+                    Some(&mut elements[index])
                 }
-                (Projection::Index(index), ConstantValue::Tuple(elements))
+                (Projection::Index(index, _), ConstantValue::Tuple(elements))
                     if matches!(self.usage, PlaceUse::Read) =>
                 {
-                    elements.get_mut(index)
+                    usize::try_from(index)
+                        .ok()
+                        .and_then(|index| elements.get_mut(index))
                 }
                 _ => None,
             }
             .ok_or_else(|| {
                 let message = match step {
-                    Projection::Index(_) => self.usage.index_error(),
+                    Projection::Index(..) => self.usage.index_error(),
                     Projection::Field(_) | Projection::Tuple(_) => match self.usage {
                         PlaceUse::Write => "comptime 字段赋值要求有效的局部聚合和字段",
                         PlaceUse::Read => "comptime 字段读取要求有效的局部聚合和字段",
@@ -183,10 +186,7 @@ impl Model<'_> {
                     // 先检查已有投影，不能在第一层越界后执行下一层下标的副作用。
                     destination.target(state, &expression.span)?;
                     let value = self.int_operand(module, index, state)?;
-                    Projection::Index(
-                        usize::try_from(value)
-                            .map_err(|_| self.fail(module, index, usage.index_error()))?,
-                    )
+                    Projection::Index(value, &arena.exprs[index.0 as usize].span)
                 }
                 _ => unreachable!("只保存字段和下标"),
             };

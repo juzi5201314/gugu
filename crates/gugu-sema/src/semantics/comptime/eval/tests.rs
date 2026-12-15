@@ -660,6 +660,30 @@ fn integer_division_uses_operand_types_before_the_next_expression() {
     }
 }
 
+fn assert_index_panic(source: &str, index: &str) {
+    let error = evaluate_last_constant(source).unwrap_err();
+    assert_eq!(error.code(), DiagnosticCode::ComptimePanic, "{source}");
+    assert_eq!(
+        error.message(),
+        "编译期求值 panic：数组下标越界",
+        "{source}"
+    );
+    let span = error.span().expect("检查失败的下标要有位置");
+    let start = source.rfind(&format!("[{index}]")).unwrap() + 1;
+    assert_eq!(span.start() as usize, start, "{source}");
+    assert_eq!(span.end() as usize, start + index.len(), "{source}");
+}
+
+#[test]
+fn empty_arrays_only_panic_when_the_index_is_evaluated() {
+    assert_index_panic("const OUTPUT: int = [7; 0][0]", "0");
+    assert_index_panic("const OUTPUT: int = [7; 0][1 + 1]", "1 + 1");
+    assert_eq!(
+        evaluate_last_constant("const OUTPUT: int = if false { [7; 0][0] } else { 42 }").unwrap(),
+        ConstantValue::Int(42)
+    );
+}
+
 #[test]
 fn assignment_checks_the_original_index_before_running_the_rhs() {
     for op in ["=", "+="] {
@@ -667,12 +691,7 @@ fn assignment_checks_the_original_index_before_running_the_rhs() {
             let source = format!(
                 "fn update(i: int) int {{ let a = [1, 2]; a[i] {op} 1 / 0; a[0] }}\nconst OUTPUT: int = update({index})"
             );
-            let error = evaluate_last_constant(&source).unwrap_err();
-            assert_eq!(error.code(), DiagnosticCode::InvalidExpression);
-            assert!(
-                error.message().contains("数组赋值要求有效的局部数组和下标"),
-                "{op} {index}: {error:?}"
-            );
+            assert_index_panic(&source, "i");
         }
     }
 }
@@ -683,12 +702,7 @@ fn assignment_checks_each_projection_before_the_next_index() {
         let source = format!(
             "fn update() int {{ let a = [[1, 2], [3, 4]]; {place} += 1 / 0; a[0][0] }}\nconst OUTPUT: int = update()"
         );
-        let error = evaluate_last_constant(&source).unwrap_err();
-        assert_eq!(error.code(), DiagnosticCode::InvalidExpression);
-        assert!(
-            error.message().contains("数组赋值要求有效的局部数组和下标"),
-            "{place}: {error:?}"
-        );
+        assert_index_panic(&source, "2");
     }
 }
 
@@ -698,24 +712,21 @@ fn array_reads_check_the_outer_projection_before_evaluating_the_next_index() {
         let source = format!(
             "fn read(i: int) int {{ let a = [[1], [2]]; a[i][1 / 0] }}\nconst OUTPUT: int = read({index})"
         );
-        let error = evaluate_last_constant(&source).unwrap_err();
-        assert_eq!(error.code(), DiagnosticCode::InvalidExpression);
-        assert!(error.message().contains("数组读取要求有效的局部数组和下标"));
+        assert_index_panic(&source, "i");
     }
 }
 
 #[test]
 fn array_loop_checks_each_projection_before_the_next_index_or_body() {
-    for place in ["a[-1][1 / 0]", "a[2][1 / 0]", "a[0][2]"] {
+    for (place, index) in [
+        ("a[-1][1 / 0]", "-1"),
+        ("a[2][1 / 0]", "2"),
+        ("a[0][2]", "2"),
+    ] {
         let source = format!(
             "fn walk() int {{ let a = [[[1], [2]], [[3], [4]]]; for n in {place} {{ return n / 0 }}; 0 }}\nconst OUTPUT: int = walk()"
         );
-        let error = evaluate_last_constant(&source).unwrap_err();
-        assert_eq!(error.code(), DiagnosticCode::InvalidExpression);
-        assert!(
-            error.message().contains("数组遍历要求有效的局部数组和下标"),
-            "{place}: {error:?}"
-        );
+        assert_index_panic(&source, index);
     }
 }
 
