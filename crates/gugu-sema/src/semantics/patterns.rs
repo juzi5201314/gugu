@@ -153,6 +153,21 @@ impl C<'_, '_> {
             _ => None,
         }
     }
+    // 外层已报错，子模式缺少对应类型时只恢复其绑定形状，不影响后续有类型的兄弟节点。
+    fn recover_unmatched(&mut self, id: PatId) {
+        let previous = std::mem::replace(&mut self.recovering, true);
+        self.pattern(id, &Ty::Error);
+        self.recovering = previous;
+    }
+
+    fn recover_field(&mut self, field: &FieldPat) {
+        if let Some(inner) = field.pat {
+            self.recover_unmatched(inner);
+        } else {
+            self.bind(field.name, &Ty::Error, &field.span);
+        }
+    }
+
     fn pattern(&mut self, id: PatId, ty: &Ty) -> P {
         let a = &self.model.modules[self.module].arena;
         let pat = &a.pats[id.0 as usize];
@@ -187,6 +202,7 @@ impl C<'_, '_> {
                 self.pattern(inner, t)
             } else {
                 self.error("引用模式要求引用类型", &pat.span);
+                self.recover_unmatched(inner);
                 P::Any
             };
         }
@@ -290,25 +306,28 @@ impl C<'_, '_> {
                 }
             }
             PatKind::Tuple(ps) => {
-                let fields = match ty {
-                    Ty::Tuple(ts) => ts.clone(),
-                    Ty::Unit => vec![],
+                let fields: &[Ty] = match ty {
+                    Ty::Tuple(ts) => ts,
+                    Ty::Unit => &[],
                     _ => {
                         self.error("元组模式要求元组类型", &pat.span);
-                        vec![]
+                        self.recover_unmatched(id);
+                        return P::Any;
                     }
                 };
                 let ps = ps.as_slice(&a.pat_ids);
                 if ps.len() != fields.len() {
                     self.error("元组模式长度不符", &pat.span);
                 }
-                P::Ctor(
-                    "tuple".into(),
-                    ps.iter()
-                        .zip(fields)
-                        .map(|(&p, t)| self.pattern(p, &t))
-                        .collect(),
-                )
+                let items = ps
+                    .iter()
+                    .zip(fields)
+                    .map(|(&p, t)| self.pattern(p, t))
+                    .collect();
+                for &extra in ps.iter().skip(fields.len()) {
+                    self.recover_unmatched(extra);
+                }
+                P::Ctor("tuple".into(), items)
             }
             PatKind::Array {
                 prefix,
@@ -319,13 +338,14 @@ impl C<'_, '_> {
                     && (rest.is_none() || prefix.len != 0 || suffix.len != 0)
                 {
                     self.error("符号长度数组模式只支持无前后缀的 rest", &pat.span);
-                    return P::Any;
+                    // 仍能按已知元素类型检查前后缀；无效模式不会建立匹配计划。
                 }
                 let (elem, len) = match ty {
                     Ty::Array(t, n) => (t.as_ref(), n.known()),
                     Ty::Slice(t) => (t.as_ref(), None),
                     _ => {
                         self.error("数组模式要求数组或切片", &pat.span);
+                        self.recover_unmatched(id);
                         return P::Any;
                     }
                 };
@@ -389,10 +409,16 @@ impl C<'_, '_> {
                                 self.pattern(p, &f.ty)
                             })
                             .collect();
+                        for &extra in ps.iter().skip(ctor.fields.len()) {
+                            self.recover_unmatched(extra);
+                        }
                         P::Ctor(ctor.name, fields)
                     }
                     _ => {
                         self.error("未知模式构造器", &pat.span);
+                        for &inner in fields.as_slice(&a.pat_ids) {
+                            self.recover_unmatched(inner);
+                        }
                         P::Any
                     }
                 }
@@ -426,16 +452,25 @@ impl C<'_, '_> {
                                     self.bind(f.name, &field.ty, &f.span);
                                 }
                             } else {
-                                self.error("模式字段不存在", &f.span);
+                                self.error(&format!("模式字段 `{name}` 不存在"), &f.span);
+                                self.recover_field(f);
                             }
                         }
-                        if !rest && seen.len() != ctor.fields.len() {
+                        if !rest
+                            && ctor
+                                .fields
+                                .iter()
+                                .any(|field| !seen.contains(field.name.as_str()))
+                        {
                             self.error("省略字段必须使用 ..", &pat.span);
                         }
                         P::Ctor(ctor.name, ps)
                     }
                     _ => {
                         self.error("未知结构体模式", &pat.span);
+                        for field in fields.as_slice(&a.field_pats) {
+                            self.recover_field(field);
+                        }
                         P::Any
                     }
                 }

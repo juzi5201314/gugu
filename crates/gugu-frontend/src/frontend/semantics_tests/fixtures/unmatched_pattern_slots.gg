@@ -1,0 +1,29 @@
+//! 错误模式的额外位置不应造成名字级联。
+struct Point { x: int, y: int }
+fn check(point: Point, v: Option[int], n: int) {
+    let (first, second, extra) = (1, 2)
+    _ = first + second + extra
+    if let Some(hit, (a, b)) = v { _ = hit + a + b }
+    let &slot = n
+    _ = slot
+    if let Unknown(key, value) = v { _ = key + value }
+    let Missing { x: alias, y } = point
+    _ = alias + y
+    let Point { x, y, unknown } = point
+    _ = x + y + unknown
+    let Point { y: _, how: Some(top), .. } = point
+    _ = top
+    let Point { z: (pair, pair), .. } = point
+    _ = pair
+    let Point { u: left | right, .. } = point
+    _ = left + right
+    let [head, middle @ .., tail] = n
+    _ = head + tail
+    _ = middle
+    let (a, b) = n
+    _ = a + b
+    let Point { z: other, x: false, .. } = point
+    _ = other
+    _ = unrelated
+}
+fn main() {}

@@ -1,0 +1,25 @@
+//! 只有模式内建立的名字可以继续使用。
+enum Item { Value(int), Other }
+struct Line { first: bool, second: int }
+fn demo(x: Line, value: Item) {
+    let extra = false
+    let (a, b, extra) = (1, 2)
+    _ = extra + 1
+    let Line { first, third: alias } = x
+    _ = alias
+    _ = third
+    if let Item::Value(ok, trailing) = value { _ = ok + trailing }
+    _ = trailing
+    if let Missing(x | y) = value { _ = x + y }
+    let Line { first, second, bad: Unknown(hidden) } = x
+    _ = hidden
+    _ = outside
+}
+fn symbolic[comptime N: int](row: [int; N]) {
+    let [left, middle @ .., right] = row
+    _ = left + right
+    _ = middle
+    let [false, tail @ ..] = row
+    _ = tail
+}
+fn main() {}

@@ -190,6 +190,54 @@ fn method_bounds_repeat_only_at_distinct_sites_or_with_distinct_arguments() {
 }
 
 #[test]
+fn unmatched_pattern_positions_keep_nested_bindings_and_independent_errors() {
+    assert_semantic_errors(
+        include_str!("fixtures/unmatched_pattern_slots.gg"),
+        &[
+            (4, 9, "元组模式长度不符"),
+            (6, 12, "构造器模式字段数不符"),
+            (7, 9, "引用模式要求引用类型"),
+            (9, 12, "未知模式构造器"),
+            (10, 9, "未知结构体模式"),
+            (12, 23, "模式字段 `unknown` 不存在"),
+            (14, 23, "模式字段 `how` 不存在"),
+            (16, 17, "模式字段 `z` 不存在"),
+            (16, 27, "模式重复绑定同一个名字"),
+            (18, 17, "模式字段 `u` 不存在"),
+            (18, 25, "or 模式必须绑定相同名字及类型"),
+            (20, 9, "数组模式要求数组或切片"),
+            (23, 9, "元组模式要求元组类型"),
+            (25, 17, "模式字段 `z` 不存在"),
+            (25, 30, "模式字面量与目标类型不兼容或超出范围"),
+            (27, 9, "未解析名称 `unrelated`"),
+        ],
+    );
+}
+
+#[test]
+fn invalid_record_field_names_do_not_leak_or_fall_back_to_outer_bindings() {
+    assert_semantic_errors(
+        include_str!("fixtures/unmatched_pattern_scopes.gg"),
+        &[
+            (6, 9, "元组模式长度不符"),
+            (8, 9, "省略字段必须使用 .."),
+            (8, 23, "模式字段 `third` 不存在"),
+            (10, 9, "未解析名称 `third`"),
+            (11, 12, "构造器模式字段数不符"),
+            (12, 9, "未解析名称 `trailing`"),
+            (13, 12, "未知模式构造器"),
+            (13, 22, "or 模式必须绑定相同名字及类型"),
+            (14, 31, "模式字段 `bad` 不存在"),
+            (14, 36, "未知模式构造器"),
+            (16, 9, "未解析名称 `outside`"),
+            (19, 9, "符号长度数组模式只支持无前后缀的 rest"),
+            (22, 9, "符号长度数组模式只支持无前后缀的 rest"),
+            (22, 10, "模式字面量与目标类型不兼容或超出范围"),
+        ],
+    );
+}
+
+#[test]
 fn invalid_patterns_reserve_only_their_recognized_bindings() {
     assert_semantic_errors(
         include_str!("fixtures/invalid_pattern_names.gg"),
