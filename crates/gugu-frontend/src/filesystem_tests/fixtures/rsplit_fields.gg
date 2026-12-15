@@ -1,0 +1,53 @@
+//! 右边界先匹配，最后一项保留原文左侧；复制时保留游标和剩余项数。
+use std.io.{println}
+use std.text.{Bytes, RSplit}
+
+fn fields(value: string, sep: string, count: int) string {
+    let out = ""
+    for item in value.rsplitn(count, sep) { out.push_string("[" + item + "]") }
+    out
+}
+
+fn copied() bool {
+    let source = "|A||B|"
+    let sep = "|"
+    let it: RSplit[string] = source.rsplitn(3, sep)
+    source.clear()
+    sep.clear()
+    if it.next() != Some("") { return false }
+    let other = it
+    if it.next() != Some("B") || it.next() != Some("|A|") { return false }
+    if it.next().is_some() || it.next().is_some() { return false }
+    other.skip(1).next() == Some("|A|")
+}
+
+fn raw() bool {
+    let data: [byte; 7] = [9, 255, 0, 255, 0, 255, 9]
+    let view = Bytes::copy_from(&data).slice(1..6)
+    let parts: RSplit[Bytes] = view.rsplit(view.slice(0..3))
+    if parts.next() != Some(Bytes::new()) || parts.next() != Some(view.slice(0..2)) { return false }
+    if parts.next().is_some() || parts.next().is_some() { return false }
+    let tea = "茶".bytes_view()
+    let tail = tea.rsplitn(3, Bytes::new())
+    tail.next() == Some(Bytes::new()) && tail.next() == Some(tea.slice(2..3)) && tail.next() == Some(tea.slice(0..2))
+}
+
+#[used]
+fn negative_text_limit() {
+    _ = "".rsplitn(-1, "")
+}
+
+#[used]
+fn negative_byte_limit() {
+    let data = Bytes::new()
+    _ = data.rsplitn(-1, data)
+}
+
+fn main() {
+    println(fields("key=a=b", "=", 0), ":", fields("key=a=b", "=", 1), ":", fields("key=a=b", "=", 2))
+    println(fields("a::b::::c", "::", 3), ":", fields("ababa", "aba", 9223372036854775807))
+    println(fields("", "", 2), ":", fields("茶🍊e\u{301}", "", 3))
+    let out = ""
+    for item in "🍵茶".rsplit("") { out.push_string("[" + item + "]") }
+    println(out, ":", copied(), ":", raw())
+}

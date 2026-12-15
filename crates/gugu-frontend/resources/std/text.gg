@@ -360,6 +360,14 @@ impl Bytes {
     pub fn splitn(self: &Self, limit: int, separator: Bytes) Split[Bytes] =
         Split[Bytes]::limited(*self, separator, limit)
 
+    /// 从右向左返回字节片段；空分隔符按 byte 切分。
+    pub fn rsplit(self: &Self, separator: Bytes) RSplit[Bytes] =
+        RSplit { inner: self.split(separator) }
+
+    /// 从右侧取至多 limit 项，最后一项保留尚未切分的前缀。
+    pub fn rsplitn(self: &Self, limit: int, separator: Bytes) RSplit[Bytes] =
+        RSplit { inner: self.splitn(limit, separator) }
+
     /// 从左到右替换所有不重叠的匹配，空模式匹配每个 byte 边界。
     pub fn replace(self: &Self, pattern: Bytes, replacement: Bytes) Bytes =
         replace_matches(*self, pattern, replacement, false, -1).unwrap_or(*self)
@@ -447,14 +455,14 @@ unsafe impl StableHash for Bytes {}
 unsafe impl StableOrd for Bytes {}
 
 /// 按分隔符惰性读取字符串或字节区间，保留首尾和相邻分隔符之间的空项。
-pub struct Split[T] { value: T, separator: Bytes, start: int, remaining: int }
+pub struct Split[T] { value: T, separator: Bytes, consumed: int, remaining: int }
 
 impl[T] Split[T] {
     fn new(value: T, separator: Bytes) Self {
-        // 空分隔符先产生一个空项，再从每个标量或 byte 的起点开始。
-        let start = if separator.is_empty() { -1 } else { 0 }
+        // 从所选一端已经消耗的字节数。-1 表示空分隔符的首个空项尚未产生。
+        let consumed = if separator.is_empty() { -1 } else { 0 }
         // remaining 为 -1 时不限项数，0 表示已耗尽。
-        Self { value, separator, start, remaining: -1 }
+        Self { value, separator, consumed, remaining: -1 }
     }
 
     fn limited(value: T, separator: Bytes, limit: int) Self {
@@ -464,30 +472,42 @@ impl[T] Split[T] {
         fields
     }
 
-    fn bounds(self: &Self, data: Bytes, by_scalar: bool) Option[(int, int)] {
+    fn bounds[comptime REVERSE: int](self: &Self, data: Bytes, by_scalar: bool) Option[(int, int)] {
         if self.remaining == 0 { return None }
-        let start = self.start
+        let reverse = REVERSE != 0
+        let consumed = if self.consumed < 0 { 0 } else { self.consumed }
+        let start = if reverse { 0 } else { consumed }
+        let end = if reverse { data.len() - consumed } else { data.len() }
         if self.remaining > 0 {
             self.remaining -= 1
-            // 最后一项直接保留余下的原文。空分隔符的初始位置还在起点之前。
-            if self.remaining == 0 {
-                let begin = if start < 0 { 0 } else { start }
-                return Some((begin, data.len()))
-            }
+            if self.remaining == 0 { return Some((start, end)) }
         }
-        if start < 0 { self.start = 0; return Some((0, 0)) }
+        if self.consumed < 0 {
+            self.consumed = 0
+            let edge = if reverse { end } else { start }
+            return Some((edge, edge))
+        }
         if self.separator.is_empty() {
-            if start < data.len() {
+            if start < end {
+                if reverse {
+                    let at = if by_scalar { previous_scalar(data.data, start, end) } else { end - 1 }
+                    self.consumed = data.len() - at
+                    return Some((at, end))
+                }
                 let width = if by_scalar { utf8_width(data.data, start) } else { 1 }
-                self.start = start + width
-                return Some((start, self.start))
+                self.consumed = start + width
+                return Some((start, self.consumed))
             }
-        } else if let Some(index) = data.slice(start..data.len()).find(self.separator) {
-            self.start = start + index + self.separator.len()
+        } else if let Some(index) = data.slice(start..end).search::[REVERSE](self.separator) {
+            if reverse {
+                self.consumed = data.len() - index
+                return Some((index + self.separator.len(), end))
+            }
+            self.consumed = start + index + self.separator.len()
             return Some((start, start + index))
         }
         self.remaining = 0
-        Some((start, data.len()))
+        Some((start, end))
     }
 }
 
@@ -495,14 +515,14 @@ impl[T] Split[T] {
 fn replace_matches(data: Bytes, pattern: Bytes, replacement: Bytes, by_scalar: bool, limit: int) Option[Bytes] {
     if limit == 0 || pattern.len() > data.len() || pattern == replacement { return None }
     let fields = data.split(pattern)
-    let (_, first) = fields.bounds(data, by_scalar)?
+    let (_, first) = fields.bounds::[0](data, by_scalar)?
     if fields.remaining == 0 { return None }
     // 已读到首个匹配。每多取一段就写一次替换值，最后一段带回全部余项。
     // 直接使用次数上限，不对最大 int 做 limit + 1。
     fields.remaining = limit
     let out = ByteBuffer::with_capacity(data.len())
     out.extend(data.slice(0..first))
-    while let Some((start, end)) = fields.bounds(data, by_scalar) {
+    while let Some((start, end)) = fields.bounds::[0](data, by_scalar) {
         out.extend(replacement)
         out.extend(data.slice(start..end))
     }
@@ -512,7 +532,7 @@ fn replace_matches(data: Bytes, pattern: Bytes, replacement: Bytes, by_scalar: b
 impl Iter for Split[string] {
     type Item = string
     fn next(self: &Self) Option[string] {
-        let (start, end) = self.bounds(self.value.bytes_view(), true)?
+        let (start, end) = self.bounds::[0](self.value.bytes_view(), true)?
         Some(self.value[start..end])
     }
 }
@@ -520,7 +540,7 @@ impl Iter for Split[string] {
 impl Iter for Split[Bytes] {
     type Item = Bytes
     fn next(self: &Self) Option[Bytes] {
-        let (start, end) = self.bounds(self.value, false)?
+        let (start, end) = self.bounds::[0](self.value, false)?
         Some(self.value.slice(start..end))
     }
 }
@@ -532,6 +552,37 @@ impl IntoIter for Split[string] {
 }
 
 impl IntoIter for Split[Bytes] {
+    type Item = Bytes
+    type Iter = Self
+    fn into_iter(self: Self) Self = self
+}
+
+/// 从右到左返回非重叠的原文片段。方向由类型决定，不扩大正向迭代器。
+pub struct RSplit[T] { inner: Split[T] }
+
+impl Iter for RSplit[string] {
+    type Item = string
+    fn next(self: &Self) Option[string] {
+        let (start, end) = self.inner.bounds::[1](self.inner.value.bytes_view(), true)?
+        Some(self.inner.value[start..end])
+    }
+}
+
+impl Iter for RSplit[Bytes] {
+    type Item = Bytes
+    fn next(self: &Self) Option[Bytes] {
+        let (start, end) = self.inner.bounds::[1](self.inner.value, false)?
+        Some(self.inner.value.slice(start..end))
+    }
+}
+
+impl IntoIter for RSplit[string] {
+    type Item = string
+    type Iter = Self
+    fn into_iter(self: Self) Self = self
+}
+
+impl IntoIter for RSplit[Bytes] {
     type Item = Bytes
     type Iter = Self
     fn into_iter(self: Self) Self = self
@@ -858,6 +909,14 @@ impl string {
     /// 至多返回 limit 项；最后一项保留余下部分，不再切分。
     pub fn splitn(self: &Self, limit: int, separator: string) Split[string] =
         Split[string]::limited(*self, separator.bytes_view(), limit)
+
+    /// 从右向左返回文本片段；空分隔符按 Unicode 标量切分。
+    pub fn rsplit(self: &Self, separator: string) RSplit[string] =
+        RSplit { inner: self.split(separator) }
+
+    /// 从右侧取至多 limit 项，最后一项保留尚未切分的前缀。
+    pub fn rsplitn(self: &Self, limit: int, separator: string) RSplit[string] =
+        RSplit { inner: self.splitn(limit, separator) }
 
     /// 从左到右替换所有不重叠的匹配，空模式匹配每个 Unicode 标量边界。
     pub fn replace(self: &Self, pattern: string, replacement: string) string =

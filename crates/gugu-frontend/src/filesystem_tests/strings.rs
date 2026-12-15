@@ -279,6 +279,20 @@ fn check_text_and_byte_counts(source: &str, output: &str, reason: &str) {
 }
 
 #[test]
+fn right_to_left_fields_use_the_last_match_and_keep_the_unsplit_prefix() {
+    check_text_and_byte_counts(
+        include_str!("fixtures/rsplit_fields.gg"),
+        concat!(
+            ":[key=a=b]:[b][key=a]\n",
+            "[c][][a::b]:[][ab]\n",
+            "[][]:[][\u{301}][茶🍊e]\n",
+            "[][茶][🍵][]:true:true\n",
+        ),
+        "negative split count",
+    );
+}
+
+#[test]
 fn splitn_keeps_the_unsplit_remainder_in_the_last_item() {
     check_text_and_byte_counts(
         include_str!("fixtures/split_limit.gg"),

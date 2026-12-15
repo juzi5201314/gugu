@@ -247,6 +247,8 @@ fn split_once(self: &Self, separator: string) Option[(string, string)]
 fn rsplit_once(self: &Self, separator: string) Option[(string, string)]
 fn split(self: &Self, separator: string) Split[string]
 fn splitn(self: &Self, limit: int, separator: string) Split[string]
+fn rsplit(self: &Self, separator: string) RSplit[string]
+fn rsplitn(self: &Self, limit: int, separator: string) RSplit[string]
 fn replace(self: &Self, pattern: string, replacement: string) string
 fn replacen(self: &Self, pattern: string, replacement: string, limit: int) string
 fn repeat(self: &Self, count: int) string
@@ -292,13 +294,15 @@ fn normalize(self: &Self, form: NormalizationForm) string
 
 `splitn(limit, separator)` 惰性返回至多 `limit` 项。最后一项保留未切分的余下原文，包括其中的分隔符。例如 `"key=a=b".splitn(2, "=")` 产生 `"key"` 和 `"a=b"`；`split("=").take(2)` 则会丢掉末尾的 `"=b"`。上限为 0 时不产生任何项，为 1 时只产生原字符串，负数上限在调用时立即 panic。空分隔符仍按 Unicode 标量边界切分。
 
+`rsplit(separator)` 从右到左依次选取最右的完整匹配，不重叠，仍保留空项。比如 `"ababa".rsplit("aba")` 产生 `""`、`"ab"`，与先正向切分再倒序取项不同。空分隔符在两端产生空串，中间按相反次序给出原来的 Unicode 标量。`rsplitn(limit, separator)` 使用与 `splitn` 一样的上限规则，最后一项保留未切分的前缀。例如 `"key=a=b".rsplitn(2, "=")` 产生 `"b"` 和 `"key=a"`。
+
 `replace(pattern, replacement)` 按 `split` 相同的规则查找所有不重叠的匹配，用 `replacement` 连接各段。只匹配原输入，不再扫描新插入的内容。空模式在每个 Unicode 标量边界插入一次，包括首尾；空串只有一个边界。未匹配时返回原值。与 `replace_range` 不同，`replace` 返回新结果，不修改接收者。
 
 `replacen(pattern, replacement, limit)` 只替换从左到右的前 `limit` 次非重叠匹配，其余原文不变。例如 `"a:a:a".replacen(":", "::", 1)` 得到 `"a::a:a"`。空模式仍按 Unicode 标量边界匹配。上限为 0 时返回原值；负数上限立即 panic。
 
 `repeat(count)` 将整个字符串按原顺序连接 `count` 次，保留原始 UTF-8 字节。0 次得到空串，1 次保留原值。负数次数或结果字节数超出 `int` 范围时 panic。
 
-`std.text.Split[T]` 在 T 为 `string` 或 `Bytes` 时同时实现 `Iter` 和 `IntoIter`，每项为 T。迭代器保留源值和分隔符的快照；复制后各自从复制时的位置继续。耗尽后重复调用 `next()` 返回 `None`。
+`std.text.Split[T]` 和 `std.text.RSplit[T]` 在 T 为 `string` 或 `Bytes` 时同时实现 `Iter` 和 `IntoIter`，每项为 T。迭代器保留源值和分隔符的快照；复制后各自从复制时的位置继续。耗尽后重复调用 `next()` 返回 `None`。
 
 `find` 按 UTF-8 字节精确查找，返回首个匹配起点的**字节偏移** `Some(offset)`，未匹配返回 `None`；`contains` 只判断是否有匹配。空模式总是匹配偏移 0，包括接收者为空时。非空 string 模式的匹配起止点必然是 UTF-8 标量边界；查找不折叠大小写，也不做 Unicode 规范化。
 
@@ -361,6 +365,8 @@ fn split_once(self: &Self, separator: Bytes) Option[(Bytes, Bytes)]
 fn rsplit_once(self: &Self, separator: Bytes) Option[(Bytes, Bytes)]
 fn split(self: &Self, separator: Bytes) Split[Bytes]
 fn splitn(self: &Self, limit: int, separator: Bytes) Split[Bytes]
+fn rsplit(self: &Self, separator: Bytes) RSplit[Bytes]
+fn rsplitn(self: &Self, limit: int, separator: Bytes) RSplit[Bytes]
 fn replace(self: &Self, pattern: Bytes, replacement: Bytes) Bytes
 fn replacen(self: &Self, pattern: Bytes, replacement: Bytes, limit: int) Bytes
 fn repeat(self: &Self, count: int) Bytes
@@ -386,6 +392,8 @@ fn thaw(self: &Self) ByteBuffer
 `Bytes.split` 遵循相同的非重叠匹配和空项保留规则，每项都是原视图内的只读区间。分隔符为空时，首尾仍为空区间，中间逐个产生长度为 1 的 byte 区间，不尝试解码 UTF-8。
 
 `Bytes.splitn(limit, separator)` 最多产生 `limit` 个只读区间，最后一项保留未切分的余下字节。计数规则和负数检查同 `string.splitn`；空分隔符按 byte 切分。
+
+`Bytes.rsplit` 和 `Bytes.rsplitn` 从当前区间右端开始取项。空分隔符在首尾产生空区间，中间逐个返回原始 byte，不尝试解码 UTF-8。`rsplitn` 的最后一项仍按原来的字节顺序保留整个未切分前缀。
 
 `Bytes.replace` 按 `Bytes.split` 的规则替换所有不重叠的匹配，返回不可变的字节快照。空模式在每个 byte 边界插入一次，包括首尾；不要求输入或结果是合法 UTF-8。
 
