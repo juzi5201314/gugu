@@ -1,0 +1,52 @@
+//! 弹出端点、按键移除和重新插入可以交替进行；旧游标仍可遍历原顺序。
+use std.collections.{BTreeMap, BTreeSet}
+use std.io.{println}
+
+fn change(reverse: bool) int {
+    let map = BTreeMap[int, string]::new()
+    let set = BTreeSet[int]::new()
+    for i in [5, 4, 2, 8, 1, 6, 7, 3, 0] {
+        let k = if reverse {
+            8 - i
+        } else {
+            i
+        }
+        _ = map.insert(k, f"old{k}")
+        _ = set.insert(k)
+    }
+    let old = map.iter()
+    let alias = map
+    for (k, lo, hi) in [(4, 0, 8), (2, 1, 7), (6, 3, 5)] {
+        if !set.remove(&k) || map.remove(&k) != Some(f"old{k}") {
+            panic("erase")
+        }
+        let a = set.pop_first().unwrap_or(-1)
+        let b = set.pop_last().unwrap_or(-1)
+        if alias.pop_first() != Some((a, f"old{a}")) ||
+            map.pop_last() != Some((b, f"old{b}")) {
+            panic("pop")
+        }
+        if a != lo || b != hi {
+            panic("order")
+        }
+    }
+    if !alias.is_empty() || !set.is_empty() {
+        panic("empty")
+    }
+    for i in 0..9 {
+        if alias.insert(i, f"new{i}").is_some() {
+            panic("reinsert")
+        }
+        if old.next() != Some((i, f"old{i}")) {
+            panic("snapshot")
+        }
+    }
+    if old.next().is_some() {
+        panic("extra")
+    }
+    map.len()
+}
+
+fn main() {
+    println(change(false), ":", change(true))
+}

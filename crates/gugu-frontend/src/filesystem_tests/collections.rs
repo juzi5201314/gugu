@@ -382,6 +382,14 @@ fn ordered_insertion_searches_once_and_keeps_the_original_equivalent_key() {
 }
 
 #[test]
+fn alternating_pops_and_key_removals_keep_live_and_snapshot_values_separate() {
+    assert_eq!(
+        printed(include_str!("fixtures/btree_mixed_remove.gg")),
+        "9:9\n"
+    );
+}
+
+#[test]
 fn ordered_pops_update_aliases_and_preserve_snapshots_and_entries() {
     assert_eq!(printed(include_str!("fixtures/btree_pop.gg")), "42:312\n");
 }

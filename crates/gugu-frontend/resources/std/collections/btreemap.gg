@@ -87,17 +87,24 @@ fn minimum[K, V](root: &Node[K, V]) &Node[K, V] {
     while let Some(left) = node.left { node = left }
     node
 }
+// 由已删除一个条目的子树重建当前节点。子树高度未变时，父节点不必再平衡。
+fn after_delete[K, V](node: &Node[K, V], left: bool, previous: int, rest: Option[&Node[K, V]]) &Node[K, V] {
+    let next = *node
+    if left { next.left = rest } else { next.right = rest }
+    if height(rest) == previous { return &next }
+    // 这一侧缩短一层。另一侧原来更高才需旋转，更低才需降低父节点高度。
+    let other = height(if left { node.right } else { node.left })
+    if other > previous { return balance(&next) }
+    if other < previous { next.height -= 1 }
+    &next
+}
 // 只沿选定的一侧查找，返回剩余的树和摘下的节点。删除双子树节点时也复用此路径。
 fn pop_edge[K, V](node: &Node[K, V], first: bool) (Option[&Node[K, V]], &Node[K, V]) {
-    if first {
-        let Some(left) = node.left else { return (node.right, node) }
-        let (rest, old) = pop_edge(left, true)
-        (Some(balance(make(node.key, node.value, rest, node.right))), old)
-    } else {
-        let Some(right) = node.right else { return (node.left, node) }
-        let (rest, old) = pop_edge(right, false)
-        (Some(balance(make(node.key, node.value, node.left, rest))), old)
+    let Some(child) = (if first { node.left } else { node.right }) else {
+        return (if first { node.right } else { node.left }, node)
     }
+    let (rest, old) = pop_edge(child, first)
+    (Some(after_delete(node, first, child.height, rest)), old)
 }
 fn erase[K: Ord, V](node: &Node[K, V], target: &Node[K, V]) Option[&Node[K, V]] {
     // target 是在同一棵树中找到的节点，沿着通向它的路径，子树高度严格递减。
@@ -114,14 +121,7 @@ fn erase[K: Ord, V](node: &Node[K, V], target: &Node[K, V]) Option[&Node[K, V]] 
         panic("inconsistent map key order")
     }
     let rest = erase(child, target)
-    let next = *node
-    if go_left { next.left = rest } else { next.right = rest }
-    if height(rest) == child.height { return Some(&next) }
-    // 这一侧缩短一层。另一侧原来更高才需旋转，更低才需降低父节点高度。
-    let other = height(if go_left { node.right } else { node.left })
-    if other > child.height { return Some(balance(&next)) }
-    if other < child.height { next.height -= 1 }
-    Some(&next)
+    Some(after_delete(node, go_left, child.height, rest))
 }
 fn visit[K, V, F: Fn(&K, &V)](root: Option[&Node[K, V]], f: F) {
     if let Some(node) = root {
