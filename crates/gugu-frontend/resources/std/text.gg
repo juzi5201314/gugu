@@ -185,6 +185,21 @@ fn maximal_suffix[comptime REVERSE: int](data: &[byte], ascending: bool) (int, i
     (start, period)
 }
 
+fn equal_ascii_case(left: &[byte], right: &[byte]) bool {
+    let length = left.len()
+    if length != right.len() { return false }
+    for i in 0..length {
+        let a = left[i]
+        let b = right[i]
+        if a == b { continue }
+        // 不同的两个字节必须只相差大小写位，而且必须确实是字母，不能让 [ 和 { 相等。
+        if (a ^ b) != 32 { return false }
+        let lower = a | 32
+        if lower < 97 || lower > 122 { return false }
+    }
+    true
+}
+
 fn ascii_bytes(bytes: &[byte]) bool {
     for index in 0..bytes.len() {
         if bytes[index] >= 128 { return false }
@@ -217,6 +232,8 @@ impl Bytes {
     pub fn len(self: &Self) int = self.data.len()
     pub fn is_empty(self: &Self) bool = self.data.len() == 0
     pub fn is_ascii(self: &Self) bool = ascii_bytes(self.data)
+    /// 忽略 ASCII 字母大小写，逐个比较原始字节，不解码 UTF-8。
+    pub fn eq_ignore_ascii_case(self: &Self, other: Bytes) bool = equal_ascii_case(self.data, other.data)
     pub fn thaw(self: &Self) ByteBuffer {
         if self.is_empty() { return ByteBuffer::new() }
         ByteBuffer { sealed: true, data: self.data, length: self.len() }
@@ -744,6 +761,9 @@ impl string {
     pub fn cap(self: &Self) int = string_data(*self).len()
     pub fn is_empty(self: &Self) bool = string_data(*self).len() == 0
     pub fn is_ascii(self: &Self) bool = ascii_bytes(string_data(*self))
+    /// 只忽略 ASCII 字母大小写，其余字符必须相同。
+    pub fn eq_ignore_ascii_case(self: &Self, other: string) bool =
+        equal_ascii_case(string_data(*self), string_data(other))
     pub fn clear(self: &Self) { *self = "" }
 
     pub fn reserve(self: &Self, additional: int) {

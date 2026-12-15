@@ -227,6 +227,7 @@ fn len(self: &Self) int
 fn cap(self: &Self) int
 fn is_empty(self: &Self) bool
 fn is_ascii(self: &Self) bool
+fn eq_ignore_ascii_case(self: &Self, other: string) bool
 fn clear(self: &Self)
 fn reserve(self: &Self, additional: int)
 fn shrink_to_fit(self: &Self)
@@ -266,6 +267,8 @@ fn normalize(self: &Self, form: NormalizationForm) string
 `len`、capacity、range 与修改位置都按 byte 计。`char_at` 按 Unicode scalar 计并允许线性复杂度；需要全量处理时使用 `chars()`。`cap()` 不小于 `len()`；`with_capacity`、`reserve` 与 `shrink_to_fit` 只是容量提示，不改变内容。负 capacity、负 additional 或用于访问元素的负索引 panic。`insert`、`remove`、`truncate`、`replace_range` 和 string range 的端点必须在范围内且位于 UTF-8 scalar 边界，否则 panic。
 
 `string.is_ascii()` 与 `Bytes.is_ascii()` 只检查当前视图：所有字节都小于 128 时返回 `true`，空视图也返回 `true`。NUL 和 DEL 都属于 ASCII；原始字节不要求是合法 UTF-8。检查最多线性扫描一次，遇到首个非 ASCII 字节即可返回，无须分配或复制内容。
+
+`string.eq_ignore_ascii_case(other)` 和 `Bytes.eq_ignore_ascii_case(other)` 比较两个同类视图。只有 ASCII 的 `A` 到 `Z` 与对应的小写字母可互换，其余字节必须相同。例如 `"茶A"` 与 `"茶a"` 相等，`"É"` 与 `"é"` 不相等，`"ß"` 与 `"SS"` 也不相等。比较不分配转换后的副本，不要求 `Bytes` 是合法 UTF-8。需要 Unicode 大小写折叠时，请对字符串使用 `case_fold()`。
 
 `is_char_boundary(i)` 在常数时间内判断 `i` 能否作为当前字符串的 UTF-8 切片端点。0 和 `len()` 均为合法端点；负数、超过长度的偏移和落在续字节上的位置均返回 `false`，不触发 panic。
 
@@ -347,6 +350,7 @@ fn copy_from(source: &[byte]) Bytes
 fn len(self: &Self) int
 fn is_empty(self: &Self) bool
 fn is_ascii(self: &Self) bool
+fn eq_ignore_ascii_case(self: &Self, other: Bytes) bool
 fn get(self: &Self, index: int) Option[byte]
 fn slice(self: &Self, range: Range) Bytes
 fn split_at(self: &Self, index: int) (Bytes, Bytes)

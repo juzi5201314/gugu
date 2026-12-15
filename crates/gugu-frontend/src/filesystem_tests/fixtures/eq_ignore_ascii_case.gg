@@ -1,0 +1,18 @@
+//! 只忽略 ASCII 字母的大小写，不改变 UTF-8 或任意字节序列。
+use std.io.{println}
+use std.text.{Bytes}
+
+fn main() {
+    let text = "茶Aa\0z🍊"
+    let part = text[3..7]
+    let view = text.bytes_view().slice(3..7)
+    text.clear()
+    println(part.eq_ignore_ascii_case("aA\0Z"), ":", view.eq_ignore_ascii_case("aA\0Z".bytes_view()))
+    println("Straße".eq_ignore_ascii_case("STRAßE"), ":", "Straße".eq_ignore_ascii_case("STRASSE"))
+    println("É".eq_ignore_ascii_case("é"), ":", "@[_".eq_ignore_ascii_case("`{\u{7f}"))
+    let data: [byte; 6] = [byte(255), byte(65), byte(255), byte(97), byte(223), byte(97)]
+    let raw = Bytes::copy_from(&data)
+    let pair = raw.slice(0..2)
+    println(pair.eq_ignore_ascii_case(raw.slice(2..4)), ":", pair.eq_ignore_ascii_case(raw.slice(4..6)))
+    println(text.eq_ignore_ascii_case(""), ":", Bytes::new().eq_ignore_ascii_case(raw.slice(1..1)), ":", part.eq_ignore_ascii_case("Aa"))
+}

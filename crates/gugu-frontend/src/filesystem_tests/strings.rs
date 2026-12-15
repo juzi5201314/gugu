@@ -184,6 +184,24 @@ fn byte_string_literals_form_byte_arrays() {
 }
 
 #[test]
+fn ascii_case_equality_preserves_punctuation_non_ascii_and_raw_bytes() {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/eq_ignore_ascii_case.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    assert_eq!(
+        run_case(&compiled, "main"),
+        "true:true\ntrue:false\nfalse:false\ntrue:false\ntrue:true:false\n"
+    );
+}
+
+#[test]
 fn is_ascii_uses_only_the_current_string_or_byte_view() {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",
