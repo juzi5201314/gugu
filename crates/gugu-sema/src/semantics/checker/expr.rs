@@ -735,11 +735,13 @@ impl Checker<'_, '_> {
                 }
             }
             Err(error) => {
-                self.error(
-                    error.code(),
-                    error.message(),
-                    a.paths[path.0 as usize].span.clone(),
-                );
+                let mut message = error.message().to_owned();
+                if let [name] = parts.as_slice()
+                    && let Some(candidate) = self.local_suggestion(name, read)
+                {
+                    message.push_str(&format!("；此处有相近的局部名 `{candidate}`"));
+                }
+                self.error(error.code(), message, p.span.clone());
                 Ty::Error
             }
         }

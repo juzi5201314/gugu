@@ -34,6 +34,7 @@ mod platform;
 mod reflection;
 mod runtime;
 mod source;
+mod spelling;
 
 #[derive(Clone)]
 struct State {

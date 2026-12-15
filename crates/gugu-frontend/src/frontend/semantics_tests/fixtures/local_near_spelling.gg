@@ -1,0 +1,43 @@
+//! 局部名称拼写提示只看当前位置可见的名字，不改变作用域或绑定。
+fn sample(length: int) {
+    let total = length
+    _ = totla
+    toatl = 1
+    _ = lenght
+    _ = lengt
+    let read = fn() int = totl
+    _ = read()
+    _ = {
+        let total = 0
+        _ = totel
+        let totem = 1
+        _ = totel
+        _ = (total, totem)
+    }
+    _ = totel
+    _ = totem
+    _ = foward
+    let forward = 2
+    _ = forward
+    let it = 3
+    _ = its
+    _ = it
+    let number = 4
+    _ = num
+    _ = number
+    let engine = 5
+    _ = engien.power
+    _ = engine
+    _ = total
+    let spare: int
+    _ = sapre
+    sapre = 3
+    _ = spare
+    spare = 5
+    _ = spare
+}
+
+fn main() {
+    sample(42)
+    _ = totla
+}

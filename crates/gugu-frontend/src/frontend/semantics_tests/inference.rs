@@ -489,6 +489,32 @@ fn missing_initializer_fields_only_name_visible_declarations() {
 }
 
 #[test]
+fn local_suggestions_respect_scope_shadowing_and_initialization() {
+    assert_semantic_errors(
+        include_str!("fixtures/local_near_spelling.gg"),
+        &[
+            (4, 9, "未解析名称 `totla`；此处有相近的局部名 `total`"),
+            (5, 5, "未解析名称 `toatl`；此处有相近的局部名 `total`"),
+            (6, 9, "未解析名称 `lenght`；此处有相近的局部名 `length`"),
+            (7, 9, "未解析名称 `lengt`；此处有相近的局部名 `length`"),
+            (8, 27, "未解析名称 `totl`；此处有相近的局部名 `total`"),
+            (12, 13, "未解析名称 `totel`；此处有相近的局部名 `total`"),
+            (14, 13, "未解析名称 `totel`"),
+            (17, 9, "未解析名称 `totel`；此处有相近的局部名 `total`"),
+            (18, 9, "未解析名称 `totem`"),
+            (19, 9, "未解析名称 `foward`"),
+            (23, 9, "未解析名称 `its`"),
+            (26, 9, "未解析名称 `num`"),
+            (29, 9, "未解析名称 `engien.power`"),
+            (33, 9, "未解析名称 `sapre`"),
+            (34, 5, "未解析名称 `sapre`；此处有相近的局部名 `spare`"),
+            (35, 9, "读取未初始化的局部槽"),
+            (42, 9, "未解析名称 `totla`"),
+        ],
+    );
+}
+
+#[test]
 fn field_suggestions_require_one_edit_and_one_visible_candidate() {
     assert_semantic_errors(
         include_str!("fixtures/field_near_spelling.gg"),

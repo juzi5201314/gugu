@@ -147,7 +147,7 @@ impl Checker<'_, '_> {
             return None;
         }
         let &slot = self.state.names.get(&array)?;
-        if !self.array_init_is_local(slot)
+        if !self.slot_is_local(slot)
             || self.state.maybe_initialized.get(slot) != Some(&false)
             || self.loops.iter().any(|outer| slot < outer.entry_slots)
         {
