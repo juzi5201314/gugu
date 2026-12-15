@@ -1,0 +1,49 @@
+//! 删除无需再次判断是否到达目标；命中双子树和单子树时快照不变。
+use std.collections.{BTreeMap}
+use std.io.{println}
+
+struct Key { id: int, stamp: int, calls: &int }
+impl Eq for Key {
+    fn eq(self: &Self, other: &Self) bool = self.id == other.id
+}
+impl Ord for Key {
+    fn cmp(self: &Self, other: &Self) int {
+        *self.calls += 1
+        Ord::cmp(&self.id, &other.id) * 13
+    }
+}
+// 计数和标记不参与排序。
+unsafe impl StableOrd for Key {}
+
+fn main() {
+    let calls = 0
+    let map = BTreeMap[Key, Option[int]]::new()
+    let alias = map
+    let root = Key { id: 2, stamp: 20, calls: &calls }
+    let same = Key { id: 2, stamp: 21, calls: &calls }
+    let high = Key { id: 4, stamp: 40, calls: &calls }
+    _ = map.insert(root, None)
+    _ = map.insert(Key { id: 3, stamp: 30, calls: &calls }, Some(30))
+    _ = map.insert(Key { id: 1, stamp: 10, calls: &calls }, Some(10))
+    let old = alias.iter()
+    calls = 0
+    if alias.get(&same) != Some(None) { panic("missing root") }
+    let read = calls
+    calls = 0
+    if alias.remove(&high).is_some() || map.len() != 3 { panic("unexpected key") }
+    let absent = calls
+    calls = 0
+    if map.remove(&same) != Some(None) || alias.len() != 2 { panic("old value") }
+    let deleted = calls
+    if alias.contains_key(&root) || old.count() != 3 { panic("snapshot") }
+    let values = map.iter()
+    let Some((first, a)) = values.next() else { panic("first key") }
+    let Some((last, b)) = values.next() else { panic("successor") }
+    if first.stamp != 10 || last.stamp != 30 || a != Some(10) || b != Some(30) { panic("neighbors") }
+    calls = 0
+    if alias.remove(&first) != Some(Some(10)) { panic("leaf") }
+    let leaf = calls
+    calls = 0
+    if map.remove(&last) != Some(Some(30)) || !alias.is_empty() { panic("last") }
+    println(read, ":", absent, ":", deleted, ":", leaf, ":", calls)
+}

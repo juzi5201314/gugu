@@ -369,6 +369,14 @@ fn hash_map_edits_compare_each_collision_candidate_once() {
 }
 
 #[test]
+fn ordered_removal_reuses_the_matched_node_and_preserves_snapshot_values() {
+    assert_eq!(
+        printed(include_str!("fixtures/btree_remove.gg")),
+        "2:4:2:4:2\n"
+    );
+}
+
+#[test]
 fn ordered_insertion_searches_once_and_keeps_the_original_equivalent_key() {
     assert_eq!(printed(include_str!("fixtures/btree_insert.gg")), "1:1\n");
 }

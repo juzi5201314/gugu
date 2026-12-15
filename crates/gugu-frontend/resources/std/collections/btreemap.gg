@@ -99,19 +99,29 @@ fn pop_edge[K, V](node: &Node[K, V], first: bool) (Option[&Node[K, V]], &Node[K,
         (Some(balance(make(node.key, node.value, node.left, rest))), old)
     }
 }
-fn erase[K: Ord, V](root: Option[&Node[K, V]], key: &K) Option[&Node[K, V]] {
-    let node = match root { None => return None, Some(node) => node }
-    if !(node.key < *key) && !(*key < node.key) {
-        if let None = node.left { return node.right }
-        let right = match node.right { None => return node.left, Some(right) => right }
+fn erase[K: Ord, V](node: &Node[K, V], target: &Node[K, V]) Option[&Node[K, V]] {
+    // target 是在同一棵树中找到的节点，沿着通向它的路径，子树高度严格递减。
+    // 相等时必已到达目标；在此之前只需比较一次方向。
+    if node.height == target.height {
+        if node.left.is_none() { return node.right }
+        let Some(right) = node.right else { return node.left }
         let (rest, successor) = pop_edge(right, true)
-        return Some(balance(make(successor.key, successor.value, node.left, rest)))
+        let updated = balance(make(successor.key, successor.value, node.left, rest))
+        return Some(updated)
     }
-    if *key < node.key {
-        Some(balance(make(node.key, node.value, erase(node.left, key), node.right)))
-    } else {
-        Some(balance(make(node.key, node.value, node.left, erase(node.right, key))))
+    let go_left = target.key < node.key
+    let Some(child) = (if go_left { node.left } else { node.right }) else {
+        panic("inconsistent map key order")
     }
+    let rest = erase(child, target)
+    let next = *node
+    if go_left { next.left = rest } else { next.right = rest }
+    if height(rest) == child.height { return Some(&next) }
+    // 这一侧缩短一层。另一侧原来更高才需旋转，更低才需降低父节点高度。
+    let other = height(if go_left { node.right } else { node.left })
+    if other > child.height { return Some(balance(&next)) }
+    if other < child.height { next.height -= 1 }
+    Some(&next)
 }
 fn visit[K, V, F: Fn(&K, &V)](root: Option[&Node[K, V]], f: F) {
     if let Some(node) = root {
@@ -186,12 +196,11 @@ impl[K: Ord + StableOrd, V] BTreeMap[K, V] {
     }
     pub fn remove(self: &Self, key: &K) Option[V] {
         self.writable()
-        let old = self.get(key)
-        if let Some(value) = old {
-            self.state.root = erase(self.state.root, key)
-            self.state.length = self.state.length - 1
-        }
-        old
+        let root = self.state.root
+        let old = find(root, key)?
+        self.state.root = if self.state.length == 1 { None } else { erase(root?, old) }
+        self.state.length -= 1
+        Some(old.value)
     }
     pub fn update[F: Fn(V) V](self: &Self, key: &K, f: F) bool {
         self.writable()

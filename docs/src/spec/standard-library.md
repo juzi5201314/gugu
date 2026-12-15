@@ -633,6 +633,8 @@ impl[K: Ord + StableOrd, V] BTreeEntry[K, V] {
 
 `BTreeMap.insert` 遇到排序等价的键时保留原键，只替换对应的值。例如两个键的比较结果为零，但另有不参与排序的字段，替换后遍历得到的仍是原键。若旧值本身是 `None`，返回 `Some(None)`，与插入新键返回的 `None` 不同。
 
+查询和移除也使用排序等价性。`get` 或 `remove` 返回 `Some(None)` 表示找到了值为 `None` 的条目；只有找不到键才返回 `None`。删除只移除命中条目，所有其它键值对和已有迭代器的快照均不变。
+
 Map 和 Set 的 `clear()` 在 O(1) 时间内移除全部条目，不逐个查询或删除键；这也适用于 `SecureHashMap` 和 `SecureHashSet`。所有别名立即观察到空集合。已创建的迭代器继续读取原快照；已取得的 Entry 仍关联同一张表，再次操作时按当前内容判断键是否存在。`clear` 是写操作，遵守与 `insert` 和 `remove` 相同的 scoped view 限制。
 
 SecureHashMap 提供与 HashMap 相同的 value 访问 API、契约和约束。`with_ref` 在 key 存在时对 value 建立 `ScopedRead` view，调用 callback 并返回 `Some` 结果；key 不存在时不调用 callback 并返回 `None`。`for_each_ref` 在一次共享结构访问期间逐项调用 callback，每个键恰好一次，空 Map 不调用 callback，不创建 snapshot，也不复制 K/V。两者都不能在 callback 中修改同一 map：通过任一别名发出的 `insert`、`remove`、`update` 与 Entry 写入在 view 内都是 panic，包括缺失键或本不会改变内容的写操作。整个 `with_ref` / `for_each_ref` 调用位于接收者的 view 动态 extent 内；callback 的无 suspend、无 escape 和 safepoint relocation 规则见[函数与闭包](functions.md#scoped-borrowed-view-callback)。
