@@ -1,0 +1,66 @@
+//! 上游短暂停顿允许继续；转换返回 None 后不再读取上游。
+use std.io.{println}
+
+struct Stream {
+    n: int,
+    polls: &int,
+}
+impl Iter for Stream {
+    type Item = int
+    fn next(self: &Self) Option[int] {
+        *self.polls += 1
+        self.n += 1
+        if self.n == 2 { return None }
+        if self.n > 4 { panic("读取越过终止元素") }
+        Some(self.n)
+    }
+}
+
+fn pause() int {
+    let polls = 0
+    let calls = 0
+    let source = Stream { n: 0, polls: &polls }
+    let it = source.map_while(fn(n: int) Option[int] {
+        calls += 1
+        if n < 4 { Some(n * 10) } else { None }
+    })
+    if calls != 0 || polls != 0 || it.next() != Some(10) { return -1 }
+    if it.next() != None || polls != 2 || calls != 1 { return -2 }
+    if it.next() != Some(30) || it.next() != None { return -3 }
+    if it.next() != None || it.next() != None || source.n != 0 { return -4 }
+    calls * 10 + polls
+}
+
+fn snapshot() int {
+    let data = [1, 2, 3, 4, 5]
+    let items = Vec::from_slice(&data)
+    let cursor = items.iter()
+    _ = cursor.next()
+    let it = cursor.map_while(fn(n: int) Option[int] {
+        if n < 4 { Some(n * 2) } else { None }
+    })
+    items.clear()
+    let copy = it
+    let result = 0
+    for n in it {
+        result = result * 10 + n
+    }
+    if cursor.next() != Some(2) || copy.next() != Some(4) { return -1 }
+    if copy.collect().get(0) != Some(6) { return -2 }
+    result
+}
+
+fn nested() int {
+    let source: [Option[int]; 3] = [None, Some(7), Some(9)]
+    let items = Vec::from_slice(&source)
+    let it = items.iter().map_while(fn(x: Option[int]) Option[Option[int]] {
+        if x == Some(9) { None } else { Some(x) }
+    })
+    if it.next() != Some(None) || it.next() != Some(Some(7)) { return -1 }
+    if it.next() != None || it.next() != None { return -2 }
+    items.len()
+}
+
+fn main() {
+    println(pause(), ":", snapshot(), ":", nested())
+}

@@ -82,6 +82,15 @@ fn terminal_queries_stop_at_the_first_absence_and_keep_the_original_cursor() {
 }
 
 #[test]
+fn map_while_stops_on_callback_absence_but_resumes_after_upstream_pauses() {
+    check_iterator_cases(
+        include_str!("fixtures/iter_map_while.gg"),
+        &[("pause", 34), ("snapshot", 46), ("nested", 3)],
+        &[],
+    );
+}
+
+#[test]
 fn filter_map_and_find_map_preserve_laziness_and_nested_options() {
     check_iterator_cases(
         include_str!("fixtures/iter_filter_map.gg"),

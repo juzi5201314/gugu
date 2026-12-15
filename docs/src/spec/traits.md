@@ -89,6 +89,7 @@ trait Iter {
 - `map(fn(T) U)` 与 `filter(fn(T) bool)` 返回同时实现 `Iter` 和 `IntoIter` 的惰性适配器；创建时不调用回调，不提前遍历。
 - `filter_map(fn(T) Option[U])` 惰性转换并筛选元素，同时实现 `Iter` 和 `IntoIter`。每次 `next()` 依次转换上游元素，跳过回调返回的 `None`，遇到首个 `Some(value)` 就产生其中的 `value`。上游本次返回 `None` 时立即停止本次读取，不会主动跨过上游的暂停。
 - `find_map(fn(T) Option[U])` 返回首个成功转换的 `Some(value)`，没有时返回 `None`，等价于对 `filter_map` 的结果调用一次 `next()`。两者都只对实际取到的元素调用一次回调；若 U 本身是可选值，`Some(None)` 仍算成功转换。
+- `map_while(fn(T) Option[U])` 惰性转换前缀，返回同时实现 `Iter` 和 `IntoIter` 的适配器。每次 `next()` 最多读一个上游元素。回调返回 `Some(value)` 就产生该值，返回 `None` 则从此停止读取上游。它与 `filter_map` 不同，不会跳过回调拒绝的元素去找下一项。上游自身暂时返回 `None` 时不调用回调，下次仍能继续。若 U 是可选值，`Some(None)` 仍产生一个元素。
 - `enumerate()` 返回同时实现 `Iter` 和 `IntoIter` 的惰性适配器，按顺序产生 `(int, T)`。在当前游标处从 0 开始编号，每次 `next()` 最多读取一个上游结果。只对实际产生的元素递增编号；若上游返回 `None` 后又恢复，编号接续上一个元素。
 - `zip(other)` 将当前游标和类型为 `J: Iter` 的迭代器按顺序配对，返回同时实现 `Iter` 和 `IntoIter` 的惰性适配器，元素为 `(T, J::Item)`。创建时不读取两端。每次先读取左侧，取到元素才读取右侧。任一端首次返回 `None` 后不再读取两端；若先结束的是右侧，最后一次读取的左侧元素不会产生配对。
 - `peekable()` 返回实现 `Iter` 和 `IntoIter` 的惰性适配器 `Peekable[I, T]`。`peek()` 按值查看下一个 `Option[T]`，同一位置只读一次上游。`next_if(fn(T) bool)` 仅在有元素时调用谓词，匹配则取出该元素，不匹配则返回 `None` 并保留它。上游返回的 `None` 也缓存到下一次 `next()`，再读时上游仍可能恢复。`Some(None)` 是实际元素，也会交给谓词。
@@ -106,7 +107,7 @@ trait Iter {
 
 `any`、`all`、`find` 按遍历顺序对每个取出的元素调用一次谓词，结果确定后不再调用 `next()` 或谓词。空序列不调用谓词，三者依次返回 `false`、`true`、`None`。
 
-`map`、`filter` 和 `filter_map` 保存完整回调值，包括闭包的捕获环境。每次 `next()` 按遍历顺序调用保存的回调；对捕获变量的修改遵守普通闭包的共享槽语义，不能因回调经泛型字段保存而丢失。
+`map`、`filter`、`filter_map` 和 `map_while` 保存完整回调值，包括闭包的捕获环境。每次 `next()` 按遍历顺序调用保存的回调；对捕获变量的修改遵守普通闭包的共享槽语义，不能因回调经泛型字段保存而丢失。
 
 关联类型投影在整个 `impl` 作用域使用其泛型约束：`impl[I: Iter] IterExt[I::Item] for I` 的 trait 实参、关联类型和方法签名都能解析 `I::Item`，不要求把同一约束重复写在方法上。同一泛型列表中后续参数的约束也能引用该投影，例如 `J: Consumer[I::Item]`。
 
