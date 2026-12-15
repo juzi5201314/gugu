@@ -1,0 +1,18 @@
+//! 数组先在普通流程赋值，离开作用域时只更新第一个元素。
+use std.io.{println}
+
+fn work() {
+    let values: [int; 3]
+    defer {
+        for i in 0..3 {
+            values[i] = 40
+            break
+        }
+        println(values[0] + values[1])
+    }
+    values = [1, 2, 3]
+}
+
+fn main() {
+    work()
+}

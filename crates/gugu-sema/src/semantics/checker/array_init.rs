@@ -21,18 +21,24 @@ impl Checker<'_, '_> {
         let proofs = self
             .array_init_candidates(expression, pat, iter, body)
             .unwrap_or_default();
-        if proofs.is_empty() {
+        let exit = self.state.reachable && matches!(self.cleanup_phase, Some(defer::Phase::Exit));
+        if proofs.is_empty() && !exit {
             return self.looping(body, None, Some((pat, iter)));
         }
         let depth = self.active_array_inits.len();
         self.active_array_inits.extend(proofs);
         let ty = self.looping(body, None, Some((pat, iter)));
+        let start = self.array_init_loops.len();
         for mut proof in self.active_array_inits.split_off(depth) {
             if proof.valid && proof.used {
                 proof.plan.index_slot = proof.index_slot.expect("已绑定循环变量");
                 self.initialize(proof.plan.array_slot, true);
-                self.array_init_loops.push(proof.plan);
-            } else if proof.used {
+                if self.cleanup_phase.is_none() || exit {
+                    self.array_init_loops.push(proof.plan);
+                }
+            } else if proof.used && !self.registering_cleanup() {
+                // 注册时数组可能还未整体赋值；此时不能把普通更新当作读取未初始化槽。
+                // 实际退出时仍按原来的规则检查每条执行清理块的路径。
                 self.error(
                     DiagnosticCode::InvalidDeclaration,
                     "读取未初始化的局部槽",
@@ -40,7 +46,32 @@ impl Checker<'_, '_> {
                 );
             }
         }
+        if exit {
+            self.check_cleanup_initializations(expression, start);
+        }
         ty
+    }
+
+    // 一个清理块在 HIR 中只有一份循环体。首次真正到达时记录写入位置；
+    // 其它退出路径仍检查初始化状态，但临时分配的局部槽编号不能产生重复计划。
+    fn check_cleanup_initializations(&mut self, expression: ExprId, start: usize) {
+        let writes: BTreeSet<_> = self.array_init_loops[start..]
+            .iter()
+            .map(|plan| plan.place.0)
+            .collect();
+        let Some(previous) = self.cleanup_array_writes.get(&expression.0) else {
+            self.cleanup_array_writes.insert(expression.0, writes);
+            return;
+        };
+        let differences: Vec<_> = previous.symmetric_difference(&writes).copied().collect();
+        self.array_init_loops.truncate(start);
+        for place in differences {
+            self.error(
+                DiagnosticCode::InvalidDeclaration,
+                "清理块中的数组循环不能在不同退出路径上混用首次写入和普通更新",
+                self.arena().exprs[place as usize].span.clone(),
+            );
+        }
     }
 
     fn init_length(&self, expression: ExprId) -> Option<ArrayLength> {

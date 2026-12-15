@@ -70,6 +70,80 @@ fn array_default_has_its_own_symbolic_initialization_plan() {
 }
 
 #[test]
+fn deferred_array_updates_use_the_state_on_each_exit() {
+    let source = include_str!("fixtures/deferred_array_updates.gg");
+    let queries = QueryEngine::new();
+    let hir = check(source, &queries).unwrap();
+    // 这是对完整数组的普通更新；遇到 break 的循环不能当作逐项初始化。
+    assert!(plans(&hir).is_empty());
+    let assignment = "    values = [1, 2, 3]\n";
+    let missing = source.replace(assignment, "");
+    for invalid in [
+        missing.clone(),
+        source
+            .replace(
+                assignment,
+                "    if early { return }\n    values = [1, 2, 3]\n",
+            )
+            .replace("fn work()", "fn work(early: bool)")
+            .replace("    work()", "    work(false)"),
+    ] {
+        let Err(diagnostics) = check(&invalid, &queries) else {
+            panic!("部分写入不能替代退出前的完整赋值");
+        };
+        assert!(
+            diagnostics.iter().any(|diagnostic| {
+                diagnostic.code() == DiagnosticCode::InvalidDeclaration
+                    && diagnostic.message().contains("未初始化")
+                    && diagnostic
+                        .span()
+                        .is_some_and(|span| span.line() == 8 && span.column() == 13)
+            }),
+            "{diagnostics:?}"
+        );
+    }
+    // 不提前退出且按顺序写满全部元素，仍可用这次循环完成初始化。
+    accepts(
+        &missing.replace("            break\n", ""),
+        hir::ArrayLength::Known(3),
+    );
+}
+
+#[test]
+fn cleanup_array_loops_share_a_single_plan_across_real_exits() {
+    let source = include_str!("fixtures/deferred_array_updates.gg")
+        .replace("            break\n", "")
+        .replace("fn work()", "fn work(early: bool)")
+        .replace("    work()", "    work(false)");
+    let queries = QueryEngine::new();
+    for keyword in ["defer", "defer ret"] {
+        let work = source.replace("defer {", &format!("{keyword} {{"));
+        let branch = |tail: &str| work.replace("    values = [1, 2, 3]\n", tail);
+        accepts(
+            &branch("    if early { return }\n"),
+            hir::ArrayLength::Known(3),
+        );
+        let updates = branch("    values = [1, 2, 3]\n    if early { return }\n");
+        assert!(plans(&check(&updates, &queries).unwrap()).is_empty());
+        for mixed in [
+            branch("    if early { return }\n    values = [1, 2, 3]\n"),
+            branch("    if early { values = [1, 2, 3]; return }\n"),
+        ] {
+            let Err(errors) = check(&mixed, &queries) else {
+                panic!("同一循环不能同时使用首次写入与普通更新计划");
+            };
+            let [error] = errors.as_slice() else {
+                panic!("{errors:?}");
+            };
+            assert_eq!(error.code(), DiagnosticCode::InvalidDeclaration);
+            assert!(error.message().contains("首次写入和普通更新"));
+            let span = error.span().unwrap();
+            assert_eq!((span.line(), span.column()), (8, 13));
+        }
+    }
+}
+
+#[test]
 fn array_init_loop_positive_contracts() {
     // 1. 具体长度数组初始化循环携带首写计划，且非法局部槽被冻结校验拒绝。
     let hir = accepts(

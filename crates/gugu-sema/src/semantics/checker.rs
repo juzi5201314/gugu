@@ -127,6 +127,7 @@ struct Checker<'m, 'a> {
     embed_literals: Vec<super::output::EmbedLiteral>,
     format_traits: Vec<formatting::PendingFormat>,
     array_init_loops: Vec<super::output::ArrayInitLoop>,
+    cleanup_array_writes: BTreeMap<u32, BTreeSet<u32>>,
     active_array_inits: Vec<array_init::ActiveInit>,
 }
 
@@ -373,6 +374,7 @@ impl<'m, 'a> Checker<'m, 'a> {
             format_traits: Vec::new(),
             pack_elements: BTreeMap::new(),
             array_init_loops: Vec::new(),
+            cleanup_array_writes: BTreeMap::new(),
             active_array_inits: Vec::new(),
         }
     }
@@ -838,10 +840,14 @@ impl<'m, 'a> Checker<'m, 'a> {
             }
         }
     }
+    fn registering_cleanup(&self) -> bool {
+        matches!(self.cleanup_phase, Some(defer::Phase::Register))
+    }
+
     fn reads_uninitialized(&self, slot: usize) -> bool {
         // 注册时只定型；实际读取及闭包的先读后写要求在各条退出路径上检查。
         self.state.reachable
-            && !matches!(self.cleanup_phase, Some(defer::Phase::Register))
+            && !self.registering_cleanup()
             && self.state.initialized.get(slot) != Some(&true)
     }
 
