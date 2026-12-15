@@ -403,6 +403,11 @@ fn ordered_endpoints_read_the_live_root_without_comparing_or_removing_keys() {
 }
 
 #[test]
+fn set_relations_use_current_membership_and_allow_nested_read_only_queries() {
+    assert_eq!(printed(include_str!("fixtures/set_relations.gg")), "2:12\n");
+}
+
+#[test]
 fn clear_drops_current_map_and_set_roots_but_not_snapshots_or_entries() {
     assert_eq!(
         printed(include_str!("fixtures/clear_maps.gg")),

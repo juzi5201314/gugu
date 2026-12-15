@@ -12,6 +12,16 @@ impl[T: Eq + Hash + StableHash] HashSet[T] {
     pub fn is_empty(self: &Self) bool = self.map.is_empty()
     pub fn clear(self: &Self) { self.map.clear() }
     pub fn contains(self: &Self, key: &T) bool = self.map.contains_key(key)
+    /// 本集合中的每个元素是否也在对方集合中。
+    pub fn is_subset(self: &Self, other: &Self) bool =
+        self.len() <= other.len() && self.iter().all(fn(key: T) bool = other.contains(&key))
+    /// 对方是否为本集合的子集。
+    pub fn is_superset(self: &Self, other: &Self) bool = other.is_subset(self)
+    /// 两个集合是否没有共同元素；只遍历较小的一侧。
+    pub fn is_disjoint(self: &Self, other: &Self) bool {
+        let (small, large) = if self.len() <= other.len() { (self, other) } else { (other, self) }
+        !small.iter().any(fn(key: T) bool = large.contains(&key))
+    }
     pub fn insert(self: &Self, key: T) bool {
         match self.map.insert(key, ()) { None => true, Some(value) => false }
     }
@@ -47,6 +57,16 @@ impl[T: Eq + Hash + StableHash] SecureHashSet[T] {
     pub fn is_empty(self: &Self) bool = self.map.is_empty()
     pub fn clear(self: &Self) { self.map.clear() }
     pub fn contains(self: &Self, key: &T) bool = self.map.contains_key(key)
+    /// 本集合中的每个元素是否也在对方集合中。
+    pub fn is_subset(self: &Self, other: &Self) bool =
+        self.len() <= other.len() && self.iter().all(fn(key: T) bool = other.contains(&key))
+    /// 对方是否为本集合的子集。
+    pub fn is_superset(self: &Self, other: &Self) bool = other.is_subset(self)
+    /// 两个集合是否没有共同元素；只遍历较小的一侧。
+    pub fn is_disjoint(self: &Self, other: &Self) bool {
+        let (small, large) = if self.len() <= other.len() { (self, other) } else { (other, self) }
+        !small.iter().any(fn(key: T) bool = large.contains(&key))
+    }
     pub fn insert(self: &Self, key: T) bool {
         match self.map.insert(key, ()) { None => true, Some(value) => false }
     }
@@ -95,6 +115,16 @@ impl[T: Ord + StableOrd] BTreeSet[T] {
     }
     pub fn clear(self: &Self) { self.map.clear() }
     pub fn contains(self: &Self, key: &T) bool = self.map.contains_key(key)
+    /// 本集合中的每个元素是否也在对方集合中。
+    pub fn is_subset(self: &Self, other: &Self) bool =
+        self.len() <= other.len() && self.iter().all(fn(key: T) bool = other.contains(&key))
+    /// 对方是否为本集合的子集。
+    pub fn is_superset(self: &Self, other: &Self) bool = other.is_subset(self)
+    /// 两个集合是否没有共同元素；只遍历较小的一侧。
+    pub fn is_disjoint(self: &Self, other: &Self) bool {
+        let (small, large) = if self.len() <= other.len() { (self, other) } else { (other, self) }
+        !small.iter().any(fn(key: T) bool = large.contains(&key))
+    }
     pub fn insert(self: &Self, key: T) bool {
         match self.map.insert(key, ()) { None => true, Some(value) => false }
     }

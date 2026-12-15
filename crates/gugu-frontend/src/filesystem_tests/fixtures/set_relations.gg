@@ -1,0 +1,49 @@
+//! 集合关系按当前元素判断，不依赖插入次序；只读查询在视图内也允许。
+use std.collections.{BTreeSet}
+use std.io.{println}
+
+fn hashed() int {
+    let a = HashSet[string]::new()
+    let b = HashSet[string]::new()
+    if !a.is_subset(&b) || !a.is_superset(&b) || !a.is_disjoint(&b) { return -1 }
+    _ = a.insert("茶")
+    if a.is_subset(&b) || !a.is_superset(&b) || !b.is_disjoint(&a) { return -2 }
+    _ = b.insert("🍊")
+    if !a.is_disjoint(&b) || b.is_subset(&a) || b.is_superset(&a) { return -3 }
+    let alias = b
+    let old = b.iter()
+    _ = alias.insert("茶")
+    if a.is_disjoint(&b) || !a.is_subset(&b) || !b.is_superset(&a) { return -4 }
+    _ = a.insert("🍊")
+    if !a.is_subset(&b) || !b.is_subset(&a) || b.is_disjoint(&alias) { return -5 }
+    let n = 0
+    a.for_each_ref(fn(_: &string) {
+        if a.is_subset(&b) && b.is_superset(&a) && !a.is_disjoint(&b) { n += 1 }
+    })
+    b.clear()
+    if !a.is_disjoint(&alias) || old.next() != Some("🍊") || old.next().is_some() { return -6 }
+    n
+}
+
+struct Id { code: int, label: string }
+impl Ord for Id {
+    fn cmp(self: &Self, other: &Self) int = Ord::cmp(&self.code, &other.code)
+}
+// 排序只由不可变的编号确定。
+unsafe impl StableOrd for Id {}
+
+fn ordered() int {
+    let a = BTreeSet[Id]::new()
+    let b = BTreeSet[Id]::new()
+    _ = a.insert(Id { code: 1, label: "one" })
+    _ = b.insert(Id { code: 2, label: "two" })
+    if !a.is_disjoint(&b) { return -1 }
+    _ = b.insert(Id { code: 1, label: "一" })
+    if !a.is_subset(&b) || !b.is_superset(&a) || a.is_superset(&b) { return -2 }
+    if b.is_disjoint(&a) || !b.is_subset(&b) { return -3 }
+    a.len() * 10 + b.len()
+}
+
+fn main() {
+    println(hashed(), ":", ordered())
+}

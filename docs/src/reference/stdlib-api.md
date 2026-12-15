@@ -69,6 +69,8 @@ fn main() {
 
 处理完两端后，只剩下编号 2 的“核对”。`snapshot` 在取出任务之前创建，所以仍从“签收”开始。若只需要有序的键，用 `BTreeSet`，通过 `first()`、`last()` 查看两端，通过 `pop_first()`、`pop_last()` 取出元素。
 
+若条件和已有标签都用 `HashSet[string]` 表示，`required.is_subset(&available)` 检查所需标签是否齐全，等价于 `available.is_superset(&required)`。用 `available.is_disjoint(&blocked)` 检查是否避开了所有排除项。例如已有“签收”和“核对”，要求“核对”，排除“归档”，三个判断都返回 `true`。`SecureHashSet` 和 `BTreeSet` 也支持这三个方法，比较时两侧集合类型必须相同。
+
 ## 迭代器：判断与查找
 
 假设 `values` 是依次包含 2、3、4 的 `Vec[int]`。只想判断是否有匹配项时用 `any`，需要知道是哪一个时用 `find`：

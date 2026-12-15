@@ -658,6 +658,9 @@ impl[T: Eq + Hash + StableHash] HashSet[T] {
     fn is_empty(self: &Self) bool
     fn clear(self: &Self)
     fn contains(self: &Self, key: &T) bool
+    fn is_subset(self: &Self, other: &Self) bool
+    fn is_superset(self: &Self, other: &Self) bool
+    fn is_disjoint(self: &Self, other: &Self) bool
     fn insert(self: &Self, key: T) bool
     fn remove(self: &Self, key: &T) bool
     fn iter(self: &Self) HashSetIter[T]
@@ -674,6 +677,9 @@ impl[T: Ord + StableOrd] BTreeSet[T] {
     fn pop_last(self: &Self) Option[T]
     fn clear(self: &Self)
     fn contains(self: &Self, key: &T) bool
+    fn is_subset(self: &Self, other: &Self) bool
+    fn is_superset(self: &Self, other: &Self) bool
+    fn is_disjoint(self: &Self, other: &Self) bool
     fn insert(self: &Self, key: T) bool
     fn remove(self: &Self, key: &T) bool
     fn iter(self: &Self) BTreeSetIter[T]
@@ -681,7 +687,9 @@ impl[T: Ord + StableOrd] BTreeSet[T] {
 }
 ```
 
-Set 的 `insert` 只在新增元素时返回 true，`remove` 只在实际删除时返回 true。`for_each_ref` 恰好访问每个现存元素一次，空 Set 不调用 callback；view 内通过任一别名写同一 Set 必须 panic。BTreeSet 的遍历为升序。四种 Map/Set 均实现 IntoIter；其关联迭代器实现 Iter，Map 的 Item 为 `(K, V)`，Set 为 T，耗尽后继续返回 None。
+Set 的 `insert` 只在新增元素时返回 true，`remove` 只在实际删除时返回 true。`for_each_ref` 恰好访问每个现存元素一次，空 Set 不调用 callback；view 内通过任一别名写同一 Set 必须 panic。BTreeSet 的遍历为升序。三种 Map 与三种 Set 均实现 `IntoIter`；其关联迭代器实现 Iter，Map 的 Item 为 `(K, V)`，Set 为 T，耗尽后继续返回 None。
+
+对于相同集合类型与元素类型的 `a` 和 `b`，`a.is_subset(&b)` 判断 `a` 的每一项是否都在 `b` 中，等价于 `b.is_superset(&a)`。相等的集合互为子集。`a.is_disjoint(&b)` 判断两者是否没有共同元素。空集是任意集合的子集，也与任意集合不相交。`HashSet`、`SecureHashSet` 和 `BTreeSet` 按各自的 `contains` 规则判断，不修改任一集合。
 
 `BTreeMap.first_key_value()` 和 `last_key_value()` 分别返回最小键、最大键与其当前值组成的 `Some((key, value))`；`BTreeSet.first()` 和 `last()` 返回相应的 `Some(key)`。两端按键的 `Ord` 顺序确定，与插入次序无关。空集合返回 `None`。这些查询不删除元素，也不重新比较键；允许在 `for_each_ref` 回调中调用。
 
