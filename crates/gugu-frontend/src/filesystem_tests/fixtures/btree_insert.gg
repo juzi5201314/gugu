@@ -1,0 +1,49 @@
+//! 写入时沿同一条搜索路径取旧值；等价键保留原键和旧快照。
+use std.collections.{BTreeMap}
+use std.io.{println}
+
+struct Key { id: int, stamp: int, calls: &int }
+impl Eq for Key {
+    fn eq(self: &Self, other: &Self) bool = self.id == other.id
+}
+impl Ord for Key {
+    fn cmp(self: &Self, other: &Self) int {
+        *self.calls += 1
+        Ord::cmp(&self.id, &other.id) * 13
+    }
+}
+// 计数和标记不参与排序。
+unsafe impl StableOrd for Key {}
+
+fn main() {
+    let calls = 0
+    let map = BTreeMap[Key, Option[int]]::new()
+    let alias = map
+    let first = Key { id: 4, stamp: 40, calls: &calls }
+    if map.insert(first, None).is_some() || calls != 0 { panic("empty") }
+    if alias.insert(Key { id: 6, stamp: 60, calls: &calls }, Some(60)).is_some() { panic("new") }
+    let added = calls
+    let old = map.iter()
+    calls = 0
+    let same = Key { id: 4, stamp: 41, calls: &calls }
+    if map.insert(same, Some(42)) != Some(None) { panic("missing old value") }
+    let replaced = calls
+    if alias.len() != 2 || alias.get(&same) != Some(Some(42)) { panic("shared root") }
+    let Some((key, value)) = alias.iter().next() else { panic("new root") }
+    if key.stamp != 40 || value != Some(42) { panic("original key") }
+    if old.next() != Some((first, None)) { panic("snapshot") }
+    // 64 个节点的 AVL 树至多高 8；递增写入和回头替换都只沿一条路径。
+    let sorted = BTreeMap[Key, int]::new()
+    for i in 0..64 {
+        calls = 0
+        if sorted.insert(Key { id: i, stamp: i, calls: &calls }, i).is_some() || calls > 8 {
+            panic("ordered insert")
+        }
+    }
+    for i in 0..64 {
+        calls = 0
+        let prior = sorted.insert(Key { id: i, stamp: -1, calls: &calls }, -i)
+        if prior != Some(i) || calls > 8 { panic("ordered replacement") }
+    }
+    println(added, ":", replaced)
+}
