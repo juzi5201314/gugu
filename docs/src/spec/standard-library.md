@@ -600,6 +600,7 @@ impl[K: Eq + Hash + StableHash, V] HashMap[K, V] {
     fn is_empty(self: &Self) bool
     fn clear(self: &Self)
     fn get(self: &Self, key: &K) Option[V]
+    fn get_key_value(self: &Self, key: &K) Option[(K, V)]
     fn contains_key(self: &Self, key: &K) bool
     fn with_ref[R, F: Fn(&V) R](self: &Self, key: &K, f: F) Option[R]
     fn for_each_ref[F: Fn(&K, &V) ()](self: &Self, f: F)
@@ -620,6 +621,7 @@ impl[K: Ord + StableOrd, V] BTreeMap[K, V] {
     fn pop_last(self: &Self) Option[(K, V)]
     fn clear(self: &Self)
     fn get(self: &Self, key: &K) Option[V]
+    fn get_key_value(self: &Self, key: &K) Option[(K, V)]
     fn contains_key(self: &Self, key: &K) bool
     fn with_ref[R, F: Fn(&V) R](self: &Self, key: &K, f: F) Option[R]
     fn for_each_ref[F: Fn(&K, &V) ()](self: &Self, f: F)
@@ -664,6 +666,7 @@ impl[T: Eq + Hash + StableHash] HashSet[T] {
     fn is_empty(self: &Self) bool
     fn clear(self: &Self)
     fn contains(self: &Self, key: &T) bool
+    fn get(self: &Self, key: &T) Option[T]
     fn is_subset(self: &Self, other: &Self) bool
     fn is_superset(self: &Self, other: &Self) bool
     fn is_disjoint(self: &Self, other: &Self) bool
@@ -683,6 +686,7 @@ impl[T: Ord + StableOrd] BTreeSet[T] {
     fn pop_last(self: &Self) Option[T]
     fn clear(self: &Self)
     fn contains(self: &Self, key: &T) bool
+    fn get(self: &Self, key: &T) Option[T]
     fn is_subset(self: &Self, other: &Self) bool
     fn is_superset(self: &Self, other: &Self) bool
     fn is_disjoint(self: &Self, other: &Self) bool
@@ -694,6 +698,8 @@ impl[T: Ord + StableOrd] BTreeSet[T] {
 ```
 
 Set 的 `insert` 只在新增元素时返回 true，`remove` 只在实际删除时返回 true。`for_each_ref` 恰好访问每个现存元素一次，空 Set 不调用 callback；view 内通过任一别名写同一 Set 必须 panic。BTreeSet 的遍历为升序。三种 Map 与三种 Set 均实现 `IntoIter`；其关联迭代器实现 Iter，Map 的 Item 为 `(K, V)`，Set 为 T，耗尽后继续返回 None。
+
+`get_key_value(&key)` 查到条目时返回 `Some((原键, 当前值))`。Set 的 `get(&key)` 返回 `Some(原元素)`。两者都返回保存内容的语义副本，未命中返回 `None`，可在只读 view 中调用。比如只按编号比较成员时，先插入编号 1、名称为“甲”的键，再用编号 1、名称为“乙”的键更新值，取回的键名仍是“甲”。这同样适用于使用带随机种子的哈希集合。
 
 对于相同集合类型与元素类型的 `a` 和 `b`，`a.is_subset(&b)` 判断 `a` 的每一项是否都在 `b` 中，等价于 `b.is_superset(&a)`。相等的集合互为子集。`a.is_disjoint(&b)` 判断两者是否没有共同元素。空集是任意集合的子集，也与任意集合不相交。`HashSet`、`SecureHashSet` 和 `BTreeSet` 按各自的 `contains` 规则判断，不修改任一集合。
 

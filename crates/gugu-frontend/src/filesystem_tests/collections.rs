@@ -408,6 +408,14 @@ fn set_relations_use_current_membership_and_allow_nested_read_only_queries() {
 }
 
 #[test]
+fn equivalent_queries_return_the_stored_key_including_inside_scoped_views() {
+    assert_eq!(
+        printed(include_str!("fixtures/stored_keys.gg")),
+        "10:10:40\n"
+    );
+}
+
+#[test]
 fn clear_drops_current_map_and_set_roots_but_not_snapshots_or_entries() {
     assert_eq!(
         printed(include_str!("fixtures/clear_maps.gg")),

@@ -145,6 +145,11 @@ impl[K: Eq + Hash + StableHash, V] HashMap[K, V] {
             None => None, Some(node) => Some(node.value),
         }
     }
+    /// 返回实际保存的键和当前值的副本，不用查询键代替原键。
+    pub fn get_key_value(self: &Self, key: &K) Option[(K, V)] {
+        let node = find(self.state.root, 0, digest(key, self.state.hasher), key)?
+        Some((node.key, node.value))
+    }
     pub fn contains_key(self: &Self, key: &K) bool {
         match find(self.state.root, 0, digest(key, self.state.hasher), key) { None => false, Some(node) => true }
     }
@@ -255,6 +260,7 @@ impl[K: Eq + Hash + StableHash, V] SecureHashMap[K, V] {
     pub fn is_empty(self: &Self) bool = self.map.is_empty()
     pub fn clear(self: &Self) { self.map.clear() }
     pub fn get(self: &Self, key: &K) Option[V] = self.map.get(key)
+    pub fn get_key_value(self: &Self, key: &K) Option[(K, V)] = self.map.get_key_value(key)
     pub fn contains_key(self: &Self, key: &K) bool = self.map.contains_key(key)
     pub fn insert(self: &Self, key: K, value: V) Option[V] = self.map.insert(key, value)
     pub fn remove(self: &Self, key: &K) Option[V] = self.map.remove(key)

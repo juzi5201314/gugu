@@ -169,6 +169,11 @@ impl[K: Ord + StableOrd, V] BTreeMap[K, V] {
     pub fn get(self: &Self, key: &K) Option[V] {
         match find(self.state.root, key) { None => None, Some(node) => Some(node.value) }
     }
+    /// 返回实际保存的键和当前值的副本，不用查询键代替原键。
+    pub fn get_key_value(self: &Self, key: &K) Option[(K, V)] {
+        let node = find(self.state.root, key)?
+        Some((node.key, node.value))
+    }
     pub fn contains_key(self: &Self, key: &K) bool {
         match find(self.state.root, key) { None => false, Some(node) => true }
     }

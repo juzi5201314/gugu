@@ -1,0 +1,84 @@
+//! 用等价键查询实际保存的键；stamp 不参与相等、哈希或排序。
+use std.collections.{BTreeMap, BTreeSet}
+use std.io.{println}
+
+struct Key {
+    id: int, stamp: int
+}
+impl Eq for Key {
+    fn eq(self: &Self, other: &Self) bool = self.id == other.id
+}
+impl Hash for Key {
+    fn hash(self: &Self, h: &Hasher) {
+        h.write_int(self.id % 3)
+    }
+}
+impl Ord for Key {
+    fn cmp(self: &Self, other: &Self) int = Ord::cmp(&self.id, &other.id)
+}
+unsafe impl StableHash for Key {}
+unsafe impl StableOrd for Key {}
+
+fn main() {
+    let first = Key {
+        id: 1, stamp: 10
+    }
+    let other = Key {
+        id: 4, stamp: 40
+    }
+    let query = Key {
+        id: 1, stamp: 99
+    }
+    let missing = Key {
+        id: 7, stamp: 70
+    }
+    let map = HashMap[Key, Option[int]]::new()
+    let set = BTreeSet[Key]::new()
+    let ordered = BTreeMap[Key, int]::new()
+    _ = map.insert(other, Some(42))
+    _ = map.insert(first, Some(1))
+    _ = map.insert(query, None)
+    _ = ordered.insert(first, 42)
+    let Some((key, n)) = ordered.get_key_value(&query) else {
+        panic("ordered")
+    }
+    if key.stamp != 10 || n != 42 {
+        panic("wrong ordered key")
+    }
+    _ = set.insert(first)
+    if set.insert(query) {
+        panic("duplicate")
+    }
+    if map.get_key_value(&missing).is_some() || set.get(&missing).is_some() {
+        panic("missing")
+    }
+
+    let Some((saved, value)) = map.get_key_value(&query) else {
+        panic("absent")
+    }
+    if saved.stamp != 10 || value.is_some() {
+        panic("wrong entry")
+    }
+    saved.stamp = 0
+    if saved.stamp != 0 {
+        panic("local copy")
+    }
+    let read = map.with_ref(&query, fn(_: &Option[int]) int {
+        let Some((k, _)) = map.get_key_value(&query) else {
+            return -1
+        }
+        k.stamp
+    })
+    let seen = 0
+    set.for_each_ref(fn(_: &Key) {
+        if let Some(key) = set.get(&query) {
+            seen = key.stamp
+        }
+    })
+    let Some((neighbor, _)) = map.get_key_value(&other) else {
+        panic("collision")
+    }
+    map.clear()
+    set.clear()
+    println(read.unwrap_or(-1), ":", seen, ":", neighbor.stamp)
+}
