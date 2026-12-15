@@ -1,10 +1,10 @@
 //! 控制流出口的清理计划：出口按程序顺序登记请求，全部注册已知后统一物化动作序列。
 use super::*;
 
-/// 一次出口请求：出口种类、出发作用域以及请求时已注册的 action 数量。
+/// 块级动作已经执行完毕时不再沿作用域链收集；实际出口位置始终保留在 exit 中。
 pub(super) struct PendingPlan {
     exit: hir::ExitKind,
-    from: hir::ScopeId,
+    block_scope: Option<hir::ScopeId>,
     registered: usize,
 }
 
@@ -29,13 +29,37 @@ impl BodyBuilder<'_, '_, '_, '_> {
         let id = checked_id(self.pending_plans.len())?;
         self.pending_plans.push(PendingPlan {
             exit,
-            from,
+            block_scope: Some(from),
             registered,
         });
         if matches!(exit, hir::ExitKind::Unwind(scope) if scope == from) {
             self.unwind_plans[from.index()] = Some((registered, id));
         }
         Ok(id)
+    }
+
+    pub(super) fn cleanup_body(
+        &mut self,
+        body: ast::ExprId,
+        ret: bool,
+    ) -> Result<hir::ExprId, Diagnostic> {
+        let after_blocks = ret
+            && matches!(
+                self.arena().exprs[body.0 as usize].kind,
+                ast::ExprKind::Block { .. }
+            );
+        let first = self.pending_plans.len();
+        let value = self.branch_expression(body)?;
+        if after_blocks {
+            // defer ret 的块在普通清理全部结束之后执行。这里只改刚刚进入的
+            // 分支及其内部作用域；注册点和调用形式的实参仍沿原作用域链展开。
+            for plan in &mut self.pending_plans[first..] {
+                if matches!(plan.exit, hir::ExitKind::Unwind(_)) {
+                    plan.block_scope = None;
+                }
+            }
+        }
+        Ok(value)
     }
 
     /// 把 HIR 出口目标映射为计划种类。
@@ -84,9 +108,10 @@ impl BodyBuilder<'_, '_, '_, '_> {
         let pending = std::mem::take(&mut self.pending_plans);
         for plan in pending {
             let start = checked_id(self.output.cleanup_actions.len())?;
-            let scopes = self.exit_chain(plan.exit, plan.from);
-            for scope in scopes {
-                self.push_block_actions(scope, plan.registered);
+            if let Some(from) = plan.block_scope {
+                for scope in self.exit_chain(plan.exit, from) {
+                    self.push_block_actions(scope, plan.registered);
+                }
             }
             if matches!(plan.exit, hir::ExitKind::Return | hir::ExitKind::Unwind(_)) {
                 self.push_function_actions(plan.registered, has_chain);

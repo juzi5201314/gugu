@@ -324,6 +324,38 @@ fn cleanup_index(owner: &hir::Owner, statement_start: u32) -> u32 {
 }
 
 #[test]
+fn function_exit_blocks_do_not_reenter_finished_block_cleanups() {
+    use hir::CleanupAction::Action;
+    use hir::Registration::Static;
+    let source = include_str!("fixtures/function_exit_unwind.gg");
+    let hir = compile(source);
+    let owner = entry_owner(hir.module());
+    let at = |part: &str| source.find(part).unwrap() as u32;
+    let action = |part: &str| Action {
+        cleanup: cleanup_index(owner, at(part)),
+        guard: Static,
+    };
+    let unwind = |call: &str| {
+        let expr = owner
+            .expressions
+            .iter()
+            .find(|expr| {
+                expr.location.start == at(call) && matches!(expr.kind, hir::ExprKind::Call { .. })
+            })
+            .unwrap_or_else(|| panic!("找不到调用 {call}"));
+        plan_actions(owner, expr.unwind_plan)
+    };
+    let first = action("defer ret {");
+    let ordinary = action("defer {");
+    let saved = action("defer ret println");
+    // 立即求值的实参仍能触发当时已注册的普通清理块。
+    assert_eq!(unwind("number())"), &[ordinary, first.clone()]);
+    // 执行函数出口块时只剩更早注册的函数出口清理。
+    assert_eq!(unwind("println(9)"), &[saved, first]);
+    assert!(unwind("println(3)").is_empty());
+}
+
+#[test]
 #[ignore = "slow test: 15s+"]
 fn cleanup_plans_order_block_and_function_exit_actions() {
     // 位置：a=块 defer，r=直线 defer ret，f=分支内 defer ret，b=循环块 defer，c=循环内 defer ret。

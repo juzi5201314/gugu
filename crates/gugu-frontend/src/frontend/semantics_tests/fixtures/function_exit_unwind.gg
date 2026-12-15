@@ -1,0 +1,25 @@
+//! 函数出口块执行时，已经结束的普通清理块不再参与展开。
+use std.io.{println}
+
+fn number() int {
+    17
+}
+
+fn main() {
+    defer ret {
+        println(3)
+    }
+    defer {
+        let v = 42
+        _ = fn() {
+            println(v)
+        }
+        println(v)
+    }
+    defer ret println(number())
+    defer ret {
+        if true {
+            println(9)
+        }
+    }
+}

@@ -122,7 +122,7 @@ impl BodyBuilder<'_, '_, '_, '_> {
                 }
                 captures.sort_unstable();
                 captures.dedup();
-                let body = self.branch_expression(body)?;
+                let body = self.cleanup_body(body, ret)?;
                 let action = checked_id(self.output.cleanup.len())?;
                 let registration = if ret {
                     self.registration_of(self.scope)
