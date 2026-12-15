@@ -102,7 +102,7 @@ impl DiagnosticCode {
                 "表达式或控制流不满足类型与作用域要求。请检查操作数、返回类型和 break、continue、return 的位置。"
             }
             Self::InvalidPattern => {
-                "模式结构不合法或匹配不穷尽。请使用符合被匹配类型的模式，并补齐遗漏分支。"
+                "模式结构不合法或 match 未穷尽。请检查模式的字段与绑定，并补齐遗漏分支。带守卫的臂不计入覆盖，因为守卫可能为假。例如 Some(x) if x > 0 不能代替 Some(_)。"
             }
             Self::InvalidLetElse => {
                 "let-else 不满足模式或发散约束。请使用合法模式，并让 else 分支通过 return、break 或 panic 等退出。"

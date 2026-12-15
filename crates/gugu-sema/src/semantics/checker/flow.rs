@@ -428,11 +428,11 @@ impl Checker<'_, '_> {
             coverage.push((arm.pat, arm.guard.is_some()));
         }
         if patterns_valid {
-            match patterns::exhaustive(self.model, self.module, &self.resolve(&ty), &coverage) {
-                Ok(true) => {}
-                Ok(false) => self.error(
+            match patterns::missing_case(self.model, self.module, &self.resolve(&ty), &coverage) {
+                Ok(None) => {}
+                Ok(Some(message)) => self.error(
                     DiagnosticCode::InvalidPattern,
-                    "match 未穷尽",
+                    message,
                     self.arena().exprs[scrutinee.0 as usize].span.clone(),
                 ),
                 Err(errors) => self.errors.extend(errors),

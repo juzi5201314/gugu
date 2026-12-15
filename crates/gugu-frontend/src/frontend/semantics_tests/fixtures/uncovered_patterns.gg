@@ -1,0 +1,17 @@
+//! 穷尽性诊断指出还需要处理的标量值、构造器或切片长度。
+enum Tone { Warm, Cold(bool), Other }
+
+fn flag(x: bool) int = match x { true => 1 }
+fn guard(x: &bool) int = match x { false => 1, true if *x => 2 }
+fn tiny(x: i8) int = match x { -128 => 1, -126 => 2 }
+fn wide(x: i128) int = match x { 0 => 1 }
+fn unsigned(x: u128) int = match x { 0 | 1 => 1 }
+fn letter(x: char) int = match x { '\0'..'A' => 1 }
+fn scalar(x: char) int = match x { '\0'..'\u{D7FF}' => 1, '\u{D7FF}' => 2 }
+fn unit(x: Tone) int = match x { Tone::Warm => 1, Tone::Cold(_) => 2 }
+fn nested(x: Tone) int = match x { Tone::Warm => 1, Tone::Cold(true) => 2, Tone::Other => 3 }
+fn empty(x: &[bool]) int = match x { [_, ..] => 1 }
+fn suffix(x: &[bool]) int = match x { [] => 1, [.., true] => 2 }
+fn result(x: Result[!, bool]) int = match x { Err(true) => 1 }
+
+fn main() {}

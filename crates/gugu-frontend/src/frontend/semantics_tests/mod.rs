@@ -68,11 +68,10 @@ fn pattern_coverage_preserves_impossible_payloads_behind_ignored_fields() {
     assert!(accepts(include_str!("fixtures/uninhabited_patterns.gg")));
 }
 
-#[test]
-fn pattern_coverage_still_requires_inhabited_alternatives_and_empty_sequences() {
+fn assert_pattern_errors(source: &str, expected: &[(u32, u32, &str)]) {
     let compilation = Compiler::shared().compile_sema_for_test(CompileRequest::single_file(
         "main.gg",
-        include_str!("fixtures/inhabited_patterns.gg"),
+        source,
         TargetName::X86_64Linux,
     ));
     let mut errors: Vec<_> = compilation
@@ -85,18 +84,56 @@ fn pattern_coverage_still_requires_inhabited_alternatives_and_empty_sequences() 
         })
         .collect();
     errors.sort_unstable();
-    assert_eq!(
-        errors,
-        [
-            (4, 47, "match 未穷尽"),
-            (5, 51, "match 未穷尽"),
-            (6, 56, "match 未穷尽"),
-            (7, 46, "match 未穷尽"),
-            (8, 46, "match 未穷尽"),
-            (9, 34, "match 未穷尽"),
-            (10, 45, "match 未穷尽"),
+    assert_eq!(errors, expected);
+}
+
+#[test]
+fn pattern_coverage_still_requires_inhabited_alternatives_and_empty_sequences() {
+    assert_pattern_errors(
+        include_str!("fixtures/inhabited_patterns.gg"),
+        &[
+            (4, 47, "match 未穷尽：构造器 `Some` 仍有未覆盖的值"),
+            (5, 51, "match 未穷尽：构造器 `Some` 仍有未覆盖的值"),
+            (6, 56, "match 未穷尽：构造器 `Some` 仍有未覆盖的值"),
+            (7, 46, "match 未穷尽：仍需覆盖 `None`"),
+            (
+                8,
+                46,
+                "match 未穷尽：仍需覆盖 `None`（带守卫的臂不计入覆盖）",
+            ),
+            (9, 34, "match 未穷尽：长度为 0 的切片仍有未覆盖的值"),
+            (10, 45, "match 未穷尽：长度为 1 的切片仍有未覆盖的值"),
             (11, 31, "此处必须使用不可驳模式"),
-        ]
+        ],
+    );
+}
+
+#[test]
+fn non_exhaustive_matches_point_to_the_first_uncovered_scalar_constructor_or_length() {
+    assert_pattern_errors(
+        include_str!("fixtures/uncovered_patterns.gg"),
+        &[
+            (4, 30, "match 未穷尽：仍需覆盖 `false`"),
+            (
+                5,
+                32,
+                "match 未穷尽：仍需覆盖 `true`（带守卫的臂不计入覆盖）",
+            ),
+            (6, 28, "match 未穷尽：仍需覆盖 `-127`"),
+            (
+                7,
+                30,
+                "match 未穷尽：仍需覆盖 `-170141183460469231731687303715884105728`",
+            ),
+            (8, 34, "match 未穷尽：仍需覆盖 `2`"),
+            (9, 32, "match 未穷尽：仍需覆盖 `'A'`"),
+            (10, 32, "match 未穷尽：仍需覆盖 `'\\u{e000}'`"),
+            (11, 30, "match 未穷尽：仍需覆盖 `Tone::Other`"),
+            (12, 32, "match 未穷尽：构造器 `Tone::Cold` 仍有未覆盖的值"),
+            (13, 34, "match 未穷尽：长度为 0 的切片仍有未覆盖的值"),
+            (14, 35, "match 未穷尽：长度为 1 的切片仍有未覆盖的值"),
+            (15, 43, "match 未穷尽：构造器 `Err` 仍有未覆盖的值"),
+        ],
     );
 }
 
@@ -130,7 +167,7 @@ fn failed_pattern_inputs_leave_local_bindings_and_independent_errors_visible() {
             (19, 11, "未解析名称 `input`"),
             (20, 13, "模式重复绑定同一个名字"),
             (20, 18, "未解析名称 `pair`"),
-            (21, 11, "match 未穷尽"),
+            (21, 11, "match 未穷尽：仍需覆盖 `false`"),
             (22, 37, "未解析名称 `broken`"),
             (23, 16, "类型不一致：bool 与 int"),
         ]

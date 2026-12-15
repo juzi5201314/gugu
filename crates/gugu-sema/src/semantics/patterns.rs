@@ -1,7 +1,7 @@
 //! 覆盖矩阵按构造器和不相交标量区间分割，不枚举标量值。
 use super::super::{ast::*, intern::Symbol};
 use super::model::{Model, Ty};
-use super::numeric::{domain, literal_ordinal, ordinal};
+use super::numeric::{display_ordinal, domain, literal_ordinal, ordinal};
 use crate::{Diagnostic, DiagnosticCode, Span};
 use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone)]
@@ -62,12 +62,12 @@ pub fn check(
         })
     }
 }
-pub fn exhaustive(
+pub fn missing_case(
     model: &Model<'_>,
     module: usize,
     ty: &Ty,
     arms: &[(PatId, bool)],
-) -> Result<bool, Vec<Diagnostic>> {
+) -> Result<Option<String>, Vec<Diagnostic>> {
     let mut rows = Vec::new();
     let mut errors = Vec::new();
     for &(pat, guarded) in arms {
@@ -85,7 +85,8 @@ pub fn exhaustive(
         }
     }
     if errors.is_empty() {
-        Ok(covered(model, std::slice::from_ref(ty), &rows))
+        let gap = first_gap(model, std::slice::from_ref(ty), &rows);
+        Ok(gap.map(|gap| gap.message(model, ty.strip_refs(), rows.len() != arms.len())))
     } else {
         Err(errors)
     }
@@ -463,28 +464,80 @@ fn expand(rows: &[Vec<P>]) -> Vec<Vec<P>> {
     }
     out
 }
+// 只保留本层的缺口，不能把载荷或其它列的例子当作整个被匹配值。
+enum Gap {
+    Other,
+    Scalar(u128),
+    Constructor { name: String, unit: bool },
+    Slice(u64),
+}
+
+impl Gap {
+    fn message(self, model: &Model<'_>, ty: &Ty, guarded: bool) -> String {
+        let mut message = match self {
+            Self::Scalar(value) => {
+                format!("match 未穷尽：仍需覆盖 `{}`", display_ordinal(value, ty))
+            }
+            Self::Constructor { name, unit } => {
+                let label = match ty {
+                    Ty::Named(i, _) if model.nominal[*i].is_enum => {
+                        format!("{}::{name}", model.nominal[*i].name)
+                    }
+                    _ => name,
+                };
+                if unit {
+                    format!("match 未穷尽：仍需覆盖 `{label}`")
+                } else {
+                    format!("match 未穷尽：构造器 `{label}` 仍有未覆盖的值")
+                }
+            }
+            Self::Slice(len) => format!("match 未穷尽：长度为 {len} 的切片仍有未覆盖的值"),
+            Self::Other => String::from("match 未穷尽"),
+        };
+        if guarded {
+            message.push_str("（带守卫的臂不计入覆盖）");
+        }
+        message
+    }
+}
+
 fn covered(model: &Model<'_>, types: &[Ty], rows: &[Vec<P>]) -> bool {
+    first_gap(model, types, rows).is_none()
+}
+
+fn first_gap(model: &Model<'_>, types: &[Ty], rows: &[Vec<P>]) -> Option<Gap> {
     if types.is_empty() {
-        return !rows.is_empty();
+        return rows.is_empty().then_some(Gap::Other);
     }
     if rows.iter().any(|r| r.iter().all(|p| matches!(p, P::Any))) {
-        return true;
+        return None;
     }
+    let ty = types[0].strip_refs();
     if rows.is_empty() {
-        return types
+        if types
             .iter()
-            .any(|ty| uninhabited(model, ty, &mut Vec::new()));
+            .any(|ty| uninhabited(model, ty, &mut Vec::new()))
+        {
+            return None;
+        }
+        return Some(if let Some((first, _)) = domain(ty) {
+            Gap::Scalar(first)
+        } else if matches!(ty, Ty::Slice(_)) {
+            Gap::Slice(0)
+        } else {
+            Gap::Other
+        });
     }
     let rows = expand(rows);
     if rows.iter().all(|row| matches!(row[0], P::Any)) {
         let remaining: Vec<_> = rows.iter().map(|row| row[1..].to_vec()).collect();
         // 这一列虽然无需检查，但整行仍需要对应类型的值才能构造。
-        return covered(model, &types[1..], &remaining)
-            || uninhabited(model, &types[0], &mut Vec::new());
+        return (!covered(model, &types[1..], &remaining)
+            && !uninhabited(model, &types[0], &mut Vec::new()))
+        .then_some(Gap::Other);
     }
-    let ty = types[0].strip_refs();
     if *ty == Ty::Never {
-        return true;
+        return None;
     }
     let specialize = |name: &str, fields: &[Ty]| {
         let mut specialized = Vec::new();
@@ -502,114 +555,140 @@ fn covered(model: &Model<'_>, types: &[Ty], rows: &[Vec<P>]) -> bool {
         covered(model, &ts, &specialized)
     };
     if let Some(variants) = model.variants(ty) {
-        return variants.iter().all(|v| {
-            specialize(
-                &v.name,
-                &v.fields.iter().map(|f| f.ty.clone()).collect::<Vec<_>>(),
-            )
+        return variants.into_iter().find_map(|v| {
+            let fields = v.fields.into_iter().map(|f| f.ty).collect::<Vec<_>>();
+            (!specialize(&v.name, &fields)).then_some(Gap::Constructor {
+                name: v.name,
+                unit: fields.is_empty() && !v.record,
+            })
         });
     }
     match ty {
-        Ty::Tuple(ts) => return specialize("tuple", ts),
-        Ty::Unit => return specialize("tuple", &[]),
+        Ty::Tuple(ts) => return (!specialize("tuple", ts)).then_some(Gap::Other),
+        Ty::Unit => return (!specialize("tuple", &[])).then_some(Gap::Other),
         Ty::Array(elem, _) | Ty::Slice(elem) => {
-            let fixed = if let Ty::Array(_, n) = ty {
-                n.known()
+            let n = first_missing_length(model, &types[1..], &rows, ty, elem)?;
+            return Some(if matches!(ty, Ty::Slice(_)) {
+                Gap::Slice(n)
             } else {
-                None
-            };
-            let max = rows
-                .iter()
-                .filter_map(|r| match &r[0] {
-                    P::Seq(pre, suf) => Some(pre.len() + suf.as_ref().map_or(0, Vec::len)),
-                    _ => None,
-                })
-                .max()
-                .unwrap_or(0);
-            // 模式触及的前缀和后缀各自至多 max；长度到 2*max 后不再相交。
-            let lengths: Vec<u64> =
-                fixed.map_or_else(|| (0..=(max as u64 * 2).max(1)).collect(), |n| vec![n]);
-            return lengths.into_iter().all(|n| {
-                let indices: Vec<u64> = (0..(max as u64).min(n))
-                    .chain(n.saturating_sub(max as u64)..n)
-                    .collect::<BTreeSet<_>>()
-                    .into_iter()
-                    .collect();
-                let mut specialized = Vec::new();
-                for row in &rows {
-                    let mut ps = match &row[0] {
-                        P::Any => vec![P::Any; indices.len()],
-                        P::Seq(pre, suf)
-                            if suf.as_ref().map_or(n == pre.len() as u64, |s| {
-                                n >= (pre.len() + s.len()) as u64
-                            }) =>
-                        {
-                            indices
-                                .iter()
-                                .map(|&i| {
-                                    if i < pre.len() as u64 {
-                                        pre[i as usize].clone()
-                                    } else if let Some(suf) = suf {
-                                        if i >= n - suf.len() as u64 {
-                                            suf[(i - (n - suf.len() as u64)) as usize].clone()
-                                        } else {
-                                            P::Any
-                                        }
-                                    } else {
-                                        P::Any
-                                    }
-                                })
-                                .collect()
-                        }
-                        _ => continue,
-                    };
-                    ps.extend_from_slice(&row[1..]);
-                    specialized.push(ps);
-                }
-                let mut ts = vec![(**elem).clone(); indices.len()];
-                ts.extend_from_slice(&types[1..]);
-                // 仅有 [] 或 [..] 时没有投影列，不能因此假定非空长度可构造。
-                covered(model, &ts, &specialized)
-                    || (n != 0 && indices.is_empty() && uninhabited(model, elem, &mut Vec::new()))
+                Gap::Other
             });
         }
         _ => {}
     }
-    if let Some((lo, hi)) = domain(ty) {
-        let mut points = BTreeSet::from([lo]);
-        if *ty == Ty::Char {
-            points.extend([0xD800, 0xE000]);
-        }
-        for row in &rows {
-            if let P::Scalar(a, b) = row[0] {
-                points.insert(a);
-                if b < hi {
-                    points.insert(b + 1);
-                }
-            }
-        }
-        let points: Vec<_> = points.into_iter().collect();
-        return points.iter().enumerate().all(|(i, &start)| {
-            let end = points.get(i + 1).map_or(hi, |end| end - 1);
-            if *ty == Ty::Char && start >= 0xD800 && end < 0xE000 {
-                return true;
-            }
-            let rows: Vec<_> = rows
-                .iter()
-                .filter(|r| {
-                    matches!(r[0], P::Any) || matches!(r[0],P::Scalar(a,b) if a<=start && b>=end)
-                })
-                .map(|r| r[1..].to_vec())
-                .collect();
-            covered(model, &types[1..], &rows)
-        });
+    if let Some(bounds) = domain(ty) {
+        return first_missing_scalar(model, &types[1..], &rows, ty, bounds).map(Gap::Scalar);
     }
     let rows: Vec<_> = rows
         .iter()
         .filter(|r| matches!(r[0], P::Any))
         .map(|r| r[1..].to_vec())
         .collect();
-    covered(model, &types[1..], &rows)
+    (!covered(model, &types[1..], &rows)).then_some(Gap::Other)
+}
+
+fn first_missing_length(
+    model: &Model<'_>,
+    rest: &[Ty],
+    rows: &[Vec<P>],
+    ty: &Ty,
+    elem: &Ty,
+) -> Option<u64> {
+    let fixed = if let Ty::Array(_, n) = ty {
+        n.known()
+    } else {
+        None
+    };
+    let max = rows
+        .iter()
+        .filter_map(|r| match &r[0] {
+            P::Seq(pre, suf) => Some(pre.len() + suf.as_ref().map_or(0, Vec::len)),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0);
+    // 模式触及的前缀和后缀各自至多 max；长度到 2*max 后不再相交。
+    let lengths: Vec<u64> =
+        fixed.map_or_else(|| (0..=(max as u64 * 2).max(1)).collect(), |n| vec![n]);
+    lengths.into_iter().find(|&n| {
+        let indices: Vec<u64> = (0..(max as u64).min(n))
+            .chain(n.saturating_sub(max as u64)..n)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let mut specialized = Vec::new();
+        for row in rows {
+            let mut ps = match &row[0] {
+                P::Any => vec![P::Any; indices.len()],
+                P::Seq(pre, suf)
+                    if suf
+                        .as_ref()
+                        .map_or(n == pre.len() as u64, |s| n >= (pre.len() + s.len()) as u64) =>
+                {
+                    indices
+                        .iter()
+                        .map(|&i| {
+                            if i < pre.len() as u64 {
+                                pre[i as usize].clone()
+                            } else if let Some(suf) = suf {
+                                if i >= n - suf.len() as u64 {
+                                    suf[(i - (n - suf.len() as u64)) as usize].clone()
+                                } else {
+                                    P::Any
+                                }
+                            } else {
+                                P::Any
+                            }
+                        })
+                        .collect()
+                }
+                _ => continue,
+            };
+            ps.extend_from_slice(&row[1..]);
+            specialized.push(ps);
+        }
+        let mut ts = vec![elem.clone(); indices.len()];
+        ts.extend_from_slice(rest);
+        // 仅有 [] 或 [..] 时没有投影列，不能因此假定非空长度可构造。
+        !(covered(model, &ts, &specialized)
+            || (n != 0 && indices.is_empty() && uninhabited(model, elem, &mut Vec::new())))
+    })
+}
+
+fn first_missing_scalar(
+    model: &Model<'_>,
+    rest: &[Ty],
+    rows: &[Vec<P>],
+    ty: &Ty,
+    (lo, hi): (u128, u128),
+) -> Option<u128> {
+    let mut points = BTreeSet::from([lo]);
+    if *ty == Ty::Char {
+        points.extend([0xD800, 0xE000]);
+    }
+    for row in rows {
+        if let P::Scalar(a, b) = row[0] {
+            points.insert(a);
+            if b < hi {
+                points.insert(b + 1);
+            }
+        }
+    }
+    let points: Vec<_> = points.into_iter().collect();
+    points.iter().enumerate().find_map(|(i, &start)| {
+        let end = points.get(i + 1).map_or(hi, |end| end - 1);
+        if *ty == Ty::Char && start >= 0xD800 && end < 0xE000 {
+            return None;
+        }
+        let rows: Vec<_> = rows
+            .iter()
+            .filter(|r| {
+                matches!(r[0], P::Any) || matches!(r[0],P::Scalar(a,b) if a<=start && b>=end)
+            })
+            .map(|r| r[1..].to_vec())
+            .collect();
+        (!covered(model, rest, &rows)).then_some(start)
+    })
 }
 
 fn uninhabited(model: &Model<'_>, ty: &Ty, active: &mut Vec<Ty>) -> bool {
