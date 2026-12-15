@@ -1,5 +1,11 @@
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(super) enum Phase {
+    Register,
+    Exit,
+}
+
 #[derive(Clone)]
 pub(super) struct Deferred {
     id: usize,
@@ -18,7 +24,7 @@ impl Deferred {
 impl Checker<'_, '_> {
     pub(super) fn register_defer(&mut self, statement: StmtId, body: ExprId, ret: bool) {
         let expression = &self.arena().exprs[body.0 as usize];
-        if self.in_cleanup {
+        if self.cleanup_phase.is_some() {
             self.error(
                 DiagnosticCode::InvalidExpression,
                 "defer 体不能再次注册 defer",
@@ -48,10 +54,11 @@ impl Checker<'_, '_> {
                 let saved = self.state.clone();
                 let loops = std::mem::take(&mut self.loops);
                 let tries = std::mem::take(&mut self.tries);
-                self.state.reachable = false;
-                self.in_cleanup = true;
-                self.expression(body, None);
-                self.in_cleanup = false;
+                self.state.reachable = true;
+                self.state.cleanup_paths.clear();
+                self.cleanup_phase = Some(Phase::Register);
+                self.expression(body, Some(&Ty::Unit));
+                self.cleanup_phase = None;
                 self.state = saved;
                 self.loops = loops;
                 self.tries = tries;
@@ -88,7 +95,7 @@ impl Checker<'_, '_> {
     }
 
     pub(super) fn run_cleanups(&mut self, floor: usize, function_exit: bool) {
-        if self.in_cleanup || !self.state.reachable {
+        if self.cleanup_phase.is_some() || !self.state.reachable {
             return;
         }
         let entries: Vec<_> = self.defers[floor..]
@@ -106,7 +113,7 @@ impl Checker<'_, '_> {
         let saved = self.state.clone();
         let loops = std::mem::take(&mut self.loops);
         let tries = std::mem::take(&mut self.tries);
-        self.in_cleanup = true;
+        self.cleanup_phase = Some(Phase::Exit);
         for deferred in entries {
             let Some(path) = self.state.cleanup_paths.remove(&deferred.id) else {
                 continue;
@@ -128,7 +135,7 @@ impl Checker<'_, '_> {
                 }
             }
         }
-        self.in_cleanup = false;
+        self.cleanup_phase = None;
         self.state.names = saved.names;
         self.loops = loops;
         self.tries = tries;

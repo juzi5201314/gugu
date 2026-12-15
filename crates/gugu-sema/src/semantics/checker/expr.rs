@@ -203,7 +203,7 @@ impl Checker<'_, '_> {
             }
             ExprKind::Struct { path, fields } => self.construct(path, fields, expected, &expr.span),
             ExprKind::Return(value) => {
-                if self.in_cleanup {
+                if self.cleanup_phase.is_some() {
                     self.error(
                         DiagnosticCode::InvalidExpression,
                         "defer 体不能 return",
@@ -347,7 +347,7 @@ impl Checker<'_, '_> {
                     context.failures.push(self.state.clone());
                 }
                 self.state = success;
-                if self.in_cleanup {
+                if self.cleanup_phase.is_some() {
                     self.error(
                         DiagnosticCode::InvalidExpression,
                         "defer 体不能使用 ? 离开当前作用域",

@@ -17,7 +17,7 @@ struct SavedExecution {
     loops: Vec<LoopState>,
     tries: Vec<TryState>,
     defers: Vec<defer::Deferred>,
-    in_cleanup: bool,
+    cleanup_phase: Option<defer::Phase>,
     unsafe_depth: usize,
     discarded_expression: Option<ExprId>,
     callable_bounds: BTreeMap<String, Ty>,
@@ -38,7 +38,7 @@ impl Checker<'_, '_> {
             loops: std::mem::take(&mut self.loops),
             tries: std::mem::take(&mut self.tries),
             defers: std::mem::take(&mut self.defers),
-            in_cleanup: std::mem::replace(&mut self.in_cleanup, false),
+            cleanup_phase: self.cleanup_phase.take(),
             unsafe_depth: std::mem::replace(&mut self.unsafe_depth, 0),
             discarded_expression: self.discarded_expression.take(),
             dependencies: std::mem::take(&mut self.dependencies),
@@ -96,7 +96,7 @@ impl Checker<'_, '_> {
         self.loops = saved.loops;
         self.tries = saved.tries;
         self.defers = saved.defers;
-        self.in_cleanup = saved.in_cleanup;
+        self.cleanup_phase = saved.cleanup_phase;
         self.unsafe_depth = saved.unsafe_depth;
         self.discarded_expression = saved.discarded_expression;
         self.callable_bounds = saved.callable_bounds;
@@ -180,8 +180,7 @@ impl Checker<'_, '_> {
             .collect();
         for slot in required {
             let captured = self.capture_slot(slot, true);
-            if !captured && self.state.reachable && self.state.initialized.get(slot) != Some(&true)
-            {
+            if !captured && self.reads_uninitialized(slot) {
                 self.error(
                     DiagnosticCode::InvalidDeclaration,
                     "启动协程时捕获槽尚未初始化",
@@ -209,8 +208,7 @@ impl Checker<'_, '_> {
         if slot >= frame.slots.len() {
             return false;
         }
-        let read_before_write =
-            read && self.state.reachable && self.state.initialized.get(slot) != Some(&true);
+        let read_before_write = read && self.reads_uninitialized(slot);
         let innermost = self.capture_frames.len() - 1;
         for (index, frame) in self.capture_frames.iter_mut().enumerate() {
             if let Some(entry) = frame.slots.get_mut(slot) {
@@ -355,10 +353,7 @@ impl Checker<'_, '_> {
                 .collect();
             for slot in required {
                 let captured = self.capture_slot(slot, true);
-                if !captured
-                    && self.state.reachable
-                    && self.state.initialized.get(slot) != Some(&true)
-                {
+                if !captured && self.reads_uninitialized(slot) {
                     self.error(
                         DiagnosticCode::InvalidDeclaration,
                         "调用闭包时捕获槽尚未初始化",

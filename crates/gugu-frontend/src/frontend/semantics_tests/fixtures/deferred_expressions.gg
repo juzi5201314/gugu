@@ -1,0 +1,62 @@
+//! 延迟块的表达式在注册时也有正常的控制流和类型。
+fn ignored(flag: bool) {
+    let value: int
+    defer {
+        _ = if flag {
+            value
+        } else {
+            false
+        }
+    }
+    value = 1
+}
+
+fn produced(flag: bool) {
+    defer ret {
+        let value = if flag {
+            true
+        } else {
+            false
+        }
+        _ = !value
+    }
+}
+
+fn selected(flag: bool) {
+    defer {
+        let value = match flag {
+            true => {
+                "yes"
+            },
+            false => {
+                "no"
+            },
+        }
+        _ = value.len()
+    }
+}
+
+fn incomplete(flag: bool) {
+    defer ret {
+        if flag {
+            1
+        }
+    }
+}
+
+fn diverging(flag: bool) {
+    defer {
+        _ = if flag {
+            loop {}
+        } else {
+            loop {}
+        }
+    }
+}
+
+fn main() {
+    ignored(true)
+    produced(false)
+    selected(true)
+    incomplete(false)
+}

@@ -94,7 +94,7 @@ struct Checker<'m, 'a> {
     local_statics: Vec<super::output::LocalStatic>,
     defers: Vec<defer::Deferred>,
     cleanup_plan: Vec<super::output::CleanupRegistration>,
-    in_cleanup: bool,
+    cleanup_phase: Option<defer::Phase>,
     discarded_expression: Option<ExprId>,
     runtime_checks: Vec<super::output::RuntimeCheck>,
     capture_frames: Vec<captures::CaptureFrame>,
@@ -338,7 +338,7 @@ impl<'m, 'a> Checker<'m, 'a> {
             local_statics: Vec::new(),
             defers: Vec::new(),
             cleanup_plan: Vec::new(),
-            in_cleanup: false,
+            cleanup_phase: None,
             discarded_expression: None,
             runtime_checks: Vec::new(),
             pattern_plans: Vec::new(),
@@ -837,6 +837,13 @@ impl<'m, 'a> Checker<'m, 'a> {
             }
         }
     }
+    fn reads_uninitialized(&self, slot: usize) -> bool {
+        // 注册时只定型；实际读取及闭包的先读后写要求在各条退出路径上检查。
+        self.state.reachable
+            && !matches!(self.cleanup_phase, Some(defer::Phase::Register))
+            && self.state.initialized.get(slot) != Some(&true)
+    }
+
     fn local(&mut self, name: Symbol, read: bool, span: &Span) -> Option<Ty> {
         let id = *self.state.names.get(&name)?;
         self.local_uses.push(crate::hir::Location::from_span(span));
@@ -845,11 +852,7 @@ impl<'m, 'a> Checker<'m, 'a> {
         }
         let read = read && !matches!(self.resolve(&self.slots[id].ty), Ty::MaybeUninit(_));
         let captured = self.capture_slot(id, read);
-        if read
-            && !captured
-            && self.state.reachable
-            && self.state.initialized.get(id) != Some(&true)
-        {
+        if read && !captured && self.reads_uninitialized(id) {
             self.error(
                 DiagnosticCode::InvalidDeclaration,
                 "读取未初始化的局部槽",

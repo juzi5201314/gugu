@@ -8,6 +8,48 @@ fn compile(source: &str) -> hir::Validated {
 }
 
 #[test]
+fn deferred_expressions_use_their_own_control_flow() {
+    let hir = compile(include_str!("fixtures/deferred_expressions.gg"));
+    let module = hir.module();
+    for (name, expected) in [
+        ("ignored", hir::Type::Unit),
+        ("produced", hir::Type::Bool),
+        ("selected", hir::Type::String),
+        ("incomplete", hir::Type::Unit),
+        ("diverging", hir::Type::Never),
+    ] {
+        let owner = module
+            .owners
+            .iter()
+            .find(|owner| {
+                let def = &module.definitions[owner.definition.index()];
+                def.name == name
+                    && def.kind == hir::DefinitionKind::Function
+                    && def.location.is_some_and(|location| {
+                        module.sources[location.source as usize].path == "main.gg"
+                    })
+            })
+            .unwrap_or_else(|| panic!("缺少测试函数 {name}"));
+        assert_eq!(owner.cleanup.len(), 1, "{name}");
+        let index = owner
+            .expressions
+            .iter()
+            .position(|expr| {
+                matches!(
+                    expr.kind,
+                    hir::ExprKind::If { .. } | hir::ExprKind::Match { .. }
+                )
+            })
+            .unwrap_or_else(|| panic!("{name} 缺少分支表达式"));
+        assert_eq!(
+            module.types[owner.expression_types[index].index()],
+            expected,
+            "{name}"
+        );
+    }
+}
+
+#[test]
 #[ignore = "slow test: 15s+"]
 fn hir_preserves_real_bodies_and_isolates_nested_owners() {
     let hir = compile(
