@@ -90,7 +90,12 @@ pub fn lints(
         let Some(module) = modules.get(body.definition.module) else {
             continue;
         };
+        let mut seen = BTreeSet::new();
         for site in &body.must_use {
+            // 同一丢弃位置不因清理块的退出路径数量而重复报告。
+            if !body.cleanup.is_empty() && !seen.insert(*site) {
+                continue;
+            }
             if let Some(diagnostic) = lint_site(module, sources, site) {
                 diagnostics.push(diagnostic);
             }

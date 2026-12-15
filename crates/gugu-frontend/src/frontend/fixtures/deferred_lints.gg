@@ -1,0 +1,33 @@
+//! 清理代码多次定型，同一个源码位置只发射同一种 lint 一次。
+#![warn(unused_must_use, unused, non_snake_case)]
+
+#[must_use]
+fn number() int = 7
+
+fn work(first: bool, second: bool) {
+    defer {
+        Some(3);
+        number();
+        let _ = Some(5)
+        let BadName = 2
+        _ = Some(7)
+        let used = number()
+        _ = used
+    }
+    defer ret {
+        Some(3);
+        let BadName = 2
+    }
+    if first {
+        return
+    }
+    if second {
+        return
+    }
+}
+
+fn main() {
+    work(true, false)
+    work(false, true)
+    work(false, false)
+}

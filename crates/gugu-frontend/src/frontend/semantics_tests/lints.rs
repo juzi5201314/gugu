@@ -13,6 +13,35 @@ fn diagnostics(source: &str) -> Vec<Diagnostic> {
 }
 
 #[test]
+fn deferred_lints_report_each_source_occurrence_once() {
+    use crate::DiagnosticCode::{NonSnakeCase, Unused, UnusedMustUse};
+
+    let source = include_str!("../fixtures/deferred_lints.gg");
+    let mut sites: Vec<_> = diagnostics(source)
+        .iter()
+        .map(|diagnostic| {
+            assert_eq!(diagnostic.severity(), Severity::Warning);
+            let span = diagnostic.span().expect("定位原始绑定或丢弃表达式");
+            (span.line(), span.column(), diagnostic.code())
+        })
+        .collect();
+    sites.sort_unstable();
+    assert_eq!(
+        sites,
+        [
+            (9, 9, UnusedMustUse),
+            (10, 9, UnusedMustUse),
+            (11, 17, UnusedMustUse),
+            (12, 13, Unused),
+            (12, 13, NonSnakeCase),
+            (18, 9, UnusedMustUse),
+            (19, 13, Unused),
+            (19, 13, NonSnakeCase),
+        ]
+    );
+}
+
+#[test]
 fn must_use_requires_an_actual_value_not_an_abstract_parameter() {
     let declarations = diagnostics(include_str!("../fixtures/abstract_must_use.gg"));
     assert!(declarations.is_empty(), "{declarations:?}");

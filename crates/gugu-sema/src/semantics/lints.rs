@@ -23,6 +23,32 @@ pub(super) fn collect(
     diagnostics
 }
 
+// 清理块会在注册和多条退出路径上分配检查槽。按源码绑定合并读取事实，
+// 仍以首次出现的顺序发射诊断；同名遮蔽和不同展开不共享读取位。
+fn local_bindings(
+    body: &super::CheckedBody,
+) -> impl Iterator<Item = (&super::output::SlotOrigin, bool)> {
+    debug_assert_eq!(body.slot_origins.len(), body.slot_reads.len());
+    let slots = body.slot_origins.iter().zip(&body.slot_reads);
+    let mut reads = std::collections::BTreeMap::new();
+    let repeated = !body.cleanup.is_empty();
+    if repeated {
+        for (origin, &read) in slots.clone() {
+            *reads
+                .entry((origin.name.as_str(), origin.location))
+                .or_insert(false) |= read;
+        }
+    }
+    slots.filter_map(move |(origin, &read)| {
+        let read = if repeated {
+            reads.remove(&(origin.name.as_str(), origin.location))?
+        } else {
+            read
+        };
+        Some((origin, read))
+    })
+}
+
 fn locals(
     model: &Model<'_>,
     checked: &CheckedSemantics,
@@ -36,8 +62,7 @@ fn locals(
         }
         let declaration_only = matches!(module.arena.items[body.definition.item.0 as usize].kind,
             crate::ast::ItemKind::Function(id) if matches!(module.arena.fns[id.0 as usize].body, crate::ast::FnBody::None));
-        debug_assert_eq!(body.slot_origins.len(), body.slot_reads.len());
-        for (origin, read) in body.slot_origins.iter().zip(&body.slot_reads) {
+        for (origin, read) in local_bindings(body) {
             let span = origin.location.span(sources);
             if !declaration_only && !read && !origin.name.starts_with('_') {
                 emit(
