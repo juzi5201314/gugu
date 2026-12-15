@@ -29,6 +29,16 @@ impl[T, E] Result[T, E] {
         match self { Ok(value) => transform(value), Err(error) => Err(error) }
     }
 
+    /// 保留已有的 Ok，否则使用已求值的备选结果。
+    pub fn or[D](self: Self, other: Result[T, D]) Result[T, D] {
+        match self { Ok(value) => Ok(value), Err(_) => other }
+    }
+
+    /// 仅在失败时调用回调，允许返回另一种错误类型。
+    pub fn or_else[D, F: Fn(E) Result[T, D]](self: Self, fallback: F) Result[T, D] {
+        match self { Ok(value) => Ok(value), Err(error) => fallback(error) }
+    }
+
     /// 保留成功值，只在 Err 时调用转换函数。
     pub fn map_err[D, F: Fn(E) D](self: Self, convert: F) Result[T, D] {
         match self { Ok(value) => Ok(value), Err(error) => Err(convert(error)) }

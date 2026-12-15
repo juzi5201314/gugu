@@ -125,6 +125,37 @@ Some(42)
 
 自定义迭代器可能在一次 `None` 后再次产生值。如果第一次没有值就算结束，先调用 `source.fuse()`。即使随后反复调用 `next()`，也不会再读取原来的数据源。
 
+## Option 和 Result：选用备选值
+
+要在缓存没命中时再查询后备数据，用 `or_else`。`or` 适合备选值已经在手的情况，写成 `or(backup())` 时，即使命中缓存，也会先调用 `backup()`。
+
+```gugu
+//! 比较缓存命中时两种回退方式的读取次数。
+use std.io.{println}
+
+fn main() {
+    let reads = 0
+    let backup = fn() Option[int] {
+        reads += 1
+        Some(42)
+    }
+    let hit = Some(7)
+    let miss: Option[int] = None
+    println(hit.or_else(backup), ":", reads)
+    println(miss.or_else(backup), ":", reads)
+    println(hit.or(backup()), ":", reads)
+}
+```
+
+<!-- docs-example: output -->
+```text
+Some(7):0
+Some(42):1
+Some(7):2
+```
+
+如果不需要保留 `Option`，可用 `miss.unwrap_or(7)` 直接拿到整数 7。`Result` 也支持这两类操作；区别是 `or_else` 的回调接收原错误，可以改用另一种错误类型，而 `unwrap_or_else` 的回调直接返回成功值。
+
 ## 字符串：字节、字符与切片
 
 `string` 用 UTF-8 存储文本，不能用 `s[i]` 取单个字符。以 `let s = "A茶🍵"` 为例，`A` 占 1 个字节，`茶` 占 3 个，`🍵` 占 4 个。下标从 0 开始：

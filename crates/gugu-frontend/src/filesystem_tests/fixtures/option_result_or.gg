@@ -1,0 +1,60 @@
+//! 传入备选容器会立即求值；传入回调时只在缺值或失败时调用。
+use std.io.{println}
+
+fn optional() int {
+    let calls = 0
+    let fallback = fn() Option[int] {
+        calls += 1
+        Some(calls)
+    }
+    let yes = Some(42)
+    let no: Option[int] = None
+    if yes.or(fallback()) != Some(42) || no.or(fallback()) != Some(2) {
+        return -1
+    }
+    if yes.or_else(fallback) != Some(42) || no.or_else(fallback) != Some(3) {
+        return -2
+    }
+    if no.or_else(fn() Option[int] = None).is_some() {
+        return -3
+    }
+    let nested: Option[Option[int]] = Some(None)
+    if nested.or(Some(Some(8))) != Some(None) {
+        return -4
+    }
+    calls
+}
+
+fn recover[T](value: Result[T, string], fallback: T) Result[T, int] {
+    value.or_else(fn(reason: string) Result[T, int] {
+        if reason.is_empty() {
+            return Ok(fallback)
+        }
+        Err(reason.len())
+    })
+}
+
+fn results() int {
+    let calls = 0
+    let fallback = fn(reason: string) Result[int, int] {
+        calls += 1
+        Err(reason.len())
+    }
+    let yes: Result[int, string] = Ok(42)
+    let no: Result[int, string] = Err("茶")
+    if yes.or(fallback("a")) != Ok(42) || no.or(fallback("ab")) != Err(2) {
+        return -1
+    }
+    if yes.or_else(fallback) != Ok(42) || no.or_else(fallback) != Err(3) {
+        return -2
+    }
+    let empty: Result[int, string] = Err("")
+    if recover(empty, 21) != Ok(21) || recover(no, 7) != Err(3) {
+        return -3
+    }
+    calls
+}
+
+fn main() {
+    println(optional(), ":", results())
+}

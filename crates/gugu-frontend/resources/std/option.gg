@@ -29,6 +29,16 @@ impl[T] Option[T] {
         match self { Some(value) => transform(value), None => None }
     }
 
+    /// 保留已有的 Some，否则使用已求值的备选值。
+    pub fn or(self: Self, other: Self) Self {
+        match self { Some(_) => self, None => other }
+    }
+
+    /// 仅在没有值时调用回调，直接返回其 Option。
+    pub fn or_else[F: Fn() Option[T]](self: Self, fallback: F) Self {
+        match self { Some(_) => self, None => fallback() }
+    }
+
     /// 将 Some(value) 转成 Ok(value)，None 转成携带给定错误的 Err。
     pub fn ok_or[E](self: Self, error: E) Result[T, E] {
         match self { Some(value) => Ok(value), None => Err(error) }
