@@ -69,24 +69,37 @@ fn array_default_has_its_own_symbolic_initialization_plan() {
     assert!(matches!(defaults[0].length, hir::ArrayLength::Param(_)));
 }
 
+const DEFERRED_ARRAY: &str = include_str!("fixtures/deferred_array_updates.gg");
+const FULL_WRITE: &str = "    values = [1, 2, 3]\n";
+const EARLY_BREAK: &str = "            break\n";
+
+fn deferred_array_source() -> String {
+    // 只在派生用例前统一检出时的行尾；夹具变化时不能静默跳过替换。
+    let source = DEFERRED_ARRAY.replace("\r\n", "\n");
+    for marker in [FULL_WRITE, EARLY_BREAK] {
+        assert_eq!(source.matches(marker).count(), 1, "{marker:?}");
+    }
+    source
+}
+
 #[test]
 fn deferred_array_updates_use_the_state_on_each_exit() {
-    let source = include_str!("fixtures/deferred_array_updates.gg");
     let queries = QueryEngine::new();
-    let hir = check(source, &queries).unwrap();
+    let hir = check(DEFERRED_ARRAY, &queries).unwrap();
     // 这是对完整数组的普通更新；遇到 break 的循环不能当作逐项初始化。
     assert!(plans(&hir).is_empty());
-    let assignment = "    values = [1, 2, 3]\n";
-    let missing = source.replace(assignment, "");
+    let source = deferred_array_source();
+    let missing = source.replace(FULL_WRITE, "");
     for invalid in [
         missing.clone(),
         source
             .replace(
-                assignment,
+                FULL_WRITE,
                 "    if early { return }\n    values = [1, 2, 3]\n",
             )
             .replace("fn work()", "fn work(early: bool)")
-            .replace("    work()", "    work(false)"),
+            .replace("    work()", "    work(false)")
+            .replace('\n', "\r\n"),
     ] {
         let Err(diagnostics) = check(&invalid, &queries) else {
             panic!("部分写入不能替代退出前的完整赋值");
@@ -104,21 +117,21 @@ fn deferred_array_updates_use_the_state_on_each_exit() {
     }
     // 不提前退出且按顺序写满全部元素，仍可用这次循环完成初始化。
     accepts(
-        &missing.replace("            break\n", ""),
+        &missing.replace(EARLY_BREAK, ""),
         hir::ArrayLength::Known(3),
     );
 }
 
 #[test]
 fn cleanup_array_loops_share_a_single_plan_across_real_exits() {
-    let source = include_str!("fixtures/deferred_array_updates.gg")
-        .replace("            break\n", "")
+    let source = deferred_array_source()
+        .replace(EARLY_BREAK, "")
         .replace("fn work()", "fn work(early: bool)")
         .replace("    work()", "    work(false)");
     let queries = QueryEngine::new();
     for keyword in ["defer", "defer ret"] {
         let work = source.replace("defer {", &format!("{keyword} {{"));
-        let branch = |tail: &str| work.replace("    values = [1, 2, 3]\n", tail);
+        let branch = |tail: &str| work.replace(FULL_WRITE, tail);
         accepts(
             &branch("    if early { return }\n"),
             hir::ArrayLength::Known(3),
