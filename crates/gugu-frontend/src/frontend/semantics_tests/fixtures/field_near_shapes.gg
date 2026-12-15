@@ -1,0 +1,12 @@
+//! 只对外公开有文档的字段。
+/// 记录。
+pub struct Item {
+    /// 对外显示的名称。
+    pub display_name: string,
+    display_game: string,
+    inner_count: int,
+    #[cfg(false)] pub display_lame: bool,
+}
+
+/// 建立记录。
+pub fn item() Item = Item { display_name: "茶", display_game: "隐藏", inner_count: 7 }

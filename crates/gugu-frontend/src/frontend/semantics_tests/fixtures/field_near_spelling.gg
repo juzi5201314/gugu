@@ -1,0 +1,28 @@
+//! 只建议当前模块可见且只有一处误写的唯一字段。
+struct Item[T] {
+    title: T,
+    count: int,
+    mount: int,
+    id: int,
+    #[cfg(false)] tilte: bool,
+}
+enum Choice { Named { title: int } }
+
+fn read(item: &Item[int], choice: Choice) {
+    _ = item.tilte
+    _ = item.titl
+    _ = item.tittle
+    _ = item.titla
+    _ = item.xtitle
+    _ = item.itle
+    _ = (item).tite
+    item.titel = 5
+    _ = item.sount
+    _ = item.unrelated
+    _ = item.ix
+    _ = choice.titel
+    _ = item.titel.other
+    _ = item.title
+}
+
+fn main() {}

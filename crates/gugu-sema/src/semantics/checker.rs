@@ -17,6 +17,7 @@ mod construct;
 mod conversion;
 mod defer;
 mod expr;
+mod fields;
 mod flow;
 mod foreign;
 mod formatting;

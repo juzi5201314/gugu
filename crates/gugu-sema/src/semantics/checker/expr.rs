@@ -857,40 +857,6 @@ impl Checker<'_, '_> {
         }
     }
 
-    pub(super) fn field(&mut self, ty: &Ty, name: &str, span: &Span) -> Ty {
-        if matches!(ty.strip_refs(), Ty::Error) && self.has_errors() {
-            return Ty::Error;
-        }
-        if self.model.is_union(ty) && self.unsafe_depth == 0 {
-            self.error(
-                DiagnosticCode::InvalidExpression,
-                "union 字段访问必须处于 unsafe 块中",
-                span.clone(),
-            );
-        }
-        if let Ty::Tuple(ts) = ty.strip_refs()
-            && let Ok(i) = name.parse::<usize>()
-            && let Some(ty) = ts.get(i)
-        {
-            return ty.clone();
-        }
-        if let Some((_, field, public)) = self.model.find_field(ty, name) {
-            if !public && self.model.def_module(ty) != Some(self.module) {
-                self.error(
-                    DiagnosticCode::InvalidExpression,
-                    "不能访问私有字段",
-                    span.clone(),
-                );
-            }
-            return field;
-        }
-        self.error(
-            DiagnosticCode::InvalidExpression,
-            format!("类型没有字段 `{name}`"),
-            span.clone(),
-        );
-        Ty::Error
-    }
     fn index(&mut self, id: ExprId, ty: &Ty, index: IndexKind, write: bool, span: &Span) -> Ty {
         match index {
             IndexKind::Expr(i) => {

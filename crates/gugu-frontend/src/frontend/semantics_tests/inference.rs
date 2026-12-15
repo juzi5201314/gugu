@@ -441,6 +441,61 @@ fn missing_initializer_fields_only_name_visible_declarations() {
 }
 
 #[test]
+fn field_suggestions_require_one_edit_and_one_visible_candidate() {
+    assert_semantic_errors(
+        include_str!("fixtures/field_near_spelling.gg"),
+        &[
+            (12, 14, "类型没有字段 `tilte`；是否想写 `title`？"),
+            (13, 14, "类型没有字段 `titl`；是否想写 `title`？"),
+            (14, 14, "类型没有字段 `tittle`；是否想写 `title`？"),
+            (15, 14, "类型没有字段 `titla`；是否想写 `title`？"),
+            (16, 14, "类型没有字段 `xtitle`；是否想写 `title`？"),
+            (17, 14, "类型没有字段 `itle`；是否想写 `title`？"),
+            (18, 9, "类型没有字段 `tite`；是否想写 `title`？"),
+            (19, 10, "类型没有字段 `titel`；是否想写 `title`？"),
+            (20, 14, "类型没有字段 `sount`"),
+            (21, 14, "类型没有字段 `unrelated`"),
+            (22, 14, "类型没有字段 `ix`"),
+            (23, 16, "类型没有字段 `titel`"),
+            (24, 14, "类型没有字段 `titel`；是否想写 `title`？"),
+        ],
+    );
+}
+
+#[test]
+fn external_field_suggestions_ignore_private_and_disabled_candidates() {
+    let errors = frontend(
+        &[
+            ("main.gg", include_str!("fixtures/field_near_external.gg")),
+            ("shapes.gg", include_str!("fixtures/field_near_shapes.gg")),
+        ],
+        &QueryEngine::new(),
+    )
+    .unwrap_err();
+    let mut details: Vec<_> = errors
+        .iter()
+        .map(|error| {
+            let span = error.span().expect("字段访问须有源码位置");
+            (span.line(), span.column(), error.message())
+        })
+        .collect();
+    details.sort_unstable();
+    assert_eq!(
+        details,
+        [
+            (
+                6,
+                15,
+                "类型没有字段 `display_same`；是否想写 `display_name`？"
+            ),
+            (7, 15, "类型没有字段 `inner_coun`"),
+            (8, 15, "类型没有字段 `display_gam`"),
+            (9, 15, "不能访问私有字段"),
+        ]
+    );
+}
+
+#[test]
 fn invalid_patterns_reserve_only_their_recognized_bindings() {
     assert_semantic_errors(
         include_str!("fixtures/invalid_pattern_names.gg"),

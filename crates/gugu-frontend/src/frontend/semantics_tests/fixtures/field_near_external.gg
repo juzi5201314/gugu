@@ -1,0 +1,11 @@
+//! 私有与未启用的字段不参与更正建议。
+use shapes.{item}
+
+fn main() {
+    let entry = item()
+    _ = entry.display_same
+    _ = entry.inner_coun
+    _ = entry.display_gam
+    _ = entry.display_game
+    _ = entry.display_name
+}
