@@ -85,6 +85,44 @@ impl[T] Vec[T] {
         self.state.level = level
         self.state.length = self.state.length + 1
     }
+    /// 在 index 前插入，允许 index 等于当前长度。越界时不改变集合。
+    pub fn insert(self: &Self, index: int, value: T) bool {
+        let length = self.len()
+        if index < 0 || index > length { return false }
+        if index == length { self.push(value); return true }
+        if length == 9223372036854775807 { panic("Vec 长度溢出") }
+        self.shift_tail(index, value, true)
+        true
+    }
+    /// 删除并返回指定元素，保留后续元素的顺序。
+    pub fn remove(self: &Self, index: int) Option[T] {
+        if index == self.len() - 1 { return self.pop() }
+        let removed = self.get(index)?
+        self.shift_tail(index, removed, false)
+        Some(removed)
+    }
+    // 从旧根直接定位要移动的后缀。前缀共享原页，先补齐边界叶页，再整页追加。
+    fn shift_tail(self: &Self, index: int, value: T, insert: bool) {
+        let tail = self.iter()
+        tail.index = if insert { index } else { index + 1 }
+        if tail.level != 0 && (tail.index & 7) != 0 {
+            tail.front = leaf_for(tail.root, uint(tail.level), uint(tail.index))
+        }
+        self.truncate(index)
+        let page = [value; 8]
+        let used = if insert { 1 } else { 0 }
+        let room = 8 - (index & 7)
+        while let Some(item) = tail.next() {
+            if used == room {
+                self.extend_from_slice(page[..used])
+                used = 0
+                room = 8
+            }
+            page[used] = item
+            used += 1
+        }
+        if used != 0 { self.extend_from_slice(page[..used]) }
+    }
     /// 交换两个已存在的位置。任一下标越界则返回 false，且不修改集合。
     pub fn swap(self: &Self, a: int, b: int) bool {
         let Some(left) = self.get(a) else { return false }

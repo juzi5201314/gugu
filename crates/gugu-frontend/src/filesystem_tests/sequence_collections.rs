@@ -208,6 +208,15 @@ fn smallvec_inline_snapshots_keep_occupied_slots_before_spill_and_skip_clone() {
 }
 
 #[test]
+fn ordered_vector_edits_preserve_prefix_suffix_and_existing_snapshots() {
+    check_iterator_cases(
+        include_str!("fixtures/vec_ordered_edits.gg"),
+        &[("pages", 65), ("nested", 2), ("handles", 73)],
+        &[],
+    );
+}
+
+#[test]
 fn vector_swaps_and_unordered_removal_preserve_snapshots_and_nested_options() {
     check_iterator_cases(
         include_str!("fixtures/vec_swaps.gg"),

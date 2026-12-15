@@ -83,6 +83,37 @@ impl[T, comptime N: int] SmallVec[T, N] {
         }
         self.state.length += 1
     }
+    /// 保序插入；内联槽已满时才迁移，越界不改变存储。
+    pub fn insert(self: &Self, index: int, value: T) bool {
+        let length = self.len()
+        if index < 0 || index > length { return false }
+        if length < N && self.state.heap.is_none() {
+            let i = length
+            while i > index {
+                self.state.slots[i] = self.state.slots[i - 1]
+                i -= 1
+            }
+            self.state.slots[index] = Some(value)
+        } else if !self.backing().insert(index, value) { return false }
+        self.state.length += 1
+        true
+    }
+    /// 删除后只移动后缀，不把已经迁移的集合搬回内联槽。
+    pub fn remove(self: &Self, index: int) Option[T] {
+        let length = self.len()
+        if index < 0 || index >= length { return None }
+        let removed = match self.state.heap {
+            Some(values) => values.remove(index),
+            None => {
+                let value = self.state.slots[index]
+                for i in index..length - 1 { self.state.slots[i] = self.state.slots[i + 1] }
+                self.state.slots[length - 1] = None
+                value
+            }
+        }
+        self.state.length -= 1
+        removed
+    }
     /// 交换两个已存在的位置。任一下标越界则返回 false，且不修改集合。
     pub fn swap(self: &Self, a: int, b: int) bool {
         let Some(left) = self.get(a) else { return false }

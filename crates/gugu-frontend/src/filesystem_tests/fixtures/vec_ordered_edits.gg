@@ -1,0 +1,107 @@
+//! 顺序插入和删除保留其余元素的相对位置，旧快照不随修改移动。
+use std.collections.{SmallVec}
+use std.io.{println}
+
+#[allow(large_copy)]
+fn pages() int {
+    let list = Vec[int]::new()
+    if list.insert(-1, 3) || list.insert(1, 4) || list.remove(0) != None {
+        return -1
+    }
+    let source = [0; 64]
+    for i in 0..64 {
+        source[i] = i
+    }
+    list.extend_from_slice(&source)
+    let alias = list
+    let old = list.iter()
+    if !alias.insert(7, 99) || list.len() != 65 || list.get(8) != Some(7) {
+        return -2
+    }
+    let edited = list.iter()
+    if alias.remove(7) != Some(99) || list.len() != 64 {
+        return -3
+    }
+    if list.remove(-1) != None || alias.remove(64) != None || list.insert(65, 1) {
+        return -4
+    }
+    if !list.insert(0, -1) || !alias.insert(65, 64) || list.remove(0) != Some(-1) {
+        return -5
+    }
+    for i in 0..64 {
+        if list.get(i) != Some(i) || old.next() != Some(i) {
+            return -6
+        }
+        if i == 7 && edited.next() != Some(99) {
+            return -7
+        }
+        if edited.next() != Some(i) {
+            return -8
+        }
+    }
+    if old.next() != None || edited.next() != None || list.get(64) != Some(64) {
+        return -9
+    }
+    alias.len()
+}
+
+fn nested() int {
+    let list = SmallVec[Option[int], 3]::new()
+    if !list.insert(0, Some(1)) || !list.insert(1, Some(3)) || !list.insert(1, None) {
+        return -1
+    }
+    let alias = list
+    let full = list.iter()
+    if list.remove(1) != Some(None) || alias.get(1) != Some(Some(3)) {
+        return -2
+    }
+    if !alias.insert(1, Some(2)) || !alias.insert(2, None) {
+        return -3
+    }
+    let spilled = alias.iter()
+    if list.remove(2) != Some(None) || list.remove(0) != Some(Some(1)) {
+        return -4
+    }
+    if alias.get(0) != Some(Some(2)) || alias.get(1) != Some(Some(3)) {
+        return -5
+    }
+    if full.next() != Some(Some(1)) || full.next() != Some(None) || full.next_back() != Some(Some(3)) {
+        return -6
+    }
+    if spilled.next_back() != Some(Some(3)) || spilled.next_back() != Some(None) {
+        return -7
+    }
+    alias.len()
+}
+
+struct Entry {
+    value: &int,
+    calls: &int,
+}
+impl Clone for Entry {
+    fn clone(self: &Self) Self {
+        *self.calls += 1
+        *self
+    }
+}
+
+fn handles() int {
+    let calls = 0
+    let a = 1
+    let b = 2
+    let list = SmallVec[Entry, 0]::new()
+    list.push(Entry { value: &a, calls: &calls })
+    if !list.insert(0, Entry { value: &b, calls: &calls }) {
+        return -1
+    }
+    let Some(removed) = list.remove(0) else { return -2 }
+    let Some(first) = list.get(0) else { return -3 }
+    a = 3
+    b = 7
+    if calls != 0 { return -4 }
+    *removed.value * 10 + *first.value
+}
+
+fn main() {
+    println(pages(), ":", nested(), ":", handles())
+}
