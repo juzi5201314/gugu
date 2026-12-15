@@ -374,6 +374,11 @@ fn ordered_insertion_searches_once_and_keeps_the_original_equivalent_key() {
 }
 
 #[test]
+fn ordered_pops_update_aliases_and_preserve_snapshots_and_entries() {
+    assert_eq!(printed(include_str!("fixtures/btree_pop.gg")), "42:312\n");
+}
+
+#[test]
 fn ordered_endpoints_read_the_live_root_without_comparing_or_removing_keys() {
     assert_eq!(
         printed(include_str!("fixtures/btree_endpoints.gg")),
@@ -625,6 +630,22 @@ fn collections_maps_sets_and_scoped_views() {
             set.for_each_ref(fn(_: &int) {{ alias.clear() }})
         }}
 
+        fn case_first_during_lookup() {{
+            let map = BTreeMap[int, int]::new()
+            let one = 1
+            _ = map.insert(1, 42)
+            let alias = map
+            _ = map.with_ref(&one, fn(value: &int) int {{ _ = alias.pop_first()
+                *value }})
+        }}
+
+        fn case_last_during_visit() {{
+            let set = BTreeSet[int]::new()
+            _ = set.insert(1)
+            let alias = set
+            set.for_each_ref(fn(_: &int) {{ _ = alias.pop_last() }})
+        }}
+
         fn case_ordered_entry_write_in_view_panic() {{
             let map = BTreeMap[int, int]::new()
             _ = map.insert(1, 10)
@@ -643,6 +664,8 @@ fn collections_maps_sets_and_scoped_views() {
             case_ordered_entry_write_in_view_panic()
             case_clear_during_lookup()
             case_clear_during_visit()
+            case_first_during_lookup()
+            case_last_during_visit()
         }}
 "#
     );
@@ -683,6 +706,8 @@ fn collections_maps_sets_and_scoped_views() {
         "case_ordered_entry_write_in_view_panic",
         "case_clear_during_lookup",
         "case_clear_during_visit",
+        "case_first_during_lookup",
+        "case_last_during_visit",
     ] {
         let error = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             run_printed_with(&mut harness, &mut memory, entry);

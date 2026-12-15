@@ -227,7 +227,7 @@ doc_example_groups! {
         "reference/syntax-cheatsheet.md": 1..=3;
     }
     reference_standard_library {
-        "reference/stdlib-api.md": 1..=1;
+        "reference/stdlib-api.md": 1..=2;
     }
     reference_types_and_traits {
         "reference/types-traits.md": 1..=3;

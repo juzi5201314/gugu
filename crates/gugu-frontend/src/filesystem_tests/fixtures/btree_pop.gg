@@ -1,0 +1,58 @@
+//! 弹出端点时共享根和 Entry 观察新状态，旧迭代器继续读取原树。
+use std.collections.{BTreeMap, BTreeSet}
+use std.io.{println}
+
+fn ordered() int {
+    let map = BTreeMap[int, Option[int]]::new()
+    let alias = map
+    if map.pop_first().is_some() || alias.pop_last().is_some() { return -1 }
+    _ = map.insert(2, Some(20))
+    _ = map.insert(1, None)
+    _ = map.insert(3, Some(30))
+    let old = map.iter()
+    let slot = map.entry(1)
+    if alias.pop_first() != Some((1, None)) || map.len() != 2 { return -2 }
+    if map.pop_last() != Some((3, Some(30))) || alias.len() != 1 { return -3 }
+    if alias.pop_last() != Some((2, Some(20))) || !map.is_empty() { return -4 }
+    if old.next() != Some((1, None)) || old.next() != Some((2, Some(20))) || old.next() != Some((3, Some(30))) {
+        return -5
+    }
+    if slot.or_insert(Some(42)) != Some(42) { return -6 }
+    let Some((key, value)) = alias.pop_first() else { return -7 }
+    if key != 1 || !map.is_empty() { return -8 }
+    value.unwrap_or(-9)
+}
+
+struct Key { id: int, stamp: int, calls: &int }
+impl Eq for Key {
+    fn eq(self: &Self, other: &Self) bool = self.id == other.id
+}
+impl Ord for Key {
+    fn cmp(self: &Self, other: &Self) int {
+        *self.calls += 1
+        Ord::cmp(&other.id, &self.id)
+    }
+}
+// 仅 id 参与排序，计数不改变比较结果。
+unsafe impl StableOrd for Key {}
+
+fn reverse() int {
+    let calls = 0
+    let keys = BTreeSet[Key]::new()
+    let alias = keys
+    for n in 1..4 {
+        _ = keys.insert(Key { id: n, stamp: n * 10, calls: &calls })
+    }
+    let before = alias.iter()
+    calls = 0
+    let Some(first) = alias.pop_first() else { return -1 }
+    let Some(last) = keys.pop_last() else { return -2 }
+    let Some(middle) = keys.pop_first() else { return -3 }
+    if calls != 0 || !alias.is_empty() || alias.pop_last().is_some() { return -4 }
+    if before.count() != 3 || first.stamp != 30 || last.stamp != 10 { return -5 }
+    first.id * 100 + last.id * 10 + middle.id
+}
+
+fn main() {
+    println(ordered(), ":", reverse())
+}

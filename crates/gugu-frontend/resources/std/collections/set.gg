@@ -83,6 +83,16 @@ impl[T: Ord + StableOrd] BTreeSet[T] {
         let (key, _) = self.map.last_key_value()?
         Some(key)
     }
+    /// 弹出最小元素。
+    pub fn pop_first(self: &Self) Option[T] {
+        let (key, _) = self.map.pop_first()?
+        Some(key)
+    }
+    /// 弹出最大元素。
+    pub fn pop_last(self: &Self) Option[T] {
+        let (key, _) = self.map.pop_last()?
+        Some(key)
+    }
     pub fn clear(self: &Self) { self.map.clear() }
     pub fn contains(self: &Self, key: &T) bool = self.map.contains_key(key)
     pub fn insert(self: &Self, key: T) bool {

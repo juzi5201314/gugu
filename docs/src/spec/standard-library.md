@@ -602,6 +602,8 @@ impl[K: Ord + StableOrd, V] BTreeMap[K, V] {
     fn is_empty(self: &Self) bool
     fn first_key_value(self: &Self) Option[(K, V)]
     fn last_key_value(self: &Self) Option[(K, V)]
+    fn pop_first(self: &Self) Option[(K, V)]
+    fn pop_last(self: &Self) Option[(K, V)]
     fn clear(self: &Self)
     fn get(self: &Self, key: &K) Option[V]
     fn contains_key(self: &Self, key: &K) bool
@@ -658,6 +660,8 @@ impl[T: Ord + StableOrd] BTreeSet[T] {
     fn is_empty(self: &Self) bool
     fn first(self: &Self) Option[T]
     fn last(self: &Self) Option[T]
+    fn pop_first(self: &Self) Option[T]
+    fn pop_last(self: &Self) Option[T]
     fn clear(self: &Self)
     fn contains(self: &Self, key: &T) bool
     fn insert(self: &Self, key: T) bool
@@ -670,6 +674,8 @@ impl[T: Ord + StableOrd] BTreeSet[T] {
 Set 的 `insert` 只在新增元素时返回 true，`remove` 只在实际删除时返回 true。`for_each_ref` 恰好访问每个现存元素一次，空 Set 不调用 callback；view 内通过任一别名写同一 Set 必须 panic。BTreeSet 的遍历为升序。四种 Map/Set 均实现 IntoIter；其关联迭代器实现 Iter，Map 的 Item 为 `(K, V)`，Set 为 T，耗尽后继续返回 None。
 
 `BTreeMap.first_key_value()` 和 `last_key_value()` 分别返回最小键、最大键与其当前值组成的 `Some((key, value))`；`BTreeSet.first()` 和 `last()` 返回相应的 `Some(key)`。两端按键的 `Ord` 顺序确定，与插入次序无关。空集合返回 `None`。这些查询不删除元素，也不重新比较键；允许在 `for_each_ref` 回调中调用。
+
+`pop_first()` 和 `pop_last()` 分别移除当前最小、最大的条目并返回它。`BTreeMap` 返回 `Some((key, value))`，`BTreeSet` 返回 `Some(key)`，空集合均返回 `None`。弹出后所有别名立即观察到新长度，已创建的迭代器仍遍历原快照。弹出是写操作，不能在同一集合的 scoped view 中调用。
 
 标准集合的 `iter()` 捕获创建时快照，产生元素的语义副本；Map 的 Item 是 `(K, V)`。Vec、HashMap、HashSet、BTreeMap、BTreeSet 创建迭代器的成本是 O(1)，之后通过任一集合别名插入、删除或替换值都不改变现有迭代器观察的键和值，每个快照元素恰好出现一次；这不递归复制元素内部的共享身份对象。内联 Small 容器和 LinkedList 创建迭代器时分别复制至多 N 个槽和当前全部节点值，以保持相同快照语义；因此它们的迭代器创建成本分别是 O(N) 上界和 O(len)。迭代器与集合可以同时存活，修改集合不会让 `next` panic，也不会让迭代结果弱一致。需要避免大值复制时使用 Map 的 `with_ref`、Map 的 `for_each_ref` 或 LinkedList 的 `for_each_ref`；这些 API 不改变 `iter()` 的 snapshot 语义。
 

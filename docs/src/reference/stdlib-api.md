@@ -34,6 +34,41 @@
 
 要交换两个位置，用 `values.swap(0, 2)`。若 `values` 起初是 2、3、4，交换后变为 4、3、2。如果只想删除某个位置，不要求保序，可以接着调用 `values.swap_remove(0)`；得到 `Some(4)`，末项 2 补到开头，集合变为 2、3。`Vec` 和 `SmallVec` 都支持这两种操作。
 
+## 有序集合：查看或取走两端
+
+`BTreeMap` 按键排序，与插入顺序无关。只看下一项用 `first_key_value()`，要把它取出就用 `pop_first()`；另一端对应 `last_key_value()` 和 `pop_last()`。这四个方法在空表上都返回 `None`。
+
+```gugu
+//! 任务编号越小，处理顺序越靠前。
+use std.collections.{BTreeMap}
+use std.io.{println}
+
+fn main() {
+    let tasks = BTreeMap[int, string]::new()
+    _ = tasks.insert(3, "归档")
+    _ = tasks.insert(1, "签收")
+    _ = tasks.insert(2, "核对")
+    let snapshot = tasks.iter()
+
+    if let Some((_, job)) = tasks.first_key_value() { println("查看：", job) }
+    if let Some((_, job)) = tasks.pop_first() { println("取出：", job) }
+    if let Some((_, job)) = tasks.pop_last() { println("推迟：", job) }
+    println("剩余：", tasks.len())
+    if let Some((_, job)) = snapshot.next() { println("快照首项：", job) }
+}
+```
+
+<!-- docs-example: output -->
+```text
+查看：签收
+取出：签收
+推迟：归档
+剩余：1
+快照首项：签收
+```
+
+处理完两端后，只剩下编号 2 的“核对”。`snapshot` 在取出任务之前创建，所以仍从“签收”开始。若只需要有序的键，用 `BTreeSet`，通过 `first()`、`last()` 查看两端，通过 `pop_first()`、`pop_last()` 取出元素。
+
 ## 迭代器：判断与查找
 
 假设 `values` 是依次包含 2、3、4 的 `Vec[int]`。只想判断是否有匹配项时用 `any`，需要知道是哪一个时用 `find`：

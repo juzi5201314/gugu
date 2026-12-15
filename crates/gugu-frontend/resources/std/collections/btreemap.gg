@@ -87,14 +87,25 @@ fn minimum[K, V](root: &Node[K, V]) &Node[K, V] {
     while let Some(left) = node.left { node = left }
     node
 }
+// 只沿选定的一侧查找，返回剩余的树和摘下的节点。删除双子树节点时也复用此路径。
+fn pop_edge[K, V](node: &Node[K, V], first: bool) (Option[&Node[K, V]], &Node[K, V]) {
+    if first {
+        let Some(left) = node.left else { return (node.right, node) }
+        let (rest, old) = pop_edge(left, true)
+        (Some(balance(make(node.key, node.value, rest, node.right))), old)
+    } else {
+        let Some(right) = node.right else { return (node.left, node) }
+        let (rest, old) = pop_edge(right, false)
+        (Some(balance(make(node.key, node.value, node.left, rest))), old)
+    }
+}
 fn erase[K: Ord, V](root: Option[&Node[K, V]], key: &K) Option[&Node[K, V]] {
     let node = match root { None => return None, Some(node) => node }
     if !(node.key < *key) && !(*key < node.key) {
         if let None = node.left { return node.right }
         let right = match node.right { None => return node.left, Some(right) => right }
-        let successor = minimum(right)
-        return Some(balance(make(successor.key, successor.value, node.left,
-            erase(node.right, &successor.key))))
+        let (rest, successor) = pop_edge(right, true)
+        return Some(balance(make(successor.key, successor.value, node.left, rest)))
     }
     if *key < node.key {
         Some(balance(make(node.key, node.value, erase(node.left, key), node.right)))
@@ -133,6 +144,17 @@ impl[K: Ord + StableOrd, V] BTreeMap[K, V] {
         let node = self.state.root?
         while let Some(right) = node.right { node = right }
         Some((node.key, node.value))
+    }
+    /// 弹出最小键及其值。
+    pub fn pop_first(self: &Self) Option[(K, V)] = self.pop_end(true)
+    /// 弹出最大键及其值。
+    pub fn pop_last(self: &Self) Option[(K, V)] = self.pop_end(false)
+    fn pop_end(self: &Self, first: bool) Option[(K, V)] {
+        self.writable()
+        let (root, old) = pop_edge(self.state.root?, first)
+        self.state.root = root
+        self.state.length -= 1
+        Some((old.key, old.value))
     }
     pub fn get(self: &Self, key: &K) Option[V] {
         match find(self.state.root, key) { None => None, Some(node) => Some(node.value) }
