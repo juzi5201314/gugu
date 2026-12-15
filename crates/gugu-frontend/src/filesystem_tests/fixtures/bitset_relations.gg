@@ -1,0 +1,30 @@
+//! 跨字和跨页比较集合内容，不把删空的尾页算作元素。
+use std.collections.{BitSet}
+use std.io.{println}
+
+fn relations() int {
+    let a = BitSet::new()
+    let b = BitSet::new()
+    if !a.is_subset(&b) || !b.is_superset(&a) || !a.is_disjoint(&b) { return -1 }
+    for key in [0, 63, 64, 511, 512] { _ = a.insert(key) }
+    let alias = a
+    let old = a.iter()
+    _ = b.insert(777)
+    _ = b.remove(777)
+    if a.is_subset(&b) || !b.is_subset(&a) || !b.is_disjoint(&a) { return -2 }
+    for key in [512, 511, 64, 63, 0] { _ = b.insert(key) }
+    if !a.is_subset(&b) || !b.is_subset(&a) || a.is_disjoint(&b) { return -3 }
+    _ = alias.remove(64)
+    if !b.is_superset(&a) || a.is_superset(&b) || a.is_disjoint(&alias) { return -4 }
+    _ = a.insert(70)
+    if a.is_subset(&b) || b.is_subset(&a) || b.is_disjoint(&a) { return -5 }
+    a.clear()
+    if !a.is_subset(&b) || !a.is_disjoint(&b) || !b.is_disjoint(&a) { return -6 }
+    for key in [0, 63, 64, 511, 512] {
+        if old.next() != Some(key) { return -7 }
+    }
+    if old.next().is_some() { return -8 }
+    b.len()
+}
+
+fn main() { println(relations()) }

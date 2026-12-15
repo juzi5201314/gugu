@@ -17,6 +17,31 @@ impl BitSet {
             None => false, Some(word) => word & (uint(1) << (value % 64)) != 0,
         }
     }
+    /// 每个成员是否也在另一集合中。忽略已移除成员留下的空字。
+    pub fn is_subset(self: &Self, other: &Self) bool =
+        self.len() <= other.len() && self.compare_words(other, true)
+    /// 对方是否为本集合的子集。
+    pub fn is_superset(self: &Self, other: &Self) bool = other.is_subset(self)
+    /// 判断两侧是否没有共同成员。
+    pub fn is_disjoint(self: &Self, other: &Self) bool {
+        if self.len() <= other.len() { self.compare_words(other, false) }
+        else { other.compare_words(self, false) }
+    }
+    // 子集要求交集等于左侧，不相交要求交集为空。只扫描到左侧最后一个成员。
+    fn compare_words(self: &Self, other: &Self, subset: bool) bool {
+        let remaining = self.len()
+        if remaining == 0 { return true }
+        let right = other.state.words.iter()
+        for word in self.state.words {
+            let Some(peer) = right.next() else { return !subset }
+            if word == 0 { continue }
+            let expected = if subset { word } else { uint(0) }
+            if word & peer != expected { return false }
+            remaining -= int(word.count_ones())
+            if remaining == 0 { return true }
+        }
+        true
+    }
     pub fn insert(self: &Self, value: int) bool {
         if value < 0 { panic("BitSet 元素必须非负") }
         let index = value / 64

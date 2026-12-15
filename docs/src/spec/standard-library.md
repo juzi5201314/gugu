@@ -577,6 +577,8 @@ Vec、Deque、BinaryHeap、LinkedList、BitSet、SmallVec 和全部 Map/Set 都�
 
 `BitSet` 保存非负 int，提供 `new`、`len`、`is_empty`、`contains(value)`、`insert(value) -> bool`、`remove(value) -> bool`、`clear` 与 `iter`。len 是元素数；插入新元素、删除已有元素分别返回 true。负数查询/删除返回 false，插入负数 panic；迭代严格升序且保持创建时快照。迭代只需扫描到快照中最大的成员，不受曾插入又删除的更大键影响；空快照立即结束。耗尽后重复调用 `next()` 仍返回 `None`。Deque、BinaryHeap、BitSet 均实现 IntoIter。
 
+`BitSet` 的 `is_subset(&other)`、`is_superset(&other)` 和 `is_disjoint(&other)` 按两侧当前成员判断子集、超集和不相交，不修改任一集合。删除较大键后保留的空字不参与成员关系。相等集合互为子集，空集与任何集合都不相交。
+
 向 `BitSet` 插入远离现有成员的值，只增加该成员。中间跨过的字全部按零处理；在不同字的同一位上增删元素互不影响，已有游标不会读到后来填入的值。
 
 `SmallVec[T, N]` 提供与 Vec 一致的 `new`、`from_slice`、`extend_from_slice`、`len`、`is_empty`、`first`、`last`、`contains`、`get`、`set`、`insert`、`remove`、`swap`、`swap_remove`、`push`、`pop`、`resize`、`truncate`、`clear`、`iter` 与 IntoIter。容量 N 可以为零，第一次超过 N 时迁移全部已有元素；迁移后所有别名仍观察同一集合，先前创建的内联或堆快照保持原内容。复制内联前缀只包含当前长度内的元素，不调用 `clone`。例如 `SmallVec[Option[int], 9]` 里的 `None` 是有效元素，不表示快照结束。

@@ -505,6 +505,15 @@ fn nominal_const_trait_impls_match_and_reject_crossing_patterns() {
 }
 
 #[test]
+fn bitset_relations_compare_live_words_without_counting_removed_high_keys() {
+    check_iterator_cases(
+        include_str!("fixtures/bitset_relations.gg"),
+        &[("relations", 5)],
+        &[],
+    );
+}
+
+#[test]
 fn bitset_snapshot_keeps_order_across_missing_words_and_high_bits() {
     check_iterator_cases(
         include_str!("fixtures/bitset_scan.gg"),
