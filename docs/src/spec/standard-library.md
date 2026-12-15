@@ -563,6 +563,8 @@ Vec、Deque、BinaryHeap、LinkedList、BitSet、SmallVec 和全部 Map/Set 都�
 
 要保留顺序时，`Vec` 和 `SmallVec` 都可以用 `insert(index: int, value: T) -> bool` 和 `remove(index: int) -> Option[T]`。在 `0..=len()` 内插入返回 true，原位置起的元素右移；在末尾插入等同于 `push`。负下标或大于长度时返回 false。删除已有位置会返回 `Some(原值)`，后续元素左移；位置无效时返回 `None`。两种操作失败时都不修改集合，成功也不调用 `Clone`，不改变已有快照。例如从 `[1, 2, 3, 4]` 删除位置 1，`remove` 留下 `[1, 3, 4]`，`swap_remove` 则留下 `[1, 4, 3]`。
 
+在 `Vec[Option[T]]` 中，插入的 `None` 仍占一个位置，移除它返回 `Some(None)`。扩展或收缩存储时也保留这一点；其他位置上的引用仍指向原来的值。
+
 `Vec` 和 `SmallVec` 都提供 `swap(a: int, b: int) -> bool` 和 `swap_remove(index: int) -> Option[T]`。`swap` 交换两个已有元素，两个下标相同且有效时也返回 `true`。`swap_remove` 删除并返回指定元素，若删除的不是末项，就把末项移到空出的位置，不保证原顺序。任一下标为负或越界时，分别返回 `false` 或 `None`，不改变集合。有效元素自身为 `None` 时，删除结果是 `Some(None)`。这两种操作都不调用元素的 `clone`，别名能看到修改，先前创建的快照保持原顺序。
 
 `Vec.extend_from_slice(values: &[T])` 按顺序把切片中的元素追加到当前集合，与逐项 `push` 的结果相同。它按元素的传值规则复制，不保留源槽；空切片不改变集合。所有别名都能看到新内容，之前创建的迭代器仍以原来的长度和顺序读取。追加后长度超过 int 范围时先 panic，不追加部分元素。

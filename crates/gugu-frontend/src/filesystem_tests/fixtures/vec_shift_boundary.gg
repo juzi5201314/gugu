@@ -1,0 +1,70 @@
+//! 插入和移除跨过叶页及整层边界时，原快照、别名和引用都保持各自的含义。
+use std.io.{println}
+
+fn boundary() int {
+    let xs = Vec[Option[int]]::new()
+    xs.resize(64, Some(3))
+    let alias = xs
+    if !alias.set(15, Some(8)) || !xs.set(63, None) {
+        return -1
+    }
+    let before = xs.iter()
+    if !xs.insert(8, None) || alias.len() != 65 || alias.get(16) != Some(Some(8)) {
+        return -2
+    }
+    let middle = xs.iter()
+    if alias.remove(15) != Some(Some(3)) || xs.len() != 64 {
+        return -3
+    }
+    if xs.get(8) != Some(None) || alias.get(15) != Some(Some(8)) || alias.get(63) != Some(None) {
+        return -4
+    }
+    if xs.remove(8) != Some(None) || !alias.insert(63, Some(5)) || !xs.insert(64, Some(7)) {
+        return -5
+    }
+    if alias.get(14) != Some(Some(8)) || alias.get(62) != Some(None) {
+        return -6
+    }
+    if before.nth(8) != Some(Some(3)) || middle.nth(8) != Some(None) {
+        return -7
+    }
+    if before.next_back() != Some(None) || middle.next_back() != Some(None) {
+        return -8
+    }
+    alias.len()
+}
+
+struct Entry {
+    data: &int,
+}
+
+fn references() int {
+    let x = 3
+    let y = 4
+    let xs = Vec[Entry]::new()
+    xs.resize(9, Entry {
+        data: &x
+    })
+    let old = xs.iter()
+    let Some(removed) = xs.remove(0) else {
+        return -1
+    }
+    if !xs.insert(7, Entry {
+        data: &y
+    }) {
+        return -2
+    }
+    x = 5
+    y = 7
+    let Some(last) = old.next_back() else {
+        return -3
+    }
+    let Some(edited) = xs.get(7) else {
+        return -4
+    }
+    *removed.data * 100 + *last.data * 10 + *edited.data
+}
+
+fn main() {
+    println(boundary(), ":", references())
+}

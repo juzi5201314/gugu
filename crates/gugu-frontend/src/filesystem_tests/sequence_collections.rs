@@ -235,6 +235,15 @@ fn vector_endpoints_and_sequence_search_have_distinct_type_requirements() {
 }
 
 #[test]
+fn vector_shifts_across_growth_and_shrink_keep_nested_values_and_references() {
+    check_iterator_cases(
+        include_str!("fixtures/vec_shift_boundary.gg"),
+        &[("boundary", 65), ("references", 557)],
+        &[],
+    );
+}
+
+#[test]
 fn ordered_vector_edits_preserve_prefix_suffix_and_existing_snapshots() {
     check_iterator_cases(
         include_str!("fixtures/vec_ordered_edits.gg"),

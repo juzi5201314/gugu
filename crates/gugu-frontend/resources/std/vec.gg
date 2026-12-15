@@ -95,37 +95,31 @@ impl[T] Vec[T] {
         if index < 0 || index > length { return false }
         if index == length { self.push(value); return true }
         if length == 9223372036854775807 { panic("Vec 长度溢出") }
-        self.shift_tail(index, value, true)
+        self.shift_tail(index, Some(value))
         true
     }
     /// 删除并返回指定元素，保留后续元素的顺序。
     pub fn remove(self: &Self, index: int) Option[T] {
         if index == self.len() - 1 { return self.pop() }
         let removed = self.get(index)?
-        self.shift_tail(index, removed, false)
+        self.shift_tail(index, None)
         Some(removed)
     }
-    // 从旧根直接定位要移动的后缀。前缀共享原页，先补齐边界叶页，再整页追加。
-    fn shift_tail(self: &Self, index: int, value: T, insert: bool) {
+    // 保留旧根作为读取游标，只替换从 index 开始的后缀。Some(None) 也是一次插入。
+    fn shift_tail(self: &Self, index: int, inserted: Option[T]) {
         let tail = self.iter()
-        tail.index = if insert { index } else { index + 1 }
+        let length = if inserted.is_some() { tail.length + 1 } else { tail.length - 1 }
+        tail.index = if inserted.is_some() { index } else { index + 1 }
         if tail.level != 0 && (tail.index & 7) != 0 {
             tail.front = leaf_for(tail.root, uint(tail.level), uint(tail.index))
         }
-        self.truncate(index)
-        let page = [value; 8]
-        let used = if insert { 1 } else { 0 }
-        let room = 8 - (index & 7)
-        while let Some(item) = tail.next() {
-            if used == room {
-                self.extend_from_slice(page[..used])
-                used = 0
-                room = 8
-            }
-            page[used] = item
-            used += 1
-        }
-        if used != 0 { self.extend_from_slice(page[..used]) }
+        // 一次只变动一项，缩层时至多去掉一层；增长时旧根充当第一个分支。
+        let level = growth_level(length, 0)
+        let prefix = if level < self.state.level { first_child(tail.root) } else { tail.root }
+        let suffix = Suffix[T] { inserted, tail }
+        self.state.root = suffix.fill(prefix, level, index, length)
+        self.state.level = level
+        self.state.length = length
     }
     /// 交换两个已存在的位置。任一下标越界则返回 false，且不修改集合。
     pub fn swap(self: &Self, a: int, b: int) bool {
@@ -181,11 +175,7 @@ impl[T] Vec[T] {
             let level = self.state.level
             let old = uint(length)
             while level > 0 && (uint(n - 1) >> (level * 3)) == 0 {
-                let child = match *root {
-                    VecPage::Branch(branches) => branches[0],
-                    _ => None,
-                }
-                if let Some(page) = child { root = page } else { panic("Vec missing first page") }
+                root = first_child(root)
                 old = uint(1) << (level * 3)
                 level -= 1
             }
@@ -201,6 +191,72 @@ impl[T] Vec[T] {
         root: self.state.root, front: self.state.root, back: self.state.root,
         // int 非负下标只需 0 到 20 层。
         index: 0, length: self.state.length, level: u8(self.state.level), back_ready: false,
+    }
+}
+fn first_child[T](root: &VecPage[T]) &VecPage[T] {
+    if let VecPage::Branch(children) = *root && let Some(first) = children[0] { return first }
+    panic("Vec missing first page")
+}
+
+struct Suffix[T] { inserted: Option[T], tail: VecIter[T] }
+impl[T] Suffix[T] {
+    // 0 <= keep < length。未改动的整页直接共享，边界页与后续各页只构造一次。
+    fn fill(self: &Self, prefix: &VecPage[T], level: uint, keep: int, length: int) &VecPage[T] {
+        if level == 0 { return self.fill_leaf(prefix, keep, length) }
+        let branches: [Option[&VecPage[T]]; 8] = [None; 8]
+        let stride = int(uint(1) << (level * 3))
+        let slot = keep / stride
+        let partial = keep % stride
+        let child = prefix
+        // 升层时插入位置在旧根内，直接用旧根作边界子页，不必临时包装成分支。
+        if keep != 0 && uint(self.tail.level) >= level {
+            let VecPage::Branch(previous) = *prefix else { panic("Vec missing branch page") }
+            for i in 0..slot { branches[i] = previous[i] }
+            if partial != 0 {
+                let Some(page) = previous[slot] else { panic("Vec missing boundary page") }
+                child = page
+            }
+        }
+        let remaining = length - slot * stride
+        while remaining != 0 {
+            let count = if remaining > stride { stride } else { remaining }
+            branches[slot] = Some(self.fill(child, level - 1, partial, count))
+            partial = 0
+            slot += 1
+            remaining -= count
+        }
+        let page: VecPage[T] = VecPage::Branch(branches)
+        &page
+    }
+
+    // 相邻的目标槽至多跨两个源叶页。每次复制当前叶页内的一段，再移动游标。
+    fn fill_leaf(self: &Self, prefix: &VecPage[T], keep: int, length: int) &VecPage[T] {
+        let slots: [Option[T]; 8] = [None; 8]
+        if keep != 0 {
+            let VecPage::Leaf(old) = *prefix else { panic("Vec missing prefix leaf") }
+            for i in 0..keep { slots[i] = old[i] }
+        }
+        let start = keep
+        if self.inserted.is_some() {
+            slots[start] = self.inserted
+            self.inserted = None
+            start += 1
+        }
+        while start < length {
+            let index = self.tail.index
+            if self.tail.level != 0 && (index & 7) == 0 {
+                self.tail.front = leaf_for(self.tail.root, uint(self.tail.level), uint(index))
+            }
+            let VecPage::Leaf(items) = *self.tail.front else { panic("Vec 快照缺少叶页") }
+            let offset = index & 7
+            let count = length - start
+            if count > 8 - offset { count = 8 - offset }
+            for i in 0..count { slots[start + i] = items[offset + i] }
+            self.tail.index += count
+            start += count
+        }
+        let page: VecPage[T] = VecPage::Leaf(slots)
+        &page
     }
 }
 // 仅用于非空构造和单向增长，层级 20 已覆盖 int 的所有非负下标。
