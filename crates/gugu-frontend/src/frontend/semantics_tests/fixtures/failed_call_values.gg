@@ -1,0 +1,48 @@
+//! 失配调用仍检查独立实参。
+#![allow(unused, dead_code)]
+
+struct Record { value: int }
+impl Record {
+    fn new() Self = Record { value: 0 }
+    fn valid(self: &Self, x: int) int = self.value + x
+}
+trait Meter { fn read(self: &Self, value: int) int }
+impl Meter for Record { fn read(self: &Self, value: int) int = self.value + value }
+
+fn free(r: Record) {
+    _ = absent(missing, None)
+    _ = r.value(missing, None)
+    _ = (true)(None, missing)
+}
+fn methods(r: Record) {
+    _ = r.absent(missing, None)
+    _ = Record::absent(missing, None)
+    _ = r.new(missing, None)
+    _ = r.ghost.absent(missing, None)
+}
+fn trait_calls(r: Record) {
+    _ = Meter::read(unbound, missing, None)
+    _ = Meter::read(3, missing, None)
+    _ = Meter::wrong(r, missing, None)
+}
+fn nested(r: Record) {
+    _ = r.absent({ let n = None; 1 })
+}
+fn separate(r: Record) {
+    let v = None
+    _ = r.absent(v)
+}
+trait Builder { fn create(arg: int) Self }
+impl Builder for Record { fn create(arg: int) Self = Record { value: arg } }
+impl Builder for int { fn create(arg: int) Self = arg }
+fn malformed(r: Record) {
+    _ = Meter[int]::read(unbound, missing, None)
+    _ = Meter[MissingType]::read(unbound, missing, None)
+    _ = Builder::create(missing, None)
+    _ = r.absent(#[cfg(false)] disabled, #[cfg(true)] missing, Some(None))
+    _ = r.absent(#[cfg(false)] disabled, None, { let x = unknown; 1 })
+}
+fn self_unknown() {
+    _ = Meter::read(None, missing, None)
+}
+fn main() {}

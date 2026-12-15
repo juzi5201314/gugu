@@ -256,6 +256,54 @@ fn assert_semantic_errors(source: &str, expected: &[(u32, u32, &str)]) {
 }
 
 #[test]
+fn failed_calls_check_unmatched_arguments_once_without_masking_nested_errors() {
+    assert_semantic_errors(
+        include_str!("fixtures/failed_call_values.gg"),
+        &[
+            (13, 9, "未解析名称 `absent`"),
+            (13, 16, "未解析名称 `missing`"),
+            (14, 9, "Record 没有适用的方法 `value`"),
+            (14, 17, "未解析名称 `missing`"),
+            (15, 9, "调用目标不是函数：bool"),
+            (15, 22, "未解析名称 `missing`"),
+            (18, 9, "Record 没有适用的方法 `absent`"),
+            (18, 18, "未解析名称 `missing`"),
+            (19, 9, "Record 没有适用的方法 `absent`"),
+            (19, 24, "未解析名称 `missing`"),
+            (20, 9, "无 self 的关联函数只能通过类型或 trait 的 :: 调用"),
+            (20, 15, "未解析名称 `missing`"),
+            (21, 11, "类型没有字段 `ghost`"),
+            (21, 24, "未解析名称 `missing`"),
+            (24, 21, "未解析名称 `unbound`"),
+            (24, 30, "未解析名称 `missing`"),
+            (25, 9, "int 没有适用的方法 `read`"),
+            (25, 24, "未解析名称 `missing`"),
+            (26, 9, "Record 没有适用的方法 `wrong`"),
+            (26, 25, "未解析名称 `missing`"),
+            (28, 1, "声明中的类型变量未能唯一收敛"),
+            (29, 9, "Record 没有适用的方法 `absent`"),
+            (31, 1, "声明中的类型变量未能唯一收敛"),
+            (33, 9, "Record 没有适用的方法 `absent`"),
+            (39, 9, "UFCS trait 实参数量不符"),
+            (39, 26, "未解析名称 `unbound`"),
+            (39, 35, "未解析名称 `missing`"),
+            (40, 15, "未解析名称 `MissingType`"),
+            (40, 34, "未解析名称 `unbound`"),
+            (40, 43, "未解析名称 `missing`"),
+            (41, 9, "trait 关联调用缺少可唯一推断的 Self"),
+            (41, 25, "未解析名称 `missing`"),
+            (42, 9, "Record 没有适用的方法 `absent`"),
+            (42, 55, "未解析名称 `missing`"),
+            (43, 9, "Record 没有适用的方法 `absent`"),
+            (43, 58, "未解析名称 `unknown`"),
+            (45, 1, "声明中的类型变量未能唯一收敛"),
+            (46, 9, "Option[_] 没有适用的方法 `read`"),
+            (46, 27, "未解析名称 `missing`"),
+        ],
+    );
+}
+
+#[test]
 fn missing_associated_functions_do_not_leave_unbound_prefix_parameters() {
     assert_semantic_errors(
         include_str!("fixtures/failed_qualified_calls.gg"),

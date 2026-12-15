@@ -160,10 +160,10 @@ impl Checker<'_, '_> {
                     self.constructor_arity_error(1, args.len(), &expr.span);
                     if let (Some(target), Some((&head, extra))) = (wanted, args.split_first()) {
                         self.expression(head, Some(target));
-                        self.unmatched_constructor_arguments(extra);
+                        self.unmatched_arguments(extra);
                     } else {
                         // 错误的构造不会产生结果供外层推断；没有已知载荷目标时同样避免级联。
-                        self.unmatched_constructor_arguments(&args);
+                        self.unmatched_arguments(&args);
                     }
                     return Ty::Error;
                 }
@@ -246,7 +246,7 @@ impl Checker<'_, '_> {
         );
     }
 
-    fn unmatched_constructor_arguments(&mut self, args: &[ExprId]) {
+    pub(super) fn unmatched_arguments(&mut self, args: &[ExprId]) {
         for &arg in args {
             self.unmatched_argument(arg);
         }
@@ -265,7 +265,7 @@ impl Checker<'_, '_> {
                 "记录构造器不能按位置传参；请用 `{ 字段名: 值 }` 初始化",
                 span.clone(),
             );
-            self.unmatched_constructor_arguments(args);
+            self.unmatched_arguments(args);
             return ty;
         }
         let required = constructor.fields.len();
@@ -283,7 +283,7 @@ impl Checker<'_, '_> {
             self.expression(arg, Some(&field.ty));
         }
         if args.len() > required {
-            self.unmatched_constructor_arguments(&args[required..]);
+            self.unmatched_arguments(&args[required..]);
         }
         ty
     }
@@ -464,9 +464,7 @@ impl Checker<'_, '_> {
             self.check_foreign_call(callee, &ty);
             ret.clone()
         } else {
-            for &arg in &args {
-                self.expression(arg, None);
-            }
+            self.unmatched_arguments(&args);
             if ty != Ty::Error {
                 self.error(
                     DiagnosticCode::InvalidExpression,

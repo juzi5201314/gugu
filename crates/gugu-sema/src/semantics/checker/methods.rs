@@ -74,6 +74,11 @@ impl Checker<'_, '_> {
                                 None => prefix.len() == 1 && t.name == prefix[0],
                             });
                     if let Some((id, _)) = interface {
+                        // 构造器探测已经检查过类型前缀。保留原错误，不重复形成同一批类型实参。
+                        if explicit == Some(Ty::Error) {
+                            self.unmatched_arguments(args);
+                            return Some(Ty::Error);
+                        }
                         let arguments = segments[segments.len() - 2]
                             .args
                             .as_slice(&self.arena().generic_args)
@@ -84,6 +89,7 @@ impl Checker<'_, '_> {
                             Ok(args) => args,
                             Err(error) => {
                                 self.errors.push(error);
+                                self.unmatched_arguments(args);
                                 return Some(Ty::Error);
                             }
                         };
@@ -93,6 +99,7 @@ impl Checker<'_, '_> {
                                 "UFCS trait 实参数量不符",
                                 expression.span.clone(),
                             );
+                            self.unmatched_arguments(args);
                             return Some(Ty::Error);
                         }
                         let interface = TraitRef { id, arguments };
@@ -124,6 +131,7 @@ impl Checker<'_, '_> {
                                 "trait 关联调用缺少可唯一推断的 Self",
                                 expression.span.clone(),
                             );
+                            self.unmatched_arguments(args);
                             return Some(Ty::Error);
                         };
                         return Some(self.invoke_method(
@@ -342,10 +350,19 @@ impl Checker<'_, '_> {
         } else {
             self_ty
         };
+        // trait UFCS 的显式接收者已用于推断 Self。即使查找失败也不能再次检查它。
+        let trait_ufcs = interface.is_some()
+            && matches!(
+                self.arena().exprs[callee.0 as usize].kind,
+                ExprKind::Path(_)
+            );
+        let remaining = if trait_ufcs && receiver {
+            &args[1..]
+        } else {
+            args
+        };
         if self.resolve(&self_ty) == Ty::Error {
-            for &argument in args {
-                self.expression(argument, None);
-            }
+            self.unmatched_arguments(remaining);
             return Ty::Error;
         }
         if interface.is_none() && receiver {
@@ -469,10 +486,12 @@ impl Checker<'_, '_> {
                     ),
                     span.clone(),
                 );
+                self.unmatched_arguments(remaining);
                 return Ty::Error;
             }
             Err(error) => {
                 self.error(error.code(), error.message(), span.clone());
+                self.unmatched_arguments(remaining);
                 return Ty::Error;
             }
         };
@@ -482,6 +501,7 @@ impl Checker<'_, '_> {
                 "无 self 的关联函数只能通过类型或 trait 的 :: 调用",
                 span.clone(),
             );
+            self.unmatched_arguments(remaining);
             return Ty::Error;
         }
         if method.callable.is_none() && method.unsafety && self.unsafe_depth == 0 {
@@ -530,11 +550,6 @@ impl Checker<'_, '_> {
         } else {
             None
         };
-        let trait_ufcs = interface.is_some()
-            && matches!(
-                self.arena().exprs[callee.0 as usize].kind,
-                ExprKind::Path(_)
-            );
         if actual.as_ref().is_some_and(|ty| matches!(ty, Ty::Ref(_))) {
             let receiver_expression = if trait_ufcs {
                 args.first().copied()
@@ -551,11 +566,7 @@ impl Checker<'_, '_> {
                 }
             }
         }
-        let args = if trait_ufcs && receiver {
-            &args[1..]
-        } else {
-            args
-        };
+        let args = remaining;
         self.expressions.push((callee, callable.clone()));
         let signature = callable
             .signature()
