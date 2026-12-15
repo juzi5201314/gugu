@@ -180,7 +180,7 @@ impl Model<'_> {
             let ExprKind::Block { stmts, .. } = block.kind else {
                 continue;
             };
-            for statement in stmts.as_slice(&arena.stmt_ids).iter().rev() {
+            for statement in self.modules[module].active_statements(stmts).rev() {
                 let statement = &arena.stmts[statement.0 as usize];
                 let StmtKind::Let { pat, ty, init, .. } = statement.kind else {
                     continue;
@@ -201,7 +201,7 @@ impl Model<'_> {
             }
         }
         if let Some(function) = function {
-            for parameter in function.params.as_slice(&arena.params) {
+            for parameter in self.modules[module].active_params(function.params) {
                 if let (Some(pat), Some(ty)) = (parameter.pat, parameter.ty)
                     && self.constant_pattern_binds(module, pat, name)
                 {

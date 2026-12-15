@@ -55,6 +55,34 @@ pub struct ParsedModule {
 }
 
 impl ParsedModule {
+    // 配置表以原语句 ID 为键；反向回查词法绑定时也不能看到已删除的语句。
+    pub(crate) fn active_statements(
+        &self,
+        stmts: ast::AstRange<ast::StmtId>,
+    ) -> impl DoubleEndedIterator<Item = ast::StmtId> + '_ {
+        stmts
+            .as_slice(&self.arena.stmt_ids)
+            .iter()
+            .copied()
+            .filter(|&id| self.configured.stmt_active(id))
+    }
+
+    // 切片内的相对下标不是参数在 arena 中的绝对位置。
+    pub(crate) fn active_params(
+        &self,
+        params: ast::AstRange<ast::Param>,
+    ) -> impl Iterator<Item = &ast::Param> + Clone {
+        params
+            .as_slice(&self.arena.params)
+            .iter()
+            .enumerate()
+            .filter_map(move |(i, param)| {
+                self.configured
+                    .param_active(params.start as usize + i)
+                    .then_some(param)
+            })
+    }
+
     pub fn local_path(&self) -> &str {
         self.package.as_ref().map_or(self.path.as_str(), |package| {
             self.path

@@ -16,19 +16,7 @@ impl Model<'_> {
         };
         let declaration = &parsed.arena.fns[function.0 as usize];
         let mut bindings = bindings.clone();
-        for (parameter, value) in declaration
-            .params
-            .as_slice(&parsed.arena.params)
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| {
-                parsed
-                    .configured
-                    .param_active(declaration.params.start as usize + index)
-            })
-            .map(|(_, parameter)| parameter)
-            .zip(arguments)
-        {
+        for (parameter, value) in parsed.active_params(declaration.params).zip(arguments) {
             if parameter.comptime
                 && let Some(pattern) = parameter.pat
                 && let PatKind::Ident(name) = parsed.arena.pats[pattern.0 as usize].kind
@@ -39,19 +27,7 @@ impl Model<'_> {
                 );
             }
         }
-        for (parameter, value) in declaration
-            .params
-            .as_slice(&parsed.arena.params)
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| {
-                parsed
-                    .configured
-                    .param_active(declaration.params.start as usize + index)
-            })
-            .map(|(_, parameter)| parameter)
-            .zip(arguments)
-        {
+        for (parameter, value) in parsed.active_params(declaration.params).zip(arguments) {
             if let Some(ty) = parameter.ty {
                 self.check_const_array_value(definition.module, ty, value, &bindings, span)?;
             }

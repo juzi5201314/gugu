@@ -674,7 +674,7 @@ impl Model<'_> {
         lexical: bool,
     ) -> Result<Ty, Diagnostic> {
         let arena = &self.modules[module].arena;
-        for statement in stmts.as_slice(&arena.stmt_ids) {
+        for statement in self.modules[module].active_statements(stmts) {
             let statement = &arena.stmts[statement.0 as usize];
             if let StmtKind::Let { pat, ty, init, .. } = statement.kind {
                 let ty = match (ty, init) {
@@ -2281,18 +2281,7 @@ impl Model<'_> {
         let parsed = &self.modules[module];
         let declaration = &parsed.arena.fns[function.0 as usize];
         let mut bound = 0;
-        for (index, param) in declaration
-            .params
-            .as_slice(&parsed.arena.params)
-            .iter()
-            .enumerate()
-        {
-            if !parsed
-                .configured
-                .param_active(declaration.params.start as usize + index)
-            {
-                continue;
-            }
+        for param in parsed.active_params(declaration.params) {
             let Some(value) = arguments.get(bound) else {
                 return Err(self.error_at(span, "comptime 调用实参数量不足"));
             };
@@ -2380,8 +2369,7 @@ impl Model<'_> {
         state: &mut EvalState,
         hint: Hint<'_>,
     ) -> EvalResult<ConstantValue> {
-        let arena = &self.modules[module].arena;
-        for &statement in stmts.as_slice(&arena.stmt_ids) {
+        for statement in self.modules[module].active_statements(stmts) {
             state.step(&self.modules[module].file.eof_span)?;
             self.statement(module, statement, state)?;
         }

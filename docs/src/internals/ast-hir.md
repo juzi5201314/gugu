@@ -340,7 +340,7 @@ TypeCheck query 输入覆盖规范路径、源码内容、cfg 和稳定名称解
 
 条件中的 `let` 由解析器表示为仅含该语句且没有尾表达式的块。`AstArena::condition_part` 为类型检查、常量求值和 HIR lowering 提供同一条件视图，不新增序列化节点。
 
-`TypeCheck` 与 `LowerHir` 的 query 版本独立于 HIR Module schema。comptime evaluator revision 为 47，并进入 registry 摘要，使早期常量及源码宏诊断重算。诊断位置或 lowering 行为变化必须更新对应版本，不能仅依赖用户源码摘要触发失效。
+`TypeCheck` 与 `LowerHir` 的 query 版本独立于 HIR Module schema。comptime evaluator revision 为 48，并进入 registry 摘要，使早期常量及源码宏诊断重算。诊断位置或 lowering 行为变化必须更新对应版本，不能仅依赖用户源码摘要触发失效。
 
 镜像计划只从冻结 HIR 读取入口、owner 数量和域隔离的 BLAKE3 指纹；原先仅生成 `main -> ReturnUnit` 的 `ir.rs` 已删除。GIR cleanup CFG 已接入；外部桥接执行和汇编机器编码尚未物化。隐藏类型只向布局和单态化揭露，外部调用按声明约束检查；运行时稠密 TypeId 分配属于冻结类型集合，vtable 物化和实际容器分配属于后续 lowering。
 

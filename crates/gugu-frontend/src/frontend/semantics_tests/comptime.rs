@@ -20,6 +20,48 @@ fn diagnostics_of(source: &str) -> Vec<DiagnosticCode> {
 }
 
 #[test]
+fn removed_statements_keep_source_expansion_and_length_requests_early() {
+    let queries = QueryEngine::new();
+    let source = r#"fn size() int {
+    #[cfg(false)] let _count = type_id_count()
+    #[cfg(false)] return 9
+    SEED
+}
+comptime source {
+    let n = SEED
+    #[cfg(false)] n = 9
+    std.syntax.parse_items(f"const GENERATED: int = {n}")
+}
+const WORLD: int = type_id_count()
+fn via_param(#[cfg(false)] WORLD: int) int = WORLD
+fn via_local() int { #[cfg(false)] let WORLD = 9
+    WORLD }
+const P = via_param()
+const L = via_local()
+const N = size()
+fn main() {
+    let a: [int; SEED] = [1; N]
+    let b: [int; SEED] = [1; GENERATED]
+    _ = (a, b, P, L)
+}"#;
+    for seed in ["3", "5", "3"] {
+        let input = source.replace("SEED", seed);
+        for _ in 0..2 {
+            let output = frontend(&[("main.gg", &input)], &queries)
+                .expect("被删除的语句和形参不能改变长度或求值阶段");
+            let table = &output.semantics.early_constants;
+            assert!(
+                table
+                    .constants
+                    .iter()
+                    .all(|c| output.modules[c.key.module as usize].builtin
+                        || c.value != comptime::eval::ConstantValue::Int(9))
+            );
+        }
+    }
+}
+
+#[test]
 fn imported_constant_calls_survive_length_requests_and_query_reuse() {
     use comptime::eval::ConstantValue;
     let queries = QueryEngine::new();

@@ -55,6 +55,24 @@ fn evaluate_last_constant(source: &str) -> Result<ConstantValue, Diagnostic> {
 }
 
 #[test]
+fn removed_statements_do_not_execute_in_constant_blocks() {
+    for (body, expected) in [
+        ("let n = 3\n #[cfg(false)] n = 9\n n", 3),
+        ("let n = 3\n #[cfg(true)] n = 9\n n", 9),
+        ("#[cfg(false)] return 9\n 3", 3),
+        ("let n = 3\n if true { #[cfg(false)] n = 9 }\n n", 3),
+        ("#[cfg(false)] let removed = missing()\n 3", 3),
+    ] {
+        let source = format!("fn choose() int {{ {body} }}\nconst OUTPUT = choose()");
+        assert_eq!(
+            evaluate_last_constant(&source).unwrap(),
+            ConstantValue::Int(expected),
+            "{body}"
+        );
+    }
+}
+
+#[test]
 fn early_string_ranges_use_byte_offsets_and_save_the_receiver() {
     for (expr, expected) in [
         (r#""a茶🍊Z"[1..4]"#, "茶"),

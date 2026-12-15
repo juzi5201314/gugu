@@ -52,35 +52,30 @@ fn analyze_with_cfg(
     )
 }
 
-/// 统计用户源码贡献的定义数量。
-///
-/// 内建平台源单元与用户源码进入同一张定义表，按逻辑路径排除内建单元即可只针对用户源码断言，
-/// 也避免把内建单元的定义个数写死成常量。
-fn builtin_paths() -> Vec<String> {
-    crate::testing::resources()
-        .sources()
+/// 用定义所属模块区分用户源码与内建源码；内建宏和派生项的展开路径不在源文件清单中。
+fn user_definitions(
+    output: &super::FrontendOutput,
+) -> impl Iterator<Item = &crate::names::Definition> {
+    output
+        .names
+        .definitions
         .iter()
-        .map(|source| source.logical_path.to_owned())
+        .filter(|definition| !output.modules[definition.module.index()].builtin)
+}
+
+/// 预导入名在每个用户模块的文件末尾隐式加入；这里核对用户实际写出的导入。
+fn explicit_user_imports(output: &super::FrontendOutput) -> Vec<&str> {
+    output
+        .names
+        .imports
+        .iter()
+        .enumerate()
+        .filter_map(|(index, import)| {
+            let owner = &output.modules[import.module.index()];
+            (!owner.builtin && output.names.import_span(index) != &owner.file.eof_span)
+                .then_some(import.alias.as_str())
+        })
         .collect()
-}
-
-fn is_user_path(path: &std::path::Path, builtin: &[String]) -> bool {
-    path.to_str()
-        .is_none_or(|path| !builtin.iter().any(|item| item == path))
-}
-
-fn user_definitions(output: &super::FrontendOutput) -> usize {
-    let builtin = builtin_paths();
-    (0..output.names.definitions.len())
-        .filter(|&index| is_user_path(output.names.definition_span(index).path(), &builtin))
-        .count()
-}
-
-fn user_imports(output: &super::FrontendOutput) -> usize {
-    let builtin = builtin_paths();
-    (0..output.names.imports.len())
-        .filter(|&index| is_user_path(output.names.import_span(index).path(), &builtin))
-        .count()
 }
 
 fn codes(result: Result<super::FrontendOutput, Vec<crate::Diagnostic>>) -> Vec<DiagnosticCode> {
@@ -120,10 +115,18 @@ fn cfg_selects_exactly_one_target_and_feature_definition() {
     )
     .expect("windows branch is unique");
 
-    assert_eq!(user_definitions(&linux), 2);
-    assert_eq!(user_definitions(&windows), 2);
-    assert_eq!(user_imports(&linux), 1);
-    assert_eq!(user_imports(&windows), 1);
+    for (output, branch_line) in [(&linux, 1), (&windows, 3)] {
+        assert_eq!(user_definitions(output).count(), 2);
+        let boot = user_definitions(output)
+            .find(|def| def.name.as_deref() == Some("boot"))
+            .expect("启用的 boot 分支");
+        // 定义范围从该分支的 cfg 属性开始。
+        assert_eq!(
+            output.names.definition_span(boot.id.index()).line(),
+            branch_line
+        );
+        assert_eq!(explicit_user_imports(output), ["boot"]);
+    }
 }
 
 #[test]
@@ -177,7 +180,7 @@ fn cfg_evaluates_registered_build_flags_and_values() {
     )
     .expect("registered custom cfg resolves");
     // cfgs 只裁剪用户项；内建平台源单元始终进入模块树，因此只统计用户定义。
-    assert_eq!(user_definitions(&configured), 3);
+    assert_eq!(user_definitions(&configured).count(), 3);
 
     let unknown = analyze(
         &[("src/main.gg", "#[cfg(fast_path)] fn main() {}\n")],
@@ -233,8 +236,8 @@ fn main() {
     )
     .expect("cfg 只删除完整序列成员");
 
-    assert_eq!(user_definitions(&configured), 10);
-    assert_eq!(user_imports(&configured), 1);
+    assert_eq!(user_definitions(&configured).count(), 10);
+    assert_eq!(explicit_user_imports(&configured), ["run"]);
 }
 
 #[test]
@@ -323,7 +326,7 @@ fn imports_resolve_reexports_and_enforce_visibility() {
         false,
     )
     .expect("public re-export resolves");
-    assert_eq!(user_imports(&reexport), 2);
+    assert_eq!(explicit_user_imports(&reexport), ["run", "run"]);
 
     let private = analyze(
         &[

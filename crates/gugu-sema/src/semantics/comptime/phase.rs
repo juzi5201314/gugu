@@ -108,7 +108,7 @@ impl Model<'_> {
             }
             ExprKind::Block { stmts, tail } => {
                 children.extend(tail);
-                for id in stmts.as_slice(&arena.stmt_ids) {
+                for id in self.modules[module].active_statements(stmts) {
                     match arena.stmts[id.0 as usize].kind {
                         StmtKind::Let {
                             init, else_block, ..

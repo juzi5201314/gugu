@@ -43,12 +43,7 @@ impl Hint<'_> {
                     return None;
                 };
                 let params = parsed.arena.fns[id.0 as usize].params;
-                let (_, param) = params
-                    .as_slice(&parsed.arena.params)
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, _)| parsed.configured.param_active(params.start as usize + i))
-                    .nth(index)?;
+                let param = parsed.active_params(params).nth(index)?;
                 model
                     .form_with_context(def.module, param.ty?, &mut stack)
                     .ok()
