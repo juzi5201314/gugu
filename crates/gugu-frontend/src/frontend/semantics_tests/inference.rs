@@ -238,6 +238,68 @@ fn invalid_record_field_names_do_not_leak_or_fall_back_to_outer_bindings() {
 }
 
 #[test]
+fn record_initializers_report_missing_and_unknown_fields_instead_of_union_counts() {
+    assert_semantic_errors(
+        include_str!("fixtures/record_initializer_fields.gg"),
+        &[
+            (5, 9, "缺少字段 `age`"),
+            (6, 9, "缺少字段 `name`"),
+            (7, 9, "缺少字段 `name`、`age`"),
+            (8, 29, "构造器没有字段 `aeg`；缺少字段 `age`"),
+            (9, 37, "构造器没有字段 `extra`"),
+            (10, 29, "重复初始化字段 `name`"),
+            (11, 9, "缺少字段 `weight`"),
+            (12, 36, "构造器没有字段 `id`；缺少字段 `user`"),
+            (13, 37, "构造器没有字段 `extra`"),
+            (13, 44, "未解析名称 `missing`"),
+            (14, 29, "构造器没有字段 `bad`；缺少字段 `age`"),
+            (15, 37, "构造器没有字段 `spare`"),
+            (15, 50, "重复初始化字段 `spare`"),
+            (15, 57, "未解析名称 `absent`"),
+            (17, 1, "声明中的类型变量未能唯一收敛"),
+            (18, 37, "构造器没有字段 `extra`"),
+            (20, 1, "声明中的类型变量未能唯一收敛"),
+            (22, 37, "构造器没有字段 `extra`"),
+        ],
+    );
+}
+
+#[test]
+fn missing_initializer_fields_only_name_visible_declarations() {
+    let errors = frontend(
+        &[
+            ("main.gg", include_str!("fixtures/record_external_main.gg")),
+            (
+                "shapes.gg",
+                include_str!("fixtures/record_external_shapes.gg"),
+            ),
+        ],
+        &QueryEngine::new(),
+    )
+    .unwrap_err();
+    let mut details: Vec<_> = errors
+        .iter()
+        .map(|error| {
+            let span = error.span().expect("缺少字段时保留构造位置");
+            (span.line(), span.column(), error.message())
+        })
+        .collect();
+    details.sort_unstable();
+    assert_eq!(
+        details,
+        [
+            (4, 9, "当前模块不能直接构造含私有字段的值"),
+            (5, 9, "缺少字段 `id`；当前模块不能直接构造含私有字段的值"),
+            (
+                6,
+                32,
+                "构造器没有字段 `title`；当前模块不能直接构造含私有字段的值"
+            ),
+        ]
+    );
+}
+
+#[test]
 fn invalid_patterns_reserve_only_their_recognized_bindings() {
     assert_semantic_errors(
         include_str!("fixtures/invalid_pattern_names.gg"),

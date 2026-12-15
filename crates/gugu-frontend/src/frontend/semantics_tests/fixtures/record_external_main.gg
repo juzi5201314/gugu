@@ -1,0 +1,7 @@
+//! 外部初始化不能从缺失诊断枚举私有字段。
+use shapes.{Row}
+fn main() {
+    _ = Row { id: 1, count: 2 }
+    _ = Row { count: 3 }
+    _ = Row { id: 4, count: 5, title: "B" }
+}

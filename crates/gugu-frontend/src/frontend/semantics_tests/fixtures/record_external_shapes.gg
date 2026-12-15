@@ -1,0 +1,9 @@
+//! 字段的定义模块。
+/// 对外只公开 id 和 count。
+pub struct Row {
+    /// 编号。
+    pub id: int,
+    hidden_name: string,
+    /// 数量。
+    pub count: int,
+}

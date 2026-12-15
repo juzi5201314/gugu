@@ -1,0 +1,24 @@
+//! 字段缺失按声明顺序提示，不把普通结构误报为 union。
+struct Person { name: string, age: int }
+enum Choice { Named { user: int, weight: int }, Blank }
+fn main() {
+    _ = Person { name: "A" }
+    _ = Person { age: 8 }
+    _ = Person { }
+    _ = Person { name: "A", aeg: 9 }
+    _ = Person { name: "B", age: 1, extra: 7 }
+    _ = Person { name: "C", name: "D", age: 2 }
+    _ = Choice::Named { user: 1 }
+    _ = Choice::Named { weight: 2, id: 1 }
+    _ = Person { name: "A", age: 9, extra: missing }
+    _ = Person { name: "B", bad: None }
+    _ = Person { name: "C", age: 8, spare: None, spare: absent }
+}
+fn nested_input() {
+    _ = Person { name: "D", age: 7, extra: { let local = None; 8 } }
+}
+fn outside_input() {
+    let outer = None
+    _ = Person { name: "E", age: 6, extra: outer }
+    _ = Person { name: "F", age: 5, #[cfg(false)] disabled: unopened }
+}

@@ -1,4 +1,42 @@
 use super::*;
+
+fn missing_record_fields(
+    ctor: &super::super::model::Constructor,
+    seen: &BTreeSet<&str>,
+    local: bool,
+) -> String {
+    // 按声明顺序提示，避免大记录挤满整行，也不枚举其它模块的私有字段。
+    let mut names = Vec::new();
+    let mut visible = 0;
+    let mut hidden = false;
+    for field in &ctor.fields {
+        if seen.contains(field.name.as_str()) {
+            continue;
+        }
+        if !local && !field.public {
+            hidden = true;
+        } else {
+            visible += 1;
+            if names.len() < 3 {
+                names.push(format!("`{}`", field.name));
+            }
+        }
+    }
+    let mut parts = Vec::new();
+    if !names.is_empty() {
+        let suffix = if visible > names.len() {
+            format!(" 等 {visible} 项")
+        } else {
+            String::new()
+        };
+        parts.push(format!("缺少字段 {}{suffix}", names.join("、")));
+    }
+    if hidden {
+        parts.push(String::from("当前模块不能直接构造含私有字段的值"));
+    }
+    parts.join("；")
+}
+
 impl Checker<'_, '_> {
     fn nominal_path(&self, parts: &[&str]) -> Option<usize> {
         let def = self.model.resolve(self.module, parts).ok()?;
@@ -135,6 +173,48 @@ impl Checker<'_, '_> {
         }
     }
 
+    // 缺少目标字段时仍检查表达式本身，仅收束因此失去类型提示的新结果变量。
+    // 不能掩盖外层绑定或表达式内部与结果无关的推断失败。
+    pub(super) fn check_unmatched_constructor_value(&mut self, arg: ExprId) {
+        let first = self.vars.len();
+        let value = self.expression(arg, None);
+        self.remember_failed_inputs(&self.resolve(&value), first);
+    }
+
+    fn report_initializer_fields(
+        &mut self,
+        ty: &Ty,
+        ctor: &super::super::model::Constructor,
+        seen: &BTreeSet<&str>,
+        unknown: Vec<(&str, Span)>,
+        span: &Span,
+    ) {
+        let mut issue = if self.model.is_union(ty) {
+            (seen.len() != 1).then(|| String::from("union 必须恰好选择一个字段"))
+        } else if seen.len() - unknown.len() == ctor.fields.len() {
+            None
+        } else if ctor.record {
+            Some(missing_record_fields(
+                ctor,
+                seen,
+                self.model.def_module(ty) == Some(self.module),
+            ))
+        } else {
+            Some(String::from("构造器形状或实参数量不符"))
+        };
+        for (name, site) in unknown {
+            let mut message = format!("构造器没有字段 `{name}`");
+            if let Some(note) = issue.take() {
+                message.push('；');
+                message.push_str(&note);
+            }
+            self.error(DiagnosticCode::InvalidExpression, message, site);
+        }
+        if let Some(note) = issue {
+            self.error(DiagnosticCode::InvalidExpression, note, span.clone());
+        }
+    }
+
     pub(super) fn construct(
         &mut self,
         path: PathId,
@@ -171,7 +251,8 @@ impl Checker<'_, '_> {
             .constructor_at(self.module, path, &parts, target.as_ref())
         {
             Ok(Some((ty, ctor))) => {
-                let mut seen = std::collections::BTreeSet::new();
+                let mut seen = BTreeSet::new();
+                let mut unknown = Vec::new();
                 for (i, f) in fields
                     .as_slice(&self.arena().field_exprs)
                     .iter()
@@ -184,10 +265,11 @@ impl Checker<'_, '_> {
                         continue;
                     }
                     let name = self.model.name(self.module, f.name);
-                    if !seen.insert(name) {
+                    let first = seen.insert(name);
+                    if !first {
                         self.error(
                             DiagnosticCode::InvalidExpression,
-                            "重复初始化字段",
+                            format!("重复初始化字段 `{name}`"),
                             f.span.clone(),
                         );
                     }
@@ -211,25 +293,15 @@ impl Checker<'_, '_> {
                             );
                         }
                     } else {
-                        self.error(
-                            DiagnosticCode::InvalidExpression,
-                            "构造器没有该字段",
-                            f.span.clone(),
-                        );
+                        if first {
+                            unknown.push((name, f.span.clone()));
+                        }
+                        if let Some(value) = f.value {
+                            self.check_unmatched_constructor_value(value);
+                        }
                     }
                 }
-                let count = if self.model.is_union(&ty) {
-                    1
-                } else {
-                    ctor.fields.len()
-                };
-                if seen.len() != count {
-                    self.error(
-                        DiagnosticCode::InvalidExpression,
-                        "构造器初始化字段数量不符；union 必须恰好选择一个字段",
-                        span.clone(),
-                    );
-                }
+                self.report_initializer_fields(&ty, &ctor, &seen, unknown, span);
                 ty
             }
             Ok(None) => {
