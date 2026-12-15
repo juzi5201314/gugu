@@ -53,7 +53,7 @@ runtime/std 源在 compiler build-time 由 `gugu-runtime-builder` 固化为 targ
 
 加载端由 `gugu_gir` 的 `prefix::BuiltinPrefix` 安装 `prebuilt`，它按层拆成两段：`BuiltinPrefix` 先核对容器 schema 与各派生层 revision，再交给 sema 层的 `SemaPrefix` 解码 `names`/`identities`/`hir.module`/`early.constants`/`checked.semantics`，同时通过 sema 的解析前缀解码器加载 `source.parsed`，再解码 GIR 层的 `record.types`、`gir.bodies` 与 `mono.instances`。名称解析、宏展开、类型检查、comptime 与 HIR 降级只接收 `SemaPrefix`，不感知 GIR 层表；`semantics::check` 只产出 sema 层结果（`SemaWorld`），冻结之后的 `gir → mono → late → analysis → placement → summary` 编排由 `gugu_gir` 的 `pipeline::derive` 承接，GIR 层表从 `BuiltinPrefix` 注入。每张表先重算表内容摘要与表内摘要比对，然后校验表结构（定义编号稠密、稳定键唯一、位置落在内建前缀内），最后把表里的源码位置按当前 `SourceMap` 重建为会话局部 `Span`——`source.parsed` 的持久 Span 只保存文件下标、字节区间与展开下标，名称与导入表仍沿用包含路径、行列的默认 Span 编码；源码表身份按内容派生并在重建时绑定当前 `SourceMap`，会话局部编号不会进入持久摘要。物化模块与物化源单元占据文件 ID 与模块表前缀（artifact 顺序），未物化的内建源（探针源）与用户模块依次追加；安装后 `verify_installed` 钉住这一位次，位置错位即报 compiler invariant。定义编号的排序键是「物化块优先、模块编号、模块内候选登记顺序」，`Definition.module` 因此单调不减（`Module::verify` 校验），定义表按模块连续排列——这是分块安装与裁剪能够按区间切段的位置前提。身份表按同一前缀安装：定义候选先按「内建模块的定义在前、用户模块在后」稳定重排（判定只看模块归属，不看是否被物化覆盖，因此构建期派生与用户编译给出同一顺序），块内保持登记顺序，装载前逐项核对现算身份与物化前缀，不符即失败；物化前缀的内容身份进入 `LowerHir` 查询键，而世界身份（`input_fingerprint` 及其派生）仍只由源码与依赖决定，两条加载路径必须给出同一种编号无关指纹，该不变量由 `numbering_stability` 用真实语料逐项比对。HIR 片段按同一前缀接管：解码后立即跑完整结构 verifier，`types`/`definitions`/`aggregates`/`interfaces`/`implementations`/`opaques`/`owners`/`initialization`/`linkage` 整段装入，类型驻留表用片段内容预置，用户侧复用同一批 `TypeId` 只追加新类型；各侧表只对边界之后的用户定义补算，物化路径跳过内建块的降级，现算路径按「内建块先完成、用户定义整体追加」的两段顺序补齐。owner 的 `input_fingerprint` 是 owner 级缓存的输入身份，装载时按当前世界重算，不搬运构建期世界的值。契约记录的类型目录（`record.types`）在内建 `linkage` 未被裁剪时同样直取物化表，七个 runtime layout verifier 仍在构造 raw model 时逐字段校验它。generic GIR body 表（`gir.bodies`）按 owner 顺序整段安装：装载时逐条核对 `owner` 与 `owner_key` 并跑 `gir::verify`，用户 owner 仍走 `BuildGenericGir` 查询并按 owner 指纹校验缓存结果。物化块不参与派生这一点是可观测事实，不只是输出等价：内建 owner 从不注册 `BuildGenericGir` cell，由 `materialized_block_skips_builtin_derivation` 用 cell 统计钉住。早期常量表（`early.constants`）同样整段接管：comptime 只对未被物化覆盖的模块求值，用户定义的结果按定义序追加；comptime 的 query key 折叠物化前缀身份，两条加载路径不会互相复用缓存。类型检查表（`checked.semantics`）同样整段安装：内建 body 的推断结果取自前缀，用户模块照旧现算后按定义序追加；内建隐藏类型在检查用户 body **之前**就要就位（用户推断会读到它们），初始化计划的内建条目同样取自前缀、用户条目由本次计划按定义序追加。类型检查的查询键只由世界身份决定，不折叠前缀身份——两条加载路径的输出完全相同，把前缀折进键会让依赖指纹带着模式差异流进下游内容指纹。原先设想的「把 `Model` 内建条目改由 `prebuilt.hir` 构造」这条路已核实不成立：`model::Nominal` 携带 `params`（泛型参数名）与 `model::Representation`，而 `hir::Aggregate` 只有 `variants`/`representation`，逆向构造会丢参数名。缺少 `prebuilt`、revision 或摘要不符、结构校验失败都不会回退到源码派生：内建块只有这一条加载路径。
 
-版本策略：物化表与缓存 payload 的编码形态变更时，`canonical::REVISION` 与 `QUERY_REGISTRY_REVISION` 一起递增，旧 artifact 与旧 action/query record 全部失效；只在语义等价、payload 形状不变的前提下才允许共用记录。冻结引用改为内部根、调度句柄不再扫描并移除旧的单直接根变体后，当前二者分别为 12 与 13；`TypeCheck` 为 85，`LowerHir` 为 35，`GIR_REVISION` 为 16，`BuildGenericGir` 为 44，`InstantiateGir` 为 18。各层 revision（`checked.semantics`、`early.constants`、`gir.body`、`gir.build`）只在对应派生规则改变时递增。
+版本策略：物化表与缓存 payload 的编码形态变更时，`canonical::REVISION` 与 `QUERY_REGISTRY_REVISION` 一起递增，旧 artifact 与旧 action/query record 全部失效；只在语义等价、payload 形状不变的前提下才允许共用记录。冻结引用改为内部根、调度句柄不再扫描并移除旧的单直接根变体后，当前二者分别为 12 与 13；`GIR_REVISION` 为 16。类型检查、HIR lowering、GIR 构造与单态化的 query 版本见[注册表](#query-registry)。各层 revision（`checked.semantics`、`early.constants`、`gir.body`、`gir.build`）只在对应派生规则改变时递增。
 
 按 import 闭包裁剪内建模块在本实现中不成立，已按计划 5.4 的收缩规则移除裁剪逻辑并保留分块 schema。实测依据：裁掉未引用模块的 `hir.owners`、`checked.bodies`、`early.constants`、`gir_bodies` 后，`identity::collect` 的边界断言（现算内建定义数必须等于物化前缀定义数）报出 1386 对 1388——`checked.bodies` 与 `hir.owners` 是身份表与模型派生的输入，不是纯派生成分，删条目会改变编号空间；`gir_bodies` 与 owner 下标一一对齐，单独剪会让装载期 `gir_body(index)` 错位；`early.constants` 可按 `ConstKey.module` 独立过滤，但只此一项收益不足以抵消重映射风险。因此安装路径仍整块安装内建块，分块清单（`blocks` 的定义/owner 区间）在装载期照常校验，作为后续裁剪的位置前提保留。
 
@@ -105,9 +105,9 @@ A64 也仅安装 LIR 层确认未改写、且 `a64` 字段非空的实例，跳�
 
 正式发布构建的工作树状态必须是 clean。开发构建可以缓存，但 dirty 摘要必须覆盖实际修改内容，不能只使用布尔 `dirty`。`CompilerIdentity` 进入所有跨进程 action key；内部格式改变必须提高对应 schema 版本或改变源码摘要。
 
-## query 注册表
+## query 注册表 {#query-registry}
 
-query kind 使用固定 `u16` 编号和独立 schema 版本。当前注册表为：
+query kind 使用固定 `u16` 编号和独立 schema 版本。表中编号和名称来自 `QueryKind::all()`。文档测试逐项核对编号和名称，并对照编译器的版本常量检查 HIR lowering、类型检查、早期常量求值、generic GIR 构造、实例根收集与实例化的 schema。
 
 | 编号 | query | key | 可持久化结果 |
 |------|-------|-----|----------------|
@@ -117,12 +117,12 @@ query kind 使用固定 `u16` 编号和独立 schema 版本。当前注册表为
 | 4 | `Configure` | AST + target cfg | 启用项集合 |
 | 5 | `CollectDefinitions` | package | 定义表 |
 | 6 | `ResolveImports` | package | 模块绑定表（schema 2，公开项和再导出先于私有子模块检查） |
-| 7 | `LowerHir` | stable owner key | HIR owner |
-| 8 | `TypeCheck` | stable owner key | typeck 侧表 |
+| 7 | `LowerHir` | 类型检查结果指纹、入口、源码展开与物化前缀身份（schema 35） | 冻结 HIR 模块 |
+| 8 | `TypeCheck` | 源码路径与内容、配置、名称解析、comptime registry 与嵌入输入（schema 85） | `CheckedSemantics` |
 | 9 | `TraitSelection` | canonical obligation | impl selection |
 | 10 | `EvaluateEarlyComptime` | 源码、配置、名称、内建前缀、嵌入输入、registry 与已收敛整数位宽（schema 5） | 类型形成请求的结果和已定型的早期 comptime 值 |
-| 11 | `BuildGenericGir` | owner 单元依赖指纹（schema 43，域 `gugu-build-generic-gir-v2`） | generic GIR body（含 `large_copies`） |
-| 12 | `CollectMonoRoots` | 冻结 HIR + target/harness + runtime 执行根策略（schema 4） | executable 根与独立 record 根 |
+| 11 | `BuildGenericGir` | owner 单元依赖指纹（schema 44，域 `gugu-build-generic-gir-v2`） | generic GIR body（含 `large_copies`） |
+| 12 | `CollectMonoRoots` | 冻结 HIR + target/harness + runtime 执行根策略（schema 6） | executable 根与独立 record 根 |
 | 13 | `InstantiateGir` | 冻结 HIR + `MonoKey`（schema 18） | 单态化实例记录（包括变参尾部的具体存储类型） |
 | 14 | `LayoutOf` | stable concrete type key | 目标布局 |
 | 15 | `BuildLir` | `MonoKey` + consumed late-result fingerprint | 优化后 LIR + `PollSummary` |
@@ -144,7 +144,7 @@ query kind 使用固定 `u16` 编号和独立 schema 版本。当前注册表为
 
 新增 query kind 或改变 payload 编码必须更新 query registry revision；当前 revision 为 13，并把 GBC1 revision 纳入 `QueryKey`。旧 revision 的 action/query record 不得复用。编号 21--30 不得重用或改变既有编号含义。`registry_fingerprint()` 按编号升序编码 `(kind, name)`，经 `ActionInputs::set_query_registry` 进入 action key；`set_runtime_raw` 记录本次 action 消费的 raw 契约指纹。query 23 与 27 的 callable 身份是 `MonoKey`，不使用 owner 下标作为跨实例身份。
 
-`BuildGenericGir` 为每个冻结 HIR owner 构造一份 generic body，依赖 `LowerHir` schema 35 的模块指纹，缓存恢复时核对 owner 定义及其稳定键。`GirWorldV1` schema 8 在 fragment 之外保存 placement，指纹域为 `gugu-gir-world-v3`。`InstantiateGir` 仍从 HIR 收集调用边；可达 GIR 的隐含 runtime glue 需求在同一闭包固定点内补齐。generic GIR 指纹（含 placement）进入 action identity 与镜像计划，全程序分析仍消费放置前的 GIR 指纹。冻结之后按 `gir → mono → late → analysis → placement → summary` 执行。
+`BuildGenericGir` 为每个冻结 HIR owner 构造一份 generic body，依赖 `LowerHir` 的模块指纹，缓存恢复时核对 owner 定义及其稳定键。`GirWorldV1` schema 8 在 fragment 之外保存 placement，指纹域为 `gugu-gir-world-v3`。`InstantiateGir` 仍从 HIR 收集调用边；可达 GIR 的隐含 runtime glue 需求在同一闭包固定点内补齐。generic GIR 指纹（含 placement）进入 action identity 与镜像计划，全程序分析仍消费放置前的 GIR 指纹。冻结之后按 `gir → mono → late → analysis → placement → summary` 执行。
 
 ## query 状态机
 
@@ -257,7 +257,7 @@ reader 的已打开文件句柄就是 lease：Linux 即使被 unlink 仍从原 i
 ## Query engine 与对象存储
 
 `gugu-base::query` 落地 session 内 query engine 与编译对象存储（façade 再导出）：
-`QueryKind` 固定登记 1--30，`QueryKey` 使用 schema 与规范 key 形成域隔离摘要；每个
+`QueryKind` 的编号与名称见注册表，`QueryKey` 使用 schema 与规范 key 形成域隔离摘要；每个
 query cell 按 `Uncomputed -> Computing -> Complete/Failed/Cancelled` 转换，并以条件变量
 让并发请求共享唯一计算结果。成功结果保存不可变 payload、结果 fingerprint 和按稳定 key
 排序去重的直接依赖；失败与取消不会作为成功对象写入持久存储。
@@ -267,11 +267,11 @@ query cell 按 `Uncomputed -> Computing -> Complete/Failed/Cancelled` 转换，�
 kind、flags、schema、长度与 BLAKE3 payload 摘要，再把 payload 交给 verifier；损坏或 schema
 不匹配的对象会被移入 `quarantine/`，不可信字节不会交给 verifier 之外的 consumer。
 
-当前只提供可复用的 compiler 基础设施；action record、LRU 索引、清理命令和 target 物化尚未完整接入 CLI。
+这里的 `ObjectCache` 与上一节的 `ActionStore` 分属不同层次。CLI 的 `gugu cache verify` 检查 action 条目，不会逐个统计编译会话内的 query。成功的包构建会登记镜像 action，使用 `TargetView` 将产物写到目标目录。
 
 ## 单态化闭合与公共摘要 {#mono-closure-public-digest}
 
-`CollectMonoRoots`（12，schema 6）与 `InstantiateGir`（13，schema 18）已在
+`CollectMonoRoots` 与 `InstantiateGir` 已在
 `gugu_gir::mono` 落地。闭合发生在 `LowerHir` 冻结之后，
 与 generic GIR、late 和全程序分析同一管线：
 

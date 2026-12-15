@@ -33,6 +33,61 @@ fn docs_root() -> PathBuf {
         .join("docs/src")
 }
 
+#[test]
+fn cache_table_tracks_query_names_numbers_and_frontend_gir_schemas() {
+    use gugu_base::query::QueryKind;
+    use gugu_gir::{
+        gir::BUILD_SCHEMA, mono::instantiate::INSTANCE_SCHEMA, mono::roots::ROOTS_SCHEMA,
+    };
+    use gugu_sema::semantics::{
+        CHECKED_SCHEMA_VERSION, LOWER_SCHEMA, comptime::EARLY_SCHEMA_VERSION,
+    };
+
+    let page = fs::read_to_string(docs_root().join("internals/monomorphization-cache.md"))
+        .expect("读取编译缓存章节");
+    let section = page
+        .split_once("{#query-registry}")
+        .expect("缺少 query 注册表")
+        .1
+        .split("\n## ")
+        .next()
+        .unwrap();
+    let rows: Vec<_> = section
+        .lines()
+        .filter_map(|line| {
+            let mut cells = line.trim().strip_prefix('|')?.split('|').map(str::trim);
+            let id = cells.next()?.parse::<u16>().ok()?;
+            Some((
+                id,
+                cells.next().expect("query 名称"),
+                cells.next().expect("query key"),
+            ))
+        })
+        .collect();
+    let kinds = QueryKind::all();
+    assert_eq!(rows.len(), kinds.len(), "query 注册表行数");
+    for (kind, (id, name, key)) in kinds.into_iter().zip(rows) {
+        assert_eq!(id, kind as u16, "编号：{}", kind.name());
+        assert_eq!(name, format!("`{}`", kind.name()), "query {id}");
+        let schema = match kind {
+            QueryKind::LowerHir => LOWER_SCHEMA,
+            QueryKind::TypeCheck => CHECKED_SCHEMA_VERSION,
+            QueryKind::EvaluateEarlyComptime => EARLY_SCHEMA_VERSION,
+            QueryKind::BuildGenericGir => BUILD_SCHEMA,
+            QueryKind::CollectMonoRoots => ROOTS_SCHEMA,
+            QueryKind::InstantiateGir => INSTANCE_SCHEMA,
+            _ => continue,
+        };
+        let actual = key.split_once("schema ").and_then(|(_, tail)| {
+            tail.split(|c: char| !c.is_ascii_digit())
+                .next()?
+                .parse::<u32>()
+                .ok()
+        });
+        assert_eq!(actual, Some(schema), "{name} 的 key：{key}");
+    }
+}
+
 fn read(relative: &str) -> Vec<Block> {
     let text = fs::read_to_string(docs_root().join(relative))
         .unwrap_or_else(|error| panic!("{relative} 必须可读: {error}"));
