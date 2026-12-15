@@ -234,14 +234,24 @@ impl[K: Ord + StableOrd, V] BTreeEntry[K, V] {
 impl[K, V] Iter for BTreeMapIter[K, V] {
     type Item = (K, V)
     fn next(self: &Self) Option[(K, V)] {
-        while let Some(node) = self.pending {
-            self.stack = Some(new_frame(node, self.stack))
-            self.pending = node.left
+        // 只保存走向左子树后仍要返回的祖先。最左节点可直接产出，不必先压栈再弹出。
+        let node = match self.pending {
+            Some(start) => {
+                let current = start
+                while let Some(left) = current.left {
+                    self.stack = Some(new_frame(current, self.stack))
+                    current = left
+                }
+                current
+            },
+            None => {
+                let frame = self.stack?
+                self.stack = frame.next
+                frame.node
+            },
         }
-        let frame = match self.stack { None => return None, Some(frame) => frame }
-        self.stack = frame.next
-        self.pending = frame.node.right
-        Some((frame.node.key, frame.node.value))
+        self.pending = node.right
+        Some((node.key, node.value))
     }
 }
 impl[K, V] IntoIter for BTreeMapIter[K, V] {

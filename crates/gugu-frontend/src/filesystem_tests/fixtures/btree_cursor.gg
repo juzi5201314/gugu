@@ -1,0 +1,35 @@
+//! 有序遍历复制当前游标；进入左子树后复制也不共用推进状态。
+use std.collections.{BTreeMap, BTreeSet}
+use std.io.{println}
+
+fn main() {
+    let map = BTreeMap[int, string]::new()
+    let set = BTreeSet[int]::new()
+    for n in [4, 6, 2, 1, 7, 3, 5] {
+        _ = map.insert(n, f"v{n}")
+        _ = set.insert(n)
+    }
+    let cursor = map.iter()
+    let keys = set.iter()
+    if cursor.next() != Some((1, "v1")) || keys.next() != Some(1) { panic("first") }
+    let left = cursor
+    let copy = keys
+    for n in 2..5 {
+        if cursor.next() != Some((n, f"v{n}")) { panic("middle") }
+    }
+    let right = cursor
+    map.clear()
+    set.clear()
+    _ = map.insert(0, "new")
+    _ = set.insert(0)
+    for n in 2..8 {
+        if left.next() != Some((n, f"v{n}")) || copy.next() != Some(n) { panic("left") }
+    }
+    for n in 5..8 {
+        if right.next() != Some((n, f"v{n}")) { panic("right") }
+    }
+    if left.next().is_some() || copy.next().is_some() || right.next().is_some() { panic("end") }
+    let Some((key, value)) = cursor.next() else { panic("cursor") }
+    let Some(previous) = keys.next() else { panic("keys") }
+    println(key, ":", value, ":", previous, ":", map.len(), ":", set.len())
+}

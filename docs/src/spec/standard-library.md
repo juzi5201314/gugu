@@ -681,6 +681,8 @@ Set 的 `insert` 只在新增元素时返回 true，`remove` 只在实际删除�
 
 标准集合的 `iter()` 捕获创建时快照，产生元素的语义副本；Map 的 Item 是 `(K, V)`。Vec、HashMap、HashSet、BTreeMap、BTreeSet 创建迭代器的成本是 O(1)，之后通过任一集合别名插入、删除或替换值都不改变现有迭代器观察的键和值，每个快照元素恰好出现一次；这不递归复制元素内部的共享身份对象。内联 Small 容器和 LinkedList 创建迭代器时分别复制至多 N 个槽和当前全部节点值，以保持相同快照语义；因此它们的迭代器创建成本分别是 O(N) 上界和 O(len)。迭代器与集合可以同时存活，修改集合不会让 `next` panic，也不会让迭代结果弱一致。需要避免大值复制时使用 Map 的 `with_ref`、Map 的 `for_each_ref` 或 LinkedList 的 `for_each_ref`；这些 API 不改变 `iter()` 的 snapshot 语义。
 
+`BTreeMap` 和 `BTreeSet` 的迭代器按键升序产生快照中的成员。复制一个已经读取部分成员的游标，得到相同的未读后缀；推进副本不会消耗原游标。两者都不受后续清空或重新插入影响。
+
 集合返回的快照迭代器本身也实现 `IntoIter`。例如 `for value in queue.iter()` 可以直接遍历队列快照；如果先调用了 `cursor.next()`，再写 `for value in cursor`，循环就从剩余区间开始，不重新读取集合或重置位置。传入循环的是当前迭代器的值副本，原游标的位置不因循环而改变。此规则覆盖 `VecIter`、`DequeIter`、`BitSetIter`、`HashMapIter`、`HashSetIter`、`BTreeMapIter` 和 `BTreeSetIter`，不为用户自定义的 `Iter` 自动补充实现。
 
 SmallVec 的 N 必须是非负 comptime 整数。其 GC 对象内含 N 个连续内联槽，复制容器仍只复制共享身份句柄；元素超过 N 后溢出到堆 backing，别名、相等、修改和迭代语义不变。N 是调用方明确提供的小规模上界，不是运行时猜测阈值。

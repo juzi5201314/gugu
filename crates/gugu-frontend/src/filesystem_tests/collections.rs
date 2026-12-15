@@ -387,6 +387,14 @@ fn ordered_pops_update_aliases_and_preserve_snapshots_and_entries() {
 }
 
 #[test]
+fn ordered_cursors_copied_midway_advance_independently_over_the_old_tree() {
+    assert_eq!(
+        printed(include_str!("fixtures/btree_cursor.gg")),
+        "5:v5:2:1:1\n"
+    );
+}
+
+#[test]
 fn ordered_endpoints_read_the_live_root_without_comparing_or_removing_keys() {
     assert_eq!(
         printed(include_str!("fixtures/btree_endpoints.gg")),
