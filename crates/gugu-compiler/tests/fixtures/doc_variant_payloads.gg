@@ -8,7 +8,7 @@ pub enum Message[T] {
     Values(
         T,
         #[cfg(test)] bool,
-        #[cfg(not(test))][T; 2],
+        #[cfg(not(test))] [T; 2],
         (T, byte),
     ),
     /// 具名载荷。

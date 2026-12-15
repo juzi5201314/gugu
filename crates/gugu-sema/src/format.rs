@@ -71,7 +71,7 @@ pub fn format_source(path: impl AsRef<Path>, source: &str) -> Result<String, For
         });
     }
     let prefixes = prefix_positions(&parsed.arena);
-    let returns = return_delimiters(&parsed.arena, &buffer.tokens);
+    let spaced = spaced_delimiters(&parsed.arena, &buffer.tokens);
     let braces = brace_layout(&parsed.arena, &buffer.tokens, snapshot.content());
     let attr_lines = attribute_lines(&parsed.file, &parsed.arena, &buffer.tokens);
     Ok(render(
@@ -79,7 +79,7 @@ pub fn format_source(path: impl AsRef<Path>, source: &str) -> Result<String, For
         &buffer,
         &continued_values(&parsed.arena, &buffer),
         &prefixes,
-        &returns,
+        &spaced,
         &attr_lines,
         &braces,
     ))
@@ -125,9 +125,10 @@ fn prefix_positions(arena: &AstArena) -> Vec<u32> {
     positions
 }
 
-// 参数表后的 ( 和 [ 可能开始返回类型，也可能是调用或索引。只标记签名中的返回类型。
+// 只有返回类型和行内属性后的 ( 或 [ 需要与前一个右括号分开，
+// 调用和下标仍紧贴接收者。沿用语法树给出的属性边界，不扫描注释文本。
 // 单个类型外的括号不产生独立 Ty 节点，因此从类型起点回溯外层连续的左括号。
-fn return_delimiters(arena: &AstArena, tokens: &[Token]) -> Vec<u32> {
+fn spaced_delimiters(arena: &AstArena, tokens: &[Token]) -> Vec<u32> {
     let mut positions = Vec::new();
     let mut mark = |ret: Option<TyId>| {
         let Some(ty) = ret else { return };
@@ -153,6 +154,14 @@ fn return_delimiters(arena: &AstArena, tokens: &[Token]) -> Vec<u32> {
     for bound in &arena.bounds {
         if let BoundKind::Fn { ret, .. } = bound.kind {
             mark(ret);
+        }
+    }
+    for attr in &arena.attrs {
+        if let AttrKind::Outer { token_close, .. } = attr.kind
+            && let Some(next) = tokens.get(token_close as usize + 1)
+            && matches!(next.kind, TokenKind::LParen | TokenKind::LBracket)
+        {
+            positions.push(next.start);
         }
     }
     positions.sort_unstable();
@@ -405,7 +414,7 @@ fn render(
     buffer: &TokenBuffer,
     values: &[(u32, u32)],
     prefixes: &[u32],
-    returns: &[u32],
+    spaced: &[u32],
     attr_lines: &[u32],
     braces: &BraceLayout,
 ) -> String {
@@ -497,9 +506,9 @@ fn render(
             output.push('\n');
             line_start = true;
         }
-        let before_result = previous == Some(TokenKind::RParen)
+        let separate = matches!(previous, Some(TokenKind::RParen | TokenKind::RBracket))
             && matches!(token.kind, TokenKind::LParen | TokenKind::LBracket)
-            && returns.binary_search(&token.start).is_ok();
+            && spaced.binary_search(&token.start).is_ok();
         let after_receiver = previous == Some(TokenKind::RBrace)
             && matches!(token.kind, TokenKind::LParen | TokenKind::LBracket)
             && braces.receivers.binary_search(&previous_end).is_ok()
@@ -508,7 +517,7 @@ fn render(
                 .all(|item| item.kind == TriviaKind::Whitespace);
         if !line_start
             && !after_receiver
-            && (before_result || needs_space(previous, token.kind, after_prefix, leading))
+            && (separate || needs_space(previous, token.kind, after_prefix, leading))
         {
             output.push(' ');
         }
@@ -949,6 +958,40 @@ mod tests {
             (
                 &format!("use a.{{ab,{name}x}};"),
                 &format!("use a.{{\n    ab, {name}x\n}};\n"),
+            ),
+        ]);
+    }
+
+    #[test]
+    fn inline_attribute_delimiters_are_separate_from_their_values() {
+        assert_formats(&[
+            (
+                "enum Event{Code(#[cfg(true)][int;2]),Tuple(#[cfg(true)](int,byte))}",
+                "enum Event {\n    Code(#[cfg(true)] [int; 2]), Tuple(#[cfg(true)] (int, byte))\n}\n",
+            ),
+            (
+                "fn eval()[int;2]=#[cfg(true)][3,4]",
+                "fn eval() [int; 2] = #[cfg(true)] [3, 4]\n",
+            ),
+            (
+                "fn f(x:int)int=x\nfn main(){_ = f(#[cfg(true)](2+3))}",
+                "fn f(x: int) int = x\nfn main() {\n    _ = f(#[cfg(true)] (2 + 3))\n}\n",
+            ),
+            (
+                "enum A{Data(#[cfg(true)] /* keep */ [int;2],#[cfg(true)]/* tuple */ (int,byte))}",
+                "enum A {\n    Data(#[cfg(true)] /* keep */ [int; 2], #[cfg(true)] /* tuple */ (int, byte))\n}\n",
+            ),
+            (
+                "fn f()int=#[cfg(true)]#[allow(unused)](2+1)",
+                "fn f() int = #[cfg(true)] #[allow(unused)] (2 + 1)\n",
+            ),
+            (
+                "fn main(){let a=[[2,3],[4,5]];_ = a [0] [1]}",
+                "fn main() {\n    let a = [[2, 3], [4, 5]];\n    _ = a[0][1]\n}\n",
+            ),
+            (
+                "fn main(){let a=[fn(x:int) int=x];_ = a [0] (2)}",
+                "fn main() {\n    let a = [fn(x: int) int = x];\n    _ = a[0](2)\n}\n",
             ),
         ]);
     }
