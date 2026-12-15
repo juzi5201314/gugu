@@ -9,6 +9,16 @@ impl[T, E] Result[T, E] {
         match self { Ok(value) => value, Err(error) => fallback(error) }
     }
 
+    /// 转换 Ok 中的值，遇到 Err 时返回已求值的默认值。
+    pub fn map_or[U, F: Fn(T) U](self: Self, fallback: U, transform: F) U {
+        match self { Ok(value) => transform(value), Err(_) => fallback }
+    }
+
+    /// 按变体选择回调，只调用其中一个并直接返回其结果。
+    pub fn map_or_else[U, D: Fn(E) U, F: Fn(T) U](self: Self, fallback: D, transform: F) U {
+        match self { Ok(value) => transform(value), Err(error) => fallback(error) }
+    }
+
     /// 只转换成功值；失败时保留原错误。
     pub fn map[U, F: Fn(T) U](self: Self, transform: F) Result[U, E] {
         match self { Ok(value) => Ok(transform(value)), Err(error) => Err(error) }

@@ -127,6 +127,8 @@ trait Error {
 
 `unwrap_or_else` 只在缺值或失败时调用一次回退函数。`Option[T]` 接受 `fn() T`；`Result[T, E]` 接受 `fn(E) T`，回退函数收到 `Err` 中的错误。两种方法都按值接收容器并返回 `T`，不展开内层的 `Option` 或 `Result`。
 
+`map_or(default: U, f: fn(T) U)` 在 `Some(value)` 或 `Ok(value)` 上返回 `f(value)`，否则返回 `default`。默认实参在调用之前求值一次。若只想在缺值或失败时计算默认值，使用 `map_or_else(fallback, f)`：`None` 调用 `fallback()`，`Err(error)` 调用 `fallback(error)`，有值则调用 `f(value)`。两个回调返回相同的类型 `U`，只调用选中的那个一次，结果不再包进容器。
+
 若只需转换成功值，`Option[T]` 与 `Result[T, E]` 还提供以下固有方法。接收者为 `Some(value)` 或 `Ok(value)` 时只调用一次回调；遇到 `None` 或 `Err(error)` 时不调用回调，保留原来的缺失状态或错误值。
 
 | 接收者 | 方法 | 成功时的返回值 |

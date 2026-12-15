@@ -1,0 +1,57 @@
+//! 默认实参在转换前求值；惰性分支只运行一个回调。
+use std.io.{println}
+
+fn option_case() int {
+    let log = 0
+    let fallback = fn() int {
+        log = log * 10 + 1
+        7
+    }
+    let size = fn(word: string) int {
+        log = log * 10 + 2
+        word.len()
+    }
+    let yes = Some("茶")
+    let no: Option[string] = None
+    if yes.map_or(fallback(), size) != 3 || no.map_or(fallback(), size) != 7 {
+        return -1
+    }
+    if yes.map_or_else(fallback, size) != 3 || no.map_or_else(fallback, size) != 7 {
+        return -2
+    }
+    log
+}
+
+fn result_case() int {
+    let log = 0
+    let explain = fn(err: string) int {
+        log = log * 10 + 3
+        err.len()
+    }
+    let twice = fn(n: int) int {
+        log = log * 10 + 4
+        n * 2
+    }
+    let yes: Result[int, string] = Ok(21)
+    let no: Result[int, string] = Err("错误")
+    if yes.map_or(explain(""), twice) != 42 || no.map_or(explain("x"), twice) != 1 {
+        return -1
+    }
+    if yes.map_or_else(explain, twice) != 42 || no.map_or_else(explain, twice) != 6 {
+        return -2
+    }
+    log
+}
+
+fn nested() bool {
+    let item: Option[Option[int]] = Some(None)
+    let keep = fn(inner: Option[int]) Option[int] = inner
+    let failed: Result[bool, int] = Err(8)
+    let wrap = fn(n: int) Option[int] = Some(n)
+    let convert = fn(_: bool) Option[int] = None
+    item.map_or(Some(9), keep) == None && failed.map_or_else(wrap, convert) == Some(8)
+}
+
+fn main() {
+    println(option_case(), ":", result_case(), ":", nested())
+}

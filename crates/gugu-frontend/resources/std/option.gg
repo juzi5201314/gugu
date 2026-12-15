@@ -9,6 +9,16 @@ impl[T] Option[T] {
         match self { Some(value) => value, None => fallback() }
     }
 
+    /// 转换 Some 中的值，遇到 None 时返回已求值的默认值。
+    pub fn map_or[U, F: Fn(T) U](self: Self, fallback: U, transform: F) U {
+        match self { Some(value) => transform(value), None => fallback }
+    }
+
+    /// 按变体选择回调，只调用其中一个并直接返回其结果。
+    pub fn map_or_else[U, D: Fn() U, F: Fn(T) U](self: Self, fallback: D, transform: F) U {
+        match self { Some(value) => transform(value), None => fallback() }
+    }
+
     /// 只转换 Some 中的值；转换结果仍包在 Some 里。
     pub fn map[U, F: Fn(T) U](self: Self, transform: F) Option[U] {
         match self { Some(value) => Some(transform(value)), None => None }
