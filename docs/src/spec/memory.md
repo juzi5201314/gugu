@@ -80,6 +80,8 @@ ResourceCell 的受限 cleanup 完成后可以进入 raw owner return；租约�
 
 两类区域的 `new()` 与 `with_capacity(n)` 都产生可立即分配的句柄；完整模块路径、模块与类型项导入及其别名调用具有相同语义。`alloc(value)` 可以从值实参推断元素类型，返回的引用可直接解引用读取该值。该行为在 x86_64 与 aarch64 目标一致。
 
+也可以显式写出类型实参，例如 `arena.alloc::[int](41)`。这里的 `::` 不能省略：值后的 `[...]` 表示下标。
+
 ```text
 struct LocalArena
 

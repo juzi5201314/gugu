@@ -567,24 +567,25 @@ fn async_and_local_static_bodies_are_reachable_instances() {
     let source =
         "fn init() int = 7\nfn main() { let job = async { static S: int = init()\n S }\n _ = job }";
     let output = compile(&[("main.gg", source)], &crate::QueryEngine::new());
-    let task = output
+    // runtime.report 也定义了 init。三个实例都必须来自入口所在的模块。
+    let module = output.hir.module();
+    let main = module.definitions[module.entry.expect("夹具入口").index()].module;
+    let mut instances = output
         .mono
         .instances
         .iter()
+        .filter(|instance| module.definitions[instance.definition as usize].module == main);
+    let task = instances
+        .clone()
         .find(|instance| instance.kind == super::keys::MonoKind::Async)
         .expect("协程 body 必须进入实例图");
-    let init = output
-        .mono
-        .instances
-        .iter()
-        .find(|instance| instance.symbol == "init")
-        .unwrap();
-    // 运行时源里的 `pub const` 同样产生 static/const 初始化实例，因此按「调用夹具里 init 的
-    // 那一个」精确挑出局部 static 初始化器，而不是取第一个 StaticInit。
-    let initializer = output
-        .mono
-        .instances
-        .iter()
+    let init = instances
+        .clone()
+        .find(|instance| {
+            instance.kind == super::keys::MonoKind::Function && instance.symbol == "init"
+        })
+        .expect("夹具里的 init 必须进入实例图");
+    let initializer = instances
         .find(|instance| {
             instance.kind == super::keys::MonoKind::StaticInit
                 && instance.callees == vec![digest_of(&init.mono_key)]

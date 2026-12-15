@@ -773,10 +773,13 @@ fn declarations_enforce_visibility_and_initialization_domains() {
             .any(|error| error.code() == crate::DiagnosticCode::InvalidExpression)
     );
     let checked = frontend(&[("main.gg", "static A: int = B\nstatic B: int = 1\n#[coroutine_local] static C: int = C\n#[os_thread_local] static D: int = D\nfn main() {}")], &queries).unwrap();
+    // 标准库也有单字符常量；用模块身份而不是名称长度选择夹具。
+    let main = module_index(&checked, "main");
     let names: Vec<_> = checked
         .semantics
         .initialization
         .iter()
+        .filter(|init| init.definition.module == main)
         .map(|init| {
             let module = &checked.modules[init.definition.module];
             (
@@ -788,8 +791,6 @@ fn declarations_enforce_visibility_and_initialization_domains() {
                 init.kind,
             )
         })
-        // 运行时源自身也带 `pub const`（它们是初始化实例，但不是本用例的观察对象）。
-        .filter(|(name, _)| name.len() == 1)
         .collect();
     use crate::frontend::semantics::initialization::InitKind;
     assert_eq!(

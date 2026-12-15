@@ -146,6 +146,8 @@ comptime 的静态 callee 闭包得到；`cfg` 删除项不在集合中，而 `t
 具体接收者分别保留 vtable。泛型 body 的方法选择在类型实参闭合后重新确定，函数的
 comptime 值实参也参与实例身份；不能把仍带类型占位的声明当作已闭合实例。
 
+初始化顺序与调用边按声明所在的模块和定义身份区分。不同模块中同名的函数或常量不会合并为同一个初始化依赖。
+
 实例图闭合后，编译器冻结具体类型集合与稠密 `TypeId`，再执行只读该集合的 late
 comptime。`type_id_count()` 与 comptime `TypeId.as_int()` 不能反向参与类型形成、源码宏、
 impl 选择或可达性；完整限制见[编译期执行](comptime.md#early-and-late-comptime)。无法形成

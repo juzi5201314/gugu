@@ -1,0 +1,13 @@
+//! 含资源字段的类型不能放入不逐个析构的区域。
+use std.fs.{File}
+use std.mem.{LocalArena}
+
+struct WithRes {
+    cell: File
+}
+
+fn put(a: LocalArena, v: WithRes) {
+    _ = a.alloc::[WithRes](v)
+}
+
+fn main() {}
