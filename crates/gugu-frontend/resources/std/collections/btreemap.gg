@@ -115,6 +115,17 @@ impl[K: Ord + StableOrd, V] BTreeMap[K, V] {
         self.state.length = 0
     }
     fn writable(self: &Self) { if self.state.views != 0 { panic("map write during scoped view") } }
+    /// 读取最小键及其对应的值，不移除节点。
+    pub fn first_key_value(self: &Self) Option[(K, V)] {
+        let node = minimum(self.state.root?)
+        Some((node.key, node.value))
+    }
+    /// 读取最大键及其对应的值，不移除节点。
+    pub fn last_key_value(self: &Self) Option[(K, V)] {
+        let node = self.state.root?
+        while let Some(right) = node.right { node = right }
+        Some((node.key, node.value))
+    }
     pub fn get(self: &Self, key: &K) Option[V] {
         match find(self.state.root, key) { None => None, Some(node) => Some(node.value) }
     }

@@ -1,0 +1,70 @@
+//! 有序集合的端点取自当前根；读取不修改集合，不重新比较键。
+use std.collections.{BTreeMap, BTreeSet}
+use std.io.{println}
+
+fn current() int {
+    let map = BTreeMap[int, Option[int]]::new()
+    let alias = map
+    if map.first_key_value() != None || map.last_key_value() != None { return -1 }
+    _ = map.insert(2, Some(20))
+    if alias.first_key_value() != Some((2, Some(20))) || alias.last_key_value() != alias.first_key_value() { return -2 }
+    _ = map.insert(1, None)
+    _ = alias.insert(3, Some(30))
+    let old = map.iter()
+    let three = 3
+    _ = map.remove(&three)
+    _ = map.insert(2, Some(22))
+    if alias.first_key_value() != Some((1, None)) || alias.last_key_value() != Some((2, Some(22))) { return -3 }
+    let visits = 0
+    alias.for_each_ref(fn(_: &int, _: &Option[int]) {
+        if map.first_key_value() == Some((1, None)) && map.last_key_value() == Some((2, Some(22))) {
+            visits += 1
+        }
+    })
+    alias.clear()
+    if map.first_key_value() != None || map.last_key_value() != None { return -4 }
+    if old.next() != Some((1, None)) || old.next() != Some((2, Some(20))) || old.next() != Some((3, Some(30))) {
+        return -5
+    }
+    visits
+}
+
+struct Key { id: int, stamp: int, calls: &int }
+impl Eq for Key {
+    fn eq(self: &Self, other: &Self) bool = self.id == other.id
+}
+impl Ord for Key {
+    fn cmp(self: &Self, other: &Self) int {
+        *self.calls += 1
+        Ord::cmp(&other.id, &self.id)
+    }
+}
+// 仅 id 参与排序，计数不改变比较结果。
+unsafe impl StableOrd for Key {}
+
+fn reverse() int {
+    let calls = 0
+    let map = BTreeMap[Key, int]::new()
+    let keys = BTreeSet[Key]::new()
+    if keys.first().is_some() || keys.last().is_some() { return -1 }
+    for n in 1..4 {
+        let key = Key { id: n, stamp: n * 10, calls: &calls }
+        _ = map.insert(key, n)
+        _ = keys.insert(key)
+    }
+    _ = map.insert(Key { id: 3, stamp: 31, calls: &calls }, 99)
+    calls = 0
+    let Some((first, value)) = map.first_key_value() else { return -2 }
+    let Some((last, end)) = map.last_key_value() else { return -3 }
+    let Some(high) = keys.first() else { return -4 }
+    let Some(low) = keys.last() else { return -5 }
+    if calls != 0 || map.len() != 3 || keys.len() != 3 { return -6 }
+    if first.id != 3 || first.stamp != 30 || last.id != 1 || value != 99 || end != 1 {
+        return -7
+    }
+    high.id * 10 + low.id
+}
+
+fn main() {
+    println(current(), ":", reverse())
+}
