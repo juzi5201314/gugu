@@ -8,7 +8,7 @@ use super::{
 use crate::{Diagnostic, DiagnosticCode};
 use gugu_base::SharedTable;
 
-pub const SCHEMA_VERSION: u32 = 76;
+pub const SCHEMA_VERSION: u32 = 77;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CheckedSemantics {

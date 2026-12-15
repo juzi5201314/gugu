@@ -157,11 +157,14 @@ impl Checker<'_, '_> {
                     _ => None,
                 };
                 if args.len() != 1 {
-                    self.error(
-                        DiagnosticCode::InvalidExpression,
-                        "构造器实参数量不符",
-                        expr.span.clone(),
-                    );
+                    self.constructor_arity_error(1, args.len(), &expr.span);
+                    if let (Some(target), Some((&head, extra))) = (wanted, args.split_first()) {
+                        self.expression(head, Some(target));
+                        self.unmatched_constructor_arguments(extra);
+                    } else {
+                        // 错误的构造不会产生结果供外层推断；没有已知载荷目标时同样避免级联。
+                        self.unmatched_constructor_arguments(&args);
+                    }
                     return Ty::Error;
                 }
                 let value = self.expression(args[0], wanted);
@@ -235,6 +238,20 @@ impl Checker<'_, '_> {
         self.invoke(callee, ty, args, None, expected)
     }
 
+    fn constructor_arity_error(&mut self, expected: usize, given: usize, span: &Span) {
+        self.error(
+            DiagnosticCode::InvalidExpression,
+            format!("构造器实参数量不符：需要 {expected} 个，实际提供 {given} 个"),
+            span.clone(),
+        );
+    }
+
+    fn unmatched_constructor_arguments(&mut self, args: &[ExprId]) {
+        for &arg in args {
+            self.unmatched_argument(arg);
+        }
+    }
+
     pub(super) fn positional_constructor(
         &mut self,
         ty: Ty,
@@ -242,12 +259,18 @@ impl Checker<'_, '_> {
         args: &[ExprId],
         span: &Span,
     ) -> Ty {
-        if constructor.record || constructor.fields.len() != args.len() {
+        if constructor.record {
             self.error(
                 DiagnosticCode::InvalidExpression,
-                "构造器形状或实参数量不符",
+                "记录构造器不能按位置传参；请用 `{ 字段名: 值 }` 初始化",
                 span.clone(),
             );
+            self.unmatched_constructor_arguments(args);
+            return ty;
+        }
+        let required = constructor.fields.len();
+        if required != args.len() {
+            self.constructor_arity_error(required, args.len(), span);
         }
         for (&arg, field) in args.iter().zip(&constructor.fields) {
             if !field.public && self.model.def_module(&ty) != Some(self.module) {
@@ -258,6 +281,9 @@ impl Checker<'_, '_> {
                 );
             }
             self.expression(arg, Some(&field.ty));
+        }
+        if args.len() > required {
+            self.unmatched_constructor_arguments(&args[required..]);
         }
         ty
     }

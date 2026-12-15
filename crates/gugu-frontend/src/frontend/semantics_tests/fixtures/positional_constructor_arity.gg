@@ -1,0 +1,39 @@
+//! 构造器的形状错误、实参数量和无关表达式错误分别报告。
+struct Count(int)
+struct Point { x: int, y: bool }
+enum Form { Pair(int, bool), Label { value: int }, Stop }
+
+fn main() {
+    _ = Count()
+    _ = Count(1, 2)
+    _ = Count(1, missing)
+    _ = Point(1, true)
+    _ = Point(false, unknown)
+    _ = Form::Pair(1)
+    _ = Form::Pair(1, true, y)
+    _ = Form::Label(false)
+    _ = Form::Label(bad)
+    _ = Form::Stop(unseen)
+    _ = Some()
+    _ = Some(m, n)
+    _ = Option[int]::Some(p, q)
+    _ = Ok(a, b)
+    _ = Err(z, w)
+    _ = Result[int, bool]::Ok(false, extra)
+}
+fn unsupplied() {
+    _ = Some(None, 1)
+    _ = Ok(None, true)
+    _ = Err(None, None)
+    _ = Point(None, None)
+    _ = Count(1, None)
+    let v: Option[int] = Some(false, 1)
+    _ = v
+}
+fn nested() {
+    _ = Count(1, { let n = None; 4 })
+}
+fn outer() {
+    let v = None
+    _ = Count(1, v)
+}
