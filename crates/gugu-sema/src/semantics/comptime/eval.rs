@@ -527,13 +527,12 @@ impl Model<'_> {
                 }
                 Ok(Ty::Unit)
             }
-            ExprKind::Tuple(elements) if elements.len == 0 => Ok(Ty::Unit),
-            ExprKind::Tuple(elements) => elements
-                .as_slice(&self.modules[module].arena.expr_ids)
-                .iter()
-                .map(|&item| self.constant_type_scoped(module, item, stack, locals, lexical))
-                .collect::<Result<Vec<_>, _>>()
-                .map(Ty::Tuple),
+            ExprKind::Tuple(elements) => {
+                let parts = self.modules[module].active_exprs(elements)
+                    .map(|item| self.constant_type_scoped(module, item, stack, locals, lexical))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(if parts.is_empty() { Ty::Unit } else { Ty::Tuple(parts) })
+            }
             ExprKind::Repeat { elem, count } => {
                 let element = self.constant_type_scoped(module, elem, stack, locals, lexical)?;
                 // 长度求值继承当前依赖链，显式类型与函数调用也不能切断循环检测。
@@ -1045,13 +1044,16 @@ impl Model<'_> {
             ExprKind::Call { callee, args, .. } => {
                 self.call_value(module, expression, callee, args, state)
             }
-            ExprKind::Tuple(elements) if elements.len == 0 => Ok(ConstantValue::Unit),
             ExprKind::Tuple(elements) => {
                 let cached = std::cell::OnceCell::new();
                 let hint = Hint::Group(&hint, expression, &cached);
                 let elements =
                     self.hinted_values(module, elements, state, |i| Hint::Element(&hint, i))?;
-                Ok(ConstantValue::Tuple(elements))
+                Ok(if elements.is_empty() {
+                    ConstantValue::Unit
+                } else {
+                    ConstantValue::Tuple(elements)
+                })
             }
             ExprKind::Array(elements) => {
                 let cached = std::cell::OnceCell::new();
@@ -1328,16 +1330,15 @@ impl Model<'_> {
         state: &mut EvalState,
         hint: impl Fn(usize) -> Hint<'h>,
     ) -> EvalResult<Vec<ConstantValue>> {
-        state.alloc(
-            u64::from(elements.len).saturating_mul(64),
-            &self.modules[module].file.eof_span,
-        )?;
-        elements
-            .as_slice(&self.modules[module].arena.expr_ids)
-            .iter()
-            .enumerate()
-            .map(|(i, &element)| self.hinted_value(module, element, state, hint(i)))
-            .collect()
+        let parsed = &self.modules[module];
+        let active = parsed.active_exprs(elements);
+        let count = active.clone().count();
+        state.alloc((count as u64).saturating_mul(64), &parsed.file.eof_span)?;
+        let mut values = Vec::with_capacity(count);
+        for (i, element) in active.enumerate() {
+            values.push(self.hinted_value(module, element, state, hint(i))?);
+        }
+        Ok(values)
     }
 
     /// 复用当前求值状态求整数操作数；局部绑定与 fuel 账本保持共享。
@@ -1894,15 +1895,16 @@ impl Model<'_> {
         if let Some(target) =
             self.constant_conversion_type(module, callee, &mut state.const_stack)?
         {
-            let [argument] = args.as_slice(&arena.expr_ids) else {
+            let mut active = self.modules[module].active_exprs(args);
+            let (Some(argument), None) = (active.next(), active.next()) else {
                 return Err(self.fail(module, expression, "类型转换需要一个实参"));
             };
-            let value = self.value(module, *argument, state)?;
+            let value = self.value(module, argument, state)?;
             let unsigned = matches!((&value, &target), (ConstantValue::Int(_), Ty::Float(_)))
                 && matches!(
                     self.constant_type_scoped(
                         module,
-                        *argument,
+                        argument,
                         &mut state.const_stack,
                         &mut Vec::new(),
                         true
@@ -2020,7 +2022,7 @@ impl Model<'_> {
             "std.src.column" => 2,
             _ => return Ok(None),
         };
-        if args.len != 0 {
+        if self.modules[module].active_exprs(args).next().is_some() {
             return Err(self.fail(module, expression, "std.src 源位置查询不接收参数"));
         }
         Ok(Some(match kind {

@@ -97,6 +97,18 @@ impl ParsedModule {
             })
     }
 
+    // 按原表达式 ID 查配置，过滤后的顺序才对应元素或形参位置。
+    pub(crate) fn active_exprs(
+        &self,
+        exprs: ast::AstRange<ast::ExprId>,
+    ) -> impl Iterator<Item = ast::ExprId> + Clone + '_ {
+        exprs
+            .as_slice(&self.arena.expr_ids)
+            .iter()
+            .copied()
+            .filter(|&id| self.configured.expr_active(id))
+    }
+
     pub fn local_path(&self) -> &str {
         self.package.as_ref().map_or(self.path.as_str(), |package| {
             self.path

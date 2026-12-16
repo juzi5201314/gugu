@@ -154,22 +154,28 @@ impl Model<'_> {
                     .map(|arm| arm.body),
                 stack,
             ),
-            ExprKind::Tuple(items) if items.len != 0 => items
-                .as_slice(&arena.expr_ids)
-                .iter()
-                .map(|&item| self.type_evidence(module, item, stack))
-                .collect::<Result<_, _>>()
-                .map(Evidence::Tuple),
+            ExprKind::Tuple(items) => {
+                let parts = self.modules[module]
+                    .active_exprs(items)
+                    .map(|item| self.type_evidence(module, item, stack))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(if parts.is_empty() {
+                    Evidence::Fixed(Ty::Unit)
+                } else {
+                    Evidence::Tuple(parts)
+                })
+            }
             ExprKind::Array(items) => {
-                let items = items.as_slice(&arena.expr_ids);
-                let item = if items.is_empty() {
+                let items = self.modules[module].active_exprs(items);
+                let count = items.clone().count();
+                let item = if count == 0 {
                     Evidence::MissingElement(expr)
                 } else {
-                    self.common_evidence(module, expr, items.iter().copied(), stack)?
+                    self.common_evidence(module, expr, items, stack)?
                 };
                 Ok(Evidence::Array(
                     Box::new(item),
-                    ArrayLength::Known(items.len() as u64),
+                    ArrayLength::Known(count as u64),
                 ))
             }
             ExprKind::Repeat { elem, count } => {

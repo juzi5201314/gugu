@@ -72,10 +72,7 @@ impl Checker<'_, '_> {
             ExprKind::For { pat, iter, body } => self.array_init_for(id, pat, iter, body),
             ExprKind::Tuple(items) => {
                 let mut ts = Vec::new();
-                for &id in items.as_slice(&self.arena().expr_ids) {
-                    if !self.model.modules[self.module].configured.expr_active(id) {
-                        continue;
-                    }
+                for id in self.model.modules[self.module].active_exprs(items) {
                     let t = self.expression(
                         id,
                         match expected {
@@ -97,10 +94,7 @@ impl Checker<'_, '_> {
                     _ => None,
                 };
                 let mut n = 0;
-                for &id in items.as_slice(&self.arena().expr_ids) {
-                    if !self.model.modules[self.module].configured.expr_active(id) {
-                        continue;
-                    }
+                for id in self.model.modules[self.module].active_exprs(items) {
                     let ty = self.expression(id, element.as_ref());
                     element = Some(ty);
                     n += 1;

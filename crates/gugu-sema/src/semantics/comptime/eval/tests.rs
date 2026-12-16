@@ -187,6 +187,36 @@ fn constant_shifts_use_sibling_types_before_evaluating_the_selected_branch() {
 }
 
 #[test]
+fn configured_expression_lists_compact_positions_and_drop_inactive_types() {
+    for (expr, expected) in [
+        ("[1, #[cfg(false)] 9, 3][1]", 3),
+        ("[1, #[cfg(true)] 9, 3][1]", 9),
+        ("(1, #[cfg(false)] missing(), 3).1", 3),
+        (
+            "(if true { (1, #[cfg(false)] false, 3) } else { (2, 4) }).1",
+            3,
+        ),
+        (
+            "(if true { [1, #[cfg(false)] false, 3] } else { [2, 4] })[1]",
+            3,
+        ),
+        ("plus(1, #[cfg(false)] 9, 2)", 3),
+        ("int(#[cfg(false)] missing(), 3)", 3),
+    ] {
+        let source = format!("fn plus(a: int, b: int) int = a + b\nconst OUTPUT = {expr}");
+        assert_eq!(
+            evaluate_last_constant(&source).unwrap(),
+            ConstantValue::Int(expected),
+            "{expr}"
+        );
+    }
+    assert_eq!(
+        evaluate_last_constant("const OUTPUT = (#[cfg(false)] 9,)").unwrap(),
+        ConstantValue::Unit
+    );
+}
+
+#[test]
 fn constant_group_hints_distinguish_missing_and_explicit_integer_widths() {
     for body in [
         "let x = if true { $ } else { 0 }; x",

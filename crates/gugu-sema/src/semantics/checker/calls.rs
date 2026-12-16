@@ -78,12 +78,7 @@ impl Checker<'_, '_> {
         expected: Option<&Ty>,
     ) -> Ty {
         let expr = &self.arena().exprs[callee.0 as usize];
-        let args: Vec<_> = args
-            .as_slice(&self.arena().expr_ids)
-            .iter()
-            .copied()
-            .filter(|&id| self.model.modules[self.module].configured.expr_active(id))
-            .collect();
+        let args: Vec<_> = self.model.modules[self.module].active_exprs(args).collect();
         if let Some(result) = self.conversion(callee, &args) {
             return result;
         }

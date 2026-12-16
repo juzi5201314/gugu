@@ -85,6 +85,30 @@ fn main() {
 }
 
 #[test]
+fn configured_lists_keep_array_lengths_and_source_calls_early() {
+    let source = r#"fn plus(a: int, b: int) int = a + b
+const N = [1, #[cfg(false)] type_id_count(), 3][1]
+const M = (1, #[cfg(false)] type_id_count(), 3).1
+const K = plus(1, #[cfg(false)] type_id_count(), 2)
+comptime source {
+    let n = plus(1, #[cfg(false)] 9, 2)
+    std.syntax.parse_items(f"const GENERATED: int = {n}")
+}
+fn main() {
+    let a: [int; 3] = [1; N]
+    let b: [int; 3] = [1; M]
+    let c: [int; 3] = [1; K]
+    let d: [int; 3] = [1; GENERATED]
+    _ = (a, b, c, d)
+}"#;
+    let queries = QueryEngine::new();
+    for _ in 0..2 {
+        frontend(&[("main.gg", source)], &queries)
+            .expect("禁用的表达式不得占据列表位置或引入晚期依赖");
+    }
+}
+
+#[test]
 fn imported_constant_calls_survive_length_requests_and_query_reuse() {
     use comptime::eval::ConstantValue;
     let queries = QueryEngine::new();

@@ -52,7 +52,7 @@ impl Model<'_> {
                 }
             }
             ExprKind::Call { callee, args, .. } => {
-                children.extend_from_slice(args.as_slice(&arena.expr_ids));
+                children.extend(self.modules[module].active_exprs(args));
                 let mut base = callee;
                 while let ExprKind::TypeApp { base: inner, .. } | ExprKind::Paren(inner) =
                     arena.exprs[base.0 as usize].kind
@@ -145,7 +145,7 @@ impl Model<'_> {
             ExprKind::Repeat { elem, count } => children.extend([elem, count]),
             ExprKind::Range { start, end } => children.extend([start, end]),
             ExprKind::Tuple(items) | ExprKind::Array(items) => {
-                children.extend_from_slice(items.as_slice(&arena.expr_ids))
+                children.extend(self.modules[module].active_exprs(items))
             }
             ExprKind::Struct { fields, .. } => {
                 for field in fields.as_slice(&arena.field_exprs) {
