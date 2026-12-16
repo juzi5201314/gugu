@@ -1,5 +1,5 @@
 use super::*;
-use crate::ast::{ExprId, ItemId, ItemKind, StmtId};
+use crate::ast::{ExprId, ExprKind, ItemId, ItemKind, PatKind, StmtId, StmtKind};
 use crate::hir::Location;
 use std::collections::BTreeSet;
 
@@ -13,6 +13,7 @@ pub(super) fn collect(
     model: &Model<'_>,
     names: &NameResolution,
     checked: &CheckedSemantics,
+    sources: &SourceMap,
 ) -> References {
     // 模块与项编号是稠密 arena 下标，引用位与对应表严格等长。
     let mut used = References {
@@ -25,13 +26,21 @@ pub(super) fn collect(
             .collect(),
     };
     public_imports(model, names, &mut used);
+    // 派生实现的调用与定义共用一个位置，不是用户脚本。
+    let mut scripts = sources
+        .expansions()
+        .iter()
+        .filter(|record| record.macro_call() != record.macro_definition())
+        .map(|record| record.macro_definition())
+        .collect::<Vec<_>>();
+    scripts.sort_unstable_by_key(|span| source_start(&Location::from_span(span)));
     for (id, module) in model
         .modules
         .iter()
         .enumerate()
         .filter(|(_, m)| !m.builtin && m.configured.module_active())
     {
-        module_paths(model, id, module, checked, &mut used);
+        module_paths(model, id, module, checked, &scripts, &mut used);
     }
     method_traits(model, names, checked, &mut used);
     used
@@ -59,6 +68,7 @@ fn module_paths(
     id: usize,
     module: &ParsedModule,
     checked: &CheckedSemantics,
+    scripts: &[&Span],
     used: &mut References,
 ) {
     let mut locals = checked
@@ -72,6 +82,7 @@ fn module_paths(
                 .map(source_start)
         })
         .collect::<Vec<_>>();
+    script_locals(model, id, scripts, &mut locals);
     locals.sort_unstable();
     let excluded = excluded_ranges(module);
     for path in &module.arena.paths {
@@ -144,6 +155,52 @@ fn method_traits(
     }
 }
 
+// 独立脚本不生成普通函数体的槽位。按展开时记录的脚本范围，仅补齐
+// 脚本自身的模式绑定与路径读取，不能把外层运行时局部变量带入脚本。
+fn script_locals(
+    model: &Model<'_>,
+    id: usize,
+    scripts: &[&Span],
+    locals: &mut Vec<(u32, u32, u32)>,
+) {
+    let module = &model.modules[id];
+    let file = module.file.eof_span.file().as_u32();
+    let first = scripts.partition_point(|span| span.file().as_u32() < file);
+    if scripts
+        .get(first)
+        .is_none_or(|span| span.file().as_u32() != file)
+    {
+        return;
+    }
+
+    let start = |span: &Span| source_start(&Location::from_span(span));
+    let enclosing = |span: &Span| {
+        let key = start(span);
+        let at = scripts.partition_point(|body| start(body) <= key);
+        scripts[..at]
+            .last()
+            .copied()
+            .filter(|body| body.contains(span))
+    };
+    // 解析器为单名模式也分配路径，声明点本身不引用同名模块项。
+    for pat in &module.arena.pats {
+        if matches!(pat.kind, PatKind::Ident(_)) && enclosing(&pat.span).is_some() {
+            locals.push(start(&pat.span));
+        }
+    }
+    for (index, expr) in module.arena.exprs.iter().enumerate() {
+        let expression = ExprId(index as u32);
+        if let ExprKind::Path(path) = expr.kind
+            && module.configured.expr_active(expression)
+            && let Some(body) = enclosing(&expr.span)
+            && let Some(binding) = model.constant_path_binding(id, expression, path)
+            && body.contains(binding)
+        {
+            locals.push(start(&module.arena.paths[path.0 as usize].span));
+        }
+    }
+}
+
 fn source_start(location: &Location) -> (u32, u32, u32) {
     (location.source, location.expansion, location.start)
 }
@@ -157,8 +214,12 @@ fn excluded_ranges(module: &ParsedModule) -> Vec<Location> {
             .iter()
             .enumerate()
             .filter(|(i, item)| {
-                !module.configured.item_active(ItemId(*i as u32))
-                    || matches!(item.kind, ItemKind::Use(_))
+                // 列表拼接后只停用宏外壳，实际执行过的脚本仍然贡献引用。
+                match item.kind {
+                    ItemKind::Use(_) => true,
+                    ItemKind::SourceMacro { body } => !module.configured.expr_active(body),
+                    _ => !module.configured.item_active(ItemId(*i as u32)),
+                }
             })
             .map(|(_, item)| Location::from_span(&item.span)),
     );
@@ -177,7 +238,10 @@ fn excluded_ranges(module: &ParsedModule) -> Vec<Location> {
             .stmts
             .iter()
             .enumerate()
-            .filter(|(i, _)| !module.configured.stmt_active(StmtId(*i as u32)))
+            .filter(|(i, stmt)| match stmt.kind {
+                StmtKind::SourceMacro { body } => !module.configured.expr_active(body),
+                _ => !module.configured.stmt_active(StmtId(*i as u32)),
+            })
             .map(|(_, stmt)| Location::from_span(&stmt.span)),
     );
     ranges.extend(

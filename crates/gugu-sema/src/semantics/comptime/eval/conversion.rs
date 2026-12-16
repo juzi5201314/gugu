@@ -82,10 +82,21 @@ impl Model<'_> {
         expression: ExprId,
         path: crate::ast::PathId,
     ) -> bool {
-        self.plain_root_name(module, path).is_some_and(|name| {
-            self.lexical_constant_binding(module, expression, name)
-                .is_ok_and(|binding| binding.is_some())
-        })
+        self.constant_path_binding(module, expression, path)
+            .is_some()
+    }
+
+    pub(in crate::semantics) fn constant_path_binding(
+        &self,
+        module: usize,
+        expression: ExprId,
+        path: crate::ast::PathId,
+    ) -> Option<&crate::Span> {
+        let name = self.plain_root_name(module, path)?;
+        let (pat, _) = self
+            .lexical_constant_binding(module, expression, name)
+            .ok()??;
+        Some(&self.modules[module].arena.pats[pat.0 as usize].span)
     }
 
     // 条件链右侧只看已经完成的 let 段；同名绑定按从右到左的顺序查找。

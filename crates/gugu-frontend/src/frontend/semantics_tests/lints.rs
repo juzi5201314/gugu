@@ -272,6 +272,75 @@ fn dead_code_still_checks_user_and_macro_helpers_in_the_entry_module() {
 }
 
 #[test]
+fn source_macro_scripts_keep_references_after_list_splicing() {
+    let found = diagnostics(
+        r#"//! 只有项和语句位置的脚本调用这些辅助函数和导入。
+#![forbid(dead_code)]
+#![forbid(unused)]
+use std.src.{line as source_line}
+struct Pair { x: int }
+fn helper() int = 3
+fn step() int = 1
+comptime source {
+    let helper = Pair { x: helper() }
+    std.syntax.parse_items(f"const GENERATED: int = {helper.x}")
+}
+fn main() {
+    let step = 7
+    _ = step
+    comptime source {
+        let n = step() + source_line()
+        std.syntax.parse_source(f"let generated = {n}")
+    }
+    _ = generated + GENERATED
+}"#,
+    );
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn script_bindings_only_shadow_names_within_their_own_scope() {
+    use crate::DiagnosticCode::{DeadCode, Unused};
+
+    let found = diagnostics(
+        r#"//! 脚本内的同名绑定和禁用脚本本身不构成对模块名的引用。
+use std.src.{line as source_line}
+fn helper() int = 5
+fn omitted() int = 2
+fn disabled() int = 1
+#[cfg(false)] comptime source { _ = omitted()
+    std.syntax.parse_items("")
+}
+comptime source {
+    #[cfg(false)] let ignored = disabled()
+    let helper = 3
+    std.syntax.parse_items(f"const GENERATED: int = {helper}")
+}
+fn main() {
+    let value = comptime source {
+        let source_line = 4
+        std.syntax.parse_expr(f"{source_line}")
+    }
+    _ = GENERATED + value
+}"#,
+    );
+    assert_eq!(found.len(), 4, "{found:?}");
+    for (code, name) in [
+        (Unused, "source_line"),
+        (DeadCode, "helper"),
+        (DeadCode, "omitted"),
+        (DeadCode, "disabled"),
+    ] {
+        assert!(
+            found
+                .iter()
+                .any(|d| d.code() == code && d.message().contains(&format!("`{name}`"))),
+            "{found:?}"
+        );
+    }
+}
+
+#[test]
 fn explicit_calls_count_callees_and_type_arguments_but_not_cfg_removed_calls() {
     let active = diagnostics(include_str!(
         "../../filesystem_tests/fixtures/explicit_calls.gg"

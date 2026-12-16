@@ -77,6 +77,8 @@ query 依赖，不靠可变的全局 phase 回跳：
 
 引用统计先按文件、展开身份合并禁用节点的范围。形参和 `match`、`select` 分支以整个节点为界：参数类型和构造器模式的路径未必有独立的表达式编号，只排除表达式会漏掉这些路径。
 
+源码宏的项、语句在列表拼接后不再参与下一轮展开，但脚本体的配置位仍区分已展开与被删除。引用统计读取展开记录中的脚本范围，按文件、展开身份和位置定位脚本，并用常量求值器的词法绑定查询排除脚本内的同名绑定；外围函数的运行时局部槽不进入脚本。此过程不重新求值，也不依赖生成函数是否保留。
+
 `abstract_analysis` 在 `LowerHir` 冻结之后消费 generic GIR body。当前管线为
 `BuildGenericGir` → `mono::close` → `late::run` → `attach_fragments` →
 `WholeProgramAnalysis` → `EscapeAndPlacement` → `PublicFunctionSummary`。

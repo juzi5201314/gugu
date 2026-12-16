@@ -16,7 +16,7 @@ pub(super) fn collect(
 ) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     locals(model, checked, sources, &mut diagnostics);
-    let references = references::collect(model, names, checked);
+    let references = references::collect(model, names, checked, sources);
     imports(model, names, sources, &references, &mut diagnostics);
     declarations(model, names, sources, &references, entry, &mut diagnostics);
     module_names(model, sources, &mut diagnostics);
