@@ -1,0 +1,82 @@
+//! 分区点是首个不满足谓词的相对下标；查找过程不消费原来的游标。
+use std.collections.{Deque, SmallVec}
+use std.io.{println}
+
+fn vector() int {
+    let values = Vec[int]::new()
+    for i in 0..65 {
+        values.push(i / 3)
+    }
+    let it = values.iter()
+    if it.next() != Some(0) || it.next_back() != Some(21) {
+        return -1
+    }
+    let alias = values
+    let calls = 0
+    let first = values.partition_point(fn(v: int) bool {
+        calls += 1
+        alias.clear()
+        v < 7
+    })
+    if first != 21 || calls == 0 || calls > 7 || !values.is_empty() {
+        return -2
+    }
+    let start = it.partition_point(fn(v: int) bool = v < 7)
+    let end = it.partition_point(fn(v: int) bool = v <= 7)
+    if start != 20 || end != 23 {
+        return -3
+    }
+    if it.next() != Some(0) || it.next_back() != Some(21) {
+        return -4
+    }
+    end - start
+}
+
+fn queue() int {
+    let values = Deque[int]::new()
+    for i in 0..9 {
+        values.push_front(8 - i)
+        values.push_back(9 + i)
+    }
+    let it = values.iter()
+    if values.partition_point(fn(v: int) bool = v < 9) != 9 {
+        return -1
+    }
+    if it.next() != Some(0) || it.next_back() != Some(17) {
+        return -2
+    }
+    values.clear()
+    if it.partition_point(fn(v: int) bool = v < 4) != 3 {
+        return -3
+    }
+    if it.partition_point(fn(v: int) bool = v < 15) != 14 {
+        return -4
+    }
+    if it.next() != Some(1) || it.next_back() != Some(16) {
+        return -5
+    }
+    it.partition_point(fn(v: int) bool = v < 9)
+}
+
+fn optional() int {
+    let items = SmallVec[Option[int], 2]::new()
+    let absent = fn(v: Option[int]) bool = v.is_none()
+    if items.partition_point(absent) != 0 {
+        return -1
+    }
+    items.push(None)
+    items.push(None)
+    let before = items.iter()
+    let n = items.partition_point(fn(v: Option[int]) bool {
+        items.push(Some(2))
+        v.is_none()
+    })
+    if n != 2 || before.partition_point(absent) != 2 {
+        return -2
+    }
+    items.partition_point(absent)
+}
+
+fn main() {
+    println(vector(), ":", queue(), ":", optional())
+}

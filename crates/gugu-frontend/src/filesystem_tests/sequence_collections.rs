@@ -595,6 +595,15 @@ fn snapshot_cursor_indices_follow_the_unread_range_from_both_ends() {
 }
 
 #[test]
+fn partition_points_follow_snapshot_order_without_consuming_unread_values() {
+    check_iterator_cases(
+        include_str!("fixtures/partition_points.gg"),
+        &[("vector", 3), ("queue", 7), ("optional", 2)],
+        &[],
+    );
+}
+
+#[test]
 fn bitset_snapshot_keeps_order_across_missing_words_and_high_bits() {
     check_iterator_cases(
         include_str!("fixtures/bitset_scan.gg"),

@@ -193,6 +193,9 @@ impl[T] Vec[T] {
     }
     /// 清空所有别名可见的元素；已有迭代器仍可读取旧根。
     pub fn clear(self: &Self) { self.truncate(0) }
+    /// 在满足谓词的前缀之后定位分界下标，按调用时的快照二分查找。
+    pub fn partition_point[F: Fn(T) bool](self: &Self, predicate: F) int =
+        self.iter().partition_point(predicate)
     pub fn iter(self: &Self) VecIter[T] = VecIter {
         root: self.state.root, front: self.state.root, back: self.state.root,
         // int 非负下标只需 0 到 20 层。
@@ -423,6 +426,18 @@ impl[T] VecIter[T] {
         // 在加上起点之前检查相对下标，极大的偏移也只返回 None。
         if offset < 0 || offset >= self.len() { return None }
         lookup(self.root, uint(self.level), uint(self.index + offset))
+    }
+    /// 在未读快照中查找首个不满足谓词的相对下标，不改变两端位置。
+    pub fn partition_point[F: Fn(T) bool](self: Self, predicate: F) int {
+        let low = 0
+        let high = self.len()
+        while low < high {
+            let mid = low + (high - low) / 2
+            let Some(value) = self.get(mid) else { panic("快照缺少区间内的元素") }
+            if predicate(value) { low = mid + 1 }
+            else { high = mid }
+        }
+        low
     }
     // 从旧根的末尾向前读，按正序一次建好每个目标页。只在构造完毕后发布新根。
     fn reversed_page(self: &Self, level: uint, length: int) &VecPage[T] {

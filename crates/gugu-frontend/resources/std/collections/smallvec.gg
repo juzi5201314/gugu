@@ -178,6 +178,9 @@ impl[T, comptime N: int] SmallVec[T, N] {
     }
     /// 清空集合，保留旧迭代快照。
     pub fn clear(self: &Self) { self.truncate(0) }
+    /// 在满足谓词的前缀之后定位分界下标，按调用时的快照二分查找。
+    pub fn partition_point[F: Fn(T) bool](self: &Self, predicate: F) int =
+        self.iter().partition_point(predicate)
     pub fn iter(self: &Self) VecIter[T] {
         match self.state.heap {
             Some(values) => values.iter(),

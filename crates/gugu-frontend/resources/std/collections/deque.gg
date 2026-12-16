@@ -80,6 +80,9 @@ impl[T] Deque[T] {
         }
         first
     }
+    /// 在满足谓词的前缀之后定位分界下标，按调用时的快照二分查找。
+    pub fn partition_point[F: Fn(T) bool](self: &Self, predicate: F) int =
+        self.iter().partition_point(predicate)
     pub fn iter(self: &Self) DequeIter[T] = DequeIter {
         front: self.state.front.iter(), back: self.state.back.iter(),
     }
@@ -95,6 +98,18 @@ impl[T] DequeIter[T] {
         let split = self.front.len()
         if offset < split { self.front.get(split - 1 - offset) }
         else { self.back.get(offset - split) }
+    }
+    /// 在未读快照中查找首个不满足谓词的相对下标，不改变两端位置。
+    pub fn partition_point[F: Fn(T) bool](self: Self, predicate: F) int {
+        let low = 0
+        let high = self.len()
+        while low < high {
+            let mid = low + (high - low) / 2
+            let Some(value) = self.get(mid) else { panic("快照缺少区间内的元素") }
+            if predicate(value) { low = mid + 1 }
+            else { high = mid }
+        }
+        low
     }
     /// 从快照尾部取出下一个元素；与 next 共享剩余区间。
     pub fn next_back(self: &Self) Option[T] {
