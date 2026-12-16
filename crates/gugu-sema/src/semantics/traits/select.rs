@@ -4,6 +4,8 @@ use super::{Implementation, Member, MemberKind, Method, Obligation, TraitRef};
 use crate::Diagnostic;
 use std::collections::BTreeMap;
 
+mod arguments;
+
 /// 选中实现的下标与关联绑定。
 type SelectedImpl = Option<(usize, BTreeMap<String, Ty>)>;
 
@@ -245,6 +247,7 @@ impl Model<'_> {
             match self.match_trait_arguments(
                 &candidate.arguments,
                 &interface.arguments,
+                &implementation.parameters,
                 &mut bindings,
                 assumptions,
                 stack,
@@ -305,6 +308,7 @@ impl Model<'_> {
                     .match_trait_arguments(
                         &candidate.arguments,
                         &interface.arguments,
+                        &implementation.parameters,
                         &mut bindings,
                         assumptions,
                         stack,
@@ -360,20 +364,6 @@ impl Model<'_> {
         Ok(selected)
     }
 
-    fn match_trait_arguments(
-        &self,
-        pattern: &[Ty],
-        concrete: &[Ty],
-        bindings: &mut BTreeMap<String, Ty>,
-        assumptions: &[Obligation],
-        stack: &mut ProofStack,
-    ) -> Result<bool, Diagnostic> {
-        let arguments = pattern
-            .iter()
-            .map(|ty| self.normalize_inner(&substitute(ty, bindings), assumptions, stack))
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(match_list(&arguments, concrete, bindings))
-    }
     pub(super) fn forbids_float_remainder(&self, ty: &Ty, interface: &TraitRef) -> bool {
         let definition = &self.traits.interfaces[interface.id];
         definition.definition.is_none()

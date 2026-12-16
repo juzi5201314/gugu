@@ -914,6 +914,19 @@ fn compatible_and_blanket_bounds_still_require_method_disambiguation() {
 }
 
 #[test]
+fn caller_parameters_cannot_prove_fixed_trait_arguments_or_lengths() {
+    assert_semantic_errors(
+        include_str!("fixtures/trait_argument_scope_invalid.gg"),
+        &[
+            (11, 5, "Box[X] 不满足 trait Single[int]"),
+            (12, 5, "Box[X] 不满足 trait Repeated[(int, bool, int)]"),
+            (13, 5, "Box[X] 不满足 trait Repeated[(int, X, bool)]"),
+            (21, 5, "Slots[L] 不满足 trait Shape[([int; 3], [int; 2])]"),
+        ],
+    );
+}
+
+#[test]
 fn rejected_projection_candidate_does_not_hide_a_valid_concrete_impl() {
     frontend(
         &[(

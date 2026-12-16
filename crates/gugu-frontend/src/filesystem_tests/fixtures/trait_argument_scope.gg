@@ -1,0 +1,52 @@
+//! 调用方形参与 impl 的形参分别绑定，不能因重名而捕获。
+use std.io.{println}
+
+fn first_two[I: Iter](source: I) int = source.take(2).count()
+fn observed[I: Iter, F: Fn(I::Item)](source: I, visit: F) int = source.inspect(visit).count()
+fn kept[I: Iter, F: Fn(I::Item) bool](source: I, keep: F) int = source.filter(keep).count()
+
+fn calls() int {
+    let data = [1, 2, 3, 4]
+    let source = Vec[int]::from_slice(&data).iter()
+    let sum = 0
+    let seen = observed(source, fn(n: int) { sum += n })
+    let even = kept(source, fn(n: int) bool = n % 2 == 0)
+    first_two(source) * 1000 + seen * 100 + even * 10 + sum
+}
+
+struct Box[T] { value: T }
+trait Single[A] {}
+trait Repeated[A] {}
+impl[T] Single[T] for Box[T] {}
+impl[T, U] Repeated[(U, T, U)] for Box[T] {}
+
+fn single[A, B: Single[A]](value: B) { _ = value }
+fn repeat[A, B: Repeated[A]](value: B) { _ = value }
+fn nested[T](x: Box[Option[T]]) int {
+    single::[Option[T], Box[Option[T]]](x)
+    if x.value.is_some() { 1 } else { 0 }
+}
+fn mixed[U](x: Box[U]) int {
+    repeat::[(int, U, int), Box[U]](x)
+    2
+}
+
+struct Slots[comptime N: int] { data: [int; N] }
+trait Shape[A] {}
+impl[comptime N: int, comptime M: int] Shape[([int; N], [int; M])] for Slots[N] {}
+fn shape[A, B: Shape[A]](value: B) { _ = value }
+fn width[comptime M: int](x: Slots[M]) int {
+    shape::[([int; M], [int; 2]), Slots[M]](x)
+    x.data.len()
+}
+
+fn wrappers() int {
+    let left = Box[Option[bool]] { value: Some(true) }
+    let right = Box[bool] { value: true }
+    let array = Slots[3] { data: [4, 5, 6] }
+    nested(left) * 100 + mixed(right) * 10 + width(array)
+}
+
+fn main() {
+    println(calls(), ":", wrappers())
+}

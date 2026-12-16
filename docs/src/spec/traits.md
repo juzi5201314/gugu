@@ -255,6 +255,8 @@ impl Vec[T] {
 
 调用方与 impl 中的泛型参数各自独立，即使同名也不能互相捕获。例如在 `fn inspect[T](value: &Option[T])` 中选择 `impl[T] Trait for &T` 时，实现参数绑定为完整的 `Option[T]`，其中的 `T` 仍指调用方参数。
 
+这条规则也适用于 trait 的实参和归一化后的关联类型。例如 `fn count_two[I: Iter](source: I) int = source.take(2).count()` 中的 `I` 改用其它名称不改变结果。一个实现中只出现在 trait 实参里的参数仍可由这些实参确定，但不能把调用方尚未确定的类型或数组长度当作实现的新参数来匹配。
+
 ```text
 impl Dim for [int; 4] {
     const N = 4

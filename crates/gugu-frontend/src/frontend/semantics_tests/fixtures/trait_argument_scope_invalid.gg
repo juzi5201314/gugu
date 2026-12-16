@@ -1,0 +1,23 @@
+//! 调用方的类型和长度必须保持原来的含义。
+struct Box[T] { value: T }
+trait Single[A] {}
+trait Repeated[A] {}
+impl[T] Single[T] for Box[T] {}
+impl[T, U] Repeated[(U, T, U)] for Box[T] {}
+fn single[A, B: Single[A]](value: B) { _ = value }
+fn repeat[A, B: Repeated[A]](value: B) { _ = value }
+
+fn wrong[X](x: Box[X]) {
+    single::[int, Box[X]](x)
+    repeat::[(int, bool, int), Box[X]](x)
+    repeat::[(int, X, bool), Box[X]](x)
+}
+
+struct Slots[comptime N: int] { data: [int; N] }
+trait Shape[A] {}
+impl[comptime N: int, comptime M: int] Shape[([int; N], [int; M])] for Slots[N] {}
+fn shape[A, B: Shape[A]](value: B) { _ = value }
+fn mismatch[comptime L: int](x: Slots[L]) {
+    shape::[([int; 3], [int; 2]), Slots[L]](x)
+}
+fn main() {}

@@ -19,6 +19,15 @@ fn iterator_adapters_are_lazy_generic_and_preserve_snapshots() {
 }
 
 #[test]
+fn trait_arguments_keep_nested_callers_and_infer_only_unbound_parameters() {
+    check_iterator_cases(
+        include_str!("fixtures/trait_argument_scope.gg"),
+        &[("calls", 2430), ("wrappers", 123)],
+        &[],
+    );
+}
+
+#[test]
 fn inspecting_items_is_lazy_and_visiting_stops_at_the_first_absence() {
     check_iterator_cases(
         include_str!("fixtures/iter_observe.gg"),
