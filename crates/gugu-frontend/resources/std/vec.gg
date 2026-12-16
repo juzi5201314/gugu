@@ -121,6 +121,12 @@ impl[T] Vec[T] {
         self.state.level = level
         self.state.length = length
     }
+    /// 颠倒已有元素的次序；所有别名指向同一状态，旧迭代器仍保留原来的根。
+    pub fn reverse(self: &Self) {
+        if self.len() < 2 { return }
+        let original = self.iter()
+        self.state.root = original.reversed_page(self.state.level, self.len())
+    }
     /// 交换两个已存在的位置。任一下标越界则返回 false，且不修改集合。
     pub fn swap(self: &Self, a: int, b: int) bool {
         let Some(left) = self.get(a) else { return false }
@@ -408,6 +414,26 @@ fn retain_prefix[T](root: &VecPage[T], level: uint, kept: uint, old: uint) &VecP
     }
 }
 impl[T] VecIter[T] {
+    // 从旧根的末尾向前读，按正序一次建好每个目标页。只在构造完毕后发布新根。
+    fn reversed_page(self: &Self, level: uint, length: int) &VecPage[T] {
+        if level == 0 {
+            let slots: [Option[T]; 8] = [None; 8]
+            for i in 0..length { slots[i] = self.next_back() }
+            let page: VecPage[T] = VecPage::Leaf(slots)
+            return &page
+        }
+        let branches: [Option[&VecPage[T]]; 8] = [None; 8]
+        let stride = int(uint(1) << (level * 3))
+        let remaining = length
+        for slot in 0..8 {
+            if remaining == 0 { break }
+            let count = if remaining > stride { stride } else { remaining }
+            branches[slot] = Some(self.reversed_page(level - 1, count))
+            remaining -= count
+        }
+        let page: VecPage[T] = VecPage::Branch(branches)
+        &page
+    }
     pub fn next_back(self: &Self) Option[T] {
         if self.index >= self.length { return None }
         self.length -= 1

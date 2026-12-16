@@ -253,6 +253,15 @@ fn ordered_vector_edits_preserve_prefix_suffix_and_existing_snapshots() {
 }
 
 #[test]
+fn reversing_sequences_preserves_aliases_old_snapshots_and_element_identity() {
+    check_iterator_cases(
+        include_str!("fixtures/sequence_reverse.gg"),
+        &[("vector", 9), ("compact", 2), ("queue", 5957)],
+        &[],
+    );
+}
+
+#[test]
 fn vector_swaps_and_unordered_removal_preserve_snapshots_and_nested_options() {
     check_iterator_cases(
         include_str!("fixtures/vec_swaps.gg"),

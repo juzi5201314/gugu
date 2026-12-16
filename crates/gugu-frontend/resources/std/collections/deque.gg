@@ -26,6 +26,12 @@ impl[T] Deque[T] {
     }
     pub fn len(self: &Self) int = self.state.front.len() + self.state.back.len()
     pub fn is_empty(self: &Self) bool = self.len() == 0
+    /// 两半的存储方向相反，交换两个句柄即可颠倒整个队列。
+    pub fn reverse(self: &Self) {
+        let front = self.state.front
+        self.state.front = self.state.back
+        self.state.back = front
+    }
     /// 同时清空两端，已有的双端迭代快照保持原内容。
     pub fn clear(self: &Self) {
         self.state.front.clear()

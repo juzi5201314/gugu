@@ -1,0 +1,91 @@
+//! 反转共享句柄不影响旧迭代快照，也不改变嵌套值或引用。
+use std.collections.{Deque, SmallVec}
+use std.io.{println}
+
+fn vector() int {
+    let xs = Vec[int]::new()
+    for i in 0..9 {
+        xs.push(i)
+    }
+    let alias = xs
+    let original = xs.iter()
+    alias.reverse()
+    let reversed = xs.iter()
+    if xs.first() != Some(8) || xs.last() != Some(0) {
+        return -1
+    }
+    xs.reverse()
+    for i in 0..9 {
+        if original.next() != Some(i) || reversed.next_back() != Some(i) {
+            return -2
+        }
+        if alias.get(i) != Some(i) {
+            return -3
+        }
+    }
+    xs.len()
+}
+
+fn compact() int {
+    let items: [Option[int]; 3] = [Some(1), None, Some(3)]
+    let small = SmallVec[Option[int], 3]::from_slice(&items)
+    let peer = small
+    let inline = small.iter()
+    peer.reverse()
+    if small.first() != Some(Some(3)) || small.get(1) != Some(None) {
+        return -1
+    }
+    peer.push(None)
+    let spilled = peer.iter()
+    small.reverse()
+    if peer.first() != Some(None) || peer.last() != Some(Some(3)) {
+        return -2
+    }
+    peer.truncate(2)
+    small.reverse()
+    if peer.first() != Some(Some(1)) || peer.last() != Some(None) {
+        return -3
+    }
+    if inline.next() != Some(Some(1)) || spilled.next() != Some(Some(3)) {
+        return -4
+    }
+    if spilled.next_back() != Some(None) {
+        return -5
+    }
+    peer.len()
+}
+
+fn queue() int {
+    let a = 2
+    let b = 3
+    let c = 4
+    let q = Deque[&int]::new()
+    q.push_back(&b)
+    q.push_front(&a)
+    q.push_back(&c)
+    let copy = q
+    let old = q.iter()
+    copy.reverse()
+    let Some(head) = q.pop_front() else {
+        return -1
+    }
+    let Some(tail) = copy.pop_back() else {
+        return -2
+    }
+    q.push_front(&a)
+    copy.reverse()
+    let Some(first) = old.next() else {
+        return -3
+    }
+    let Some(current) = q.front() else {
+        return -4
+    }
+    a = 5
+    b = 7
+    c = 9
+    *first * 1000 + *head * 100 + *tail * 10 + *current
+}
+
+fn main() {
+    println(vector(), ":", compact(), ":", queue())
+}

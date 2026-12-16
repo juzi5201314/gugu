@@ -567,13 +567,15 @@ Vec、Deque、BinaryHeap、LinkedList、BitSet、SmallVec 和全部 Map/Set 都�
 
 `Vec` 和 `SmallVec` 都提供 `swap(a: int, b: int) -> bool` 和 `swap_remove(index: int) -> Option[T]`。`swap` 交换两个已有元素，两个下标相同且有效时也返回 `true`。`swap_remove` 删除并返回指定元素，若删除的不是末项，就把末项移到空出的位置，不保证原顺序。任一下标为负或越界时，分别返回 `false` 或 `None`，不改变集合。有效元素自身为 `None` 时，删除结果是 `Some(None)`。这两种操作都不调用元素的 `clone`，别名能看到修改，先前创建的快照保持原顺序。
 
+`Vec`、`SmallVec` 和 `Deque` 的 `reverse()` 将元素次序颠倒，不返回新集合。长度不变，原来下标为 i 的元素移到 `len() - 1 - i`。空集合和单元素集合保持不变。所有别名可见新次序，已有快照继续按原次序读取。反转不调用元素的 `Clone`，也不改变引用的指向。
+
 `Vec.extend_from_slice(values: &[T])` 按顺序把切片中的元素追加到当前集合，与逐项 `push` 的结果相同。它按元素的传值规则复制，不保留源槽；空切片不改变集合。所有别名都能看到新内容，之前创建的迭代器仍以原来的长度和顺序读取。追加后长度超过 int 范围时先 panic，不追加部分元素。
 
 `Vec.truncate(n)` 保留前 n 项，丢弃后面的元素，超过当前长度时不填充或扩展；n 为负数时立即 panic，包括空集合。`Vec.clear()` 等价于 `truncate(0)`。两者都不返回元素；所有别名立即观察到新长度，先前的迭代快照仍观察旧内容。
 
 `Vec.resize(n: int, value: T)` 把长度调整为 n。负数立即 panic；缩短时等同于 `truncate(n)`，原有前缀不变。增长时用 `value` 填满新增位置。实参照常求值一次，元素按传值规则复制，不要求 `Clone`，也不调用元素的 `clone`。修改单个位置不影响其它位置，但复制的引用或集合句柄仍指向原对象。所有别名观察到新长度；已有迭代快照不变。
 
-`Deque[T]` 提供 `new`、`from_slice`、`extend_from_slice`、`len`、`is_empty`、`get`、`contains`、`set`、`front`、`back`、`push_front`、`push_back`、`pop_front`、`pop_back`、`clear` 与 `iter`。下标从队首开始；查询、写入和空队列弹出沿用 Vec 的 Option/bool 契约。迭代从队首到队尾。`DequeIter.next_back()` 从同一快照的队尾取出元素，与 `next()` 共用剩余区间，可以交替调用。两端都不会重复已取出的元素；相遇后两个方法都持续返回 `None`。从一端连续添加再从另一端逐项取出，得到的顺序与添加顺序相同。弹出时不调用元素的 `Clone`，也不影响先前的快照。
+`Deque[T]` 提供 `new`、`from_slice`、`extend_from_slice`、`len`、`is_empty`、`get`、`contains`、`set`、`front`、`back`、`push_front`、`push_back`、`pop_front`、`pop_back`、`reverse`、`clear` 与 `iter`。下标从队首开始；查询、写入和空队列弹出沿用 Vec 的 Option/bool 契约。迭代从队首到队尾。`DequeIter.next_back()` 从同一快照的队尾取出元素，与 `next()` 共用剩余区间，可以交替调用。两端都不会重复已取出的元素；相遇后两个方法都持续返回 `None`。从一端连续添加再从另一端逐项取出，得到的顺序与添加顺序相同。弹出时不调用元素的 `Clone`，也不影响先前的快照。
 
 用 `Deque[T]::from_slice(values)` 创建队列时，切片的第一项在队首。`extend_from_slice(values)` 把切片依次追加到队尾，相当于按顺序多次 `push_back`。两者按传值规则复制元素，不保留源槽，也不调用元素的 `Clone`。空切片不增加任何元素；追加后长度超过 int 范围时先 panic。原有别名看到追加结果，已有迭代器仍读取原来的快照。
 
@@ -589,7 +591,7 @@ Vec、Deque、BinaryHeap、LinkedList、BitSet、SmallVec 和全部 Map/Set 都�
 
 复制已部分读取的 `BitSet` 游标，会保留当前字里未读的成员以及后面的各字。两个副本独立推进。例如集合包含 0、16、17、63、769 时，读完 0 和 16 后复制游标，两个游标都会按顺序读到 17、63、769，即使原集合随后被清空。
 
-`SmallVec[T, N]` 提供与 Vec 一致的 `new`、`from_slice`、`extend_from_slice`、`len`、`is_empty`、`first`、`last`、`contains`、`get`、`set`、`insert`、`remove`、`swap`、`swap_remove`、`push`、`pop`、`resize`、`truncate`、`clear`、`iter` 与 IntoIter。容量 N 可以为零，第一次超过 N 时迁移全部已有元素；迁移后所有别名仍观察同一集合，先前创建的内联或堆快照保持原内容。复制内联前缀只包含当前长度内的元素，不调用 `clone`。例如 `SmallVec[Option[int], 9]` 里的 `None` 是有效元素，不表示快照结束。
+`SmallVec[T, N]` 提供与 Vec 一致的 `new`、`from_slice`、`extend_from_slice`、`len`、`is_empty`、`first`、`last`、`contains`、`get`、`set`、`insert`、`remove`、`swap`、`reverse`、`swap_remove`、`push`、`pop`、`resize`、`truncate`、`clear`、`iter` 与 IntoIter。容量 N 可以为零，第一次超过 N 时迁移全部已有元素；迁移后所有别名仍观察同一集合，先前创建的内联或堆快照保持原内容。复制内联前缀只包含当前长度内的元素，不调用 `clone`。例如 `SmallVec[Option[int], 9]` 里的 `None` 是有效元素，不表示快照结束。
 
 `SmallVec.resize(n, value)` 与 `Vec.resize` 一样，缩短时只保留前缀，增长时按传值规则填充新位置；负长度会 panic。填充值实参只求值一次，不要求元素实现 `Clone`。增长到恰好 N 时仍能使用内联槽；已迁移的集合即使缩回 N 以内，也不再迁回内联存储。
 

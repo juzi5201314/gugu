@@ -118,6 +118,17 @@ impl[T, comptime N: int] SmallVec[T, N] {
         self.state.length -= 1
         removed
     }
+    /// 内联时直接交换活动槽；已经迁移的集合仍保留在堆上。
+    pub fn reverse(self: &Self) {
+        if let Some(values) = self.state.heap { values.reverse(); return }
+        let length = self.len()
+        for i in 0..length / 2 {
+            let j = length - i - 1
+            let first = self.state.slots[i]
+            self.state.slots[i] = self.state.slots[j]
+            self.state.slots[j] = first
+        }
+    }
     /// 交换两个已存在的位置。任一下标越界则返回 false，且不修改集合。
     pub fn swap(self: &Self, a: int, b: int) bool {
         let Some(left) = self.get(a) else { return false }

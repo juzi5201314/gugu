@@ -34,6 +34,8 @@
 
 要交换两个位置，用 `values.swap(0, 2)`。若 `values` 起初是 2、3、4，交换后变为 4、3、2。如果只想删除某个位置，不要求保序，可以接着调用 `values.swap_remove(0)`；得到 `Some(4)`，末项 2 补到开头，集合变为 2、3。`Vec` 和 `SmallVec` 都支持这两种操作。
 
+要颠倒全部元素，直接调用 `values.reverse()`。例如对 2、3、4、5 操作后，读到 5、4、3、2。这个方法也适用于 `SmallVec` 和 `Deque`，不需要把结果赋回 `values`。
+
 ## 有序集合：查看或取走两端
 
 `BTreeMap` 按键排序，与插入顺序无关。只看下一项用 `first_key_value()`，要把它取出就用 `pop_first()`；另一端对应 `last_key_value()` 和 `pop_last()`。这四个方法在空表上都返回 `None`。
