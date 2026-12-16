@@ -458,6 +458,38 @@ fn unused_does_not_require_reads_in_abstract_signatures() {
 }
 
 #[test]
+fn naming_points_at_the_selected_identifier_even_alongside_dead_code() {
+    use crate::DiagnosticCode::{DeadCode, NonScreamingCase, NonSnakeCase, NonUpperCamelCase};
+
+    let source = include_str!("../fixtures/naming_spans.gg");
+    let found = diagnostics(source);
+    let mut sites = found
+        .iter()
+        .map(|diagnostic| {
+            assert_eq!(diagnostic.severity(), Severity::Warning);
+            let span = diagnostic.span().expect("声明诊断精确定位到名称");
+            let name = &source[span.start() as usize..span.end() as usize];
+            (span.line(), span.column(), diagnostic.code(), name)
+        })
+        .collect::<Vec<_>>();
+    sites.sort_unstable();
+    assert_eq!(
+        sites,
+        [
+            (3, 8, DeadCode, "bad_record"),
+            (3, 8, NonUpperCamelCase, "bad_record"),
+            (4, 5, NonSnakeCase, "GoodField"),
+            (9, 6, DeadCode, "Mixed"),
+            (11, 5, NonUpperCamelCase, "bad_variant"),
+            (12, 15, NonSnakeCase, "GoodField"),
+            (14, 4, DeadCode, "BadCall"),
+            (14, 4, NonSnakeCase, "BadCall"),
+            (15, 7, NonScreamingCase, "small_value"),
+        ]
+    );
+}
+
+#[test]
 fn naming_levels_apply_to_fields_and_variants() {
     let found = diagnostics(
         "#![deny(non_snake_case, non_upper_camel_case)]\n\

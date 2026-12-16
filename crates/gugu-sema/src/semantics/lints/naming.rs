@@ -20,7 +20,7 @@ pub(super) fn check(
     out: &mut Vec<Diagnostic>,
     code: DiagnosticCode,
     name: &str,
-    span: Span,
+    span: impl FnOnce() -> Span,
 ) {
     let bare = name.trim_start_matches('_');
     let valid = bare.is_empty()
@@ -33,6 +33,7 @@ pub(super) fn check(
             _ => unreachable!("命名 lint 闭集"),
         };
     if !valid {
-        emit(module, sources, out, code, name, span);
+        // 只有不合规的名称才需要在语法树中定位标识符。
+        emit(module, sources, out, code, name, span());
     }
 }

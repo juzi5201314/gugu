@@ -84,7 +84,7 @@ fn locals(
             } else {
                 DiagnosticCode::NonSnakeCase
             };
-            naming::check(module, sources, diagnostics, code, &origin.name, span);
+            naming::check(module, sources, diagnostics, code, &origin.name, || span);
         }
     }
 }
@@ -107,14 +107,9 @@ fn declarations(
         };
         let span = names.definition_span(index);
         if let Some(code) = naming::kind(definition.kind) {
-            naming::check(
-                module,
-                sources,
-                diagnostics,
-                code,
-                name,
-                name_span(module, name, span),
-            );
+            naming::check(module, sources, diagnostics, code, name, || {
+                name_span(module, name, span)
+            });
         }
         if is_dead(model, definition, span, references, entry) {
             emit(
@@ -142,7 +137,7 @@ fn module_names(model: &Model<'_>, sources: &SourceMap, diagnostics: &mut Vec<Di
                 diagnostics,
                 DiagnosticCode::NonSnakeCase,
                 name,
-                module.file.eof_span.clone(),
+                || module.file.eof_span.clone(),
             );
         }
     }

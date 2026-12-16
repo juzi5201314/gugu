@@ -1,0 +1,16 @@
+//! 名称诊断显示实际声明处的名字。
+#![allow(missing_docs)]
+struct bad_record {
+    GoodField: int,
+    #[cfg(false)] Disabled: int,
+    #[allow(non_snake_case)] Kept: int,
+    ok: int,
+}
+enum Mixed {
+    #[cfg(false)] hidden,
+    bad_variant,
+    Payload { GoodField: int },
+}
+fn BadCall() {}
+const small_value: int = 4
+fn main() {}
