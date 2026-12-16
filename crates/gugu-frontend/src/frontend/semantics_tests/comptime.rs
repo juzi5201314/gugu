@@ -62,6 +62,29 @@ fn main() {
 }
 
 #[test]
+fn configured_match_uses_the_same_arms_for_array_lengths_and_source_scripts() {
+    let source = r#"fn size() int = match 1 {
+    0 => 2,
+    #[cfg(false)] 1 => type_id_count(),
+    _ => 3,
+}
+comptime source {
+    let n = match 1 { 0 => 2, #[cfg(false)] 1 => 9, _ => 3 }
+    std.syntax.parse_items(f"const GENERATED: int = {n}")
+}
+const N = size()
+fn main() {
+    let a: [int; 3] = [1; N]
+    let b: [int; 3] = [1; GENERATED]
+    _ = (a, b)
+}"#;
+    let queries = QueryEngine::new();
+    for _ in 0..2 {
+        frontend(&[("main.gg", source)], &queries).expect("编译期匹配必须先删除未启用的分支");
+    }
+}
+
+#[test]
 fn imported_constant_calls_survive_length_requests_and_query_reuse() {
     use comptime::eval::ConstantValue;
     let queries = QueryEngine::new();

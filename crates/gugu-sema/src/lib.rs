@@ -83,6 +83,20 @@ impl ParsedModule {
             })
     }
 
+    pub(crate) fn active_match_arms(
+        &self,
+        arms: ast::AstRange<ast::MatchArm>,
+    ) -> impl Iterator<Item = &ast::MatchArm> {
+        arms.as_slice(&self.arena.match_arms)
+            .iter()
+            .enumerate()
+            .filter_map(move |(i, arm)| {
+                self.configured
+                    .match_arm_active(arms.start as usize + i)
+                    .then_some(arm)
+            })
+    }
+
     pub fn local_path(&self) -> &str {
         self.package.as_ref().map_or(self.path.as_str(), |package| {
             self.path

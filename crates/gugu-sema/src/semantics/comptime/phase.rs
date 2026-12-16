@@ -137,7 +137,7 @@ impl Model<'_> {
             ExprKind::For { iter, body, .. } => children.extend([iter, body]),
             ExprKind::Match { scrutinee, arms } => {
                 children.push(scrutinee);
-                for arm in arms.as_slice(&arena.match_arms) {
+                for arm in self.modules[module].active_match_arms(arms) {
                     children.push(arm.body);
                     children.extend(arm.guard);
                 }

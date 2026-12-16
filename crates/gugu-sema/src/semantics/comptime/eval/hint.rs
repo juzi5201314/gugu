@@ -116,11 +116,8 @@ fn untyped_number(
             ..
         } => untyped(then_block) && untyped(other),
         ExprKind::Match { arms, .. } => {
-            arms.len != 0
-                && arms
-                    .as_slice(&model.modules[module].arena.match_arms)
-                    .iter()
-                    .all(|arm| untyped(arm.body))
+            let mut active = model.modules[module].active_match_arms(arms).peekable();
+            active.peek().is_some() && active.all(|arm| untyped(arm.body))
         }
         ExprKind::Binary { lhs, rhs, op } => {
             !comparison::is_comparison(op)

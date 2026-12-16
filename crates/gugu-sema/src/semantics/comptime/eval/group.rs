@@ -149,7 +149,9 @@ impl Model<'_> {
             ExprKind::Match { arms, .. } => self.common_evidence(
                 module,
                 expr,
-                arms.as_slice(&arena.match_arms).iter().map(|arm| arm.body),
+                self.modules[module]
+                    .active_match_arms(arms)
+                    .map(|arm| arm.body),
                 stack,
             ),
             ExprKind::Tuple(items) if items.len != 0 => items

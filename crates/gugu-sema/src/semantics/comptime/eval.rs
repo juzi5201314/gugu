@@ -1387,9 +1387,8 @@ impl Model<'_> {
         state: &mut EvalState,
         hint: Hint<'_>,
     ) -> EvalResult<ConstantValue> {
-        let arena = &self.modules[module].arena;
         let scrutinee = self.value(module, scrutinee, state)?;
-        for arm in arms.as_slice(&arena.match_arms) {
+        for arm in self.modules[module].active_match_arms(arms) {
             let selected = state.with_scope(|state| {
                 if self.match_pattern(module, arm.pat, &scrutinee, state)?
                     && arm

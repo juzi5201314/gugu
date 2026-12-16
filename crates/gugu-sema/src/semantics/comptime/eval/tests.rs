@@ -305,6 +305,27 @@ fn let_conditions_short_circuit_and_keep_only_successful_bindings() {
 }
 
 #[test]
+fn configured_match_preserves_order_and_ignores_inactive_guards_and_types() {
+    for (arms, expected) in [
+        ("#[cfg(false)] 1 => 9, _ => 3", 3),
+        ("#[cfg(true)] 1 => 9, _ => 3", 9),
+        ("0 => 8, #[cfg(false)] 1 if 1 / 0 > 0 => 9, _ => 3", 3),
+        (
+            "#[cfg(false)] 1 => missing(), v if v == 1 => v + 2, _ => 0",
+            3,
+        ),
+        ("#[cfg(false)] 0 => false, _ => 3", 3),
+    ] {
+        let source = format!("const OUTPUT = match 1 {{ {arms} }}");
+        assert_eq!(
+            evaluate_last_constant(&source).unwrap(),
+            ConstantValue::Int(expected),
+            "{arms}"
+        );
+    }
+}
+
+#[test]
 fn match_guards_run_in_pattern_scope_and_only_after_a_match() {
     for (body, expected) in [
         (

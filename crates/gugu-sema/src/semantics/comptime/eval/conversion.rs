@@ -161,9 +161,8 @@ impl Model<'_> {
                     };
                     Some((pat, start))
                 }
-                ExprKind::Match { scrutinee, arms } => arms
-                    .as_slice(&arena.match_arms)
-                    .iter()
+                ExprKind::Match { scrutinee, arms } => self.modules[module]
+                    .active_match_arms(arms)
                     .find(|arm| {
                         (arena.exprs[arm.body.0 as usize].span.contains(span)
                             || arm.guard.is_some_and(|guard| {
