@@ -1,0 +1,86 @@
+//! 观察只在读到元素时发生，for_each 在首次 None 时结束。
+use std.io.{println}
+
+struct Paused {
+    index: int, reads: &int
+}
+impl Iter for Paused {
+    type Item = int
+    fn next(self: &Self) Option[int] {
+        *self.reads += 1
+        self.index += 1
+        if self.index == 2 || self.index > 3 {
+            return None
+        }
+        Some(self.index + 1)
+    }
+}
+
+fn pause() int {
+    let reads = 0
+    let source = Paused {
+        index: 0, reads: &reads
+    }
+    let seen = 0
+    let it = source.inspect(fn(n: int) {
+        seen = seen * 10 + n
+    })
+    if reads != 0 || seen != 0 {
+        return -1
+    }
+    if it.next() != Some(2) || it.next().is_some() || seen != 2 {
+        return -2
+    }
+    if it.next() != Some(4) || reads != 3 || seen != 24 {
+        return -3
+    }
+    source.for_each(fn(n: int) {
+        seen = seen * 10 + n
+    })
+    if reads != 5 || source.index != 0 {
+        return -4
+    }
+    seen
+}
+
+fn snapshot() int {
+    let values = [Some(7), None, Some(4), Some(6)]
+    let source = Vec[Option[int]]::from_slice(&values)
+    let cursor = source.iter()
+    _ = cursor.next()
+    let visits = 0
+    let total = 0
+    cursor.inspect(fn(n: Option[int]) {
+        source.clear()
+        visits = visits * 10 + n.unwrap_or(1)
+    }).take(2).for_each(fn(n: Option[int]) {
+        total = total * 10 + n.unwrap_or(9)
+    })
+    if cursor.next() != Some(None) || !source.is_empty() || visits != 14 {
+        return -1
+    }
+    total
+}
+
+fn buffered() int {
+    let values = [2, 3, 4]
+    let source = Vec[int]::from_slice(&values)
+    let sum = 0
+    let it = source.iter().inspect(fn(n: int) {
+        sum += n
+    }).peekable()
+    if it.peek() != Some(2) || it.peek() != it.next() || sum != 2 {
+        return -1
+    }
+    for n in it {
+        sum += n
+    }
+    source.iter().take(0).for_each(fn(_: int) {
+        panic("empty")
+    })
+    sum
+}
+
+fn main() {
+    println(pause(), ":", snapshot(), ":", buffered())
+}

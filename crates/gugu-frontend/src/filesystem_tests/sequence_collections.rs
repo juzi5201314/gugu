@@ -19,6 +19,15 @@ fn iterator_adapters_are_lazy_generic_and_preserve_snapshots() {
 }
 
 #[test]
+fn inspecting_items_is_lazy_and_visiting_stops_at_the_first_absence() {
+    check_iterator_cases(
+        include_str!("fixtures/iter_observe.gg"),
+        &[("pause", 242), ("snapshot", 94), ("buffered", 16)],
+        &[],
+    );
+}
+
+#[test]
 fn iterator_predicates_short_circuit_and_preserve_the_value_cursor() {
     check_iterator_cases(
         include_str!("fixtures/iter_predicates.gg"),

@@ -22,6 +22,8 @@ fn walk() int {
     found
 }
 
+/// 惰性观察读到的元素，原样传给下游。
+pub struct Inspect[I, F] { source: I, visit: F }
 pub struct Map[I, F, U] { source: I, transform: F }
 pub struct Filter[I, F] { source: I, predicate: F }
 /// 将每个输入转换一次，只产生 Some 中的值。
@@ -48,6 +50,10 @@ pub struct Skip[I] { source: I, remaining: int }
 pub struct Take[I] { source: I, remaining: int }
 
 pub trait IterExt[T] {
+    /// 每次取得元素时调用回调，然后产生该元素。
+    fn inspect[F: Fn(T)](self: Self, visit: F) Inspect[Self, F]
+    /// 依次访问其余元素，在第一次读到 None 时结束。
+    fn for_each[F: Fn(T)](self: Self, visit: F)
     fn map[U, F: Fn(T) U](self: Self, transform: F) Map[Self, F, U]
     fn filter[F: Fn(T) bool](self: Self, predicate: F) Filter[Self, F]
     /// 惰性跳过转换结果为 None 的输入。
@@ -94,6 +100,12 @@ pub trait IterExt[T] {
 }
 
 impl[I: Iter] IterExt[I::Item] for I {
+    fn inspect[F: Fn(I::Item)](self: Self, visit: F) Inspect[I, F] {
+        Inspect[I, F] { source: self, visit: visit }
+    }
+    fn for_each[F: Fn(I::Item)](self: Self, visit: F) {
+        while let Some(value) = self.next() { visit(value) }
+    }
     fn map[U, F: Fn(I::Item) U](self: Self, transform: F) Map[I, F, U] {
         Map[I, F, U] { source: self, transform }
     }
@@ -228,6 +240,24 @@ impl[I: Iter] IterExt[I::Item] for I {
         if used != 0 { result.extend_from_slice(page[..used]) }
         result
     }
+}
+
+impl[I: Iter, F: Fn(I::Item)] Iter for Inspect[I, F] {
+    type Item = I::Item
+    fn next(self: &Self) Option[I::Item] {
+        match self.source.next() {
+            Some(value) => {
+                (self.visit)(value)
+                Some(value)
+            },
+            None => None,
+        }
+    }
+}
+impl[I: Iter, F: Fn(I::Item)] IntoIter for Inspect[I, F] {
+    type Item = I::Item
+    type Iter = Self
+    fn into_iter(self: Self) Self = self
 }
 
 impl[I: Iter, U, F: Fn(I::Item) U] Iter for Map[I, F, U] {

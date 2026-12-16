@@ -117,6 +117,8 @@ Some(42)
 
 要同时保留两组，用 `let (even, odd) = values.iter().partition(fn(n: int) bool = n % 2 == 0)`。例如输入 `[2, 3, 4]`，`even` 依次保存 2 和 4，`odd` 保存 3。和分别调用两次 `filter` 不同，每项只判断一次。
 
+若要记录哪些元素真正经过了迭代管线，用 `inspect`。例如输入为 2、3、4，`values.iter().inspect(log).take(2).for_each(save)` 依次调用 `log(2)`、`save(2)`、`log(3)`、`save(3)`，不读取 4。这里 `log` 和 `save` 都接收一个整数并返回 `()`。如果只创建 `inspect` 而不读取它，`log` 一次也不会执行。
+
 按固定间隔取值用 `step_by`。对 2、3、4，`values.iter().step_by(2)` 依次产生 2 和 4；先调用 `skip(1)` 再接 `step_by(2)` 则只产生 3。
 
 只想跳过开头连续的偶数，可以用 `values.iter().skip_while(fn(n: int) bool = n % 2 == 0)`。对 2、3、4，它会返回 3 **和 4**，因为遇到 3 就停止判断。换成 `take_while` 则只得到开头的 2。
