@@ -165,6 +165,60 @@ fn unused_reports_bindings_parameters_and_individual_imports() {
 }
 
 #[test]
+fn parameter_attributes_control_only_the_declared_bindings() {
+    use crate::DiagnosticCode::{NonSnakeCase, Unused};
+    use Severity::{Error, Warning};
+
+    let found = diagnostics(include_str!("../fixtures/parameter_lint_levels.gg"));
+    let mut sites = found
+        .iter()
+        .map(|d| {
+            let span = d.span().expect("参数、兄弟绑定或函数体的诊断位置");
+            let name = d.message().split('`').nth(1).expect("名称");
+            (span.line(), d.code(), d.severity(), name)
+        })
+        .collect::<Vec<_>>();
+    sites.sort_unstable();
+    assert_eq!(
+        sites,
+        [
+            (4, Unused, Warning, "unhandled"),
+            (6, Unused, Warning, "local"),
+            (11, Unused, Warning, "normal"),
+            (12, NonSnakeCase, Error, "Bad"),
+            (16, Unused, Error, "items"),
+            (29, Unused, Error, "denied"),
+        ]
+    );
+}
+
+#[test]
+fn parameter_forbid_conflicts_follow_cfg_even_if_the_parameter_is_read() {
+    for source in [
+        "#![forbid(unused)]\nfn f(#[deny(unused, missing_docs)] x: int) int { x }",
+        "#[forbid(unused)]\nfn f(#[deny(unused, missing_docs)] x: int) int { x }",
+        "fn f(#[deny(unused, missing_docs)] #[forbid(unused)] x: int) int { x }",
+    ] {
+        let source = format!("{source}\nfn main() {{ _ = f(1) }}");
+        let found = diagnostics(&source);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].severity(), Severity::Error);
+        assert_eq!(found[0].code(), crate::DiagnosticCode::InvalidDeclaration);
+        assert_eq!(found[0].message(), "`deny` 不能覆盖 `forbid(unused)`");
+        let span = found[0].span().expect("覆盖属性的范围");
+        assert_eq!(
+            &source[span.start() as usize..span.end() as usize],
+            "#[deny(unused, missing_docs)]"
+        );
+    }
+    let inactive = diagnostics(
+        "//! 禁用的形参不参与降级检查。\n#![forbid(unused)]\n#[cfg(false)] fn hidden(#[allow(unused)] value: int) {}\n\
+         fn f(#[cfg(false)] #[warn(unused)] x: int, y: int) int { y }\nfn main() { _ = f(1) }",
+    );
+    assert!(inactive.is_empty(), "{inactive:?}");
+}
+
+#[test]
 fn unused_distinguishes_shadowing_reads_and_writes() {
     let found = diagnostics(
         "use std.io.{print}\nfn main() { let print = 1\n _ = print\n\
@@ -656,6 +710,12 @@ fn generated_lints_preserve_source_locations_and_inherit_levels() {
 #[test]
 fn generated_forbid_checks_reject_the_override_even_without_a_lint() {
     for (source, line, depth, message) in [
+        (
+            "#![forbid(unused)]\ncomptime source { std.syntax.parse_items(\"fn generated(#[allow(unused)] value: int) int { value }\") }\nfn main() { _ = generated(1) }",
+            2,
+            1,
+            "`allow` 不能覆盖 `forbid(unused)`",
+        ),
         (
             include_str!("../fixtures/generated_forbid_combined.gg"),
             3,

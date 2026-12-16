@@ -107,6 +107,61 @@ pub(super) fn validate_attributes(
     }
 }
 
+// 降级校验和诊断级别查询必须覆盖同一组词法节点。查询只读同一来源中
+// 包含目标位置的范围：展开片段已拼入语法表时，活动位图可能还没合并。
+fn visit_lint_nodes(
+    arena: &AstArena,
+    configured: &ConfiguredAst,
+    location: Option<&Span>,
+    mut visit: impl FnMut(u32, u32, AstRange<Attribute>),
+) {
+    let applies = |span: &Span, attributes: AstRange<Attribute>| {
+        attributes.len != 0
+            && location.is_none_or(|at| {
+                span.file() == at.file()
+                    && span.expansion() == at.expansion()
+                    && span.start() <= at.start()
+                    && at.start() < span.end()
+            })
+    };
+    for (index, item) in arena.items.iter().enumerate() {
+        if applies(&item.span, item.attributes)
+            && (configured.item_active(ItemId(index as u32)) || location == Some(&item.span))
+        {
+            visit(item.span.start(), item.span.end(), item.attributes);
+        }
+    }
+    for (index, expr) in arena.exprs.iter().enumerate() {
+        if applies(&expr.span, expr.attributes)
+            && (configured.expr_active(ExprId(index as u32)) || location == Some(&expr.span))
+        {
+            visit(expr.span.start(), expr.span.end(), expr.attributes);
+        }
+    }
+    for (index, stmt) in arena.stmts.iter().enumerate() {
+        if applies(&stmt.span, stmt.attributes)
+            && (configured.stmt_active(StmtId(index as u32)) || location == Some(&stmt.span))
+        {
+            visit(stmt.span.start(), stmt.span.end(), stmt.attributes);
+        }
+    }
+    for (index, field) in arena.fields.iter().enumerate() {
+        if applies(&field.span, field.attributes) && configured.field_active(index) {
+            visit(field.span.start(), field.span.end(), field.attributes);
+        }
+    }
+    for (index, variant) in arena.variants.iter().enumerate() {
+        if applies(&variant.span, variant.attributes) && configured.variant_active(index) {
+            visit(variant.span.start(), variant.span.end(), variant.attributes);
+        }
+    }
+    for (index, param) in arena.params.iter().enumerate() {
+        if applies(&param.span, param.attributes) && configured.param_active(index) {
+            visit(param.span.start(), param.span.end(), param.attributes);
+        }
+    }
+}
+
 pub(super) fn validate_lint_levels(
     source: &str,
     inner_attributes: AstRange<Attribute>,
@@ -167,39 +222,7 @@ pub(super) fn validate_lint_levels(
         u32::try_from(source.len()).expect("源码长度受 SourceMap 限制"),
         inner_attributes,
     );
-    for (index, item) in arena.items.iter().enumerate() {
-        if configured.item_active(ItemId(index as u32)) {
-            add(item.span.start(), item.span.end(), item.attributes);
-        }
-    }
-    for (index, expression) in arena.exprs.iter().enumerate() {
-        if configured.expr_active(ExprId(index as u32)) {
-            add(
-                expression.span.start(),
-                expression.span.end(),
-                expression.attributes,
-            );
-        }
-    }
-    for (index, statement) in arena.stmts.iter().enumerate() {
-        if configured.stmt_active(StmtId(index as u32)) {
-            add(
-                statement.span.start(),
-                statement.span.end(),
-                statement.attributes,
-            );
-        }
-    }
-    for (index, field) in arena.fields.iter().enumerate() {
-        if configured.field_active(index) {
-            add(field.span.start(), field.span.end(), field.attributes);
-        }
-    }
-    for (index, variant) in arena.variants.iter().enumerate() {
-        if configured.variant_active(index) {
-            add(variant.span.start(), variant.span.end(), variant.attributes);
-        }
-    }
+    visit_lint_nodes(arena, configured, None, add);
     if lowered == 0 {
         return;
     }
@@ -322,77 +345,23 @@ fn local_lint_level(
     {
         return level;
     }
-    for (index, item) in arena.items.iter().enumerate() {
-        if same_source(&item.span)
-            && (configured.item_active(ItemId(index as u32)) || item.span == *location)
-        {
+    visit_lint_nodes(
+        arena,
+        configured,
+        Some(location),
+        |start, end, attributes| {
             collect_lint_scope(
                 &mut scopes,
                 sources,
                 tokens,
-                item.span.start(),
-                item.span.end(),
-                item.attributes.as_slice(&arena.attrs),
+                start,
+                end,
+                attributes.as_slice(&arena.attrs),
             );
-        }
-    }
-    for (index, expression) in arena.exprs.iter().enumerate() {
-        if same_source(&expression.span)
-            && (configured.expr_active(ExprId(index as u32)) || expression.span == *location)
-        {
-            collect_lint_scope(
-                &mut scopes,
-                sources,
-                tokens,
-                expression.span.start(),
-                expression.span.end(),
-                expression.attributes.as_slice(&arena.attrs),
-            );
-        }
-    }
-    for (index, statement) in arena.stmts.iter().enumerate() {
-        if same_source(&statement.span)
-            && (configured.stmt_active(StmtId(index as u32)) || statement.span == *location)
-        {
-            collect_lint_scope(
-                &mut scopes,
-                sources,
-                tokens,
-                statement.span.start(),
-                statement.span.end(),
-                statement.attributes.as_slice(&arena.attrs),
-            );
-        }
-    }
-    for (index, field) in arena.fields.iter().enumerate() {
-        if same_source(&field.span) && configured.field_active(index) {
-            collect_lint_scope(
-                &mut scopes,
-                sources,
-                tokens,
-                field.span.start(),
-                field.span.end(),
-                field.attributes.as_slice(&arena.attrs),
-            );
-        }
-    }
-    for (index, variant) in arena.variants.iter().enumerate() {
-        if same_source(&variant.span) && configured.variant_active(index) {
-            collect_lint_scope(
-                &mut scopes,
-                sources,
-                tokens,
-                variant.span.start(),
-                variant.span.end(),
-                variant.attributes.as_slice(&arena.attrs),
-            );
-        }
-    }
+        },
+    );
     scopes.sort_by_key(|scope| (scope.start, std::cmp::Reverse(scope.end)));
     for scope in scopes {
-        if location.start() < scope.start || location.start() >= scope.end {
-            continue;
-        }
         level = scope.apply(bit, level);
     }
     level

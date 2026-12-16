@@ -1,0 +1,31 @@
+//! 形参的 lint 属性只覆盖当前声明。
+fn pair(
+    #[allow(unused, non_snake_case)] (Left, right): (int, int),
+    unhandled: int,
+) {
+    let local = 1
+}
+
+#[allow(unused, non_snake_case)]
+fn selected(
+    #[warn(unused)] normal: int,
+    #[deny(non_snake_case)] Bad: int,
+    ignored: int,
+) {}
+
+fn variadic(#[deny(unused)] ...items: &[int]) {}
+
+struct Thing {}
+impl Thing {
+    fn call(#[allow(unused)] self: &Self, actual: int) int { actual }
+}
+
+fn main() {
+    pair((1, 2), 3)
+    selected(1, 2, 3)
+    variadic(1, 2)
+    let thing = Thing {}
+    _ = thing.call(1)
+    let f = fn(#[forbid(unused)] denied: int, x: int) int { x }
+    _ = f(1, 2)
+}
