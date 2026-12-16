@@ -1,7 +1,8 @@
 use std::path::Path;
 
 use super::ast::{
-    AstArena, AstFile, AttrKind, BoundKind, ExprId, ExprKind, FnBody, PatKind, TyId, TyKind,
+    AstArena, AstFile, AttrKind, BoundKind, ExprId, ExprKind, FnBody, ItemKind, PatKind,
+    StructBody, TyId, TyKind, VariantKind,
 };
 use super::lex;
 use super::parse;
@@ -176,10 +177,53 @@ struct BraceLayout {
     receivers: Vec<u32>,
 }
 
-// 只连接语法树标明的控制体、函数体和后缀，不能把相邻的独立语句排成一次调用。
+// 声明头的属性、泛型约束和接收者类型里也可能有块表达式。
+// 只收集已解析声明中不在参数列表里的第一个左花括号。
+fn declaration_bodies(arena: &AstArena, tokens: &[Token]) -> Vec<u32> {
+    let mut bodies = Vec::new();
+    let mut mark = |start, end| {
+        let first = tokens.partition_point(|token| token.start < start);
+        let mut depth = 0;
+        for (token, _) in layout_tokens(&tokens[first..]).take_while(|(t, _)| t.start < end) {
+            match token.kind {
+                TokenKind::LParen | TokenKind::LBracket => depth += 1,
+                TokenKind::RParen | TokenKind::RBracket => depth -= 1,
+                TokenKind::LBrace if depth == 0 => {
+                    bodies.push(token.start);
+                    break;
+                }
+                _ => {}
+            }
+        }
+    };
+    for item in &arena.items {
+        if matches!(
+            item.kind,
+            ItemKind::Struct {
+                body: StructBody::Record(_),
+                ..
+            } | ItemKind::Enum { .. }
+                | ItemKind::Union { .. }
+                | ItemKind::Trait { .. }
+                | ItemKind::Impl { .. }
+                | ItemKind::ExternBlock { .. }
+                | ItemKind::SourceMacro { .. }
+        ) {
+            mark(item.span.start(), item.span.end());
+        }
+    }
+    for variant in &arena.variants {
+        if matches!(variant.kind, VariantKind::Struct(_)) {
+            mark(variant.name_span.end(), variant.span.end());
+        }
+    }
+    bodies
+}
+
+// 只连接语法树标明的声明体、控制体、函数体和后缀，不能把相邻的独立语句排成一次调用。
 fn brace_layout(arena: &AstArena, tokens: &[Token], source: &str) -> BraceLayout {
     let start = |id: ExprId| arena.exprs[id.0 as usize].span.start();
-    let mut bodies = Vec::new();
+    let mut bodies = declaration_bodies(arena, tokens);
     let mut receivers = Vec::new();
     for function in &arena.fns {
         if let FnBody::Block(body) = function.body {
@@ -1283,6 +1327,59 @@ mod tests {
             (
                 "fn main(){run(if ok\n{1}\nelse\n{2})}",
                 "fn main() {\n    run(if ok {\n        1\n    } else {\n        2\n    })\n}\n",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn declaration_braces_follow_the_header_not_nested_expressions_or_comments() {
+        assert_formats(&[
+            (
+                "pub struct Point\n{x:int,y:int}",
+                "pub struct Point {\n    x: int, y: int\n}\n",
+            ),
+            (
+                "union Word\n{small:u8,large:u64}",
+                "union Word {\n    small: u8, large: u64\n}\n",
+            ),
+            ("trait Tag\n{}", "trait Tag {}\n"),
+            (
+                "impl[T] Foo[T]\n{fn id(self: &Self) &Self {self}}",
+                "impl [T] Foo[T] {\n    fn id(self: &Self) &Self {\n        self\n    }\n}\n",
+            ),
+            (
+                "extern \"C\"\n{fn foo(n:int)int}",
+                "extern \"C\" {\n    fn foo(n: int) int\n}\n",
+            ),
+            (
+                "#[cfg(true)]impl Head for [int;\n{ 1+2 }]\n{}",
+                "#[cfg(true)]\nimpl Head for [int;\n    {\n        1 + 2\n    }] {}\n",
+            ),
+            (
+                "struct P // header\n{value: int}",
+                "struct P // header\n{\n    value: int\n}\n",
+            ),
+            (
+                "fn main(){let x=1\n{ let n=2;_=n }\n_=x}",
+                "fn main() {\n    let x = 1\n    {\n        let n = 2;\n        _ = n\n    }\n    _ = x\n}\n",
+            ),
+            (
+                "enum Message\n{\n    Request\n    { payload: int },\n    Quit,\n}",
+                "enum Message {\n    Request {\n        payload: int\n    },\n    Quit,\n}\n",
+            ),
+            ("comptime source\n{}", "comptime source {}\n"),
+            ("struct P\n/* hi */\n{}", "struct P\n/* hi */\n{}\n"),
+            (
+                "struct Boxed[F: Fn([int;\n{ 1+1 }]) int]\n{}",
+                "struct Boxed[F: Fn([int;\n    {\n        1 + 1\n    }]) int] {}\n",
+            ),
+            (
+                "enum E{A // marker\n { n: int }, B\n(int), C}",
+                "enum E {\n    A // marker\n    {\n        n: int\n    }, B\n    (int), C\n}\n",
+            ),
+            (
+                "enum E{A\n{a:int}=4,B=8}",
+                "enum E {\n    A {\n        a: int\n    } = 4, B = 8\n}\n",
             ),
         ]);
     }
