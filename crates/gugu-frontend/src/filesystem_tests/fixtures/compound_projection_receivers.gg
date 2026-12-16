@@ -1,0 +1,51 @@
+//! 记录实参、定长数组和元组里的投影都参与下一次实现选择。
+use std.io.{println}
+
+trait Source {
+    type Item
+    fn read(self: &Self) Self::Item
+}
+
+impl Source for int {
+    type Item = bool
+    fn read(self: &Self) bool = *self > 0
+}
+
+impl Source for u8 {
+    type Item = int
+    fn read(self: &Self) int = int(*self) + 10
+}
+
+struct Wrap[T] { value: T }
+
+impl Source for Wrap[bool] {
+    type Item = int
+    fn read(self: &Self) int = if self.value { 13 } else { 27 }
+}
+
+impl Source for Wrap[int] {
+    type Item = int
+    fn read(self: &Self) int = self.value + 100
+}
+
+impl Source for [bool; 1] {
+    type Item = int
+    fn read(self: &Self) int = if self[0] { 7 } else { 5 }
+}
+
+impl Source for (bool, int) {
+    type Item = int
+    fn read(self: &Self) int = if self.0 { self.1 } else { 0 }
+}
+
+fn read[S: Source](item: S) S::Item = item.read()
+
+fn main() {
+    let value = 17
+    let chosen = read(Wrap { value: read(value) })
+    let fixed: u8 = value
+    let first = read(Wrap { value: read(17) })
+    let second = read([read(-3)])
+    let third = read((read(17), int(29)))
+    println(chosen, ":", fixed, ":", first, ":", second, ":", third)
+}

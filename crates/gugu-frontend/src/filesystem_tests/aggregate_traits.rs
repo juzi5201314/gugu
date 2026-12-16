@@ -20,6 +20,15 @@ fn nested_projections_use_the_final_numeric_receiver_at_each_step() {
 }
 
 #[test]
+fn projection_receivers_inside_records_arrays_and_tuples_use_selected_types() {
+    let actual = printing::output(
+        include_str!("fixtures/compound_projection_receivers.gg"),
+        &[],
+    );
+    assert_eq!(actual, [(1, b"127:17:13:5:29\n".to_vec())]);
+}
+
+#[test]
 fn associated_type_heads_resolve_generic_bounds_aliases_and_prelude_types() {
     let actual = printing::output(include_str!("fixtures/associated_type_heads.gg"), &[]);
     assert_eq!(

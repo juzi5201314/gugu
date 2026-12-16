@@ -77,34 +77,45 @@ impl Ty {
     }
 
     pub(in super::super) fn any_inference(&self, visit: &mut impl FnMut(u32) -> bool) -> bool {
-        match self {
+        self.any_part(&mut |part| match part {
             Self::Var(id) => visit(*id),
-            Self::Const(n) => n.inference_var().is_some_and(visit),
-            Self::Array(ty, n) => ty.any_inference(visit) || n.inference_var().is_some_and(visit),
-            Self::Ref(ty)
+            Self::Const(n) | Self::Array(_, n) => n.inference_var().is_some_and(&mut *visit),
+            _ => false,
+        })
+    }
+
+    pub(in super::super) fn contains_projection(&self) -> bool {
+        self.any_part(&mut |ty| matches!(ty, Self::Projection(..)))
+    }
+
+    // 保留推断收集顺序，尤其是数组先访问元素、再访问长度。
+    fn any_part(&self, visit: &mut impl FnMut(&Self) -> bool) -> bool {
+        let nested = match self {
+            Self::Array(ty, _)
+            | Self::Ref(ty)
             | Self::Ptr(ty)
             | Self::Slice(ty)
             | Self::Option(ty)
             | Self::Chan(ty)
             | Self::Join(ty)
-            | Self::MaybeUninit(ty) => ty.any_inference(visit),
+            | Self::MaybeUninit(ty) => ty.any_part(visit),
             Self::Tuple(types) | Self::Named(_, types) | Self::Opaque(_, types) => {
-                types.iter().any(|ty| ty.any_inference(visit))
+                types.iter().any(|ty| ty.any_part(visit))
             }
             Self::Function(params, result) | Self::Callable(_, params, result) => {
-                params.iter().any(|ty| ty.any_inference(visit)) || result.any_inference(visit)
+                params.iter().any(|ty| ty.any_part(visit)) || result.any_part(visit)
             }
-            Self::Result(ok, error) => ok.any_inference(visit) || error.any_inference(visit),
+            Self::Result(ok, error) => ok.any_part(visit) || error.any_part(visit),
             Self::Projection(ty, interface, _) => {
-                ty.any_inference(visit)
-                    || interface.arguments.iter().any(|ty| ty.any_inference(visit))
+                ty.any_part(visit) || interface.arguments.iter().any(|ty| ty.any_part(visit))
             }
             Self::Dyn(interfaces) => interfaces
                 .iter()
                 .flat_map(|interface| &interface.arguments)
-                .any(|ty| ty.any_inference(visit)),
+                .any(|ty| ty.any_part(visit)),
             _ => false,
-        }
+        };
+        nested || visit(self)
     }
     pub fn primitive(name: &str) -> Option<Self> {
         Some(match name {

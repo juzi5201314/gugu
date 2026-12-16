@@ -33,6 +33,31 @@ fn nested_projections_still_require_the_intermediate_implementation() {
 }
 
 #[test]
+fn projection_search_preserves_inference_order_and_short_circuiting() {
+    use super::{ArrayLength, Ty};
+    use crate::semantics::traits::TraitRef;
+
+    let element = Ty::Array(Box::new(Ty::Var(3)), ArrayLength::inferred(5));
+    assert!(!element.contains_projection());
+    let item = Ty::Projection(
+        Box::new(element),
+        TraitRef {
+            id: 0,
+            arguments: vec![Ty::Const(ArrayLength::inferred(7))],
+        },
+        "Item".into(),
+    );
+    let ty = Ty::Named(0, vec![Ty::Tuple(vec![item, Ty::Var(11)])]);
+    assert!(ty.contains_projection());
+    let mut seen = Vec::new();
+    assert!(ty.any_inference(&mut |id| {
+        seen.push(id);
+        id == 7
+    }));
+    assert_eq!(seen, [3, 5, 7]);
+}
+
+#[test]
 fn type_diagnostics_point_to_the_innermost_invalid_source() {
     let cases = [
         ("泛型实参数量不符", "Cell"),
