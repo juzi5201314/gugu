@@ -542,6 +542,24 @@ fn whitespace_fields_skip_empty_runs_and_share_front_and_back_progress() {
 }
 
 #[test]
+fn ascii_trimming_keeps_non_ascii_edges_and_raw_subviews() {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/trim_ascii.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    assert_eq!(
+        run_case(&compiled, "main"),
+        "true:true\ntrue:true\ntrue:true\ntrue:true:true\ntrue:true\ntrue:7:true\n"
+    );
+}
+
+#[test]
 fn trim_returns_snapshots_of_unicode_whitespace_boundaries() {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",

@@ -234,6 +234,12 @@ impl Bytes {
     pub fn is_ascii(self: &Self) bool = ascii_bytes(self.data)
     /// 忽略 ASCII 字母大小写，逐个比较原始字节，不解码 UTF-8。
     pub fn eq_ignore_ascii_case(self: &Self, other: Bytes) bool = equal_ascii_case(self.data, other.data)
+    /// 只去掉当前区间两端的 ASCII 空白，保留任意非 ASCII 字节。
+    pub fn trim_ascii(self: &Self) Bytes = self.slice(trim_ascii_range(self.data, true, true))
+    /// 只去掉开头连续的 ASCII 空白。
+    pub fn trim_ascii_start(self: &Self) Bytes = self.slice(trim_ascii_range(self.data, true, false))
+    /// 只去掉末尾连续的 ASCII 空白。
+    pub fn trim_ascii_end(self: &Self) Bytes = self.slice(trim_ascii_range(self.data, false, true))
     pub fn thaw(self: &Self) ByteBuffer {
         if self.is_empty() { return ByteBuffer::new() }
         ByteBuffer { sealed: true, data: self.data, length: self.len() }
@@ -983,6 +989,12 @@ impl string {
     pub fn trim_start(self: &Self) string = trim_edges(*self, true, false)
     /// 只去掉末尾连续的 Unicode 空白。
     pub fn trim_end(self: &Self) string = trim_edges(*self, false, true)
+    /// 只去掉两端的 ASCII 空白，保留不换行空格和全角空格。
+    pub fn trim_ascii(self: &Self) string = trim_ascii_edges(*self, true, true)
+    /// 只去掉开头连续的 ASCII 空白。
+    pub fn trim_ascii_start(self: &Self) string = trim_ascii_edges(*self, true, false)
+    /// 只去掉末尾连续的 ASCII 空白。
+    pub fn trim_ascii_end(self: &Self) string = trim_ascii_edges(*self, false, true)
     /// 按 Unicode 空白从两端惰性读取非空字段。
     pub fn split_whitespace(self: &Self) SplitWhitespace =
         SplitWhitespace { text: *self, start: 0, end: self.len() }
@@ -1005,6 +1017,33 @@ fn trim_space(code: uint) bool {
     if code < 128 { return code == 32 || (code >= 9 && code <= 13) }
     code == 0x85 || code == 0xa0 || code == 0x1680 || (code >= 0x2000 && code <= 0x200a) ||
         code == 0x2028 || code == 0x2029 || code == 0x202f || code == 0x205f || code == 0x3000
+}
+
+// 高位字节一律保留。对字符串而言，每次移除的都是完整的单字节标量。
+fn trim_ascii_range(data: &[byte], leading: bool, trailing: bool) Range {
+    let start = 0
+    let end = data.len()
+    if leading {
+        while start < end {
+            let code = uint(data[start])
+            if code >= 128 || !trim_space(code) { break }
+            start += 1
+        }
+    }
+    if trailing {
+        while start < end {
+            let code = uint(data[end - 1])
+            if code >= 128 || !trim_space(code) { break }
+            end -= 1
+        }
+    }
+    start..end
+}
+
+fn trim_ascii_edges(text: string, leading: bool, trailing: bool) string {
+    let data = string_data(text)
+    let bounds = trim_ascii_range(data, leading, trailing)
+    if bounds.start == 0 && bounds.end == data.len() { text } else { text[bounds.start..bounds.end] }
 }
 
 // 非空 UTF-8 标量区间：跳过至多三个续字节即到达末尾标量的起点。

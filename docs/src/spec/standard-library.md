@@ -268,6 +268,9 @@ fn strip_suffix(self: &Self, suffix: string) Option[string]
 fn trim(self: &Self) string
 fn trim_start(self: &Self) string
 fn trim_end(self: &Self) string
+fn trim_ascii(self: &Self) string
+fn trim_ascii_start(self: &Self) string
+fn trim_ascii_end(self: &Self) string
 fn split_whitespace(self: &Self) SplitWhitespace
 fn chars(self: &Self) impl IntoIter
 fn char_indices(self: &Self) impl IntoIter
@@ -290,6 +293,8 @@ fn normalize(self: &Self, form: NormalizationForm) string
 `chars()`、`char_indices()` 和 `Bytes.iter()` 的迭代器还可用 `next_back()` 从末尾读取。它和 `next()` 消费同一段未读区间，交替读取不会重复元素，两端相遇后都返回 `None`。字符按完整 Unicode 标量返回，偏移始终相对于创建迭代器时的字符串；字节迭代器只读一个原始字节，不要求 UTF-8 有效。复制迭代器不会共享消费进度。
 
 `trim_start`、`trim_end` 和 `trim` 分别去掉开头、末尾和两端连续的 Unicode `White_Space` 标量，按 [Unicode 17.0.0 属性表](https://www.unicode.org/Public/17.0.0/ucd/PropList.txt) 判定。它们返回文本快照，不修改接收者或中间的空白。空串或全为空白的输入返回空串。U+00A0 和 U+3000 是空白；U+200B 和 U+FEFF 不是。
+
+`string` 和 `Bytes` 的 `trim_ascii_start`、`trim_ascii_end` 和 `trim_ascii` 分别只去掉开头、末尾和两端连续的 ASCII 空白，即上述集合中值为 `0x09..0x0D`（含两端）和 `0x20` 的六个字节，包含垂直制表符。遇到其余任意字节即停止，保留内部空白、NUL 和所有非 ASCII 内容。返回值是同类型的快照，不修改接收者；空输入和全 ASCII 空白输入得到空值。`Bytes` 只截取当前只读区间，不解码 UTF-8。
 
 `split_whitespace()` 使用与 `trim` 相同的 Unicode 空白集合，惰性返回由连续非空白标量组成的文本快照，不剔除标点。忽略首尾空白，连续空白之间不产生空字段，空串和全空白串不产生字段。`std.text.SplitWhitespace` 实现 `Iter` 与 `IntoIter`；`next()` 和 `next_back()` 从同一未读区间取出字段，耗尽后均返回 `None`。复制游标后独立读取，修改原文本不影响既有迭代器。
 
@@ -366,6 +371,9 @@ fn len(self: &Self) int
 fn is_empty(self: &Self) bool
 fn is_ascii(self: &Self) bool
 fn eq_ignore_ascii_case(self: &Self, other: Bytes) bool
+fn trim_ascii(self: &Self) Bytes
+fn trim_ascii_start(self: &Self) Bytes
+fn trim_ascii_end(self: &Self) Bytes
 fn get(self: &Self, index: int) Option[byte]
 fn slice(self: &Self, range: Range) Bytes
 fn split_at(self: &Self, index: int) (Bytes, Bytes)

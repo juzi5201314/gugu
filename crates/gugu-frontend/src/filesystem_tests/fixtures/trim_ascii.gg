@@ -1,0 +1,19 @@
+//! ASCII 空白只覆盖 Unicode White_Space 的六个 ASCII 字节，Bytes 不解码。
+use std.io.{println}
+use std.text.{Bytes}
+
+fn main() {
+    let spaces = "\t\n\u{b}\u{c}\r "
+    println(spaces.trim_ascii().is_empty(), ":", spaces.bytes_view().trim_ascii().is_empty())
+    println("".trim_ascii_start().is_empty(), ":", Bytes::new().trim_ascii_end().is_empty())
+    let text = "\t \u{a0}茶 🍵\u{3000}\r\n"
+    let view = text.bytes_view().trim_ascii()
+    let clean = text.trim_ascii()
+    println(text.trim_ascii_start() == "\u{a0}茶 🍵\u{3000}\r\n", ":", text.trim_ascii_end() == "\t \u{a0}茶 🍵\u{3000}")
+    text.clear()
+    println(clean == "\u{a0}茶 🍵\u{3000}", ":", view == clean.bytes_view(), ":", clean.trim() == "茶 🍵")
+    let data: [byte; 9] = [byte(33), byte(9), byte(255), byte(32), byte(0), byte(133), byte(13), byte(10), byte(33)]
+    let raw = Bytes::copy_from(&data).slice(1..8)
+    println(raw.trim_ascii_start() == raw.slice(1..7), ":", raw.trim_ascii_end() == raw.slice(0..5))
+    println(raw.trim_ascii() == raw.slice(1..5), ":", raw.len(), ":", " \0 ".trim_ascii() == "\0")
+}
