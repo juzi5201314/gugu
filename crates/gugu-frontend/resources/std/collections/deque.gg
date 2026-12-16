@@ -83,6 +83,9 @@ impl[T] Deque[T] {
     /// 在满足谓词的前缀之后定位分界下标，按调用时的快照二分查找。
     pub fn partition_point[F: Fn(T) bool](self: &Self, predicate: F) int =
         self.iter().partition_point(predicate)
+    /// 二分定位首个相等项，未找到时返回保持顺序的插入位置。
+    pub fn binary_search_by[F: Fn(T) int](self: &Self, compare: F) Result[int, int] =
+        self.iter().binary_search_by(compare)
     pub fn iter(self: &Self) DequeIter[T] = DequeIter {
         front: self.state.front.iter(), back: self.state.back.iter(),
     }
@@ -110,6 +113,16 @@ impl[T] DequeIter[T] {
             else { high = mid }
         }
         low
+    }
+    /// 在未读快照中查找首个相等项或插入位置，不改变两端位置。
+    pub fn binary_search_by[F: Fn(T) int](self: Self, compare: F) Result[int, int] {
+        let found = false
+        let index = self.partition_point(fn(value: T) bool {
+            let order = compare(value)
+            if order == 0 { found = true }
+            order < 0
+        })
+        if found { Ok(index) } else { Err(index) }
     }
     /// 从快照尾部取出下一个元素；与 next 共享剩余区间。
     pub fn next_back(self: &Self) Option[T] {

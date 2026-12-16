@@ -185,6 +185,9 @@ impl[T, comptime N: int] SmallVec[T, N] {
     /// 在满足谓词的前缀之后定位分界下标，按调用时的快照二分查找。
     pub fn partition_point[F: Fn(T) bool](self: &Self, predicate: F) int =
         self.iter().partition_point(predicate)
+    /// 二分定位首个相等项，未找到时返回保持顺序的插入位置。
+    pub fn binary_search_by[F: Fn(T) int](self: &Self, compare: F) Result[int, int] =
+        self.iter().binary_search_by(compare)
     pub fn iter(self: &Self) VecIter[T] {
         match self.state.heap {
             Some(values) => values.iter(),

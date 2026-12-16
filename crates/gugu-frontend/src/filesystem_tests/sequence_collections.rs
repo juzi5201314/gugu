@@ -649,6 +649,15 @@ fn partition_points_follow_snapshot_order_without_consuming_unread_values() {
 }
 
 #[test]
+fn binary_search_reports_first_match_or_insertion_without_consuming_snapshots() {
+    check_iterator_cases(
+        include_str!("fixtures/binary_search_by.gg"),
+        &[("page", 5), ("reversed", 2), ("keys", 3)],
+        &[],
+    );
+}
+
+#[test]
 fn bitset_snapshot_keeps_order_across_missing_words_and_high_bits() {
     check_iterator_cases(
         include_str!("fixtures/bitset_scan.gg"),

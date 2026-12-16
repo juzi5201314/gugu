@@ -738,6 +738,8 @@ Set 的 `insert` 只在新增元素时返回 true，`remove` 只在实际删除�
 
 查找使用调用开始时的迭代快照。`VecIter` 和 `DequeIter` 也提供同名方法，结果相对于未读区间，不推进游标。查找以二分方式探测，不按遍历顺序回调；非空区间内的谓词调用次数至多为区间长度的二进制位数。`SmallVec` 仍在内联存储时，先复制活动元素以创建快照。快照不深拷贝引用指向的数据。
 
+`binary_search_by(compare) -> Result[int, int]` 在同样的集合和游标上按快照二分查找。`compare` 接收一个元素并返回 `int`。按读取顺序，排在目标前的元素返回负数，相等的返回零，排在目标后的返回正数；不满足这个分区条件时，不保证查找结果。找到时返回 `Ok(首个相等下标)`，否则返回 `Err(保持顺序的插入下标)`。空区间直接返回 `Err(0)`。下标相对于未读区间，查找不推进游标。比较次数至多为区间长度的二进制位数，不会为确认结果再比较一次。
+
 SmallVec 的 N 必须是非负 comptime 整数。其 GC 对象内含 N 个连续内联槽，复制容器仍只复制共享身份句柄；元素超过 N 后溢出到堆 backing，别名、相等、修改和迭代语义不变。N 是调用方明确提供的小规模上界，不是运行时猜测阈值。
 
 LinkedList 的节点是具有稳定 GC 身份且不复用代际的对象。`ListCursor[T]` 绑定 list 身份、node 身份与 node generation；`cursor_front`、`cursor_back`、`insert_before`、`insert_after`、`remove`、`splice_before`、`splice_after` 和 `value` / `update` 都返回 `Result[..., StaleCursor]`，不暴露节点引用。另提供 `for_each_ref[F: Fn(&T) ()](self: &Self, f: F)`：它在一次受保护遍历中直接访问节点值，不创建 snapshot或复制 T；callback 不能结构性修改该 list，且遵守 scoped view 的无 suspend、无 escape 和 relocation 规则。插入和同一 list 内的重排不使既有 cursor 失效；删除节点会使其全部 cursor 变为 stale。把另一 list 的节点 splice 进当前 list 时，目标 cursor 以及两边未移动节点的 cursor 仍有效，绑定到被移动节点旧 list 身份的 cursor 变为 stale。StaleCursor 是普通领域错误，不是 panic 或未定义行为。

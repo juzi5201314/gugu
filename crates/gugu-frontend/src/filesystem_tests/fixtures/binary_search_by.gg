@@ -1,0 +1,80 @@
+//! 相等时取第一个下标，未命中时给出插入位置。游标只搜索未读区间。
+use std.collections.{Deque, SmallVec}
+use std.io.{println}
+
+fn page() int {
+    let xs = [2, 4, 4, 4, 7, 7, 9, 10]
+    let values = Vec[int]::from_slice(&xs)
+    values.push(13)
+    let it = values.iter()
+    if it.next() != Some(2) || it.next_back() != Some(13) {
+        return -1
+    }
+    let calls = 0
+    let target = 4
+    let result = values.binary_search_by(fn(n: int) int {
+        calls += 1
+        values.clear()
+        n.cmp(&target)
+    })
+    if result != Ok(1) || calls == 0 || calls > 4 || !values.is_empty() {
+        return -2
+    }
+    if it.binary_search_by(fn(n: int) int = n.cmp(&target)) != Ok(0) {
+        return -3
+    }
+    if it.binary_search_by(fn(n: int) int = n - 6) != Err(3) {
+        return -4
+    }
+    if it.next() != Some(4) || it.next_back() != Some(10) {
+        return -5
+    }
+    it.len()
+}
+
+fn reversed() int {
+    let queue = Deque[int]::new()
+    queue.push_front(7)
+    queue.push_front(9)
+    queue.push_back(7)
+    queue.push_back(3)
+    let it = queue.iter()
+    let compare = fn(n: int) int = 7 - n
+    if queue.binary_search_by(compare) != Ok(1) || it.next() != Some(9) {
+        return -1
+    }
+    queue.clear()
+    if it.binary_search_by(compare) != Ok(0) || it.next_back() != Some(3) {
+        return -2
+    }
+    if it.binary_search_by(fn(n: int) int = 5 - n) != Err(2) {
+        return -3
+    }
+    it.len()
+}
+
+fn keys() int {
+    let items = SmallVec[Option[int], 2]::new()
+    let calls = 0
+    let by_key = fn(n: Option[int]) int {
+        calls += 1;
+        n.unwrap_or(0)
+    }
+    if items.binary_search_by(by_key) != Err(0) || calls != 0 {
+        return -1
+    }
+    items.push(None)
+    items.push(Some(4))
+    if items.binary_search_by(by_key) != Ok(0) {
+        return -2
+    }
+    items.push(Some(4))
+    if items.binary_search_by(fn(v: Option[int]) int = v.unwrap_or(0) - 4) != Ok(1) {
+        return -3
+    }
+    items.len()
+}
+
+fn main() {
+    println(page(), ":", reversed(), ":", keys())
+}

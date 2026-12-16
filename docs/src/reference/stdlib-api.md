@@ -91,6 +91,8 @@ fn main() {
 
 要在排好序的序列中找出所有等于 4 的元素，可以对 `values` 分别调用 `partition_point(fn(n: int) bool = n < 4)` 和 `partition_point(fn(n: int) bool = n <= 4)`。例如 2、4、4、7 得到 1 和 3，下标区间是 `1..3`。如果从 `values.iter()` 取得游标并读掉 2，再查同样的边界会得到 0 和 2，下一次 `next()` 仍读到第一个 4。
 
+如果只需要知道有没有 4 和它第一次出现的位置，先写 `let target = 4`，再调用 `values.binary_search_by(fn(n: int) int = n.cmp(&target))`。对上面的 2、4、4、7，结果是 `Ok(1)`；把目标改为 5，得到 `Err(3)`，表示可在下标 3 处插入 5。降序排列时把比较方向反过来，用 `target.cmp(&n)`。
+
 没有自然的初始值时可以用 `reduce`。例如 `values.iter().reduce(fn(a: int, b: int) int = a * 10 + b)` 先把 2 和 3 合成 23，再和 4 合成 234，返回 `Some(234)`。空序列返回 `None`。如果希望空序列返回指定的初值，就用 `fold`。
 
 如果回调可能失败，用 `try_fold` 或 `try_for_each`。例如 `values.iter().try_fold(0, add_checked)` 调用签名为 `fn add_checked(total: int, item: int) Result[int, string]` 的函数。假设输入为 2、3、4，第二次调用返回 `Err("超额")`，那么整个折叠返回原来的错误，不再读取 4。只关心每次访问是否成功时，用 `values.iter().try_for_each(save)`，其中 `save` 返回 `Result[(), string]`。

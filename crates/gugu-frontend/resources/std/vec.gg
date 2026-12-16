@@ -197,6 +197,9 @@ impl[T] Vec[T] {
     /// 在满足谓词的前缀之后定位分界下标，按调用时的快照二分查找。
     pub fn partition_point[F: Fn(T) bool](self: &Self, predicate: F) int =
         self.iter().partition_point(predicate)
+    /// 二分定位首个相等项，未找到时返回保持顺序的插入位置。
+    pub fn binary_search_by[F: Fn(T) int](self: &Self, compare: F) Result[int, int] =
+        self.iter().binary_search_by(compare)
     pub fn iter(self: &Self) VecIter[T] = VecIter {
         root: self.state.root, front: self.state.root, back: self.state.root,
         // int 非负下标只需 0 到 20 层。
@@ -439,6 +442,16 @@ impl[T] VecIter[T] {
             else { high = mid }
         }
         low
+    }
+    /// 在未读快照中查找首个相等项或插入位置，不改变两端位置。
+    pub fn binary_search_by[F: Fn(T) int](self: Self, compare: F) Result[int, int] {
+        let found = false
+        let index = self.partition_point(fn(value: T) bool {
+            let order = compare(value)
+            if order == 0 { found = true }
+            order < 0
+        })
+        if found { Ok(index) } else { Err(index) }
     }
     // 从旧根的末尾向前读，按正序一次建好每个目标页。只在构造完毕后发布新根。
     fn reversed_page(self: &Self, level: uint, length: int) &VecPage[T] {
