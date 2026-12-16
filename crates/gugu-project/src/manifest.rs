@@ -193,35 +193,15 @@ fn resolve_package_fields(raw: &mut RawManifest, manifest: &Path) -> Result<(), 
     Ok(())
 }
 
-pub(crate) fn find_manifest(start: &Path) -> Result<PathBuf, ProjectError> {
-    let start = fs::canonicalize(start).map_err(|error| ProjectError::Io {
-        path: start.to_path_buf(),
-        message: error.to_string(),
-    })?;
-    let metadata = fs::metadata(&start).map_err(|error| ProjectError::Io {
-        path: start.clone(),
-        message: error.to_string(),
-    })?;
-    let mut directory = if metadata.is_file() {
-        start
-            .parent()
-            .map(Path::to_path_buf)
-            .ok_or_else(|| ProjectError::ManifestNotFound {
-                start: start.clone(),
-            })?
-    } else {
-        start
-    };
-    loop {
-        let candidate = directory.join("gugu.toml");
-        if candidate.is_file() {
-            return Ok(candidate);
-        }
-        if !directory.pop() {
-            break;
-        }
-    }
-    Err(ProjectError::ManifestNotFound { start: directory })
+// discover 已将目录或文件转换为规范化的搜索起点。不要在向上查找时改写它。
+pub(crate) fn find_manifest(directory: &Path) -> Result<PathBuf, ProjectError> {
+    directory
+        .ancestors()
+        .map(|parent| parent.join("gugu.toml"))
+        .find(|path| path.is_file())
+        .ok_or_else(|| ProjectError::ManifestNotFound {
+            start: directory.to_path_buf(),
+        })
 }
 
 pub(crate) fn find_workspace_manifest(

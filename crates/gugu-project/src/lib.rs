@@ -48,15 +48,17 @@ pub struct Project {
 impl Project {
     /// 从目录或源码文件向父目录查找最近的 `gugu.toml` 并建立项目模型。
     pub fn discover(start: impl AsRef<Path>) -> Result<Self, ProjectError> {
-        let start = fs::canonicalize(start.as_ref()).map_err(|error| ProjectError::Io {
+        let mut start = fs::canonicalize(start.as_ref()).map_err(|error| ProjectError::Io {
             path: start.as_ref().to_path_buf(),
             message: error.to_string(),
         })?;
-        let start = if start.is_file() {
-            start.parent().unwrap_or(&start).to_path_buf()
-        } else {
-            start
-        };
+        let metadata = fs::metadata(&start).map_err(|error| ProjectError::Io {
+            path: start.clone(),
+            message: error.to_string(),
+        })?;
+        if metadata.is_file() && !start.pop() {
+            return Err(ProjectError::ManifestNotFound { start });
+        }
         let manifest_path = manifest::find_manifest(&start)?;
         let local = manifest::read_manifest(&manifest_path)?;
         let (workspace_manifest, workspace_raw) =

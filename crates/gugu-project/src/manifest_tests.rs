@@ -143,6 +143,28 @@ fn rejects_std_package_and_std_dependency() {
 }
 
 #[test]
+fn discovery_uses_the_nearest_member_from_its_source_file_or_directory() {
+    let root = TempDir::new().unwrap();
+    fs::write(
+        root.path().join("gugu.toml"),
+        "[workspace]\nmembers = [\"app\"]\n",
+    )
+    .unwrap();
+    let app = package(
+        &root,
+        "app",
+        "[package]\nname = \"app\"\n",
+        &[("src/main.gg", "fn main() {}\n")],
+    );
+    let parent = fs::canonicalize(root.path()).unwrap();
+    for start in [app.join("src"), app.join("src/main.gg")] {
+        let project = Project::discover(start).unwrap();
+        assert_eq!(project.workspace().root(), parent);
+        assert_eq!(project.current_package().unwrap().root(), app);
+    }
+}
+
+#[test]
 fn rejects_unknown_manifest_field_and_missing_manifest() {
     let root = TempDir::new().expect("tempdir");
     let unknown = package(
@@ -157,12 +179,24 @@ fn rejects_unknown_manifest_field_and_missing_manifest() {
     ));
 
     // 没有任何 gugu.toml 的已存在目录无法发现清单；不存在路径属于 Io 失败。
-    let empty = root.path().join("nowhere");
-    fs::create_dir(&empty).expect("create empty dir");
-    assert!(matches!(
-        Project::discover(&empty),
-        Err(ProjectError::ManifestNotFound { .. })
-    ));
+    let empty = root.path().join("无清单 目录").join("nested");
+    fs::create_dir_all(&empty).expect("create empty dir");
+    let source = empty.join("main.gg");
+    fs::write(&source, "fn main() {}\n").expect("write source");
+    let start = fs::canonicalize(&empty).unwrap();
+    for path in [&empty, &source] {
+        let error = Project::discover(path).unwrap_err();
+        assert_eq!(
+            error,
+            ProjectError::ManifestNotFound {
+                start: start.clone()
+            }
+        );
+        assert_eq!(
+            error.to_string(),
+            format!("从 `{}` 向父目录未找到 gugu.toml", start.display())
+        );
+    }
     assert!(matches!(
         Project::discover(root.path().join("missing")),
         Err(ProjectError::Io { .. })

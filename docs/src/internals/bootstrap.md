@@ -55,7 +55,7 @@ artifact schema 7、prebuilt schema 10 增加展开后解析表与内建单态�
 
 项目输入由 frontend 的 `project_logical_path` 在 package 根下形成逻辑路径：先拒绝不能无损转换为 UTF-8 的相对路径，再将宿主目录分隔符转换为 `/`，最后交给 `normalize_logical_path` 校验。源码快照直接复用该逻辑路径，入口与源码根也经过同一边界；转换不使用编译目标平台，也不放宽快照对非法逻辑路径的拒绝规则。
 
-`Project::discover` 统一规范化 package 根和发现的 target 路径；直接构造 `Target` 的调用方及测试也必须使用同一规范化根。依赖回归从 `package.root()` 派生入口与源码根，避免把 macOS 临时目录别名或 Windows 短路径与已规范化 package 根混用。
+`Project::discover` 先规范化一次输入路径，从文件出发时取其父目录。`find_manifest` 借用该目录沿祖先查找，不在失败时丢失起点。`Project::discover` 统一规范化 package 根和发现的 target 路径；直接构造 `Target` 的调用方及测试也必须使用同一规范化根。依赖回归从 `package.root()` 派生入口与源码根，避免把 macOS 临时目录别名或 Windows 短路径与已规范化 package 根混用。
 
 `CompileRequest::project_target` 记录同包其它入口和专属子目录。`load_project_sources` 先检查源码树结构，再从快照列表剔除这些路径，避免解析未选中入口；库入口、当前入口（含别名）和共享模块保留。源码筛选与 harness 收集共用 `target_module_directory` 计算入口所属目录。
 
