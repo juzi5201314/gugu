@@ -13,3 +13,8 @@ global-timeout = "1200s"
 # Reserve more time for the full macOS ARM64 Rust suite, not for any one test.
 inherits = "ci"
 global-timeout = "1200s"
+
+[profile.ci-linux-x64]
+# Only the full Linux x64 Rust suite gets more time; per-test limits stay the same.
+inherits = "ci"
+global-timeout = "1200s"
