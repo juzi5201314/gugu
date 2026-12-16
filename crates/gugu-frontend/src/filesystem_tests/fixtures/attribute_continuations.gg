@@ -1,0 +1,29 @@
+//! 列表元素和表达式属性的右方括号只结束属性本身。
+use std.io.{println}
+
+fn identity(n: int) int = n
+
+fn main() {
+    let from_call = identity(#[cfg(true)] 19
+        + 23)
+    let from_array = [#[cfg(false)] missing, 41
+        + 2]
+    let grouped = (#[allow(unused)] 50
+        - 6)
+    let called = identity(#[cfg(true)] identity
+        (45))
+    let indexed = identity(#[cfg(true)] [0, 46]
+        [1])
+    let block = identity(#[cfg(true)] {
+        let n = 40
+        n + 1
+    }
+        + 6)
+    let generated = comptime source {
+        match std.syntax.parse_expr("identity(#[cfg(true)] 40\n    + 8)") {
+            Ok(node) => Ok(node),
+            Err(_) => std.syntax.parse_expr("identity(0)"),
+        }
+    }
+    println(from_call, ":", from_array[0], ":", grouped, ":", called, ":", indexed, ":", block, ":", generated)
+}

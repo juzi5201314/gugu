@@ -666,11 +666,11 @@ impl<'a> Parser<'a> {
         let open = self.expect(TokenKind::LBracket, "属性需要 `[`");
         let close_idx = self.skip_to_matching_bracket();
         let close = self.tokens[close_idx];
-        if self.cursor != close_idx {
-            self.cursor = close_idx;
+        self.cursor = close_idx;
+        // 属性内部跳过的括号不影响外层深度。闭合时由 bump 抵消开括号，仅在 EOF 恢复时手动抵消。
+        if !self.eat(TokenKind::RBracket) {
             self.delim_depth = self.delim_depth.saturating_sub(1);
         }
-        self.eat(TokenKind::RBracket);
         let kind = if inner {
             AttrKind::Inner {
                 token_open: self.token_index(open),

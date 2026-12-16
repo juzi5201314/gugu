@@ -234,10 +234,11 @@ Result[ParsedSource, E]
 
 源码宏的解析结果不仅影响诊断。脚本能捕获 `SyntaxError` 并生成备用片段，所以解析行为或错误消息改变时，必须同时升级 `ParseSource` 和 `ExpandSourceMacro` 的 schema。否则即使解析闸门按新规则执行，外层仍可能直接命中旧的备用片段。
 
-当前版本分别为 6 和 8。解析闸门与主前端遵循相同的表达式边界：
+当前版本分别为 7 和 9。解析闸门与主前端遵循相同的表达式边界：
 
 - f-string 插值顶层的 `::` 是路径记号，不是格式说明的起点。
 - 下标和切片端点接受完整表达式，只把最外层的 `..` 留给切片。
+- 圆括号或方括号内的属性只关闭自己的方括号，随后仍可换行继续运算、调用或下标。
 - 控制流作为运算符的操作数而缺少括号时，E0020 定位起始关键字，指出要包住整个表达式。
 - 条件只统计本层的 `let` 绑定，其初值的外层逻辑运算符留给条件链。
 - 控制流头部的记录构造限制在块、分支和插值内部解除，离开时恢复外层状态。
@@ -610,10 +611,10 @@ WholeProgramAnalysis(world_key, analysis_policy)
 
 两个源码宏 query 在前端注册：
 
-- `ParseSource`（编号 21，schema 6）的 key 是 `(source slot 字节, 生成文本 BLAKE3)`；计算闭包
+- `ParseSource`（编号 21，schema 7）的 key 是 `(source slot 字节, 生成文本 BLAKE3)`；计算闭包
   用主 lexer/parser 对文本做一次性闸门解析，成功返回空结果，失败返回首个语法错误的
   消息与字节偏移。诊断只经 payload 传递（结构化 `SyntaxError`），不进入持久缓存。
-- `ExpandSourceMacro`（编号 22，schema 8）的 key 包含 source slot、轮次、调用模块和逻辑位置、
+- `ExpandSourceMacro`（编号 22，schema 9）的 key 包含 source slot、轮次、调用模块和逻辑位置、
   脚本文本、当轮所有源码内容摘要、名称指纹、cfg 规范串与 registry 摘要。
   计算闭包在 SourceExpand 域执行脚本，结果保存 `(source slot, 生成文本, fuel 用量, heap 用量)`；
   求值失败诊断经 `store_errors/restore_errors` 缓存并重绑定当前源码表。

@@ -185,6 +185,15 @@ fn nested_record_construction_does_not_consume_the_control_body() {
 }
 
 #[test]
+fn attributes_preserve_continuations_inside_parentheses_and_brackets() {
+    check_iteration_output(
+        TargetName::X86_64Linux,
+        include_str!("fixtures/attribute_continuations.gg"),
+        b"42:43:44:45:46:47:48\n",
+    );
+}
+
+#[test]
 fn index_and_slice_bounds_accept_control_expressions_and_generated_source() {
     check_iteration_output(
         TargetName::X86_64Linux,
