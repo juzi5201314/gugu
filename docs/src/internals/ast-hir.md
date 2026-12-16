@@ -75,6 +75,8 @@ query 依赖，不靠可变的全局 phase 回跳：
 
 `TypeCheck` schema 35 在局部槽来源旁保留等长的读取位表，并记录解析到局部槽的源码位置，供 `unused` 区分遮蔽、读取和纯写入；内建物化语义表使用相同版本。局部槽、局部使用与 must-use 位置复用完整 `Location`，包含源文件、展开身份及字节范围；verifier 对照各自源码快照检查范围，HIR 绑定合并也使用完整位置，`LowerHir` schema 21 使旧局部来源结果失效。诊断在类型检查完成后按现行词法级别生成，不把旧级别的诊断冻结进语义缓存。生成代码沿展开调用链继承 lint 级别，各层仅收集同文件、同展开的属性范围。
 
+引用统计先按文件、展开身份合并禁用节点的范围。形参和 `match`、`select` 分支以整个节点为界：参数类型和构造器模式的路径未必有独立的表达式编号，只排除表达式会漏掉这些路径。
+
 `abstract_analysis` 在 `LowerHir` 冻结之后消费 generic GIR body。当前管线为
 `BuildGenericGir` → `mono::close` → `late::run` → `attach_fragments` →
 `WholeProgramAnalysis` → `EscapeAndPlacement` → `PublicFunctionSummary`。

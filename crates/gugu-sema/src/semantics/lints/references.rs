@@ -198,6 +198,34 @@ fn excluded_ranges(module: &ParsedModule) -> Vec<Location> {
             .filter(|(i, _)| !module.configured.variant_active(*i))
             .map(|(_, v)| Location::from_span(&v.span)),
     );
+    // 类型和模式中的路径不一定有对应的表达式，须排除参数或分支的完整范围。
+    ranges.extend(
+        module
+            .arena
+            .params
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !module.configured.param_active(*i))
+            .map(|(_, node)| Location::from_span(&node.span)),
+    );
+    ranges.extend(
+        module
+            .arena
+            .match_arms
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !module.configured.match_arm_active(*i))
+            .map(|(_, node)| Location::from_span(&node.span)),
+    );
+    ranges.extend(
+        module
+            .arena
+            .select_arms
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !module.configured.select_arm_active(*i))
+            .map(|(_, node)| Location::from_span(&node.span)),
+    );
     ranges.sort_unstable_by_key(source_start);
     let mut merged: Vec<Location> = Vec::new();
     for range in ranges {

@@ -295,6 +295,55 @@ fn explicit_calls_count_callees_and_type_arguments_but_not_cfg_removed_calls() {
 }
 
 #[test]
+fn cfg_removed_parameters_and_arm_patterns_do_not_hide_unused_imports_or_dead_types() {
+    use crate::DiagnosticCode::{DeadCode, Unused};
+
+    let found = diagnostics(
+        r#"//! 禁用的类型与模式路径均不贡献引用。
+#![deny(unused)]
+#![deny(dead_code)]
+use std.io.{Error}
+struct OnlyParam {}
+enum OnlyMatch { First, Last }
+enum OnlySelect { First, Last }
+fn read(#[cfg(false)] ignored: (Error, OnlyParam)) int = 3
+fn main() {
+    let n = match read() { #[cfg(false)] OnlyMatch::First => 9, _ => 3 }
+    select {
+        #[cfg(false)] let OnlySelect::First = ch.recv() => {}
+        _ => { _ = n }
+    }
+}"#,
+    );
+    assert_eq!(found.len(), 4, "{found:?}");
+    for (code, name) in [
+        (Unused, "Error"),
+        (DeadCode, "OnlyParam"),
+        (DeadCode, "OnlyMatch"),
+        (DeadCode, "OnlySelect"),
+    ] {
+        assert!(
+            found.iter().any(|d| d.code() == code
+                && d.severity() == Severity::Error
+                && d.message().contains(&format!("`{name}`"))),
+            "{found:?}"
+        );
+    }
+
+    let active = diagnostics(
+        r#"//! 相邻或交叠的无效范围不能吞掉有效参数。
+use std.io.{Error}
+struct Marker {}
+fn read(#[cfg(false)] ignored: Error, kept: Option[(Marker, Error)]) int {
+    _ = kept
+    3
+}
+fn main() { _ = read(None) }"#,
+    );
+    assert!(active.is_empty(), "{active:?}");
+}
+
+#[test]
 fn unused_counts_types_and_ignores_inactive_references() {
     let found = diagnostics(
         "use std.io.{Error, print}\nfn consume(_value: Option[Error]) {}\n\
