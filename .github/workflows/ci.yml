@@ -69,7 +69,8 @@ jobs:
           cargo nextest run --workspace --no-fail-fast
           --profile ${{ (matrix.target == 'x86_64-windows' && 'ci-windows') ||
           (matrix.target == 'aarch64-macos' && 'ci-macos-arm64') ||
-          (matrix.target == 'x86_64-linux' && 'ci-linux-x64') || 'ci' }}
+          (matrix.target == 'x86_64-linux' && 'ci-linux-x64') ||
+          (matrix.target == 'aarch64-linux' && 'ci-linux-arm64') || 'ci' }}
           --tool-config-file "ci:$PWD/ci/nextest.toml"
       - if: needs.changes.outputs.code != 'true'
         run: >-

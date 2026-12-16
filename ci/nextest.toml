@@ -18,3 +18,8 @@ global-timeout = "1200s"
 # Only the full Linux x64 Rust suite gets more time; per-test limits stay the same.
 inherits = "ci"
 global-timeout = "1200s"
+
+[profile.ci-linux-arm64]
+# Give the full Linux ARM64 Rust suite more wall time without changing the per-test limit.
+inherits = "ci"
+global-timeout = "1200s"

@@ -308,8 +308,8 @@ cargo nextest run -p gugu-gir --lib --features slow-tests --locked --offline --p
 清单验证有效匹配，不复制一套匹配算法。默认每个测试限时 3 秒，终止宽限期为 1 秒；整轮测试执行限时 120 秒。
 超时终止测试进程组并判失败，不仅打印 `SLOW`。
 CI 通过 `ci/nextest.toml` 的 `profile.ci` 继承调度槽数与权重，单项时限为 10 秒，整轮为 600 秒。
-Windows x64、macOS ARM64 与 Linux x64 的 Rust 工作区回归曾因耗尽整轮预算而未能跑完。三者的完整工作区任务分别使用 `ci-windows`、`ci-macos-arm64` 与 `ci-linux-x64`，各自继承 `ci`，只把整轮预算设为 1,200 秒。
-各平台仍以一次 `cargo nextest run --workspace --no-fail-fast` 运行全部选中用例，单项超时仍然判失败。Linux ARM64 的完整工作区与各平台的纯文档检查继续使用 `ci`，独立的可执行程序验收不使用这些工作区预算。
+Windows x64、macOS ARM64、Linux x64 和 Linux ARM64 的 Rust 工作区回归都曾耗尽整轮预算。对应的 `ci-windows`、`ci-macos-arm64`、`ci-linux-x64` 和 `ci-linux-arm64` 分别继承 `ci`，只把整轮预算设为 1,200 秒。
+各平台仍以一次 `cargo nextest run --workspace --no-fail-fast` 运行全部选中用例，单项超时仍然判失败。各平台的纯文档检查继续使用 `ci`，独立的可执行程序验收不使用这些工作区预算。
 该时限同样适用于显式运行 `slow-tests`；不得用连续分片、提高超时、黑名单或削弱 fixture 掩盖不合格的耗时。
 发现超时后停止本轮，修复对应的编译或测试路径，再做定向验证；不继续串行堆积全量验收。
 
