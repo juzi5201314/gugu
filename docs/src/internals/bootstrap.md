@@ -14,6 +14,8 @@ CLI 的 `materialize` 层负责落盘文件的执行权限。单文件输出在 
 
 `gugu` 是唯一 CLI 入口：根级全局参数可在子命令前后解析，配置按内置默认、用户配置、当前 workspace 的 `.gugu/config.toml`、`--config`、环境变量、命令行的顺序合并，后层覆盖前层。`--frozen` 在解析结果中同时设置 `offline` 与 `locked`。
 
+若尚未得到有效的参数解析结果，`run_process` 用 `format_hint` 选择用法错误的输出通道。它在读取选项值之前就将范围限定到第一个 `--` 之前，缺值时保留下一个选项供扫描；参数是否合法仍由正式解析器判定。
+
 查找子命令的实现时，从 `crates/gugu-cli/src/main.rs` 开始。`run_process` 解析参数，`execute` 先处理帮助和版本请求，再为其余命令合并配置。`execute` 没有直接处理的子命令交给 `commands::dispatch`。下表中的路径都相对 `crates/gugu-cli/src/`。
 
 | 子命令 | 实现入口 |

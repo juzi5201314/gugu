@@ -464,6 +464,39 @@ fn test_help_distinguishes_ignored_only_from_including_ignored() {
 }
 
 #[test]
+fn missing_format_does_not_consume_the_separator_or_another_option() {
+    use super::{OutputFormat, format_hint};
+    use std::ffi::OsString;
+
+    let fallback = format_hint(&[OsString::from("gugu")]);
+    for command in ["run", "test", "bench"] {
+        let mut args = ["gugu", command, "--format", "--", "--format", "text"].map(OsString::from);
+        assert_eq!(format_hint(&args), fallback);
+        args[5] = "json".into();
+        assert_eq!(format_hint(&args), fallback);
+        assert!(super::parse_arguments(args).is_err());
+        for tail in [&[][..], &["--"], &["--offline"], &["--", "--format=text"]] {
+            let args = ["gugu", "--format=json", command, "--format"]
+                .into_iter()
+                .chain(tail.iter().copied())
+                .map(OsString::from)
+                .collect::<Vec<_>>();
+            assert_eq!(format_hint(&args), OutputFormat::Json);
+            assert!(super::parse_arguments(args).is_err());
+        }
+        let args = [
+            "gugu",
+            command,
+            "--format",
+            "--format=json-diagnostic-short",
+        ]
+        .map(OsString::from);
+        assert_eq!(format_hint(&args), OutputFormat::JsonDiagnosticShort);
+        assert!(super::parse_arguments(args).is_err());
+    }
+}
+
+#[test]
 fn suite_filters_do_not_swallow_later_tool_options() {
     use super::{OptimizationGoal, OutputFormat, parse_arguments};
 

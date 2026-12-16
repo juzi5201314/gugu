@@ -531,16 +531,18 @@ fn run_process() -> i32 {
 
 fn format_hint(arguments: &[OsString]) -> OutputFormat {
     let mut explicit = None;
-    let mut iterator = arguments.iter().skip(1);
+    // 参数解析失败时也必须遵守分隔符；缺值的 --format 不能吃掉 -- 或下一个选项。
+    let mut iterator = arguments
+        .iter()
+        .skip(1)
+        .take_while(|arg| *arg != "--")
+        .peekable();
     while let Some(argument) = iterator.next() {
         let argument = argument.to_string_lossy();
-        if argument == "--" {
-            break;
-        }
-        if argument == "--format" {
-            explicit = iterator
-                .next()
-                .map(|value| value.to_string_lossy().into_owned());
+        if argument == "--format"
+            && let Some(value) = iterator.next_if(|value| !value.to_string_lossy().starts_with('-'))
+        {
+            explicit = Some(value.to_string_lossy().into_owned());
         } else if let Some(value) = argument.strip_prefix("--format=") {
             explicit = Some(value.to_owned());
         }
