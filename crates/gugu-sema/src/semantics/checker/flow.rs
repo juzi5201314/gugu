@@ -115,7 +115,9 @@ impl Checker<'_, '_> {
     fn statement(&mut self, id: StmtId) {
         let stmt = &self.arena().stmts[id.0 as usize];
         match stmt.kind {
-            StmtKind::Static { name, ty, value } => {
+            StmtKind::Static {
+                name, ty, value, ..
+            } => {
                 let ty = self.form(ty);
                 // 延迟初始化器没有外层自动槽；每次访问复用这个 static 的身份。
                 let names = std::mem::take(&mut self.state.names);

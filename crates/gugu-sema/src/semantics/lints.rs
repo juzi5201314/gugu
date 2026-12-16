@@ -49,6 +49,32 @@ fn local_bindings(
     })
 }
 
+// 槽和 HIR 按完整语句位置对应；只有诊断使用名称的精确范围。
+fn static_names(
+    module: &ParsedModule,
+    body: &super::CheckedBody,
+) -> std::collections::BTreeMap<crate::hir::Location, crate::hir::Location> {
+    use crate::hir::Location;
+
+    body.local_statics
+        .iter()
+        .map(|local| {
+            let stmt = &module.arena.stmts[local.statement.0 as usize];
+            let crate::ast::StmtKind::Static { name_token, .. } = stmt.kind else {
+                unreachable!("局部静态槽对应 static 语句")
+            };
+            let token = &module.tokens.tokens[name_token.0 as usize];
+            let location = Location::from_span(&stmt.span);
+            let name = Location {
+                start: token.start,
+                end: token.end,
+                ..location
+            };
+            (location, name)
+        })
+        .collect()
+}
+
 fn locals(
     model: &Model<'_>,
     checked: &CheckedSemantics,
@@ -62,8 +88,10 @@ fn locals(
         }
         let declaration_only = matches!(module.arena.items[body.definition.item.0 as usize].kind,
             crate::ast::ItemKind::Function(id) if matches!(module.arena.fns[id.0 as usize].body, crate::ast::FnBody::None));
+        let statics = static_names(module, body);
         for (origin, read) in local_bindings(body) {
-            let span = origin.location.span(sources);
+            let name = statics.get(&origin.location);
+            let span = name.unwrap_or(&origin.location).span(sources);
             if !declaration_only && !read && !origin.name.starts_with('_') {
                 emit(
                     module,
@@ -74,12 +102,7 @@ fn locals(
                     span.clone(),
                 );
             }
-            let is_static = body.local_statics.iter().any(|local| {
-                crate::hir::Location::from_span(
-                    &module.arena.stmts[local.statement.0 as usize].span,
-                ) == origin.location
-            });
-            let code = if is_static {
+            let code = if name.is_some() {
                 DiagnosticCode::NonScreamingCase
             } else {
                 DiagnosticCode::NonSnakeCase

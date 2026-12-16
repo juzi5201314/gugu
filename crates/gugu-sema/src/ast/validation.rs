@@ -366,6 +366,12 @@ impl Visit for AstNodeId {
     }
 }
 
+impl Visit for TokenId {
+    fn visit(&mut self, context: &mut Context) -> Result {
+        require((self.0 as usize) < context.tokens)
+    }
+}
+
 impl Visit for Symbol {
     fn visit(&mut self, context: &mut Context) -> Result {
         require(self.index() < context.symbols)
@@ -574,7 +580,8 @@ variants!(ExprKind {
     Continue, FString { parts }, Error,
 });
 variants!(StmtKind {
-    Static { name, ty, value }, Let { pat, ty, init, else_block }, Assign { op, place, value },
+    Static { name, name_token, ty, value }, Let { pat, ty, init, else_block },
+    Assign { op, place, value },
     Defer { ret, body }, Yield, Expr { expr, discarded }, SourceMacro { body },
 });
 variants!(PatKind {

@@ -1,0 +1,22 @@
+//! 局部静态绑定的读取和命名诊断都只标出名称。
+fn main() {
+    static unused_name: int = 0
+    #[allow(unused)]
+    static allowed_read: int = 1
+    #[allow(non_screaming_case)]
+    static unused_only: int = 2
+    static lower: int = 3
+    _ = lower
+    static /* 茶 */ shadow: int = 4
+    let shadow = 5
+    _ = shadow
+    #[cfg(false)]
+    static hidden: int = 6
+    static KEPT: int = 7
+    _ = KEPT
+    generated()
+}
+
+comptime source {
+    std.syntax.parse_items("fn generated() { static name: int = 7 }")
+}

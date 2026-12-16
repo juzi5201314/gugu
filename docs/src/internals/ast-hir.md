@@ -218,6 +218,8 @@ AstFile {
 
 所有 AST 节点共享逻辑头 `{ id: AstNodeId, span: Span }`。声明节点另有按源码顺序保存的 `attributes`、`visibility` 和 `name_span`。parser 不展开别名、不解析路径、不选择 impl，也不把标识符字符串改写为定义编号。
 
+局部 `static` 保留名称在合并记号表中的下标。`source.parsed` schema 3 在装入 AST 时检查这个下标。`unused` 和 `non_screaming_case` 使用名称记号的字节区间，并沿用原语句的文件和展开身份。类型检查与 HIR 仍以完整语句位置匹配同一静态槽，不改变绑定身份。
+
 `ItemKind` 固定包含：
 
 - `Use`、`Function`、`Struct`、`Enum`、`Union`、`TypeAlias`、`Const`、`Static`；

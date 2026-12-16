@@ -490,6 +490,43 @@ fn naming_points_at_the_selected_identifier_even_alongside_dead_code() {
 }
 
 #[test]
+fn local_static_lints_point_to_the_name_without_changing_binding_or_levels() {
+    use crate::DiagnosticCode::{NonScreamingCase, Unused};
+
+    let source = include_str!("../fixtures/local_static_lints.gg");
+    let mut sites = diagnostics(source)
+        .iter()
+        .map(|diagnostic| {
+            assert_eq!(diagnostic.severity(), Severity::Warning);
+            let span = diagnostic.span().expect("局部 static 名称");
+            let name = if span.expansion() == crate::ExpansionId::ROOT {
+                &source[span.start() as usize..span.end() as usize]
+            } else {
+                assert_eq!((span.start(), span.end()), (24, 28));
+                assert!(diagnostic.message().contains("`name`"));
+                "name"
+            };
+            (span.line(), span.column(), diagnostic.code(), name)
+        })
+        .collect::<Vec<_>>();
+    sites.sort_unstable();
+    assert_eq!(
+        sites,
+        [
+            (1, 25, Unused, "name"),
+            (1, 25, NonScreamingCase, "name"),
+            (3, 12, Unused, "unused_name"),
+            (3, 12, NonScreamingCase, "unused_name"),
+            (5, 12, NonScreamingCase, "allowed_read"),
+            (7, 12, Unused, "unused_only"),
+            (8, 12, NonScreamingCase, "lower"),
+            (10, 20, Unused, "shadow"),
+            (10, 20, NonScreamingCase, "shadow"),
+        ]
+    );
+}
+
+#[test]
 fn naming_levels_apply_to_fields_and_variants() {
     let found = diagnostics(
         "#![deny(non_snake_case, non_upper_camel_case)]\n\

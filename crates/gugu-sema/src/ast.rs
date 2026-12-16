@@ -37,6 +37,8 @@ pub struct TyId(pub u32);
 pub struct PathId(pub u32);
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FnId(pub u32);
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TokenId(pub u32);
 
 /// 同一 arena 向量上的半开范围。
 #[derive(Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -618,6 +620,7 @@ pub struct Expr {
 pub enum StmtKind {
     Static {
         name: Symbol,
+        name_token: TokenId,
         ty: TyId,
         value: ExprId,
     },

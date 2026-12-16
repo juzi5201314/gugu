@@ -3,10 +3,10 @@ use crate::diagnostics::DiagnosticCode;
 use super::super::ast::{
     AssignOp, AstRange, Attribute, BinOp, Expr, ExprId, ExprKind, FStringPart, FieldExpr,
     GenericArg, IndexKind, IntrinsicKind, LitKind, MatchArm, Path, PathId, SelectArm,
-    SelectArmKind, Stmt, StmtId, StmtKind, TyKind, UnOp,
+    SelectArmKind, Stmt, StmtId, StmtKind, TokenId, TyKind, UnOp,
 };
 use super::super::intern::Symbol;
-use super::super::token::{Token, TokenKind};
+use super::super::token::{Token, TokenKind, checked_u32};
 use super::{Mark, Parser, finish_extend};
 
 // 只限制当前层的二元运算；内层表达式有自己的分隔边界。
@@ -160,13 +160,23 @@ impl Parser<'_> {
         match self.kind() {
             TokenKind::KwStatic => {
                 self.bump();
+                let name_token = TokenId(checked_u32(self.cursor));
                 let token = self.expect(TokenKind::Ident, "static 需要名称");
                 let name = self.interned_symbol(token);
                 self.expect(TokenKind::Colon, "static 需要类型标注");
                 let ty = self.parse_ty();
                 self.expect(TokenKind::Eq, "static 需要初始化器");
                 let value = self.parse_expression();
-                self.push_stmt(mark, attrs, StmtKind::Static { name, ty, value })
+                self.push_stmt(
+                    mark,
+                    attrs,
+                    StmtKind::Static {
+                        name,
+                        name_token,
+                        ty,
+                        value,
+                    },
+                )
             }
             TokenKind::KwLet => self.parse_let_stmt(mark, attrs),
             TokenKind::KwDefer => self.parse_defer_stmt(mark, attrs),
