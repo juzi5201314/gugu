@@ -1,5 +1,5 @@
 //! 私有与未启用的字段不参与更正建议。
-use shapes.{item}
+use shapes.{item, Item}
 
 fn main() {
     let entry = item()
@@ -8,4 +8,14 @@ fn main() {
     _ = entry.display_gam
     _ = entry.display_game
     _ = entry.display_name
+    let Item { display_same: text, .. } = entry
+    _ = text
+    let Item { inner_coun: n, .. } = entry
+    _ = n
+    let Item { display_gam, .. } = entry
+    _ = display_gam
+    let Item { display_game: hidden, .. } = entry
+    _ = hidden
+    let Item { display_same: copy, display_name: original, .. } = entry
+    _ = (copy, original)
 }

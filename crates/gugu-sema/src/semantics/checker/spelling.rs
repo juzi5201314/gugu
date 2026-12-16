@@ -2,7 +2,10 @@
 use super::super::traits::{Obligation, select};
 use super::*;
 
-pub(super) fn unique<'a>(name: &str, candidates: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+pub(in super::super) fn unique<'a>(
+    name: &str,
+    candidates: impl Iterator<Item = &'a str>,
+) -> Option<&'a str> {
     if name.len() < 3 {
         return None;
     }

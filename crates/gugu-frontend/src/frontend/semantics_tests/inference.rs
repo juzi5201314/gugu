@@ -595,6 +595,29 @@ fn external_method_typo_hints_exclude_hidden_and_disabled_candidates() {
 }
 
 #[test]
+fn pattern_field_hints_follow_the_selected_record_and_exclude_written_names() {
+    assert_semantic_errors(
+        include_str!("fixtures/pattern_near_spelling.gg"),
+        &[
+            (16, 16, "模式字段 `tilte` 不存在；是否想写 `title`？"),
+            (18, 16, "模式字段 `titel` 不存在；是否想写 `title`？"),
+            (20, 16, "模式字段 `tite` 不存在；是否想写 `title`？"),
+            (21, 26, "模式字段 `titel` 不存在"),
+            (22, 16, "模式字段 `titel` 不存在"),
+            (23, 16, "模式字段 `sount` 不存在"),
+            (24, 16, "模式字段 `ix` 不存在"),
+            (25, 16, "模式字段 `unknown` 不存在"),
+            (26, 26, "模式字段 `tilte` 不存在；是否想写 `title`？"),
+            (27, 26, "模式字段 `title` 不存在"),
+            (28, 26, "模式字段 `tilte` 不存在；是否想写 `tilde`？"),
+            (29, 9, "省略字段必须使用 .."),
+            (29, 16, "模式字段 `titel` 不存在；是否想写 `title`？"),
+            (30, 9, "未解析名称 `unrelated`"),
+        ],
+    );
+}
+
+#[test]
 fn field_suggestions_require_one_edit_and_one_visible_candidate() {
     assert_semantic_errors(
         include_str!("fixtures/field_near_spelling.gg"),
@@ -645,6 +668,15 @@ fn external_field_suggestions_ignore_private_and_disabled_candidates() {
             (7, 15, "类型没有字段 `inner_coun`"),
             (8, 15, "类型没有字段 `display_gam`"),
             (9, 15, "不能访问私有字段"),
+            (
+                11,
+                16,
+                "模式字段 `display_same` 不存在；是否想写 `display_name`？"
+            ),
+            (13, 16, "模式字段 `inner_coun` 不存在"),
+            (15, 16, "模式字段 `display_gam` 不存在"),
+            (17, 16, "模式不能点名私有字段"),
+            (19, 16, "模式字段 `display_same` 不存在"),
         ]
     );
 }

@@ -168,6 +168,27 @@ impl C<'_, '_> {
         }
     }
 
+    fn field_hint<'a>(
+        &self,
+        ty: &Ty,
+        ctor: &'a super::model::Constructor,
+        written: &[FieldPat],
+        name: &str,
+    ) -> Option<&'a str> {
+        let local = self.model.def_module(ty) == Some(self.module);
+        let candidates = ctor
+            .fields
+            .iter()
+            .filter(|field| local || field.public)
+            .map(|field| field.name.as_str());
+        let hint = super::checker::unique_spelling(name, candidates)?;
+        // 同一模式中后面写出的字段也算已使用，不能建议重复匹配。
+        let used = written
+            .iter()
+            .any(|field| self.model.name(self.module, field.name) == hint);
+        (!used).then_some(hint)
+    }
+
     fn pattern(&mut self, id: PatId, ty: &Ty) -> P {
         let a = &self.model.modules[self.module].arena;
         let pat = &a.pats[id.0 as usize];
@@ -436,7 +457,8 @@ impl C<'_, '_> {
                         let mut ps = vec![P::Any; ctor.fields.len()];
                         let lookup = ctor.field_lookup(fields.len);
                         let mut seen = BTreeSet::new();
-                        for f in fields.as_slice(&a.field_pats) {
+                        let written = fields.as_slice(&a.field_pats);
+                        for f in written {
                             let name = self.model.name(self.module, f.name);
                             if !seen.insert(name) {
                                 self.error("模式重复字段", &f.span);
@@ -451,7 +473,14 @@ impl C<'_, '_> {
                                     self.bind(f.name, &field.ty, &f.span);
                                 }
                             } else {
-                                self.error(&format!("模式字段 `{name}` 不存在"), &f.span);
+                                let mut message = format!("模式字段 `{name}` 不存在");
+                                if &actual == ty
+                                    && ctor.record
+                                    && let Some(hint) = self.field_hint(ty, &ctor, written, name)
+                                {
+                                    message.push_str(&format!("；是否想写 `{hint}`？"));
+                                }
+                                self.error(&message, &f.span);
                                 self.recover_field(f);
                             }
                         }

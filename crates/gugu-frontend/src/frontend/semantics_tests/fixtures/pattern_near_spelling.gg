@@ -1,0 +1,33 @@
+//! 模式字段的提示只认所选记录或变体，不把未选中的成员当作候选。
+struct Item[T] {
+    title: T,
+    count: int,
+    mount: int,
+    id: int,
+    #[cfg(false)] tilte: bool,
+}
+
+enum Event {
+    Post { title: string, length: int },
+    Edit { tilde: int },
+}
+
+fn check(value: &Item[int], event: Event) {
+    let Item { tilte, .. } = value
+    _ = tilte
+    let Item { titel: text, .. } = value
+    _ = text
+    let Item { tite: _, .. } = value
+    let Item { title: _, titel: _, .. } = value
+    let Item { titel: _, title: _, .. } = value
+    let Item { sount: _, .. } = value
+    let Item { ix: _, .. } = value
+    let Item { unknown: _, .. } = value
+    if let Event::Post { tilte: text, .. } = event { _ = text }
+    if let Event::Edit { title: _, .. } = event {}
+    if let Event::Edit { tilte: text, .. } = event { _ = text }
+    let Item { titel: _, id: _, count: _, mount: _ } = value
+    _ = unrelated
+}
+
+fn main() {}
