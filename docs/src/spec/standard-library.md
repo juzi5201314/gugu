@@ -574,6 +574,8 @@ Vec、Deque、BinaryHeap、LinkedList、BitSet、SmallVec 和全部 Map/Set 都�
 
 `Vec` 和 `SmallVec` 都提供 `swap(a: int, b: int) -> bool` 和 `swap_remove(index: int) -> Option[T]`。`swap` 交换两个已有元素，两个下标相同且有效时也返回 `true`。`swap_remove` 删除并返回指定元素，若删除的不是末项，就把末项移到空出的位置，不保证原顺序。任一下标为负或越界时，分别返回 `false` 或 `None`，不改变集合。有效元素自身为 `None` 时，删除结果是 `Some(None)`。这两种操作都不调用元素的 `clone`，别名能看到修改，先前创建的快照保持原顺序。
 
+例如，`[Some(3), None, Some(8)]` 交换下标 0 和 1 后是 `[None, Some(3), Some(8)]`。交换前保存的迭代器仍从 `Some(3)` 开始。交换不改变长度，也不会使仍处于内联状态的 `SmallVec` 迁移到堆存储。
+
 `Vec`、`SmallVec` 和 `Deque` 的 `reverse()` 将元素次序颠倒，不返回新集合。长度不变，原来下标为 i 的元素移到 `len() - 1 - i`。空集合和单元素集合保持不变。所有别名可见新次序，已有快照继续按原次序读取。反转不调用元素的 `Clone`，也不改变引用的指向。
 
 `Vec.extend_from_slice(values: &[T])` 按顺序把切片中的元素追加到当前集合，与逐项 `push` 的结果相同。它按元素的传值规则复制，不保留源槽；空切片不改变集合。所有别名都能看到新内容，之前创建的迭代器仍以原来的长度和顺序读取。追加后长度超过 int 范围时先 panic，不追加部分元素。

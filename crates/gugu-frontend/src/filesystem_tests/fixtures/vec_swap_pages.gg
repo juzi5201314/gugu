@@ -1,0 +1,43 @@
+//! 同页、跨页和跨层交换只改变两个活动位置，旧根仍可读取。
+use std.io.{println}
+use std.collections.{SmallVec}
+
+fn pages() int {
+    let values = Vec[Option[int]]::new()
+    values.resize(65, None)
+    _ = values.set(0, Some(1))
+    _ = values.set(6, Some(2))
+    _ = values.set(8, Some(3))
+    _ = values.set(64, Some(4))
+    let old = values.iter()
+    let alias = values
+    if !alias.swap(0, 6) || !values.swap(8, 7) { return -1 }
+    let middle = values.iter()
+    if !alias.swap(64, 8) || !values.swap(8, 8) { return -2 }
+    if values.swap(-1, 64) || alias.swap(8, 65) { return -3 }
+    if old.get(0) != Some(Some(1)) || old.get(7) != Some(None) { return -4 }
+    if middle.get(8) != Some(None) || middle.get(64) != Some(Some(4)) { return -5 }
+    if values.get(0) != Some(Some(2)) || alias.get(6) != Some(Some(1)) { return -6 }
+    if values.get(7) != Some(Some(3)) || alias.get(8) != Some(Some(4)) { return -7 }
+    if values.last() != Some(None) || values.get(16) != Some(None) { return -8 }
+    alias.len()
+}
+
+fn migration() int {
+    let items = SmallVec[int, 2]::new()
+    items.push(3)
+    items.push(8)
+    let initial = items.iter()
+    let alias = items
+    if !items.swap(1, 0) || alias.swap(1, 2) { return -1 }
+    let inline = items.iter()
+    items.resize(9, 4)
+    let heap = items.iter()
+    if !alias.swap(0, 8) || items.swap(9, 1) { return -2 }
+    if initial.next() != Some(3) || inline.next() != Some(8) { return -3 }
+    if heap.next_back() != Some(4) || items.last() != Some(8) { return -4 }
+    if alias.get(1) != Some(3) || alias.first() != Some(4) { return -5 }
+    items.len()
+}
+
+fn main() { println(pages(), ":", migration()) }

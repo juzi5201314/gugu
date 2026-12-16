@@ -323,6 +323,15 @@ fn reversing_sequences_preserves_aliases_old_snapshots_and_element_identity() {
 }
 
 #[test]
+fn vector_swap_keeps_snapshot_pages_independent_before_and_after_inline_migration() {
+    check_iterator_cases(
+        include_str!("fixtures/vec_swap_pages.gg"),
+        &[("pages", 65), ("migration", 9)],
+        &[],
+    );
+}
+
+#[test]
 fn vector_swaps_and_unordered_removal_preserve_snapshots_and_nested_options() {
     check_iterator_cases(
         include_str!("fixtures/vec_swaps.gg"),

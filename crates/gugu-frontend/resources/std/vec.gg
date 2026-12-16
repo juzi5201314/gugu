@@ -129,11 +129,12 @@ impl[T] Vec[T] {
     }
     /// 交换两个已存在的位置。任一下标越界则返回 false，且不修改集合。
     pub fn swap(self: &Self, a: int, b: int) bool {
-        let Some(left) = self.get(a) else { return false }
-        if a == b { return true }
-        let Some(right) = self.get(b) else { return false }
-        _ = self.set(a, right)
-        self.set(b, left)
+        let n = self.len()
+        if a < 0 || b < 0 || a >= n || b >= n { return false }
+        if a != b {
+            self.state.root = swapped(self.state.root, self.state.level, uint(a), uint(b))
+        }
+        true
     }
     /// 用末项填补被删除的位置，返回原值；不保留原顺序。
     pub fn swap_remove(self: &Self, index: int) Option[T] {
@@ -492,6 +493,36 @@ fn lookup[T](root: &VecPage[T], level: uint, index: uint) Option[T] {
         VecPage::Branch(branches) => match branches[int(index >> (level * 3) & uint(7))] {
             Some(child) => lookup(child, level - 1, index),
             None => None,
+        },
+    }
+}
+// 沿公共路径只复制一次；两条路径分开后，复用现有查找和写入路径。
+fn swapped[T](root: &VecPage[T], level: uint, a: uint, b: uint) &VecPage[T] {
+    match *root {
+        VecPage::Leaf(values) => {
+            let i = int(a & uint(7))
+            let j = int(b & uint(7))
+            let saved = values[i]
+            values[i] = values[j]
+            values[j] = saved
+            let page: VecPage[T] = VecPage::Leaf(values)
+            &page
+        },
+        VecPage::Branch(branches) => {
+            let i = int(a >> (level * 3) & uint(7))
+            let j = int(b >> (level * 3) & uint(7))
+            let Some(left) = branches[i] else { panic("Vec 缺少左分支") }
+            if i == j {
+                branches[i] = Some(swapped(left, level - 1, a, b))
+            } else {
+                let Some(right) = branches[j] else { panic("Vec 缺少右分支") }
+                let Some(x) = lookup(left, level - 1, a) else { panic("Vec 缺少左元素") }
+                let Some(y) = lookup(right, level - 1, b) else { panic("Vec 缺少右元素") }
+                branches[i] = Some(put(left, level - 1, a, y))
+                branches[j] = Some(put(right, level - 1, b, x))
+            }
+            let page: VecPage[T] = VecPage::Branch(branches)
+            &page
         },
     }
 }

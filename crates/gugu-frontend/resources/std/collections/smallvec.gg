@@ -131,11 +131,15 @@ impl[T, comptime N: int] SmallVec[T, N] {
     }
     /// 交换两个已存在的位置。任一下标越界则返回 false，且不修改集合。
     pub fn swap(self: &Self, a: int, b: int) bool {
-        let Some(left) = self.get(a) else { return false }
-        if a == b { return true }
-        let Some(right) = self.get(b) else { return false }
-        _ = self.set(a, right)
-        self.set(b, left)
+        if let Some(values) = self.state.heap { return values.swap(a, b) }
+        let n = self.len()
+        if a < 0 || b < 0 || a >= n || b >= n { return false }
+        if a != b {
+            let saved = self.state.slots[a]
+            self.state.slots[a] = self.state.slots[b]
+            self.state.slots[b] = saved
+        }
+        true
     }
     /// 用末项填补被删除的位置，返回原值；不保留原顺序。
     pub fn swap_remove(self: &Self, index: int) Option[T] {
