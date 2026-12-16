@@ -224,7 +224,7 @@ pub(super) fn collect(
             ));
         }
     }
-    assign_lexical_parents(&mut candidates)?;
+    assign_lexical_parents(&mut candidates, sources)?;
     let mut opaque_candidates = Vec::new();
     for (index, opaque) in model.opaques.definitions.iter().enumerate() {
         let parent = match opaque.origin {
@@ -681,7 +681,7 @@ fn collect_with_prefix(
             ));
         }
     }
-    assign_lexical_parents(&mut candidates)?;
+    assign_lexical_parents(&mut candidates, sources)?;
     let mut suffix_opaque_candidates =
         Vec::with_capacity(model.opaques.definitions.len() - prefix_opaques);
     for (offset, opaque) in model.opaques.definitions[prefix_opaques..]
@@ -838,7 +838,10 @@ fn synthetic(origin: Origin, module: usize, span: Span, kind: hir::DefinitionKin
     }
 }
 
-fn assign_lexical_parents(candidates: &mut [Candidate]) -> Result<(), Diagnostic> {
+fn assign_lexical_parents(
+    candidates: &mut [Candidate],
+    sources: &SourceMap,
+) -> Result<(), Diagnostic> {
     let mut order: Vec<_> = candidates
         .iter()
         .enumerate()
@@ -859,15 +862,12 @@ fn assign_lexical_parents(candidates: &mut [Candidate]) -> Result<(), Diagnostic
         let candidate = &candidates[index];
         let span = candidate.span.as_ref().expect("body owner 有源码位置");
         (
-            candidate.module,
-            span.file(),
-            span.expansion(),
-            span.start(),
+            owner_position(candidate.module, span),
             std::cmp::Reverse(span.end()),
         )
     });
     let mut stack: Vec<usize> = Vec::new();
-    for index in order {
+    for (position, &index) in order.iter().enumerate() {
         let current = &candidates[index];
         let span = current.span.as_ref().expect("源码 body");
         while let Some(&parent) = stack.last() {
@@ -879,16 +879,73 @@ fn assign_lexical_parents(candidates: &mut [Candidate]) -> Result<(), Diagnostic
             stack.pop();
         }
         if !matches!(current.origin, Origin::Named(_)) {
-            let parent = stack
+            let (parent, key) = stack
                 .last()
-                .copied()
+                .map(|&parent| (parent, synthetic_key(current, &candidates[parent])))
+                .or_else(|| expanded_owner(sources, current, candidates, &order[..position]))
                 .ok_or_else(|| invalid("匿名 body 没有外围声明"))?;
             candidates[index].parent = Some(parent);
-            candidates[index].key = synthetic_key(&candidates[index], &candidates[parent]);
+            candidates[index].key = key;
         }
         stack.push(index);
     }
     Ok(())
+}
+
+fn owner_position(
+    module: usize,
+    span: &Span,
+) -> (usize, crate::ExpansionId, crate::SourceFileId, u32) {
+    (module, span.expansion(), span.file(), span.start())
+}
+
+// 子展开总在父展开之后登记。从调用点左边最近的 owner 起，沿已确定的父边回到
+// 真正包含调用点的声明。片段本身可能没有 owner，此时继续沿宏展开链向外查找。
+fn expanded_owner(
+    sources: &SourceMap,
+    current: &Candidate,
+    candidates: &[Candidate],
+    earlier: &[usize],
+) -> Option<(usize, [u8; 32])> {
+    let mut site = current.span.as_ref()?;
+    // 不同调用点可能生成局部字节范围相同的声明。跨展开边还要散列各层调用区间。
+    let mut hash = blake3::Hasher::new_derive_key("gugu-hir-expanded-definition-v1");
+    while site.expansion() != crate::ExpansionId::ROOT {
+        site = sources
+            .expansions()
+            .get(site.expansion().index() - 1)?
+            .macro_call();
+        hash.update(&site.start().to_le_bytes());
+        hash.update(&site.end().to_le_bytes());
+        let key = owner_position(current.module, site);
+        let end = earlier.partition_point(|&index| {
+            let candidate = &candidates[index];
+            owner_position(
+                candidate.module,
+                candidate.span.as_ref().expect("源码 body"),
+            ) <= key
+        });
+        let mut cursor = earlier[..end].last().copied();
+        while let Some(index) = cursor {
+            let parent = &candidates[index];
+            let span = parent.span.as_ref()?;
+            if parent.module != current.module
+                || span.expansion() != site.expansion()
+                || span.file() != site.file()
+            {
+                break;
+            }
+            if span.contains(site) {
+                hash.update(&synthetic_key(current, parent));
+                return Some((index, *hash.finalize().as_bytes()));
+            }
+            if matches!(parent.origin, Origin::Named(_)) {
+                break;
+            }
+            cursor = parent.parent;
+        }
+    }
+    None
 }
 
 fn synthetic_key(candidate: &Candidate, parent: &Candidate) -> [u8; 32] {

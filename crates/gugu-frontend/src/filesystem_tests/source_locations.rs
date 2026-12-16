@@ -47,6 +47,28 @@ fn check_source_locations(target: TargetName) {
 }
 
 #[test]
+fn generated_fragments_keep_lexical_owners_and_distinct_call_sites() {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/expanded_owners.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    let mut harness = Harness::new(&compiled);
+    let mut memory = vec![0; 65536];
+    assert_eq!(
+        harness.invoke("main.gg", "captures", &[], &mut memory),
+        [568]
+    );
+    harness.reset_for_next_call(&mut memory);
+    assert_eq!(harness.invoke("main.gg", "stored", &[], &mut memory), [12]);
+}
+
+#[test]
 fn tracked_indirect_calls_fail_before_codegen() {
     for (source, line) in [
         (include_str!("fixtures/track_caller_generic_value.gg"), 11),

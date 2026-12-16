@@ -1,0 +1,34 @@
+//! 插入的闭包与静态绑定保留自己的位置，同时归属于插入点的词法作用域。
+use std.io.{println}
+
+fn captures() int {
+    let x = 4
+    let a = comptime source {
+        std.syntax.parse_expr("fn() int = x + 1")
+    }
+    let b = comptime source {
+        std.syntax.parse_expr("fn() int = x + 2")
+    }
+    let outer = fn() int {
+        let x = 7
+        let c = comptime source {
+            std.syntax.parse_expr("fn() int = x + 1")
+        }
+        c()
+    }
+    a() * 100 + b() * 10 + outer()
+}
+
+fn stored() int {
+    comptime source {
+        std.syntax.parse_source("static FIRST: int = 1")
+    }
+    comptime source {
+        std.syntax.parse_source("static OTHER: int = 2")
+    }
+    FIRST * 10 + OTHER
+}
+
+fn main() {
+    println(captures(), ":", stored())
+}
