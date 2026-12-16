@@ -4,8 +4,10 @@
 
 #[cfg(test)]
 mod archive_tests;
+mod explain;
 mod remove;
 mod tree;
+pub(crate) use explain::{lint_help, run_explain};
 pub(crate) use remove::run_remove;
 pub(crate) use tree::run_tree;
 
@@ -15,7 +17,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use gugu_compiler::{DependencyInput, DependencySpec, DiagnosticCode, Project};
+use gugu_compiler::{DependencyInput, DependencySpec, Project};
 use serde_json::json;
 
 use crate::{
@@ -23,93 +25,6 @@ use crate::{
     commands::{discover, fail, format_of, load_project, parse_target_or_exit},
     output::OutputFormat,
 };
-
-// ---------------------------------------------------------------------------
-// explain
-// ---------------------------------------------------------------------------
-
-pub(crate) const LINT_HELP: &str = "可用诊断码或 lint 名查询（不区分大小写）：
-  E0056  large_copy
-  E0061  unused_must_use
-  E0063  missing_docs
-  E0064  unused
-  E0065  dead_code
-  E0066  non_snake_case
-  E0067  non_upper_camel_case
-  E0068  non_screaming_case
-
-仅用 lint 名查询：
-  bad_initialism
-  long_line
-  use_order";
-
-fn explain_code(code: &str) -> Option<DiagnosticCode> {
-    let normalized = code.trim().to_ascii_uppercase();
-    match normalized.as_str() {
-        "LARGE_COPY" => Some(DiagnosticCode::LargeCopy),
-        "UNUSED_MUST_USE" => Some(DiagnosticCode::UnusedMustUse),
-        "MISSING_DOCS" => Some(DiagnosticCode::MissingDocs),
-        "UNUSED" => Some(DiagnosticCode::Unused),
-        "DEAD_CODE" => Some(DiagnosticCode::DeadCode),
-        "NON_SNAKE_CASE" => Some(DiagnosticCode::NonSnakeCase),
-        "NON_UPPER_CAMEL_CASE" => Some(DiagnosticCode::NonUpperCamelCase),
-        "NON_SCREAMING_CASE" => Some(DiagnosticCode::NonScreamingCase),
-        _ => DiagnosticCode::ALL
-            .iter()
-            .copied()
-            .find(|entry| entry.to_string() == normalized),
-    }
-}
-
-fn explain_lint(name: &str) -> Option<&'static str> {
-    Some(match name {
-        "bad_initialism" => "名称中的 initialism 大小写不一致。请按命名规则统一缩写词的大小写。",
-        "long_line" => {
-            "可拆分代码行超过 100 列或独立注释行超过 80 列。请合理换行，可用 gugu fmt 整理代码。"
-        }
-        "use_order" => {
-            "use 区域不符合稳定排序规则。请运行 gugu fmt，或按模块路径与导入名称整理顺序。"
-        }
-        _ => return None,
-    })
-}
-
-pub(crate) fn run_explain(code: &str, options: &GlobalArgs) -> i32 {
-    let format = format_of(options);
-    match explain_report(code, format) {
-        Ok(Some(result)) => println!("{result}"),
-        Ok(None) => {}
-        Err(message) => return fail(format, 2, message),
-    }
-    0
-}
-
-fn explain_report(code: &str, format: OutputFormat) -> Result<Option<String>, String> {
-    let (code, name, description) = if let Some(registered) = explain_code(code) {
-        (
-            registered.to_string(),
-            format!("{registered:?}"),
-            registered.description(),
-        )
-    } else {
-        let normalized = code.trim().to_ascii_lowercase();
-        let Some(description) = explain_lint(&normalized) else {
-            return Err(format!("未登记的诊断码或 lint 名：`{code}`"));
-        };
-        (normalized.clone(), normalized, description)
-    };
-    Ok(match format {
-        OutputFormat::Text if code == name => Some(format!("{code}\n{description}")),
-        OutputFormat::Text => Some(format!("{code} {name}\n{description}")),
-        OutputFormat::Json => Some(
-            json!({
-                "kind": "explain", "code": code, "name": name, "description": description,
-            })
-            .to_string(),
-        ),
-        OutputFormat::JsonDiagnosticShort => None,
-    })
-}
 
 // ---------------------------------------------------------------------------
 // update / vendor
@@ -919,63 +834,5 @@ mod tests {
                 ("core", Some("~1.2"))
             );
         }
-    }
-
-    #[test]
-    fn explanation_results_are_not_diagnostics() {
-        for (query, heading) in [("e0063", "E0063 MissingDocs"), ("LONG_LINE", "long_line")] {
-            let text = explain_report(query, OutputFormat::Text).unwrap().unwrap();
-            let (title, description) = text.split_once('\n').unwrap();
-            assert_eq!(title, heading);
-            let json = explain_report(query, OutputFormat::Json).unwrap().unwrap();
-            let result: serde_json::Value = serde_json::from_str(&json).unwrap();
-            assert_eq!(result["kind"], "explain");
-            assert_eq!(result["description"], description);
-            assert_eq!(
-                explain_report(query, OutputFormat::JsonDiagnosticShort),
-                Ok(None)
-            );
-        }
-        assert!(explain_report("E9999", OutputFormat::JsonDiagnosticShort).is_err());
-    }
-
-    #[test]
-    fn explain_covers_registered_codes_and_lint_aliases() {
-        for code in DiagnosticCode::ALL {
-            assert_eq!(explain_code(&code.to_string()), Some(code));
-            assert!(!code.description().is_empty(), "{code} 缺少解释");
-        }
-        let mut root = crate::help_tree();
-        let help = root
-            .find_subcommand_mut("explain")
-            .unwrap()
-            .render_help()
-            .to_string();
-        for (lint, code) in [
-            ("missing_docs", DiagnosticCode::MissingDocs),
-            ("large_copy", DiagnosticCode::LargeCopy),
-            ("unused_must_use", DiagnosticCode::UnusedMustUse),
-            ("unused", DiagnosticCode::Unused),
-            ("dead_code", DiagnosticCode::DeadCode),
-            ("non_snake_case", DiagnosticCode::NonSnakeCase),
-            ("non_upper_camel_case", DiagnosticCode::NonUpperCamelCase),
-            ("non_screaming_case", DiagnosticCode::NonScreamingCase),
-        ] {
-            assert_eq!(explain_code(lint), Some(code));
-            assert_eq!(explain_code(&lint.to_ascii_uppercase()), Some(code));
-            let label = format!("{code}  {lint}");
-            assert!(help.lines().any(|line| line.trim() == label), "{label}");
-            assert_eq!(
-                explain_report(lint, OutputFormat::Json),
-                explain_report(&code.to_string(), OutputFormat::Json)
-            );
-        }
-        assert_eq!(explain_code(" e0038 "), Some(DiagnosticCode::InvalidType));
-        assert!(explain_code("E9999").is_none());
-        for lint in ["bad_initialism", "long_line", "use_order"] {
-            assert!(!explain_lint(lint).expect("已登记 lint 有说明").is_empty());
-            assert!(help.lines().any(|line| line.trim() == lint), "{lint}");
-        }
-        assert!(explain_lint("not_a_lint").is_none());
     }
 }

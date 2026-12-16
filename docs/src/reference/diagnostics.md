@@ -2,6 +2,8 @@
 
 稳定诊断码 `E####` 按签发域分段；`gugu explain E0056` 解释任意码或 lint 名。完整定义散在对应 spec 章节；本表是索引。
 
+不记得编号时，用 `gugu explain --list` 查看当前编译器的完整目录。编辑器可以一次读取 `gugu explain --list --format json` 的 `entries`，按 `code` 或非空的 `lint` 查找对应的 `description`，无需逐条启动命令。
+
 `explain` 为所有已登记代码和 lint 提供触发条件与处理建议；`--format json` 的 `description` 与文本说明相同。`large_copy`、`unused_must_use`、`missing_docs` 分别对应 `E0056`、`E0061`、`E0063`；`unused`、`dead_code` 和三个命名 lint 对应 `E0064`–`E0068`，均可用代码或原名称查询。要查看可查名称与对应编号，运行 `gugu help explain`。`bad_initialism`、`long_line` 和 `use_order` 只接受名称，没有独立诊断码。
 
 ## 源码与词法（E0001–E0019）

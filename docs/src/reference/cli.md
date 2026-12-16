@@ -18,7 +18,7 @@
 | `gugu remove <package> [--normal\|--dev\|--build]` | 按清单中的键移除依赖；不指定范围时移除普通、测试、构建表中的所有同名条目 |
 | `gugu package` / `publish` / `yank` / `login` | 发布流 |
 | `gugu cache <子命令>` | 管理编译缓存：`dir`、`clean`、`gc`、`verify` |
-| `gugu explain <code>` | 解释诊断码/lint 名 |
+| `gugu explain <code>` / `gugu explain --list` | 解释诊断码或 lint 名，或列出全部可查询项 |
 | `gugu version` / `gugu help` | 版本与帮助 |
 
 ## 常用全局参数

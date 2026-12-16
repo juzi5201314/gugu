@@ -463,11 +463,15 @@ pub(crate) enum Command {
     },
     #[command(subcommand, about = "管理编译缓存")]
     Cache(CacheCommand),
-    /// 解释诊断码或 lint 名。
-    #[command(after_help = package_cmds::LINT_HELP)]
+    /// 解释诊断码或 lint 名，或列出全部诊断。
+    #[command(after_help = package_cmds::lint_help())]
     Explain {
         /// 诊断码或 lint 名，例如 E0066 或 non_snake_case。
-        code: String,
+        #[arg(required_unless_present = "list", conflicts_with = "list")]
+        code: Option<String>,
+        /// 列出全部诊断码和 lint 名；JSON 格式还包含每条说明。
+        #[arg(long)]
+        list: bool,
     },
     /// 打印版本信息。
     Version,
