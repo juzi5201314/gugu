@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use super::ast::{
-    AstArena, AstFile, AttrKind, BoundKind, ExprId, ExprKind, FnBody, ItemKind, PatKind,
+    AstArena, AstFile, AttrKind, BoundKind, ExprId, ExprKind, FnBody, ItemKind, PatKind, StmtKind,
     StructBody, TyId, TyKind, VariantKind,
 };
 use super::lex;
@@ -220,11 +220,20 @@ fn declaration_bodies(arena: &AstArena, tokens: &[Token]) -> Vec<u32> {
     bodies
 }
 
-// 只连接语法树标明的声明体、控制体、函数体和后缀，不能把相邻的独立语句排成一次调用。
+// 只连接语法树标明的块头与块体、接收者与后缀，不能合并相邻的独立语句。
 fn brace_layout(arena: &AstArena, tokens: &[Token], source: &str) -> BraceLayout {
     let start = |id: ExprId| arena.exprs[id.0 as usize].span.start();
     let mut bodies = declaration_bodies(arena, tokens);
     let mut receivers = Vec::new();
+    let is_block = |id: ExprId| matches!(arena.exprs[id.0 as usize].kind, ExprKind::Block { .. });
+    // defer ret 和 comptime source 的尾词也是普通标识符，不能按词面合并独立块。
+    for stmt in &arena.stmts {
+        if let StmtKind::Defer { body, .. } | StmtKind::SourceMacro { body } = stmt.kind
+            && is_block(body)
+        {
+            bodies.push(start(body));
+        }
+    }
     for function in &arena.fns {
         if let FnBody::Block(body) = function.body {
             bodies.push(start(body));
@@ -236,7 +245,12 @@ fn brace_layout(arena: &AstArena, tokens: &[Token], source: &str) -> BraceLayout
             ExprKind::While { body, .. }
             | ExprKind::For { body, .. }
             | ExprKind::Loop(body)
-            | ExprKind::Try(body) => bodies.push(start(body)),
+            | ExprKind::Try(body)
+            | ExprKind::Unsafe(body)
+            | ExprKind::SourceMacro { body } => bodies.push(start(body)),
+            ExprKind::Async(body) | ExprKind::Comptime(body) if is_block(body) => {
+                bodies.push(start(body));
+            }
             ExprKind::Match { scrutinee, .. } => {
                 // match 的分支列表不是块表达式，匹配对象外围还可能有冗余圆括号。
                 let end = arena.exprs[scrutinee.0 as usize].span.end();
@@ -1380,6 +1394,57 @@ mod tests {
             (
                 "enum E{A\n{a:int}=4,B=8}",
                 "enum E {\n    A {\n        a: int\n    } = 4, B = 8\n}\n",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn keyword_blocks_join_only_their_own_header_across_plain_whitespace() {
+        assert_formats(&[
+            (
+                "fn f(){defer\n{save()}}",
+                "fn f() {\n    defer {\n        save()\n    }\n}\n",
+            ),
+            (
+                "fn f(){defer ret\n{save()}}",
+                "fn f() {\n    defer ret {\n        save()\n    }\n}\n",
+            ),
+            (
+                "fn f(){let v=comptime source\n{std.syntax.parse_expr(\"3\")}}",
+                "fn f() {\n    let v = comptime source {\n        std.syntax.parse_expr(\"3\")\n    }\n}\n",
+            ),
+            (
+                "fn f(){comptime source\n{generate()}}",
+                "fn f() {\n    comptime source {\n        generate()\n    }\n}\n",
+            ),
+            (
+                "fn f(){let task=async\n{work()}}",
+                "fn f() {\n    let task = async {\n        work()\n    }\n}\n",
+            ),
+            ("fn f(){unsafe\n{}}", "fn f() {\n    unsafe {}\n}\n"),
+            (
+                "fn f(){use_it(comptime\n{ 1 + 2 })}",
+                "fn f() {\n    use_it(comptime {\n        1 + 2\n    })\n}\n",
+            ),
+            (
+                "fn f(){defer ret\n/* why */\n{save()}}",
+                "fn f() {\n    defer ret\n    /* why */\n    {\n        save()\n    }\n}\n",
+            ),
+            (
+                "fn f(){defer // 保留\n{save()}}",
+                "fn f() {\n    defer // 保留\n    {\n        save()\n    }\n}\n",
+            ),
+            (
+                "fn f(){let x=source\n{ consume(x) }}",
+                "fn f() {\n    let x = source\n    {\n        consume(x)\n    }\n}\n",
+            ),
+            (
+                "fn f(){defer ret save()\n{ later() }}",
+                "fn f() {\n    defer ret save()\n    {\n        later()\n    }\n}\n",
+            ),
+            (
+                "fn f(){let x=comptime (\n{ 1+2 }\n)}",
+                "fn f() {\n    let x = comptime (\n        {\n            1 + 2\n        }\n    )\n}\n",
             ),
         ]);
     }
