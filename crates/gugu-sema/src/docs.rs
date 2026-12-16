@@ -449,6 +449,12 @@ fn variant_doc(module: &ParsedModule, source: &DocSource<'_>, variant: &Variant)
         }
         VariantKind::Struct(fields) => field_members(module, source, fields),
     };
+    if let Some(id) = variant.discriminant {
+        let span = &module.arena.exprs[id.0 as usize].span;
+        // 范围已限定在表达式内；其中的块、逗号等不是声明结束标记。
+        signature.push_str(" = ");
+        signature.push_str(&source.signature_part(span.file(), span.start()..span.end(), 1));
+    }
     DocItem {
         name: module.tokens.intern.get_str(variant.name).to_owned(),
         kind: "variant",

@@ -1,0 +1,37 @@
+//! 文档保留显式判别值的表达式，不展开隐式编号。
+/// 初始编号。
+pub const FIRST: int = 7
+/// 消息编号。
+#[repr(i16)]
+pub enum Message {
+    /// 手工编号。
+    Start = -2,
+    /// 按规则递增。
+    Following,
+    /// 只保留启用的载荷。
+    Payload(#[cfg(false)] bool, string) = FIRST /* , = */ + 2,
+    #[cfg(false)]
+    Removed = 17,
+    /// 具名字段独立显示。
+    Record {
+        /// 标识号。
+        pub id: int,
+    } = 1 << 5,
+}
+
+/// 选中状态对应的编号。
+pub fn kind() int = 42
+
+comptime source {
+    std.syntax.parse_items(raw"""/// 生成的编号。
+#[repr(u16)]
+pub enum Status {
+    /// 就绪。
+    Ready = 0x10,
+    /// 等待。
+    Busy = if true { (1 + 2) * 9 } else { 30 },
+}
+""")
+}
+
+fn main() {}

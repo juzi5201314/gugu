@@ -242,6 +242,33 @@ fn function_signatures_follow_enabled_parameters_without_moving_source_links() {
 }
 
 #[test]
+fn variant_signatures_retain_explicit_discriminants_without_numbering_implicit_tags() {
+    let compiler = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS);
+    let output = single_file(&compiler, include_str!("../fixtures/doc_variant_tags.gg"));
+    assert!(output.is_success(), "{:?}", output.diagnostics().items());
+    let world = output.docs().expect("缺少文档");
+    let module = world.modules.iter().find(|m| m.path == "main").unwrap();
+    let variants: Vec<_> = module
+        .items
+        .iter()
+        .filter(|item| item.kind == "enum")
+        .flat_map(|item| &item.members)
+        .map(|item| (item.signature.as_str(), item.line))
+        .collect();
+    assert_eq!(
+        variants,
+        [
+            ("Start = -2", 8),
+            ("Following", 10),
+            ("Payload(string) = FIRST + 2", 12),
+            ("Record = 1 << 5", 16),
+            ("Ready = 0x10", 25),
+            ("Busy = if true { (1 + 2) * 9 } else { 30 }", 25),
+        ]
+    );
+}
+
+#[test]
 fn variant_signatures_and_public_fields_follow_the_configured_payload() {
     let compiler = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS);
     let output = single_file(
