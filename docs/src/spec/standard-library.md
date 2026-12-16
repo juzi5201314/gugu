@@ -110,6 +110,8 @@ trait Error {
 
 `ok()` 和 `err()` 按值接收容器，只保留选中一侧的载荷，不展开嵌套容器。比如对 `Result[Option[int], string]` 的 `Ok(None)` 调用 `ok()` 得到 `Some(None)`。
 
+`Option[T].zip(other: Option[U])` 返回 `Option[(T, U)]`，只有两边都是 `Some` 时才返回按原顺序配对的值。实参总是先求值，即使左侧为 `None`。`Option[(T, U)].unzip()` 把 `Some((x, y))` 拆成 `(Some(x), Some(y))`，把 `None` 拆成 `(None, None)`。两者只看最外层：`Some(None)` 也能参与配对。
+
 `transpose()` 按值交换 `Option` 与 `Result` 的最外两层，保留缺值、成功和失败三种状态。下面两列互为逆转换，`T` 和 `E` 本身是容器时不再展开它们。
 
 | `Option[Result[T, E]]` | `Result[Option[T], E]` |

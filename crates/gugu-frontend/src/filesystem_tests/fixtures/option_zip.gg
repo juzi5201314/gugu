@@ -1,0 +1,34 @@
+//! 合并或分拆可选值时，只有最外层的 None 代表缺失。
+use std.io.{println}
+use std.test.{assert}
+
+fn paired[T, U](a: Option[T], b: Option[U]) Option[(T, U)] = a.zip(b)
+fn halves[T, U](pair: Option[(T, U)]) (Option[T], Option[U]) = pair.unzip()
+
+fn main() {
+    let empty: Option[int] = None
+    let number: Option[int] = Some(42)
+    let calls = 0
+    let load = fn() Option[string] {
+        calls += 1
+        Some("茶")
+    }
+    let missing = empty.zip(load())
+    assert(missing == None)
+    assert(calls == 1)
+    let (a, b) = missing.unzip()
+    assert(a == None && b == None)
+    let expected: Option[(int, string)] = Some((42, "茶"))
+    let present = paired(number, load())
+    assert(present == expected && calls == 2)
+    let (left, right) = halves(present)
+    assert(left == number && right == Some("茶"))
+    assert(left.zip(right) == expected)
+    let nested: Option[Option[int]] = Some(None)
+    let error: Option[Result[int, string]] = Some(Err("outer"))
+    let (x, y) = nested.zip(error).unzip()
+    assert(x == Some(None) && y == error)
+    let unpaired: Option[string] = None
+    assert(number.zip(unpaired).unzip() == (None, None))
+    println(calls, ":", left.unwrap_or(-1), ":", right.unwrap_or("").len())
+}

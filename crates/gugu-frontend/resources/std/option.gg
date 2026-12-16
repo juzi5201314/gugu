@@ -29,6 +29,12 @@ impl[T] Option[T] {
         match self { Some(value) => transform(value), None => None }
     }
 
+    /// 仅在两边都有值时保留有序对；other 在调用前已经求值。
+    pub fn zip[U](self: Self, other: Option[U]) Option[(T, U)] {
+        if let Some(left) = self && let Some(right) = other { return Some((left, right)) }
+        None
+    }
+
     /// 保留已有的 Some，否则使用已求值的备选值。
     pub fn or(self: Self, other: Self) Self {
         match self { Some(_) => self, None => other }
@@ -83,6 +89,16 @@ impl[T, E] Option[Result[T, E]] {
             None => Ok(None),
             Some(Ok(value)) => Ok(Some(value)),
             Some(Err(error)) => Err(error),
+        }
+    }
+}
+
+impl[T, U] Option[(T, U)] {
+    /// 拆分可选二元组，缺值时两边都为 None。
+    pub fn unzip(self: Self) (Option[T], Option[U]) {
+        match self {
+            Some((left, right)) => (Some(left), Some(right)),
+            None => (None, None),
         }
     }
 }

@@ -66,6 +66,12 @@ fn result_projections_preserve_unit_nested_absence_and_generic_payloads() {
 }
 
 #[test]
+fn option_zip_and_unzip_preserve_nested_values_and_eager_evaluation() {
+    let actual = super::printing::output(include_str!("fixtures/option_zip.gg"), &[]);
+    assert_eq!(actual, [(1, b"2:42:3\n".to_vec())]);
+}
+
+#[test]
 fn transpose_preserves_missing_success_and_error_in_both_directions() {
     let actual = super::printing::output(include_str!("fixtures/option_result_transpose.gg"), &[]);
     assert_eq!(actual, [(1, b"3:6:7:42:true\n".to_vec())]);

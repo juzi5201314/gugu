@@ -172,6 +172,8 @@ Some(7):2
 
 若希望缺值时使用成功类型本身的默认值，调用 `unwrap_or_default()`。上例中 `hit.unwrap_or_default()` 是 7，`miss.unwrap_or_default()` 是 0。对 `Result[T, E]` 只要求 `T: Default`，不要求错误类型 `E` 提供默认值。
 
+需要两项都存在才继续时，用 `left.zip(right)`。例如两个可选坐标分别是 `Some(3)`、`Some(4)`，配对得到 `Some((3, 4))`；任一坐标缺失则得到 `None`。这时再调用 `unzip()` 只会得到 `(None, None)`，不能恢复另一项。
+
 ## 字符串：字节、字符与切片
 
 `string` 用 UTF-8 存储文本，不能用 `s[i]` 取单个字符。以 `let s = "A茶🍵"` 为例，`A` 占 1 个字节，`茶` 占 3 个，`🍵` 占 4 个。下标从 0 开始：
