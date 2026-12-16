@@ -35,7 +35,6 @@ mod reflection;
 mod runtime;
 mod source;
 mod spelling;
-pub(super) use spelling::unique as unique_spelling;
 
 #[derive(Clone)]
 struct State {

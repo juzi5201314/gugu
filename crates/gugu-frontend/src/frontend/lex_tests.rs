@@ -229,6 +229,51 @@ fn unknown_attribute_and_cfg_tokens() {
 }
 
 #[test]
+fn attribute_name_lists_suggest_a_unique_unwritten_name_without_accepting_it() {
+    let error = |source: &str| {
+        let snapshot = SourceSnapshot::from_str("lex.gg", source).unwrap();
+        let map = SourceMap::new(vec![snapshot.clone()]).unwrap();
+        let file = map.file_id("lex.gg").unwrap();
+        let mut lexed = lex(&snapshot, &map, file);
+        assert_eq!(lexed.diagnostics.len(), 1, "{source}");
+        let diagnostic = lexed.diagnostics.pop().unwrap();
+        assert_eq!(diagnostic.code(), DiagnosticCode::LexInvalidAttributeArg);
+        diagnostic
+    };
+    for (source, written, hint) in [
+        ("#[allow(unuesd)]", "unuesd", "unused"),
+        ("#[warn(non_snake_cas)]", "non_snake_cas", "non_snake_case"),
+        ("#[deny(missing_dods)]", "missing_dods", "missing_docs"),
+        ("#![forbid(un_used)]", "un_used", "unused"),
+        ("#[derive(Eq, Clnoe)]", "Clnoe", "Clone"),
+        ("#[derive(StableHsh,)]", "StableHsh", "StableHash"),
+    ] {
+        let diagnostic = error(source);
+        let span = diagnostic.span().expect("保留原始拼写范围");
+        assert_eq!(&source[span.start() as usize..span.end() as usize], written);
+        assert!(
+            diagnostic
+                .message()
+                .ends_with(&format!("；是否想写 `{hint}`？"))
+        );
+    }
+    for (source, message) in [
+        ("#[derive(Eqq)]", "derive 不允许 `Eqq`"),
+        ("#[allow(unusd, unused)]", "未知 lint `unusd`"),
+        ("#[derive(Hash, Hahs)]", "derive 不允许 `Hahs`"),
+        ("#[warn(Clnoe)]", "未知 lint `Clnoe`"),
+        ("#[derive(unuesd)]", "derive 不允许 `unuesd`"),
+        ("#[allow(123)]", "未知 lint `123`"),
+        ("#[allow(unused use_order)]", "lint 名必须用逗号分隔"),
+        ("#[derive()]", "derive 缺少参数"),
+    ] {
+        assert_eq!(error(source).message(), message);
+    }
+    kinds_without_eof("#[derive(Clone, Eq, Ord, Hash, StableHash, StableOrd, Print,)]");
+    kinds_without_eof("#[allow(unused, dead_code,)]");
+}
+
+#[test]
 fn invalid_escapes_and_c_string_nul() {
     let (_, codes) = lex_source(r#""\q""#);
     assert_eq!(codes, [DiagnosticCode::LexInvalidEscape]);

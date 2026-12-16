@@ -181,7 +181,7 @@ impl C<'_, '_> {
             .iter()
             .filter(|field| local || field.public)
             .map(|field| field.name.as_str());
-        let hint = super::checker::unique_spelling(name, candidates)?;
+        let hint = crate::spelling::unique(name, candidates)?;
         // 同一模式中后面写出的字段也算已使用，不能建议重复匹配。
         let used = written
             .iter()

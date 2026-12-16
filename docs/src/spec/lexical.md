@@ -75,7 +75,7 @@ fn linux_only() {}
 - 语言内建属性：
   - 优化：`inline`、`cold`
   - 布局：`repr(C)`、`repr(u8)`、`repr(u16)`、`repr(u32)`、`repr(u64)`、`repr(packed)`、`repr(transparent)`、`repr(align(N))`（`N` comptime 二的幂）
-  - `derive(...)`：只允许 `Clone`、`Eq`、`Ord`、`Hash`、`StableHash`、`StableOrd`、`Print`。其它名字按未知属性报错。不是插件机制。
+  - `derive(...)`：只允许 `Clone`、`Eq`、`Ord`、`Hash`、`StableHash`、`StableOrd`、`Print`。其它名字按非法属性参数报错。不是插件机制。
   - 条件编译：`cfg(...)`，见下
   - 诊断：`must_use`、`allow(lint)`、`warn(lint)`、`deny(lint)`、`forbid(lint)`
   - 编译期：`comptime(expansion_limit = N)`，见[编译期执行](comptime.md)
@@ -84,6 +84,8 @@ fn linux_only() {}
   - 调用点：`track_caller`、`ffi(bridge)`、`ffi(dirty_cpu)`
   - FFI：`ffi(leaf)`、`ffi(dirty_cpu)`
   - 链接：`export_name = "..."`、`link_name = "..."`、`link_section = "..."`、`used`、`naked`
+
+`derive` 和 lint 列表中的未知名称报 `E0015`，位置仍指向原来的名字。例如 `#[derive(Clnoe)]` 可提示 `Clone`，`#[allow(unuesd)]` 可提示 `unused`。只在相应列表允许的名称中查找，输入和候选都至少有三个字符，并且只差一次插入、删除、替换或相邻交换。候选不唯一或已写在同一列表里时不提示。提示不会使错误的属性生效。
 
 ### `cfg`
 

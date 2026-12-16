@@ -28,6 +28,7 @@ pub mod parse;
 pub mod parsed_prefix;
 pub mod sema_prefix;
 pub mod semantics;
+mod spelling;
 pub mod string;
 pub mod token;
 pub mod types;

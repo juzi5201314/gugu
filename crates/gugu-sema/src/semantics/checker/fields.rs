@@ -18,7 +18,7 @@ impl Checker<'_, '_> {
             .iter()
             .filter(|field| field.public || local)
             .map(|field| field.name.as_str());
-        super::spelling::unique(name, candidates)
+        crate::spelling::unique(name, candidates)
     }
 
     pub(super) fn field(&mut self, ty: &Ty, name: &str, span: &Span) -> Ty {

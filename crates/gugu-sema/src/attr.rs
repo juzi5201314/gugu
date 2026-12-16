@@ -530,9 +530,8 @@ fn validate_attr_body(source: &str, body: &[Token]) -> Result<(), AttrError> {
         | "os_thread_local" | "track_caller" | "used" | "naked" => expect_bare(source, body),
         "should_panic" => validate_should_panic(source, body),
         "repr" => validate_repr(source, body),
-        "derive" => validate_derive(source, body),
+        "derive" | "allow" | "warn" | "deny" | "forbid" => validate_registered_names(source, body),
         "cfg" => validate_cfg(source, body),
-        "allow" | "warn" | "deny" | "forbid" => validate_lint(source, body),
         "comptime" => validate_comptime(source, body),
         "ffi" => validate_ffi(source, body),
         "export_name" | "link_name" | "link_section" => validate_link_name(source, body),
@@ -644,58 +643,57 @@ fn validate_align(args: &[Token], index: usize) -> Result<usize, AttrError> {
     }
 }
 
-fn validate_derive(source: &str, body: &[Token]) -> Result<(), AttrError> {
+// derive 与 lint 使用同样的逗号列表语法，但备选名称不能跨表匹配。
+fn validate_registered_names(source: &str, body: &[Token]) -> Result<(), AttrError> {
+    const DERIVES: &[&str] = &[
+        "Clone",
+        "Eq",
+        "Ord",
+        "Hash",
+        "StableHash",
+        "StableOrd",
+        "Print",
+    ];
     expect_paren_args(body)?;
     let args = inner_parens(body);
+    let derive = body[0].text(source) == "derive";
+    let (names, empty, separator) = if derive {
+        (DERIVES, "derive 缺少参数", "derive 参数必须用逗号分隔")
+    } else {
+        (
+            NAMES.as_slice(),
+            "lint 属性缺少名字",
+            "lint 名必须用逗号分隔",
+        )
+    };
     if args.is_empty() {
-        return err(
-            &body[1],
-            DiagnosticCode::LexInvalidAttributeArg,
-            "derive 缺少参数",
-        );
+        return err(&body[1], DiagnosticCode::LexInvalidAttributeArg, empty);
     }
     for (offset, token) in args.iter().enumerate() {
         if offset % 2 == 1 {
             if token.kind != TokenKind::Comma {
-                return err(
-                    token,
-                    DiagnosticCode::LexInvalidAttributeArg,
-                    "derive 参数必须用逗号分隔",
-                );
+                return err(token, DiagnosticCode::LexInvalidAttributeArg, separator);
             }
             continue;
         }
-        if token.kind != TokenKind::Ident || !is_derive_trait(token.text(source)) {
-            return err(
-                token,
-                DiagnosticCode::LexInvalidAttributeArg,
-                format!("derive 不允许 `{}`", token.text(source)),
-            );
+        let name = token.text(source);
+        if token.kind == TokenKind::Ident && names.contains(&name) {
+            continue;
         }
+        let mut message = if derive {
+            format!("derive 不允许 `{name}`")
+        } else {
+            format!("未知 lint `{name}`")
+        };
+        if token.kind == TokenKind::Ident
+            && let Some(hint) = crate::spelling::unique(name, names.iter().copied())
+            && !args.iter().step_by(2).any(|item| item.text(source) == hint)
+        {
+            message.push_str(&format!("；是否想写 `{hint}`？"));
+        }
+        return err(token, DiagnosticCode::LexInvalidAttributeArg, message);
     }
-    if args.len().is_multiple_of(2)
-        && args
-            .last()
-            .is_some_and(|token| token.kind == TokenKind::Comma)
-    {
-        return Ok(());
-    }
-    if args.len() % 2 == 1 {
-        Ok(())
-    } else {
-        err(
-            args.last().unwrap(),
-            DiagnosticCode::LexInvalidAttributeArg,
-            "derive 参数非法",
-        )
-    }
-}
-
-fn is_derive_trait(name: &str) -> bool {
-    matches!(
-        name,
-        "Clone" | "Eq" | "Ord" | "Hash" | "StableHash" | "StableOrd" | "Print"
-    )
+    Ok(())
 }
 
 fn validate_cfg(source: &str, body: &[Token]) -> Result<(), AttrError> {
@@ -819,42 +817,6 @@ fn matching_paren(tokens: &[Token], open: usize) -> Option<usize> {
         }
     }
     None
-}
-
-fn validate_lint(source: &str, body: &[Token]) -> Result<(), AttrError> {
-    expect_paren_args(body)?;
-    let args = inner_parens(body);
-    if args.is_empty() {
-        return err(
-            &body[1],
-            DiagnosticCode::LexInvalidAttributeArg,
-            "lint 属性缺少名字",
-        );
-    }
-    for (offset, token) in args.iter().enumerate() {
-        if offset % 2 == 1 {
-            if token.kind != TokenKind::Comma {
-                return err(
-                    token,
-                    DiagnosticCode::LexInvalidAttributeArg,
-                    "lint 名必须用逗号分隔",
-                );
-            }
-            continue;
-        }
-        if token.kind != TokenKind::Ident || !is_lint_name(token.text(source)) {
-            return err(
-                token,
-                DiagnosticCode::LexInvalidAttributeArg,
-                format!("未知 lint `{}`", token.text(source)),
-            );
-        }
-    }
-    Ok(())
-}
-
-fn is_lint_name(name: &str) -> bool {
-    NAMES.contains(&name)
 }
 
 fn validate_comptime(source: &str, body: &[Token]) -> Result<(), AttrError> {
