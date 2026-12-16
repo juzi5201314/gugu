@@ -51,13 +51,8 @@ fn public_imports(model: &Model<'_>, names: &NameResolution, used: &mut Referenc
         if let crate::names::ResolvedTarget::Def(id) = import.target {
             let definition = &names.definitions[id.index()];
             let module = definition.module.index();
-            if let Some(item) = model.modules[module]
-                .arena
-                .items
-                .iter()
-                .position(|item| &item.span == names.definition_span(id.index()))
-            {
-                used.definitions[module][item] = true;
+            if let Some(item) = model.item_at_span(module, names.definition_span(id.index())) {
+                used.definitions[module][item.0 as usize] = true;
             }
         }
     }

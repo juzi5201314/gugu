@@ -232,6 +232,12 @@ pub fn lint_level(
 ) -> LintLevel {
     debug_assert!(lint < NAMES.len());
     let mut level = LintLevel::Warn;
+    if module.arena.attrs.is_empty() {
+        return level;
+    }
+    if span.expansion() == ExpansionId::ROOT {
+        return local_lint_level(module, sources, span, lint, level);
+    }
     let mut locations = vec![span];
     let mut current = span;
     while current.expansion() != ExpansionId::ROOT {
@@ -240,6 +246,9 @@ pub fn lint_level(
     }
     for location in locations.into_iter().rev() {
         level = local_lint_level(module, sources, location, lint, level);
+        if level == LintLevel::Forbid {
+            break;
+        }
     }
     level
 }
@@ -271,6 +280,15 @@ fn local_lint_level(
     // 文件级属性覆盖包括 EOF 在内的整个来源；片段的 inner 属性只作用于该片段。
     for scope in scopes.drain(..) {
         level = scope.apply(bit, level);
+    }
+    // 节点只能携带外层属性和文档注释。没有外层属性时，文件级结果已经完整。
+    if level == LintLevel::Forbid
+        || !arena
+            .attrs
+            .iter()
+            .any(|attr| matches!(attr.kind, AttrKind::Outer { .. }))
+    {
+        return level;
     }
     for (index, item) in arena.items.iter().enumerate() {
         if same_source(&item.span)

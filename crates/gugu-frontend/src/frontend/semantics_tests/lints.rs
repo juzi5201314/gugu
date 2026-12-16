@@ -272,6 +272,29 @@ fn dead_code_still_checks_user_and_macro_helpers_in_the_entry_module() {
 }
 
 #[test]
+fn generated_declarations_with_equal_offsets_keep_separate_lints() {
+    use crate::DiagnosticCode::{DeadCode, NonSnakeCase};
+
+    let found = diagnostics(include_str!("../fixtures/expanded_item_lints.gg"));
+    assert_eq!(found.len(), 3, "{found:?}");
+    let site = |code, name: &str| {
+        let diagnostic = found
+            .iter()
+            .find(|d| d.code() == code && d.message().contains(name))
+            .expect("生成声明应保留对应的诊断");
+        assert_eq!(diagnostic.severity(), Severity::Warning);
+        let span = diagnostic.span().expect("诊断定位生成项的标识符");
+        assert_eq!((span.start(), span.end()), (3, 9));
+        assert_ne!(span.expansion().as_u32(), 0);
+        (span.file(), span.expansion())
+    };
+    let unused = site(DeadCode, "`lost_b`");
+    let bad = site(DeadCode, "`BadOne`");
+    assert_ne!(unused, bad);
+    assert_eq!(bad, site(NonSnakeCase, "`BadOne`"));
+}
+
+#[test]
 fn source_macro_scripts_keep_references_after_list_splicing() {
     let found = diagnostics(
         r#"//! 只有项和语句位置的脚本调用这些辅助函数和导入。
@@ -550,6 +573,25 @@ fn unused_counts_maybe_uninit_receiver_access() {
         found.iter().all(|d| d.severity() != Severity::Error),
         "{found:?}"
     );
+}
+
+#[test]
+fn file_levels_apply_to_locals_and_fragments_without_outer_attributes() {
+    let found = diagnostics(include_str!("../fixtures/inner_only_lints.gg"));
+    assert_eq!(found.len(), 3, "{found:?}");
+    for name in ["arg", "first", "second"] {
+        let d = found
+            .iter()
+            .find(|d| d.message().contains(&format!("`{name}`")))
+            .expect("参数与局部绑定都继承文件级 unused");
+        assert_eq!(d.code(), crate::DiagnosticCode::Unused);
+        assert_eq!(d.severity(), Severity::Error);
+        let span = d.span().expect("定位未读名称");
+        assert_eq!(
+            span.expansion() != crate::ExpansionId::ROOT,
+            name == "second"
+        );
+    }
 }
 
 #[test]

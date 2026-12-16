@@ -231,6 +231,11 @@ impl<'a> Model<'a> {
             Ty::Panic => "Panic".into(),
         }
     }
+    /// 按完整来源查找首个同范围的声明，与 arena 顺序一致。
+    pub(super) fn item_at_span(&self, module: usize, span: &crate::Span) -> Option<ItemId> {
+        self.items_by_span[module].get(&span_key(span)).copied()
+    }
+
     pub fn function_definition(&self, id: CallableId) -> Option<DefRef> {
         self.function_items[id.module][id.function as usize].map(|item| DefRef {
             module: id.module,
@@ -656,8 +661,8 @@ impl<'a> Model<'a> {
                     }
                     ResolvedTarget::Def(id) if path.len() == 1 => {
                         let d = &self.names.definitions[id.index()];
-                        if let Some(&item) = self.items_by_span[d.module.index()]
-                            .get(&span_key(self.names.definition_span(id.index())))
+                        if let Some(item) = self
+                            .item_at_span(d.module.index(), self.names.definition_span(id.index()))
                         {
                             return Ok(DefRef {
                                 module: d.module.index(),
@@ -1512,15 +1517,7 @@ fn semantic_name_fingerprint(names: &NameResolution, modules: &[ParsedModule]) -
     *hash.finalize().as_bytes()
 }
 
-fn span_key(
-    span: &crate::Span,
-) -> (
-    crate::SourceFileId,
-    crate::source::SourceTableId,
-    crate::ExpansionId,
-    u32,
-    u32,
-) {
+fn span_key(span: &crate::Span) -> SpanKey {
     (
         span.file(),
         span.table(),

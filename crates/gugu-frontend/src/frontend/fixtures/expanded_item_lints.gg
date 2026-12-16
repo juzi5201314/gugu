@@ -1,0 +1,17 @@
+//! 生成项在各自文件中占据相同字节位置，读取和 lint 等级必须彼此独立。
+comptime source {
+    std.syntax.parse_items("fn used_a() {}")
+}
+comptime source {
+    std.syntax.parse_items("fn lost_b() {}")
+}
+comptime source {
+    std.syntax.parse_items("fn BadOne() {}")
+}
+#[allow(dead_code)]
+comptime source {
+    std.syntax.parse_items("fn skip_d() {}")
+}
+fn main() {
+    used_a()
+}

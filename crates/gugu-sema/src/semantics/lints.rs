@@ -129,10 +129,9 @@ fn declarations(
             continue;
         };
         let span = names.definition_span(index);
+        let declaration_span = || name_span(model, definition.module.index(), name, span);
         if let Some(code) = naming::kind(definition.kind) {
-            naming::check(module, sources, diagnostics, code, name, || {
-                name_span(module, name, span)
-            });
+            naming::check(module, sources, diagnostics, code, name, declaration_span);
         }
         if is_dead(model, definition, span, references, entry) {
             emit(
@@ -141,7 +140,7 @@ fn declarations(
                 diagnostics,
                 DiagnosticCode::DeadCode,
                 name,
-                name_span(module, name, span),
+                declaration_span(),
             );
         }
     }
@@ -223,18 +222,14 @@ fn is_dead(
     }
     let module_id = definition.module.index();
     let module = &model.modules[module_id];
-    let Some((index, item)) = module
-        .arena
-        .items
-        .iter()
-        .enumerate()
-        .find(|(_, item)| &item.span == span)
-    else {
+    let Some(id) = model.item_at_span(module_id, span) else {
         return false;
     };
+    let index = id.0 as usize;
     if references.definitions[module_id][index] {
         return false;
     }
+    let item = &module.arena.items[index];
     if let crate::ast::ItemKind::Function(function) = item.kind
         && let Some(entry) = entry
         && entry.module == module_id
@@ -255,13 +250,18 @@ fn is_dead(
         .any(|name| model.has_attribute(module_id, item.attributes, name))
 }
 
-fn name_span(module: &ParsedModule, name: &str, span: &Span) -> Span {
+fn name_span(model: &Model<'_>, module_id: usize, name: &str, span: &Span) -> Span {
+    let module = &model.modules[module_id];
     let arena = &module.arena;
-    arena
-        .items
-        .iter()
-        .filter(|item| item.span == *span)
-        .find_map(|item| item.name_span.clone())
+    model
+        .item_at_span(module_id, span)
+        .and_then(|id| {
+            // 同范围的首项可能没有名字，仍选择第一个有名称位置的项。
+            arena.items[id.0 as usize..]
+                .iter()
+                .filter(|item| item.span == *span)
+                .find_map(|item| item.name_span.clone())
+        })
         .or_else(|| {
             arena
                 .fields

@@ -1,0 +1,13 @@
+//! 只有文件级属性和文档注释，也要正确继承生成片段的诊断级别。
+#![allow(dead_code)]
+#![deny(unused)]
+
+/// 这个私有项不触发 dead_code，参数仍受 unused 约束。
+fn dormant(arg: int) {}
+
+fn main() {
+    let first = 3
+    comptime source {
+        std.syntax.parse_source("let second = 5")
+    }
+}
