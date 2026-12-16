@@ -96,7 +96,7 @@ pub(super) fn validate_attributes(
                 error.code,
                 error.message,
             );
-            if let Some(token) = tokens
+            if let Some(token) = tokens[open + 1..close]
                 .iter_mut()
                 .find(|token| token.start as usize == error.start)
             {
@@ -698,25 +698,16 @@ fn validate_registered_names(source: &str, body: &[Token]) -> Result<(), AttrErr
 
 fn validate_cfg(source: &str, body: &[Token]) -> Result<(), AttrError> {
     expect_paren_args(body)?;
-    let args = inner_parens(body);
-    if args.is_empty() {
+    validate_cfg_pred(source, &body[1], inner_parens(body))
+}
+
+fn validate_cfg_pred(source: &str, open: &Token, tokens: &[Token]) -> Result<(), AttrError> {
+    if tokens.is_empty() {
         return err(
-            &body[1],
+            open,
             DiagnosticCode::LexInvalidAttributeArg,
             "cfg 谓词不能为空",
         );
-    }
-    validate_cfg_pred(source, args)
-}
-
-fn validate_cfg_pred(source: &str, tokens: &[Token]) -> Result<(), AttrError> {
-    if tokens.is_empty() {
-        return Err(AttrError {
-            code: DiagnosticCode::LexInvalidAttributeArg,
-            start: 0,
-            end: 0,
-            message: "cfg 谓词不能为空".to_owned(),
-        });
     }
     let mut index = 0;
     while index < tokens.len() {
@@ -798,7 +789,7 @@ fn validate_cfg_group(source: &str, tokens: &[Token], index: usize) -> Result<us
             .unwrap_or(open.end as usize),
         message: "cfg 括号未闭合".to_owned(),
     })?;
-    validate_cfg_pred(source, &tokens[index + 2..close_offset])?;
+    validate_cfg_pred(source, open, &tokens[index + 2..close_offset])?;
     Ok(close_offset + 1)
 }
 

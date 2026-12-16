@@ -21,7 +21,8 @@ use parse::{dump_ast, has_main_fn, parent_before_child};
 mod docs_code_tests;
 #[cfg(all(test, feature = "slow-tests"))]
 mod gir_tests;
-#[cfg(all(test, feature = "slow-tests"))]
+// 词法与属性用例使用短小的内存输入，随默认套件检查错误记号和位置。
+#[cfg(test)]
 mod lex_tests;
 #[cfg(all(test, feature = "slow-tests"))]
 mod mono_tests;

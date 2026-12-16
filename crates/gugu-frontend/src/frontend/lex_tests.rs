@@ -229,6 +229,47 @@ fn unknown_attribute_and_cfg_tokens() {
 }
 
 #[test]
+fn empty_cfg_predicates_mark_their_own_opening_parentheses() {
+    let source = concat!(
+        "struct First {}\r\n",
+        "#[cfg()] struct A {}\r\n",
+        "#[cfg(any())] struct B {}\r\n",
+        "#[cfg(all(true, not()))] struct C {}\r\n",
+        "/* 茶 */ #[cfg(any(false, all()))] struct D {}\r\n",
+        "#[cfg(not(/* 空 */))] struct E {}\r\n",
+        "#[cfg(all(true, any(false, true)))] struct Last {}\r\n",
+    );
+    let snapshot = SourceSnapshot::from_str("cfg.gg", source).unwrap();
+    let map = SourceMap::new(vec![snapshot.clone()]).unwrap();
+    let lexed = lex(&snapshot, &map, map.file_id("cfg.gg").unwrap());
+    assert_eq!(lexed.diagnostics.len(), 5);
+    let mut expected = Vec::new();
+    for (index, diagnostic) in lexed.diagnostics.iter().enumerate() {
+        let line = source.lines().nth(index + 1).unwrap();
+        let before = line.rsplit_once('(').unwrap().0;
+        let start = source.find(line).unwrap() + before.len();
+        expected.push(start);
+        let span = diagnostic.span().unwrap();
+        assert_eq!(diagnostic.code(), DiagnosticCode::LexInvalidAttributeArg);
+        assert_eq!(diagnostic.message(), "cfg 谓词不能为空");
+        assert_eq!(
+            (span.start() as usize, span.end() as usize),
+            (start, start + 1)
+        );
+        assert_eq!(span.line() as usize, index + 2);
+        assert_eq!(span.column() as usize, before.chars().count() + 1);
+    }
+    let marked = lexed
+        .buffer
+        .tokens
+        .iter()
+        .filter(|token| token.kind == TokenKind::Error)
+        .map(|token| token.start as usize)
+        .collect::<Vec<_>>();
+    assert_eq!(marked, expected);
+}
+
+#[test]
 fn attribute_name_lists_suggest_a_unique_unwritten_name_without_accepting_it() {
     let error = |source: &str| {
         let snapshot = SourceSnapshot::from_str("lex.gg", source).unwrap();
