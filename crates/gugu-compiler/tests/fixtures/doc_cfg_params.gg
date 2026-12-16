@@ -1,0 +1,48 @@
+//! 声明、方法和展开代码中的参数按有效配置显示。
+use std.io.{println}
+
+/// 组合启用的参数。
+pub fn join(
+    #[cfg(false)] first: int,
+    left: int,
+    #[cfg(false)] middle: int,
+    right: /* ) , */ int,
+    #[cfg(false)] last: int,
+) int = left + right
+
+/// 所有参数均被排除。
+pub fn unit(#[cfg(false)] unused: int,) int = 12
+
+/// 被保留的参数也可含有逗号、属性和注释。
+pub fn pair(#[cfg(not(test))] (x, y): (int, int), #[cfg(false)] extra: int) (int, int) = (y, x)
+
+/// 读取一个数。
+pub trait ReadValue {
+    /// 按索引读取。
+    fn read(self: &Self, #[cfg(false)] name: string, index: int) int
+}
+
+/// 计数值。
+pub struct Counter {
+    /// 当前值。
+    pub n: int,
+}
+
+impl Counter {
+    /// 偏移。
+    pub fn add(self: &Self, delta: int, #[cfg(false)] limit: int) int = self.n + delta
+}
+
+comptime source {
+    std.syntax.parse_items(raw"""/// 生成的函数。
+pub fn generated(#[cfg(false)] old: bool, current: int) int = current
+""")
+}
+
+/// 无参数被移除时保留原有的词法间隔。
+pub fn original( x: int, ) int = x
+
+fn main() {
+    let counter = Counter { n: 6 }
+    println(join(1, 2), ":", unit(), ":", pair((3, 4)).0, ":", counter.add(5), ":", generated(7))
+}

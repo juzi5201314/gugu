@@ -160,18 +160,26 @@ impl<'a> DocSource<'a> {
     }
 
     fn signature_to(&self, span: &Span, end: u32) -> String {
-        let Some(snapshot) = self.map.snapshot(span.file()) else {
+        self.signature_part(span.file(), span.start()..end, 0)
+    }
+
+    fn signature_part(
+        &self,
+        file: SourceFileId,
+        range: std::ops::Range<u32>,
+        mut depth: u32,
+    ) -> String {
+        let Some(snapshot) = self.map.snapshot(file) else {
             return String::new();
         };
-        let Some(tokens) = self.tokens.get(&span.file()) else {
+        let Some(tokens) = self.tokens.get(&file) else {
             return String::new();
         };
-        let start = tokens.partition_point(|token| token.start < span.start());
+        let start = tokens.partition_point(|token| token.start < range.start);
         let mut text = String::new();
-        let mut depth = 0_u32;
-        let mut previous = span.start();
+        let mut previous = range.start;
         for token in &tokens[start..] {
-            if token.start >= end || token.end > end {
+            if token.start >= range.end || token.end > range.end {
                 break;
             }
             match token.kind {
@@ -194,8 +202,46 @@ impl<'a> DocSource<'a> {
     }
 }
 
+// 只在实际删去了参数时重组形参表。各段都从左括号内开始扫描，
+// 不能把解构模式中的逗号、花括号或函数类型中的括号误当成声明边界。
+fn configured_function_signature(
+    module: &ParsedModule,
+    source: &DocSource<'_>,
+    item: &Item,
+) -> Option<String> {
+    let ItemKind::Function(id) = item.kind else {
+        return None;
+    };
+    let range = module.arena.fns[id.0 as usize].params;
+    let params = range.as_slice(&module.arena.params);
+    let active = module.active_params(range);
+    if active.clone().count() == params.len() {
+        return None;
+    }
+
+    let mut signature = source.signature_to(&item.span, params.first()?.span.start());
+    let mut separator = "";
+    for param in active {
+        let span = &param.span;
+        signature.push_str(separator);
+        signature.push_str(&source.signature_part(span.file(), span.start()..span.end(), 1));
+        separator = ", ";
+    }
+    let suffix = source.signature_part(
+        item.span.file(),
+        params.last()?.span.end()..item.span.end(),
+        1,
+    );
+    // 最后一个参数的范围不含可选尾逗号；空表也必须保留右括号。
+    signature.push_str(suffix.trim_start_matches([',', ' ']));
+    Some(signature)
+}
+
 /// 类型别名和关联类型的右侧也是签名；函数体和常量初值仍不展示。
 fn item_signature(module: &ParsedModule, source: &DocSource<'_>, item: &Item) -> String {
+    if let Some(signature) = configured_function_signature(module, source, item) {
+        return signature;
+    }
     let mut signature = source.signature(&item.span);
     if let ItemKind::TypeAlias { ty: Some(ty), .. } = item.kind {
         let target = &module.arena.tys[ty.0 as usize];

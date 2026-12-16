@@ -204,6 +204,44 @@ fn generated_doc_links_use_the_host_macro_but_signatures_keep_their_own_source()
 }
 
 #[test]
+fn function_signatures_follow_enabled_parameters_without_moving_source_links() {
+    let compiler = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS);
+    let output = single_file(&compiler, include_str!("../fixtures/doc_cfg_params.gg"));
+    assert!(output.is_success(), "{:?}", output.diagnostics().items());
+    let world = output.docs().expect("缺少文档");
+    let module = world.modules.iter().find(|m| m.path == "main").unwrap();
+    for (name, line, signature) in [
+        ("join", 5, "pub fn join(left: int, right: int) int"),
+        ("unit", 14, "pub fn unit() int"),
+        (
+            "pair",
+            17,
+            "pub fn pair(#[cfg(not(test))] (x, y): (int, int)) (int, int)",
+        ),
+        ("read", 22, "fn read(self: &Self, index: int) int"),
+        (
+            "add",
+            33,
+            "impl Counter { pub fn add(self: &Self, delta: int) int }",
+        ),
+        ("generated", 36, "pub fn generated(current: int) int"),
+        ("original", 43, "pub fn original( x: int, ) int"),
+    ] {
+        let item = module
+            .items
+            .iter()
+            .flat_map(|item| std::iter::once(item).chain(&item.members))
+            .find(|item| item.name == name)
+            .expect("缺少公共声明");
+        assert_eq!(
+            (item.line, item.signature.as_str()),
+            (line, signature),
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn variant_signatures_and_public_fields_follow_the_configured_payload() {
     let compiler = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS);
     let output = single_file(
