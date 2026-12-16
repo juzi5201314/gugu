@@ -518,10 +518,10 @@ fn item_html(item: &DocItem, module: &DocModule) -> String {
 }
 
 fn module_html(module: &DocModule, package: &str) -> String {
+    let path = esc(&module.path);
     let mut body = format!(
-        "<nav><a href=\"index.html\">{package}</a> › {}</nav><h1>模块 <code>{}</code></h1>",
-        esc(&module.path),
-        esc(&module.path)
+        "<nav><a href=\"index.html\">{package}</a> › {path} › <a href=\"src/{path}.html\">源码</a></nav>\
+         <h1>模块 <code>{path}</code></h1>"
     );
     body.push_str(&docs_html(&module.docs));
     if !module.items.is_empty() {
@@ -896,6 +896,7 @@ required-features = ["extra"]
         for (path, text) in [
             ("index.html", "app/index.html"),
             ("app/index.html", r#"href="mod-index.html""#),
+            ("app/mod-index.html", r#"href="src/index.html""#),
             ("app/mod-index.html", r#"href="src/index.html#L1""#),
             ("app/src/index.html", r#"href="../mod-index.html""#),
         ] {
@@ -1081,6 +1082,23 @@ required-features = ["extra"]
             let (heading, _) = rest.split_once("</h5>").unwrap();
             assert!(heading.contains(&format!("href=\"#{id}\"")));
             assert!(heading.contains(&format!("href=\"src/lib.html#L{line}\"")));
+        }
+    }
+
+    #[test]
+    fn module_navigation_reaches_the_source_without_public_items_or_line_anchors() {
+        for path in ["index", "Index", "math.vector"] {
+            let module = DocModule {
+                path: path.into(),
+                docs: String::new(),
+                source_path: format!("src/{path}.gg"),
+                items: Vec::new(),
+            };
+            let api = module_html(&module, "geometry");
+            assert!(api.contains(&format!(r#"href="src/{path}.html">源码</a>"#)));
+            let source = source_html(&module, "geometry", "");
+            assert!(!source.contains(r#"id="L1""#));
+            assert!(source.contains(&format!(r#"href="../{}">{path}</a>"#, module_page(path))));
         }
     }
 
