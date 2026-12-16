@@ -129,6 +129,8 @@ Some(42)
 
 用 `for (i, value) in values.iter().enumerate()` 同时取序号和值。编号取决于调用位置：`values.iter().skip(1).enumerate()` 从 `(0, 3)` 开始，`values.iter().enumerate().skip(1)` 则从 `(1, 3)` 开始。
 
+一项输入可以产生多项输出时，用 `flat_map`。如果 `rows` 是装有多行整数的 `Vec[Vec[int]]`，从 `std.collections` 导入 `VecIter` 后，`rows.iter().flat_map(fn(row: Vec[int]) VecIter[int] = row.iter())` 会按行读出整数，跳过空行。回调要返回迭代器而不是集合；读完当前行，才会对下一行调用 `iter()`。
+
 用 `zip` 把两个迭代器一一配对。若 `names` 是 `"tea,plum,unused".split(",")`，`quantities` 是依次产生 2、3 的迭代器，`for (name, n) in names.zip(quantities)` 会得到 `("tea", 2)` 和 `("plum", 3)`。两边长度不同时，以较短的一边为准。
 
 如果要先看一个字符再决定是否取走，用 `let it = "-42".chars().peekable()`。`it.next_if(fn(c: char) bool = c == '-')` 取走负号，`it.peek()` 和随后一次 `it.next()` 都返回 `Some('4')`。换成 `"42"` 时，检查负号得到 `None`，第一个数字仍留在游标上。

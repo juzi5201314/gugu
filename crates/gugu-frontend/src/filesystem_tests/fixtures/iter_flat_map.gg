@@ -1,0 +1,92 @@
+//! 按需展开内层序列。测试空项、上游暂停、部分读取后的值复制以及 Some(None)。
+use std.collections.{VecIter}
+use std.io.{println}
+
+struct Source {
+    index: int, reads: &int
+}
+impl Iter for Source {
+    type Item = int
+    fn next(self: &Self) Option[int] {
+        *self.reads += 1
+        self.index += 1
+        match self.index {
+            1 => Some(0),
+            2 => Some(2),
+            4 => Some(1),
+            _ => None,
+        }
+    }
+}
+
+struct Child {
+    size: int, index: int, reads: &int
+}
+impl Iter for Child {
+    type Item = int
+    fn next(self: &Self) Option[int] {
+        *self.reads += 1
+        let i = self.index
+        self.index += 1
+        if i < self.size { Some(self.size * 10 + i) }
+        else if i == self.size { None }
+        else { panic("重复读取已耗尽的内层游标") }
+    }
+}
+
+fn lazy() int {
+    let front = 0
+    let back = 0
+    let calls = 0
+    let raw = Source { index: 0, reads: &front }
+    let it = raw.flat_map(fn(n: int) Child {
+        calls += 1
+        Child { size: n, index: 0, reads: &back }
+    })
+    if calls != 0 || front != 0 || back != 0 { return -1 }
+    if it.next() != Some(20) || calls != 2 || front != 2 || back != 2 { return -2 }
+    if it.next() != Some(21) || calls != 2 || front != 2 || back != 3 { return -3 }
+    if it.next().is_some() || front != 3 || back != 4 { return -4 }
+    if it.next() != Some(10) || it.next().is_some() { return -5 }
+    calls * 100 + front * 10 + back
+}
+
+fn copies() int {
+    let outer = Vec[int]::new()
+    outer.push(1)
+    outer.push(2)
+    let inner = Vec[int]::new()
+    inner.push(3)
+    inner.push(4)
+    let calls = 0
+    let it = outer.iter().flat_map(fn(_n: int) VecIter[int] {
+        calls += 1
+        inner.iter()
+    })
+    if it.next() != Some(3) { return -1 }
+    let copy = it
+    outer.clear()
+    inner.clear()
+    inner.push(7)
+    if it.next() != Some(4) || copy.next() != Some(4) || calls != 1 { return -2 }
+    if it.next() != Some(7) || copy.next() != Some(7) { return -3 }
+    if it.next().is_some() || copy.next().is_some() { return -4 }
+    calls
+}
+
+fn nested() int {
+    let inputs = Vec[Option[int]]::new()
+    inputs.push(Some(4))
+    inputs.push(None)
+    let it = inputs.iter().flat_map(fn(v: Option[int]) VecIter[Option[int]] {
+        let seen = Vec[Option[int]]::new()
+        seen.push(v)
+        seen.push(None)
+        seen.iter()
+    })
+    let total = 0
+    for value in it { total = 10 * total + value.unwrap_or(1) }
+    total
+}
+
+fn main() { println(lazy(), ":", copies(), ":", nested()) }

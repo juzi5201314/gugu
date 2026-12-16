@@ -127,6 +127,15 @@ fn map_while_stops_on_callback_absence_but_resumes_after_upstream_pauses() {
 }
 
 #[test]
+fn flat_map_drains_children_lazily_and_retains_only_the_current_snapshot() {
+    check_iterator_cases(
+        include_str!("fixtures/iter_flat_map.gg"),
+        &[("lazy", 356), ("copies", 3), ("nested", 4111)],
+        &[],
+    );
+}
+
+#[test]
 fn filter_map_and_find_map_preserve_laziness_and_nested_options() {
     check_iterator_cases(
         include_str!("fixtures/iter_filter_map.gg"),
