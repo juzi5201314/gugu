@@ -550,6 +550,33 @@ fn local_static_lints_point_to_the_name_without_changing_binding_or_levels() {
 }
 
 #[test]
+fn forbidden_lint_overrides_name_the_written_level_and_only_conflicting_lints() {
+    let found = diagnostics(include_str!("../fixtures/forbidden_lint_levels.gg"));
+    let mut sites = found
+        .iter()
+        .map(|d| {
+            assert_eq!(d.severity(), Severity::Error);
+            assert_eq!(d.code(), crate::DiagnosticCode::InvalidDeclaration);
+            let span = d.span().expect("定位设置更低级别的属性");
+            (span.line(), span.column(), d.message())
+        })
+        .collect::<Vec<_>>();
+    sites.sort_unstable();
+    assert_eq!(
+        sites,
+        [
+            (4, 1, "`allow` 不能覆盖 `forbid(unused)`"),
+            (6, 1, "`deny` 不能覆盖 `forbid(dead_code)`"),
+            (8, 1, "`warn` 不能覆盖 `forbid(unused, non_snake_case)`"),
+        ]
+    );
+
+    let same = diagnostics("#[deny(unused)]\n#[forbid(unused)]\nfn main() {}");
+    assert_eq!(same.len(), 1, "{same:?}");
+    assert_eq!(same[0].message(), "`deny` 不能覆盖 `forbid(unused)`");
+}
+
+#[test]
 fn naming_levels_apply_to_fields_and_variants() {
     let found = diagnostics(
         "#![deny(non_snake_case, non_upper_camel_case)]\n\

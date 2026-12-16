@@ -115,11 +115,11 @@ pub(super) fn validate_lint_levels(
     configured: &ConfiguredAst,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    struct Scope {
+    struct Scope<'a> {
         start: u32,
         end: u32,
         forbid: u16,
-        lower: Vec<(u16, Span)>,
+        lower: Vec<(u16, &'a str, Span)>,
     }
     let mut scopes = Vec::new();
     let mut add = |start, end, attributes: AstRange<Attribute>| {
@@ -158,7 +158,7 @@ pub(super) fn validate_lint_levels(
             if level == "forbid" {
                 scope.forbid |= mask;
             } else {
-                scope.lower.push((mask, attribute.span.clone()));
+                scope.lower.push((mask, level, attribute.span.clone()));
             }
         }
         if scope.forbid != 0 || !scope.lower.is_empty() {
@@ -210,11 +210,19 @@ pub(super) fn validate_lint_levels(
             stack.pop();
         }
         let mask = stack.last().map_or(0, |(_, mask)| *mask) | scope.forbid;
-        for (lower, span) in scope.lower {
-            if lower & mask != 0 {
+        for (lower, level, span) in scope.lower {
+            let conflict = lower & mask;
+            if conflict != 0 {
+                let names = NAMES
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, _)| conflict & (1 << *index) != 0)
+                    .map(|(_, name)| *name)
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 diagnostics.push(Diagnostic::error(
                     DiagnosticCode::InvalidDeclaration,
-                    "内层 allow 或 warn 不能降低外层 forbid",
+                    format!("`{level}` 不能覆盖 `forbid({names})`"),
                     Some(span),
                 ));
             }

@@ -114,11 +114,13 @@ fn linux_only() {}
 | allow | `#[allow(name)]` | 不报 |
 | warn | `#[warn(name)]` | 警告，仍产出镜像 |
 | deny | `#[deny(name)]` | 升为错误，阻止镜像 |
-| forbid | `#[forbid(name)]` | 同 deny，且内层不得再 `allow` / `warn` 把它降回去 |
+| forbid | `#[forbid(name)]` | 同 deny，且不能再用 `allow`、`warn` 或 `deny` 覆盖 |
 
 未写属性时用该 lint 的默认级。外层 `forbid` 覆盖内层任何降级，内层再写 `allow` 是编译错误。`deny` 可被内层 `allow`。未知 lint 名是编译错误。
 
 该禁止降级检查作用于模块、声明和表达式的词法嵌套范围，不会泄漏到兄弟声明。`cfg` 已删除的节点不参与 lint 级别的继承或降级检查；已通过词法、语法校验的 inactive 子树不会重新进入诊断级别分析。
+
+诊断 `E0040` 指出实际写下的级别和与 `forbid` 冲突的 lint。同一声明上的冲突也适用，不取决于属性的书写顺序。例如外层为 `#![forbid(unused)]`，内层写 `#[deny(unused, missing_docs)]`，诊断只指出 `deny` 与 `forbid(unused)` 的冲突，不把 `missing_docs` 算作冲突项。
 
 lint 级别只由 `allow`、`warn`、`deny`、`forbid` 的参数列表决定。`#[used]` 等无参数属性和 `repr` 等其它属性不形成 lint 作用域，也不能被当作 lint 参数列表读取。
 

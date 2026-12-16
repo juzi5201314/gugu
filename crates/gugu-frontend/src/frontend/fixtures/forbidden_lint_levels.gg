@@ -1,0 +1,13 @@
+//! 同一属性中只列出与外层 forbid 冲突的名称。
+#![forbid(non_snake_case, unused, dead_code)]
+
+#[allow(unused, missing_docs)]
+fn first() {}
+#[deny(dead_code, missing_docs)]
+fn second() {}
+#[warn(non_snake_case, unused, long_line)]
+fn third() {}
+#[cfg(false)]
+#[warn(unused)]
+fn removed() {}
+fn main() {}
