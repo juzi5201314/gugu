@@ -19,6 +19,15 @@ fn iterator_adapters_are_lazy_generic_and_preserve_snapshots() {
 }
 
 #[test]
+fn adapter_results_use_the_generic_bounds_of_the_enclosing_scope() {
+    check_iterator_cases(
+        include_str!("fixtures/scoped_projections.gg"),
+        &[("wrappers", 1723), ("adapters", 257)],
+        &[],
+    );
+}
+
+#[test]
 fn trait_arguments_keep_nested_callers_and_infer_only_unbound_parameters() {
     check_iterator_cases(
         include_str!("fixtures/trait_argument_scope.gg"),

@@ -1,0 +1,57 @@
+//! 当前函数和 impl 的约束足以证明包装类型的关联投影。
+use std.io.{println}
+
+trait Source {
+    type Item
+    fn read(self: &Self) Self::Item
+}
+
+impl Source for int {
+    type Item = int
+    fn read(self: &Self) int = *self
+}
+
+struct Wrap[A] { value: A }
+
+impl[A: Source] Source for Wrap[A] {
+    type Item = A::Item
+    fn read(self: &Self) A::Item = self.value.read()
+}
+
+fn read[S: Source](source: S) S::Item = source.read()
+
+fn wrapped[T: Source](x: T) T::Item = read(Wrap { value: Wrap { value: x } })
+
+impl[A: Source] Wrap[A] {
+    fn project(self: &Self) A::Item = read(*self)
+}
+
+fn wrappers() int {
+    let w = Wrap[int] { value: 23 }
+    let n: int = 17
+    let first: int = wrapped(n)
+    let second: int = w.project()
+    first * 100 + second
+}
+
+fn prefix[I: Iter](it: I) Vec[I::Item] = it.take(2).collect()
+
+fn paired[S: Iter, T: Iter](s: S, t: T) Vec[(S::Item, T::Item)] = s.zip(t).collect()
+
+fn final_item[I: Iter](it: I) Option[I::Item] = it.take(2).last()
+
+fn adapters() int {
+    let v = Vec[int]::new()
+    v.push(2)
+    v.push(5)
+    v.push(7)
+    let a = prefix(v.iter())
+    let b = paired(v.iter(), v.iter().skip(1))
+    let last = final_item(v.iter()).unwrap_or(-1)
+    if a.len() != 2 || b.len() != 2 { return -1 }
+    a[0] * 100 + last * 10 + b[1].1
+}
+
+fn main() {
+    println(wrappers(), ":", adapters())
+}

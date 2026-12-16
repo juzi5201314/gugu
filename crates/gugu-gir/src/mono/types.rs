@@ -1,6 +1,6 @@
 //! HIR 是实例边的唯一 owner 来源；类型替换与 impl 选择仍复用语义层。
 
-use super::keys::{MonoCallAbi, MonoContext};
+use super::keys::{MonoCallAbi, MonoContext, unify};
 use crate::hash::hash_domain;
 use crate::hir;
 use crate::semantics::{Model, TraitRef, Ty, substitute};
@@ -23,6 +23,42 @@ impl MonoContext<'_> {
             .iter()
             .map(|ty| self.type_at(*ty, bindings))
             .collect()
+    }
+
+    pub(super) fn inherent_arguments(
+        &self,
+        caller: &BTreeMap<String, Ty>,
+        dispatch: &hir::Dispatch,
+        definition: hir::DefId,
+        signature: &Ty,
+    ) -> Result<Vec<Ty>, Diagnostic> {
+        let declared = self.module.definitions[definition.index()]
+            .signature
+            .ok_or_else(|| invalid("派发目标没有声明签名"))?;
+        let Ty::Callable(_, parameters, pattern) = self.semantic_type(declared)? else {
+            return Err(invalid("派发目标不是函数项"));
+        };
+        let mut bindings = BTreeMap::new();
+        if dispatch.arguments.is_empty() {
+            unify(pattern, signature, &mut bindings)?;
+            return parameters
+                .iter()
+                .map(|ty| self.model.normalize(&substitute(ty, &bindings), &[]))
+                .collect();
+        }
+        // A::Item 不能直接与 int 做结构匹配。先绑定调用点已确定的实参，
+        // 再比较完整签名；投影结果并不能反推唯一的 A。
+        let arguments = self.dispatch_arguments(caller, dispatch, definition, Vec::new())?;
+        if arguments.len() != parameters.len() {
+            return Err(invalid("实例实参数量与声明泛型不一致"));
+        }
+        for (parameter, argument) in parameters.iter().zip(&arguments) {
+            unify(parameter, argument, &mut bindings)?;
+        }
+        if self.model.normalize(&substitute(pattern, &bindings), &[])? != *signature {
+            return Err(invalid("实例化签名与已经检查的调用点不一致"));
+        }
+        Ok(arguments)
     }
 
     /// HIR TypeId 连续且子类型先驻留；每个类型只恢复一次语义工作值。

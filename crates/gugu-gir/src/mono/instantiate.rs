@@ -9,7 +9,7 @@ use crate::{ast, hir};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const INSTANCE_SCHEMA: u32 = 18;
+pub const INSTANCE_SCHEMA: u32 = 19;
 
 /// 调用位点使用 owner 内的确定性编号，不把定义级 callee 当作实例身份。
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
@@ -658,26 +658,9 @@ fn resolve_dispatch(
             .selected_impls
             .insert(context.definition_key(implementation));
     }
-    let declared = context.module.definitions[definition.index()]
-        .signature
-        .ok_or_else(|| inconsistency("派发目标没有声明签名"))?;
-    let declared = context.semantic_type(declared)?;
-    let Ty::Callable(_, arguments, declared_signature) = declared else {
-        return Err(inconsistency("派发目标不是函数项"));
-    };
-    let mut bindings = BTreeMap::new();
-    unify(declared_signature, &signature, &mut bindings)?;
     Ok(Some(ResolvedCallee {
         definition,
-        arguments: context.dispatch_arguments(
-            &entry.bindings,
-            dispatch,
-            definition,
-            arguments
-                .iter()
-                .map(|ty| context.model.normalize(&substitute(ty, &bindings), &[]))
-                .collect::<Result<_, _>>()?,
-        )?,
+        arguments: context.inherent_arguments(&entry.bindings, dispatch, definition, &signature)?,
         signature,
     }))
 }

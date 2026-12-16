@@ -118,12 +118,12 @@ query kind 使用固定 `u16` 编号和独立 schema 版本。表中编号和名
 | 5 | `CollectDefinitions` | package | 定义表 |
 | 6 | `ResolveImports` | package | 模块绑定表（schema 2，公开项和再导出先于私有子模块检查） |
 | 7 | `LowerHir` | 类型检查结果指纹、入口、源码展开与物化前缀身份（schema 35） | 冻结 HIR 模块 |
-| 8 | `TypeCheck` | 源码路径与内容、配置、名称解析、comptime registry 与嵌入输入（schema 86） | `CheckedSemantics` |
+| 8 | `TypeCheck` | 源码路径与内容、配置、名称解析、comptime registry 与嵌入输入（schema 87） | `CheckedSemantics` |
 | 9 | `TraitSelection` | canonical obligation | impl selection |
 | 10 | `EvaluateEarlyComptime` | 源码、配置、名称、内建前缀、嵌入输入、registry 与已收敛整数位宽（schema 5） | 类型形成请求的结果和已定型的早期 comptime 值 |
 | 11 | `BuildGenericGir` | owner 单元依赖指纹（schema 44，域 `gugu-build-generic-gir-v2`） | generic GIR body（含 `large_copies`） |
 | 12 | `CollectMonoRoots` | 冻结 HIR + target/harness + runtime 执行根策略（schema 6） | executable 根与独立 record 根 |
-| 13 | `InstantiateGir` | 冻结 HIR + `MonoKey`（schema 18） | 单态化实例记录（包括变参尾部的具体存储类型） |
+| 13 | `InstantiateGir` | 冻结 HIR + `MonoKey`（schema 19） | 单态化实例记录（包括变参尾部的具体存储类型） |
 | 14 | `LayoutOf` | stable concrete type key | 目标布局 |
 | 15 | `BuildLir` | `MonoKey` + consumed late-result fingerprint | 优化后 LIR + `PollSummary` |
 | 16 | `CodegenFragment` | `MonoKey` + LIR fingerprint | 机器码片段 |

@@ -205,6 +205,27 @@ impl[T: Eligible] Record[T] {
 }
 
 #[test]
+fn projected_items_still_distinguish_unrelated_callers() {
+    let source = r"trait Source {
+        type Item
+        fn read(self: &Self) Self::Item
+    }
+    struct Wrap[A] { value: A }
+    impl[A: Source] Source for Wrap[A] {
+        type Item = A::Item
+        fn read(self: &Self) A::Item = self.value.read()
+    }
+    fn read[S: Source](source: S) S::Item = source.read()
+    fn wrong[T: Source, U: Source](x: T, _other: U) U::Item = read(Wrap { value: x })
+    fn main() {}";
+    let errors = check(source);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].code(), DiagnosticCode::InvalidExpression);
+    assert!(errors[0].message().contains("<T as Source>::Item"));
+    assert!(errors[0].message().contains("<U as Source>::Item"));
+}
+
+#[test]
 fn inferred_inherent_impl_bounds_are_checked_after_receiver_inference() {
     let declaration = "trait Key {}\nimpl Key for int {}\n\
         struct Map[K, V] {}\nimpl[K: Key, V] Map[K, V] {\n\
