@@ -1,0 +1,21 @@
+//! 同一字的相邻位、最高位与后续非空字各只读一次。
+use std.collections.{BitSet}
+use std.io.{println}
+
+fn offsets() int {
+    let set = BitSet::new()
+    for n in [831, 62, 17, 63, 832, 0, 16, 769] { _ = set.insert(n) }
+    let cursor = set.iter()
+    if cursor.next() != Some(0) || cursor.next() != Some(16) { return -1 }
+    let copy = cursor
+    set.clear()
+    _ = set.insert(12)
+    for n in [17, 62, 63, 769, 831, 832] {
+        if cursor.next() != Some(n) { return -2 }
+    }
+    if cursor.next() != None || cursor.next() != None { return -3 }
+    if copy.next() != Some(17) || set.iter().next() != Some(12) { return -4 }
+    8
+}
+
+fn main() { println(offsets()) }

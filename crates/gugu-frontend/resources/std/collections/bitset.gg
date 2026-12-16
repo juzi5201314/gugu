@@ -79,14 +79,20 @@ impl Iter for BitSetIter {
     fn next(self: &Self) Option[int] {
         if self.remaining == 0 { return None }
         // word 只保留尚未读取的高位；全零时直接跳到下一字。
-        while self.word == 0 {
-            self.word = self.words.next()?
-            self.base += 64
-            self.bit = 0
-        }
         let word = self.word
         let bit = self.bit
-        while word & 1 == 0 { word = word >> 1; bit += 1 }
+        while word == 0 {
+            word = self.words.next()?
+            self.base += 64
+            bit = 0
+        }
+        if word & 1 == 0 {
+            // 非零字与自身减一的结果异或，只设置最低非零位及其右侧。
+            // 右移一位后计数，直接跳过 1 到 63 个低零位。
+            let skip = int(((word ^ (word - 1)) >> 1).count_ones())
+            word = word >> skip
+            bit += skip
+        }
         self.word = word >> 1
         self.bit = bit + 1
         self.remaining -= 1

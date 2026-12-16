@@ -587,6 +587,8 @@ Vec、Deque、BinaryHeap、LinkedList、BitSet、SmallVec 和全部 Map/Set 都�
 
 向 `BitSet` 插入远离现有成员的值，只增加该成员。中间跨过的字全部按零处理；在不同字的同一位上增删元素互不影响，已有游标不会读到后来填入的值。
 
+复制已部分读取的 `BitSet` 游标，会保留当前字里未读的成员以及后面的各字。两个副本独立推进。例如集合包含 0、16、17、63、769 时，读完 0 和 16 后复制游标，两个游标都会按顺序读到 17、63、769，即使原集合随后被清空。
+
 `SmallVec[T, N]` 提供与 Vec 一致的 `new`、`from_slice`、`extend_from_slice`、`len`、`is_empty`、`first`、`last`、`contains`、`get`、`set`、`insert`、`remove`、`swap`、`swap_remove`、`push`、`pop`、`resize`、`truncate`、`clear`、`iter` 与 IntoIter。容量 N 可以为零，第一次超过 N 时迁移全部已有元素；迁移后所有别名仍观察同一集合，先前创建的内联或堆快照保持原内容。复制内联前缀只包含当前长度内的元素，不调用 `clone`。例如 `SmallVec[Option[int], 9]` 里的 `None` 是有效元素，不表示快照结束。
 
 `SmallVec.resize(n, value)` 与 `Vec.resize` 一样，缩短时只保留前缀，增长时按传值规则填充新位置；负长度会 panic。填充值实参只求值一次，不要求元素实现 `Clone`。增长到恰好 N 时仍能使用内联槽；已迁移的集合即使缩回 N 以内，也不再迁回内联存储。

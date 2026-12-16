@@ -532,6 +532,15 @@ fn bitset_relations_compare_live_words_without_counting_removed_high_keys() {
 }
 
 #[test]
+fn bitset_mixed_offsets_and_copied_cursors_survive_zero_words() {
+    check_iterator_cases(
+        include_str!("fixtures/bitset_offsets.gg"),
+        &[("offsets", 8)],
+        &[],
+    );
+}
+
+#[test]
 fn bitset_snapshot_keeps_order_across_missing_words_and_high_bits() {
     check_iterator_cases(
         include_str!("fixtures/bitset_scan.gg"),
