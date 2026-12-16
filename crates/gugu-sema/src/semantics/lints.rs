@@ -4,6 +4,7 @@ mod references;
 
 use super::{CheckedSemantics, Model, model::CallableId};
 use crate::attr::{self, LintLevel};
+use crate::hir::Location;
 use crate::names::{DefinitionKind, NameResolution};
 use crate::{Diagnostic, DiagnosticCode, ParsedModule, Severity, SourceMap, Span};
 
@@ -53,9 +54,7 @@ fn local_bindings(
 fn static_names(
     module: &ParsedModule,
     body: &super::CheckedBody,
-) -> std::collections::BTreeMap<crate::hir::Location, crate::hir::Location> {
-    use crate::hir::Location;
-
+) -> std::collections::BTreeMap<Location, Location> {
     body.local_statics
         .iter()
         .map(|local| {
@@ -75,12 +74,27 @@ fn static_names(
         .collect()
 }
 
+// 变参槽仍按完整参数绑定。一次索引所有用户模块，按文件和展开身份区分同名参数。
+fn variadic_names(model: &Model<'_>) -> std::collections::BTreeMap<Location, Location> {
+    model
+        .modules
+        .iter()
+        .filter(|module| !module.builtin)
+        .flat_map(|module| &module.arena.params)
+        .filter_map(|param| {
+            let name = param.variadic_name_span.as_ref()?;
+            Some((Location::from_span(&param.span), Location::from_span(name)))
+        })
+        .collect()
+}
+
 fn locals(
     model: &Model<'_>,
     checked: &CheckedSemantics,
     sources: &SourceMap,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
+    let variadics = variadic_names(model);
     for body in &checked.bodies {
         let module = &model.modules[body.definition.module];
         if module.builtin {
@@ -91,7 +105,10 @@ fn locals(
         let statics = static_names(module, body);
         for (origin, read) in local_bindings(body) {
             let name = statics.get(&origin.location);
-            let span = name.unwrap_or(&origin.location).span(sources);
+            let span = name
+                .or_else(|| variadics.get(&origin.location))
+                .unwrap_or(&origin.location)
+                .span(sources);
             if !declaration_only && !read && !origin.name.starts_with('_') {
                 emit(
                     module,

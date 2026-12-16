@@ -1,0 +1,12 @@
+//! 变参诊断只指向名称。
+fn ordinary(#[cfg(true)] ...BadName: &[int]) {}
+fn generic[Ts...](...BadPack: Ts) {}
+fn read(...BadRead: &[int]) { _ = BadRead }
+fn ignored(#[allow(unused, non_snake_case)] ...BadIgnored: &[int]) {}
+
+fn main() {
+    ordinary(1, 2)
+    generic(3, 4)
+    read(5)
+    ignored(6)
+}

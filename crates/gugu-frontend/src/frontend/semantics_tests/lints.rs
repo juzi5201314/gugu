@@ -567,6 +567,49 @@ fn naming_points_at_the_selected_identifier_even_alongside_dead_code() {
 }
 
 #[test]
+fn variadic_lints_point_to_the_name_without_changing_binding_or_levels() {
+    use crate::DiagnosticCode::{NonSnakeCase, Unused};
+
+    let source = include_str!("../fixtures/variadic_lint_names.gg");
+    let found = diagnostics(source);
+    let mut sites = found
+        .iter()
+        .map(|d| {
+            assert_eq!(d.severity(), Severity::Warning);
+            let span = d.span().expect("变参名");
+            let name = &source[span.start() as usize..span.end() as usize];
+            (span.line(), d.code(), name)
+        })
+        .collect::<Vec<_>>();
+    sites.sort_unstable();
+    assert_eq!(
+        sites,
+        [
+            (2, Unused, "BadName"),
+            (2, NonSnakeCase, "BadName"),
+            (3, Unused, "BadPack"),
+            (3, NonSnakeCase, "BadPack"),
+            (4, NonSnakeCase, "BadRead"),
+        ]
+    );
+
+    let generated = diagnostics(
+        "//! 生成参数。\ncomptime source { std.syntax.parse_items(\"fn f(...BadName: &[int]) {}\") }\n\
+         fn main() { f(1, 2) }",
+    );
+    assert_eq!(generated.len(), 2, "{generated:?}");
+    for d in generated {
+        assert!(matches!(d.code(), Unused | NonSnakeCase));
+        let span = d.span().expect("生成变参名");
+        assert_ne!(span.expansion(), crate::ExpansionId::ROOT);
+        assert_eq!(
+            (span.line(), span.column(), span.end() - span.start()),
+            (1, 9, 7)
+        );
+    }
+}
+
+#[test]
 fn local_static_lints_point_to_the_name_without_changing_binding_or_levels() {
     use crate::DiagnosticCode::{NonScreamingCase, Unused};
 

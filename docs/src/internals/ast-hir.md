@@ -226,6 +226,8 @@ AstFile {
 
 局部 `static` 保留名称在合并记号表中的下标。`source.parsed` schema 3 在装入 AST 时检查这个下标。`unused` 和 `non_screaming_case` 使用名称记号的字节区间，并沿用原语句的文件和展开身份。类型检查与 HIR 仍以完整语句位置匹配同一静态槽，不改变绑定身份。
 
+变参槽也保留参数声明的完整位置。生成局部 lint 诊断时，按文件、展开身份和参数字节区间查找 AST 中的 `variadic_name_span`；只缩小报告范围，不改变槽与 HIR 的匹配键。这个索引在本轮诊断中由各函数共享。
+
 `ItemKind` 固定包含：
 
 - `Use`、`Function`、`Struct`、`Enum`、`Union`、`TypeAlias`、`Const`、`Static`；

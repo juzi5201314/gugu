@@ -150,6 +150,8 @@ lint 级别只由 `allow`、`warn`、`deny`、`forbid` 的参数列表决定。`
 
 函数块内的 `static` 按静态变量的命名规则检查。`unused` 和 `non_screaming_case` 都只标出声明的名字，不标出 `static` 关键字、前置属性、类型或初始化器。
 
+变参的 `unused` 和 `non_snake_case` 只标出参数名。例如 `#[cfg(true)] ...BadName: &[int]` 的诊断指向 `BadName`，不包括属性、`...` 或类型。异构类型参数包也遵循这一定位规则。
+
 只写在被 `cfg` 删除的形参类型、解构模式或 `match`、`select` 分支模式中的名字，不算对导入或私有声明的引用。例如 `fn f(#[cfg(false)] x: Marker) {}` 不能使只在这里出现的私有类型 `Marker` 免于 `dead_code`。
 
 `comptime source` 中对私有声明或导入的引用也计入 `dead_code` 和 `unused`。例如只有生成模块项的脚本调用 `helper()`，也算用到了 `helper`。脚本中同名的局部绑定、被 `cfg` 删除的脚本和被删除的语句不算这种引用。生成出来的代码按自己的作用域单独统计。
