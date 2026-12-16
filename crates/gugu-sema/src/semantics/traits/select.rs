@@ -5,6 +5,7 @@ use crate::Diagnostic;
 use std::collections::BTreeMap;
 
 mod arguments;
+mod inherent;
 
 /// 选中实现的下标与关联绑定。
 type SelectedImpl = Option<(usize, BTreeMap<String, Ty>)>;
@@ -706,49 +707,10 @@ impl Model<'_> {
         if let Some(method) = self.dynamic_method(module, ty, interface, name)? {
             return Ok(Some(method));
         }
-        if interface.is_none() {
-            let mut inherent = Vec::new();
-            for implementation in &self.traits.implementations {
-                if implementation.interface.is_some() {
-                    continue;
-                }
-                let mut bindings = BTreeMap::new();
-                if matches(&implementation.self_ty, ty, &mut bindings) {
-                    let mut obligations = Vec::new();
-                    if implementation.obligations.iter().any(|bound| {
-                        let ty = substitute(&bound.ty, &bindings);
-                        let interface = bound.interface.substitute(&bindings);
-                        if ty.contains_inference()
-                            || interface.arguments.iter().any(Ty::contains_inference)
-                        {
-                            if !self.bound_may_match(&ty, &interface, assumptions) {
-                                return true;
-                            }
-                            obligations.push(Obligation {
-                                ty,
-                                interface,
-                                span: bound.span.clone(),
-                            });
-                            return false;
-                        }
-                        self.require_trait(&ty, &interface, assumptions).is_err()
-                    }) {
-                        continue;
-                    }
-                    if let Some(member) = implementation.members.get(name) {
-                        let mut method =
-                            self.resolved_method(module, member, &bindings, assumptions, false)?;
-                        method.obligations = obligations;
-                        inherent.push(method);
-                    }
-                }
-            }
-            if inherent.len() == 1 {
-                return Ok(inherent.pop());
-            }
-            if inherent.len() > 1 {
-                return Err(self.error(module, "固有方法候选不唯一"));
-            }
+        if interface.is_none()
+            && let Some(method) = self.inherent_method(module, ty, name, assumptions)?
+        {
+            return Ok(Some(method));
         }
         let mut interfaces = Vec::new();
         let declared = self.declared_trait_bounds(ty)?;

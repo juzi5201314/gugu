@@ -160,6 +160,51 @@ fn reference_impl_receivers_borrow_the_reference_slot() {
 }
 
 #[test]
+fn unrelated_inherent_bounds_leave_selected_methods_and_trait_fallback_unchanged() {
+    let declarations = r"trait Eligible {}
+impl Eligible for int {}
+struct Wrap[T] { value: T }
+impl[T: Eligible] Eligible for Wrap[T] {}
+struct Record[T] { value: T }
+trait Mode {
+    fn kind(self: &Self) bool
+}
+impl[T] Mode for Record[T] {
+    fn kind(self: &Self) bool { _ = self; true }
+}
+impl[T] Record[T] {
+    fn read(self: &Self) T = self.value
+}
+impl[T: Eligible] Record[T] {
+    fn enabled(self: &Self) int { _ = self; 4 }
+}
+impl[T: Eligible] Record[T] {
+    fn kind(self: &Self) int { _ = self; 7 }
+}";
+    let valid = "
+        let a = Record { value: Wrap { value: 2 } }
+        let b = Record { value: false }
+        let n: int = a.read().value
+        let f: bool = b.read()
+        let chosen: int = (&a).kind()
+        _ = a.enabled()
+        let fallback: bool = b.kind()
+        _ = chosen
+        _ = fallback
+        _ = n
+        _ = f
+    ";
+    let errors = check(&format!("{declarations}\nfn main() {{ {valid} }}"));
+    assert!(errors.is_empty(), "{errors:?}");
+
+    let invalid = "let value = Record { value: false }\n_ = value.enabled()";
+    let errors = check(&format!("{declarations}\nfn main() {{ {invalid} }}"));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].code(), DiagnosticCode::InvalidType);
+    assert!(errors[0].message().contains("`enabled`"));
+}
+
+#[test]
 fn inferred_inherent_impl_bounds_are_checked_after_receiver_inference() {
     let declaration = "trait Key {}\nimpl Key for int {}\n\
         struct Map[K, V] {}\nimpl[K: Key, V] Map[K, V] {\n\
