@@ -1,0 +1,14 @@
+//! 连续投影的中间结果仍须实现所需的 trait。
+trait Source {
+    type Item
+    fn read(self: &Self) Self::Item
+}
+
+impl Source for int {
+    type Item = bool
+    fn read(self: &Self) bool = *self > 0
+}
+
+fn read[T: Source](value: T) T::Item = value.read()
+
+fn main() { _ = read(read(17)) }

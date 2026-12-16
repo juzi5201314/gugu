@@ -654,6 +654,15 @@ impl Model<'_> {
                 return self.normalize_inner(&substitute(value, &bindings), assumptions, stack);
             }
         }
+        // 对 read(read(x))，外层投影的接收者本身可能还是一个投影。
+        // 先保留 IntoIter 的等式，再用同一证明栈按已确定的内层结果选择实现。
+        if matches!(**base, Ty::Projection(..)) {
+            let receiver = self.normalize_inner(base, assumptions, stack)?;
+            if receiver != **base {
+                let projected = Ty::Projection(Box::new(receiver), interface.clone(), name.clone());
+                return self.normalize_inner(&projected, assumptions, stack);
+            }
+        }
         if let Some((id, bindings)) =
             self.select_impl_inner(base, interface, assumptions, stack, false)?
         {

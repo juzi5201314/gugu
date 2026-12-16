@@ -1,0 +1,55 @@
+//! 连续投影按推断最终选定的接收者类型逐层求值。
+use std.io.{println}
+
+trait Source {
+    type Item
+    fn read(self: &Self) Self::Item
+}
+
+impl Source for int {
+    type Item = bool
+    fn read(self: &Self) bool = *self > 0
+}
+
+impl Source for bool {
+    type Item = int
+    fn read(self: &Self) int = if *self { 29 } else { 12 }
+}
+
+fn read[S: Source](item: S) S::Item = item.read()
+
+impl Source for u8 {
+    type Item = int
+    fn read(self: &Self) int = int(*self) + 10
+}
+
+trait Score { fn score(self: &Self) int }
+
+impl Score for int {
+    fn score(self: &Self) int = *self
+}
+
+impl Score for bool {
+    fn score(self: &Self) int = if *self { 7 } else { 6 }
+}
+
+fn score[S: Score](value: S) int = value.score()
+
+fn defaults() int {
+    let first = score(read(read(17)))
+    let second = score(read(read(-3)))
+    first * 100 + second
+}
+
+fn delayed() int {
+    let v = 17
+    let first = score(read(read(v)))
+    let fixed: u8 = v
+    first * 100 + int(fixed)
+}
+
+fn depth() int = score(read(read(read(-3))))
+
+fn main() {
+    println(defaults(), ":", delayed(), ":", depth())
+}

@@ -24,6 +24,15 @@ fn diagnostics(source: &str) -> Vec<Diagnostic> {
 }
 
 #[test]
+fn nested_projections_still_require_the_intermediate_implementation() {
+    let source = include_str!("fixtures/nested_projection_missing.gg");
+    let errors = diagnostics(source);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].code(), DiagnosticCode::InvalidType);
+    assert_eq!(errors[0].message(), "bool 不满足 trait Source");
+}
+
+#[test]
 fn type_diagnostics_point_to_the_innermost_invalid_source() {
     let cases = [
         ("泛型实参数量不符", "Cell"),

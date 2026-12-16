@@ -14,6 +14,12 @@ fn inferred_method_bounds_discard_only_impossible_receiver_heads() {
 }
 
 #[test]
+fn nested_projections_use_the_final_numeric_receiver_at_each_step() {
+    let actual = printing::output(include_str!("fixtures/nested_projection_receivers.gg"), &[]);
+    assert_eq!(actual, [(1, b"2912:717:7\n".to_vec())]);
+}
+
+#[test]
 fn associated_type_heads_resolve_generic_bounds_aliases_and_prelude_types() {
     let actual = printing::output(include_str!("fixtures/associated_type_heads.gg"), &[]);
     assert_eq!(
