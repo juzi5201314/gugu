@@ -85,6 +85,8 @@ fn linux_only() {}
   - FFI：`ffi(leaf)`、`ffi(dirty_cpu)`
   - 链接：`export_name = "..."`、`link_name = "..."`、`link_section = "..."`、`used`、`naked`
 
+`E0014` 指向未知属性名。若拼写与一个且仅一个内建属性名相差一次编辑（规则同下），可提示该属性名；不会从 lint 名或可派生的 trait 中猜测。例如 `#[dervie(Clone)]` 可提示 `derive`，但 `#[cfi]` 同时接近 `cfg` 和 `ffi`，不提示任意一方。
+
 `derive` 和 lint 列表中的未知名称报 `E0015`，位置仍指向原来的名字。例如 `#[derive(Clnoe)]` 可提示 `Clone`，`#[allow(unuesd)]` 可提示 `unused`。只在相应列表允许的名称中查找，输入和候选都至少有三个字符，并且只差一次插入、删除、替换或相邻交换。候选不唯一或已写在同一列表里时不提示。提示不会使错误的属性生效。
 
 ### `cfg`

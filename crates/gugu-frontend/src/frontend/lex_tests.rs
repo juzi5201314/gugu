@@ -1,5 +1,5 @@
 use crate::{
-    diagnostics::DiagnosticCode,
+    diagnostics::{Diagnostic, DiagnosticCode},
     source::{SourceMap, SourceSnapshot},
 };
 
@@ -269,18 +269,48 @@ fn empty_cfg_predicates_mark_their_own_opening_parentheses() {
     assert_eq!(marked, expected);
 }
 
+fn attribute_error(source: &str, code: DiagnosticCode) -> Diagnostic {
+    let snapshot = SourceSnapshot::from_str("lex.gg", source).unwrap();
+    let map = SourceMap::new(vec![snapshot.clone()]).unwrap();
+    let file = map.file_id("lex.gg").unwrap();
+    let mut lexed = lex(&snapshot, &map, file);
+    assert_eq!(lexed.diagnostics.len(), 1, "{source}");
+    let diagnostic = lexed.diagnostics.pop().unwrap();
+    assert_eq!(diagnostic.code(), code);
+    diagnostic
+}
+
+#[test]
+fn unknown_attributes_suggest_only_one_registered_attribute_name() {
+    let error = |source: &str| attribute_error(source, DiagnosticCode::LexUnknownAttribute);
+    for (source, written, hint) in [
+        ("#[inlien]", "inlien", "inline"),
+        ("#![deni(unused)]", "deni", "deny"),
+        ("#[dervie(Clone)]", "dervie", "derive"),
+        ("#[cgf(true)]", "cgf", "cfg"),
+        ("#[shoud_panic]", "shoud_panic", "should_panic"),
+        (r#"#[exprot_name = "f"]"#, "exprot_name", "export_name"),
+    ] {
+        let diagnostic = error(source);
+        let span = diagnostic.span().unwrap();
+        assert_eq!(&source[span.start() as usize..span.end() as usize], written);
+        assert_eq!(
+            diagnostic.message(),
+            format!("未知属性 `{written}`；是否想写 `{hint}`？")
+        );
+    }
+    // cfi 到 cfg 和 ffi 各差一次替换；不能按登记顺序猜测。参数名不在候选表里。
+    for name in ["cfi", "cf", "unknown", "StableHsh", "unuesd"] {
+        let source = format!("#[{name}]");
+        assert_eq!(error(&source).message(), format!("未知属性 `{name}`"));
+    }
+    assert_eq!(error("#[123]").message(), "属性名必须是标识符");
+    assert_eq!(error("#[]").message(), "属性不能为空");
+}
+
 #[test]
 fn attribute_name_lists_suggest_a_unique_unwritten_name_without_accepting_it() {
-    let error = |source: &str| {
-        let snapshot = SourceSnapshot::from_str("lex.gg", source).unwrap();
-        let map = SourceMap::new(vec![snapshot.clone()]).unwrap();
-        let file = map.file_id("lex.gg").unwrap();
-        let mut lexed = lex(&snapshot, &map, file);
-        assert_eq!(lexed.diagnostics.len(), 1, "{source}");
-        let diagnostic = lexed.diagnostics.pop().unwrap();
-        assert_eq!(diagnostic.code(), DiagnosticCode::LexInvalidAttributeArg);
-        diagnostic
-    };
+    let error = |source: &str| attribute_error(source, DiagnosticCode::LexInvalidAttributeArg);
     for (source, written, hint) in [
         ("#[allow(unuesd)]", "unuesd", "unused"),
         ("#[warn(non_snake_cas)]", "non_snake_cas", "non_snake_case"),

@@ -525,22 +525,36 @@ fn validate_attr_body(source: &str, body: &[Token]) -> Result<(), AttrError> {
         );
     }
     let name = name_token.text(source);
-    match name {
-        "inline" | "cold" | "must_use" | "test" | "ignore" | "bench" | "coroutine_local"
-        | "os_thread_local" | "track_caller" | "used" | "naked" => expect_bare(source, body),
-        "should_panic" => validate_should_panic(source, body),
-        "repr" => validate_repr(source, body),
-        "derive" | "allow" | "warn" | "deny" | "forbid" => validate_registered_names(source, body),
-        "cfg" => validate_cfg(source, body),
-        "comptime" => validate_comptime(source, body),
-        "ffi" => validate_ffi(source, body),
-        "export_name" | "link_name" | "link_section" => validate_link_name(source, body),
-        _ => err(
-            name_token,
-            DiagnosticCode::LexUnknownAttribute,
-            format!("未知属性 `{name}`"),
-        ),
+    // 从同一个闭集生成正常分发和仅错误路径使用的候选表，不在热路径遍历表。
+    macro_rules! registered {
+        ($($($key:literal)|+ => $validator:ident),+ $(,)?) => {
+            match name {
+                $($($key)|+ => $validator(source, body),)+
+                _ => unknown_attribute(name_token, name, &[$($($key,)+)+]),
+            }
+        };
     }
+    registered! {
+        "inline" | "cold" | "must_use" | "test" | "ignore" | "bench" | "coroutine_local"
+        | "os_thread_local" | "track_caller" | "used" | "naked" => expect_bare,
+        "should_panic" => validate_should_panic,
+        "repr" => validate_repr,
+        "derive" | "allow" | "warn" | "deny" | "forbid" => validate_registered_names,
+        "cfg" => validate_cfg,
+        "comptime" => validate_comptime,
+        "ffi" => validate_ffi,
+        "export_name" | "link_name" | "link_section" => validate_link_name,
+    }
+}
+
+fn unknown_attribute(token: &Token, name: &str, names: &[&str]) -> Result<(), AttrError> {
+    let mut message = format!("未知属性 `{name}`");
+    if token.kind == TokenKind::Ident
+        && let Some(hint) = crate::spelling::unique(name, names.iter().copied())
+    {
+        message.push_str(&format!("；是否想写 `{hint}`？"));
+    }
+    err(token, DiagnosticCode::LexUnknownAttribute, message)
 }
 
 fn expect_bare(source: &str, body: &[Token]) -> Result<(), AttrError> {
