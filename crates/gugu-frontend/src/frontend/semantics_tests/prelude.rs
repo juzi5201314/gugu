@@ -1,6 +1,36 @@
 use super::accepts;
 
 #[test]
+fn failed_reexports_are_not_cycles_and_report_a_shared_cause_once() {
+    use crate::DiagnosticCode::{ImportNotFound, PrivateImport};
+
+    for (provider, expected) in [
+        ("pub fn other() int = 1", ImportNotFound),
+        ("fn read() int = 1", PrivateImport),
+    ] {
+        let found = super::frontend(
+            &[
+                (
+                    "main.gg",
+                    "use left.{value as a}\nuse right.{value as b}\nfn main() { _ = a() + b() }",
+                ),
+                ("left.gg", "pub use bridge.{value}"),
+                ("right.gg", "pub use bridge.{value}"),
+                ("bridge.gg", "pub use provider.{read as value}"),
+                ("provider.gg", provider),
+            ],
+            &crate::QueryEngine::new(),
+        )
+        .expect_err("缺失或私有的声明不能被重新导出");
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].code(), expected);
+        let span = found[0].span().expect("定位失败的公开导入");
+        assert!(span.path().ends_with("bridge.gg"));
+        assert_eq!((span.line(), span.column()), (1, 19));
+    }
+}
+
+#[test]
 fn source_prelude_implicit_and_explicit_use_resolve() {
     assert!(accepts(
         "fn take(v: Vec[int], m: HashMap[int, int], s: HashSet[int], p: Path, d: Duration) int {\n _ = m\n _ = s\n _ = p\n _ = d\n v.len() }\nfn pipe[R: Read, W: Write](r: &R, w: &W) {}\nfn main() {\n let v = Vec[int]::new()\n _ = v\n let w: Vec[string] = Vec::new()\n _ = w }"

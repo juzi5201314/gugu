@@ -949,11 +949,13 @@ fn resolve_imports(
                 .push(index);
         }
     }
-    let mut state = vec![0_u8; pending.len()];
-    let mut cache = vec![None; pending.len()];
+    let mut walk = ImportWalk {
+        state: vec![ImportState::Pending; pending.len()],
+        diagnostics,
+    };
     let mut resolved = Vec::new();
     for index in 0..pending.len() {
-        match resolve_import(
+        let Some(bindings) = resolve_import(
             index,
             pending,
             definitions,
@@ -961,26 +963,23 @@ fn resolve_imports(
             reexports,
             modules,
             &module_paths,
-            &mut state,
-            &mut cache,
-        ) {
-            Ok(bindings) => {
-                for binding in bindings {
-                    resolved.push(ResolvedImport {
-                        module: pending[index].module,
-                        alias: pending[index].alias.clone(),
-                        namespace: binding.namespace,
-                        target: match binding.target {
-                            BindingTarget::Module(module) => ResolvedTarget::Module(module),
-                            BindingTarget::Def(definition) => ResolvedTarget::Def(definition),
-                            BindingTarget::External(path) => ResolvedTarget::External(path),
-                        },
-                        public: pending[index].public,
-                        span: pending[index].span.clone(),
-                    });
-                }
-            }
-            Err(diagnostic) => diagnostics.push(diagnostic),
+            &mut walk,
+        ) else {
+            continue;
+        };
+        for binding in bindings {
+            resolved.push(ResolvedImport {
+                module: pending[index].module,
+                alias: pending[index].alias.clone(),
+                namespace: binding.namespace,
+                target: match binding.target {
+                    BindingTarget::Module(module) => ResolvedTarget::Module(module),
+                    BindingTarget::Def(definition) => ResolvedTarget::Def(definition),
+                    BindingTarget::External(path) => ResolvedTarget::External(path),
+                },
+                public: pending[index].public,
+                span: pending[index].span.clone(),
+            });
         }
     }
     resolved.sort_by(|left, right| {
@@ -1004,9 +1003,23 @@ fn resolve_imports(
     resolved
 }
 
+// 只有在当前递归路径上的项才能构成回边。依赖失败的再导出不再重报根因。
+#[derive(Clone)]
+enum ImportState {
+    Pending,
+    Resolving,
+    Resolved(Vec<Binding>),
+    Failed,
+}
+
+struct ImportWalk<'a> {
+    state: Vec<ImportState>,
+    diagnostics: &'a mut Vec<Diagnostic>,
+}
+
 #[expect(
     clippy::too_many_arguments,
-    reason = "解析单条导入需要待解队列、定义表、导出表、再导出表与状态位"
+    reason = "解析单条导入需要待解队列、定义表、导出表、再导出表与解析状态"
 )]
 fn resolve_import(
     index: usize,
@@ -1016,20 +1029,22 @@ fn resolve_import(
     reexports: &BTreeMap<(ModuleId, String), Vec<Binding>>,
     modules: &[ParsedModule],
     module_paths: &HashMap<&str, ModuleId>,
-    state: &mut [u8],
-    cache: &mut [Option<Vec<Binding>>],
-) -> Result<Vec<Binding>, Diagnostic> {
-    if let Some(bindings) = &cache[index] {
-        return Ok(bindings.clone());
+    walk: &mut ImportWalk<'_>,
+) -> Option<Vec<Binding>> {
+    match &walk.state[index] {
+        ImportState::Resolved(bindings) => return Some(bindings.clone()),
+        ImportState::Failed => return None,
+        ImportState::Resolving => {
+            walk.diagnostics.push(Diagnostic::error(
+                DiagnosticCode::ImportCycle,
+                "pub use 再导出形成循环",
+                Some(pending[index].span.clone()),
+            ));
+            return None;
+        }
+        ImportState::Pending => {}
     }
-    if state[index] == 1 {
-        return Err(Diagnostic::error(
-            DiagnosticCode::ImportCycle,
-            "pub use 再导出形成循环",
-            Some(pending[index].span.clone()),
-        ));
-    }
-    state[index] = 1;
+    walk.state[index] = ImportState::Resolving;
     let import = &pending[index];
     let mut bindings = match (&import.target, import.item.as_ref()) {
         (ModuleTarget::External(path), None) => vec![Binding {
@@ -1058,25 +1073,29 @@ fn resolve_import(
                 target: BindingTarget::External(format!("{}.{name}", modules[module.index()].path)),
             }]
         }
-        (ModuleTarget::Local(module), Some(name)) => resolve_local_item(
-            import,
-            *module,
-            name,
-            pending,
-            definitions,
-            exports,
-            reexports,
-            modules,
-            module_paths,
-            state,
-            cache,
-        )?,
+        (ModuleTarget::Local(module), Some(name)) => {
+            let Some(bindings) = resolve_local_item(
+                import,
+                *module,
+                name,
+                pending,
+                definitions,
+                exports,
+                reexports,
+                modules,
+                module_paths,
+                walk,
+            ) else {
+                walk.state[index] = ImportState::Failed;
+                return None;
+            };
+            bindings
+        }
     };
     bindings.sort();
     bindings.dedup();
-    state[index] = 2;
-    cache[index] = Some(bindings.clone());
-    Ok(bindings)
+    walk.state[index] = ImportState::Resolved(bindings.clone());
+    Some(bindings)
 }
 
 #[expect(
@@ -1093,9 +1112,8 @@ fn resolve_local_item(
     reexports: &BTreeMap<(ModuleId, String), Vec<Binding>>,
     modules: &[ParsedModule],
     module_paths: &HashMap<&str, ModuleId>,
-    state: &mut [u8],
-    cache: &mut [Option<Vec<Binding>>],
-) -> Result<Vec<Binding>, Diagnostic> {
+    walk: &mut ImportWalk<'_>,
+) -> Option<Vec<Binding>> {
     let mut bindings = Vec::new();
     let mut private = false;
     if let Some(local) = definitions.get(&(target_module, name.to_owned())) {
@@ -1124,8 +1142,7 @@ fn resolve_local_item(
                 reexports,
                 modules,
                 module_paths,
-                state,
-                cache,
+                walk,
             )?);
         }
     }
@@ -1142,11 +1159,12 @@ fn resolve_local_item(
             && private_builtin_module(&child_path)
             && (child_path == "std.platform" || child.is_some_and(|id| modules[id.index()].builtin))
         {
-            return Err(Diagnostic::error(
+            walk.diagnostics.push(Diagnostic::error(
                 DiagnosticCode::ReservedName,
                 format!("`{child_path}` 是 std 的私有实现模块，不是 package API"),
                 Some(import.span.clone()),
             ));
+            return None;
         }
         if let Some(module) = child {
             bindings.push(Binding {
@@ -1156,7 +1174,7 @@ fn resolve_local_item(
         }
     }
     if !bindings.is_empty() {
-        return Ok(bindings);
+        return Some(bindings);
     }
     let (code, message) = if private {
         (
@@ -1172,7 +1190,9 @@ fn resolve_local_item(
             ),
         )
     };
-    Err(Diagnostic::error(code, message, Some(import.span.clone())))
+    walk.diagnostics
+        .push(Diagnostic::error(code, message, Some(import.span.clone())));
+    None
 }
 
 fn diagnose_import_conflicts(resolution: &NameResolution, diagnostics: &mut Vec<Diagnostic>) {
