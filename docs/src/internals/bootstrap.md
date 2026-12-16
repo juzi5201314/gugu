@@ -286,6 +286,15 @@ crates/
 
 ### 编译器测试构建
 
+在全新检出中单独运行 GIR 的配置裁剪回归时，先在 workspace 根目录构建 `gugu-compiler`。它在 `target/prebuilt/` 写出各目标的物化产物；只构建 `gugu-gir` 的测试二进制不会生成这些文件。依赖已缓存时可离线验证：
+
+```sh
+cargo build -p gugu-compiler --locked --offline
+cargo nextest run -p gugu-gir --lib --features slow-tests --locked --offline --profile ci --tool-config-file "ci:$PWD/ci/nextest.toml" --no-fail-fast --test-threads=2 -E 'test(/^stage10_tests::cfg_/)'
+```
+
+第二条命令只跑这一组可选用例，不能替代完整 workspace 验收。看到“读不到 build-time 物化产物”时，先核对当前检出的构建产物，不要把另一份检出的文件拷贝过来。
+
 `cargo nextest run --workspace` 使用当前 workspace 的测试构建配置：`opt-level = 3`、
 `debug = 0`，保留 `debug-assertions` 与 `overflow-checks`；`[profile.dev.build-override]`
 同步使用 `opt-level = 3` 与 `debug = 0`，使 build-dependencies 与目标产物共享依赖编译，

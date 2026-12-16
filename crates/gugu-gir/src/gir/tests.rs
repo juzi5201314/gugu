@@ -182,7 +182,7 @@ fn verifier_rejects_send_without_cancelled() {
     let mut body = gir.bodies[0].clone();
     body.safepoints.push(body::Safepoint {
         kind: body::SafepointKind::Suspend,
-        location: hir.module().owners[0].scopes[0].location.clone(),
+        location: hir.module().owners[0].scopes[0].location,
     });
     body.blocks[0].terminator = Terminator::Suspend {
         reason: body::SuspendReason::ChanSend {
