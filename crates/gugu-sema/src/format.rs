@@ -125,7 +125,7 @@ fn prefix_positions(arena: &AstArena) -> Vec<u32> {
     positions
 }
 
-// 只有返回类型和行内属性后的 ( 或 [ 需要与前一个右括号分开，
+// 返回类型的 ( 或 [ 以及行内属性后的 (、[ 或 ... 需要与前一个右括号分开，
 // 调用和下标仍紧贴接收者。沿用语法树给出的属性边界，不扫描注释文本。
 // 单个类型外的括号不产生独立 Ty 节点，因此从类型起点回溯外层连续的左括号。
 fn spaced_delimiters(arena: &AstArena, tokens: &[Token]) -> Vec<u32> {
@@ -159,7 +159,10 @@ fn spaced_delimiters(arena: &AstArena, tokens: &[Token]) -> Vec<u32> {
     for attr in &arena.attrs {
         if let AttrKind::Outer { token_close, .. } = attr.kind
             && let Some(next) = tokens.get(token_close as usize + 1)
-            && matches!(next.kind, TokenKind::LParen | TokenKind::LBracket)
+            && matches!(
+                next.kind,
+                TokenKind::LParen | TokenKind::LBracket | TokenKind::DotDotDot
+            )
         {
             positions.push(next.start);
         }
@@ -507,7 +510,10 @@ fn render(
             line_start = true;
         }
         let separate = matches!(previous, Some(TokenKind::RParen | TokenKind::RBracket))
-            && matches!(token.kind, TokenKind::LParen | TokenKind::LBracket)
+            && matches!(
+                token.kind,
+                TokenKind::LParen | TokenKind::LBracket | TokenKind::DotDotDot
+            )
             && spaced.binary_search(&token.start).is_ok();
         let after_receiver = previous == Some(TokenKind::RBrace)
             && matches!(token.kind, TokenKind::LParen | TokenKind::LBracket)
@@ -678,7 +684,11 @@ fn needs_space(
         (Some(TokenKind::Hash), TokenKind::Not) | (Some(TokenKind::Not), TokenKind::LBracket) => {
             false
         }
-        (Some(TokenKind::KwFn), TokenKind::LParen) => leading
+        // 类型包的后缀贴紧约束；变参的前缀紧贴名字，但仍与逗号或行内属性分隔。
+        (Some(TokenKind::Comma), TokenKind::DotDotDot) => true,
+        (_, TokenKind::DotDotDot)
+        | (Some(TokenKind::DotDotDot), TokenKind::Ident)
+        | (Some(TokenKind::KwFn), TokenKind::LParen) => leading
             .iter()
             .any(|item| item.kind == TriviaKind::BlockComment),
         // 剩余模式中的 `..` 是独立项，保留逗号和 `@` 后的空格。
@@ -1046,6 +1056,53 @@ mod tests {
             (
                 "fn main(){_=create()[0](3);_=choose()(fn(y:int)(int,int)=(y,y))[0]}\n",
                 "fn main() {\n    _ = create()[0](3);\n    _ = choose()(fn(y: int) (int, int) = (y, y))[0]\n}\n",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn variadic_names_and_type_packs_keep_their_own_ellipsis() {
+        assert_formats(&[
+            ("fn sum(...xs:&[int]){}", "fn sum(...xs: &[int]) {}\n"),
+            (
+                "fn show[Ts:Print...](...args:Ts){}",
+                "fn show[Ts: Print...](...args: Ts) {}\n",
+            ),
+            (
+                "fn tuple[Ts...](items:Ts){}",
+                "fn tuple[Ts...](items: Ts) {}\n",
+            ),
+            (
+                "fn show[Ts:Trait[int]...](a:int,...args:Ts){}",
+                "fn show[Ts: Trait[int]...](a: int, ...args: Ts) {}\n",
+            ),
+            (
+                "fn show[Ts:Fn(int)(int,int)...](...args:Ts){}",
+                "fn show[Ts: Fn(int) (int, int)...](...args: Ts) {}\n",
+            ),
+            (
+                "fn total(#[cfg(true)] ...xs: &[int]){}",
+                "fn total(#[cfg(true)] ...xs: &[int]) {}\n",
+            ),
+            (
+                "fn joined[Ts/*note*/...](.../*go*/xs:Ts){}",
+                "fn joined[Ts /*note*/ ...](... /*go*/ xs: Ts) {}\n",
+            ),
+            (
+                "fn main(){let f=fn(...xs:&[int]){};f(1,2)}",
+                "fn main() {\n    let f = fn(...xs: &[int]) {};\n    f(1, 2)\n}\n",
+            ),
+            (
+                "fn x(n:int,\n...xs:&[int],\n){}",
+                "fn x(n: int,\n    ...xs: &[int],\n) {}\n",
+            ),
+            (
+                "fn x(/*before*/...xs:&[int]){}",
+                "fn x( /*before*/ ...xs: &[int]) {}\n",
+            ),
+            (
+                "fn main(){_=xs[1..2];_=f\"{1 + 2}... rest\"}",
+                "fn main() {\n    _ = xs[1..2];\n    _ = f\"{1 + 2}... rest\"\n}\n",
             ),
         ]);
     }
