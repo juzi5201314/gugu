@@ -190,6 +190,38 @@ pub struct Constructor {
     pub fields: Vec<FieldInfo>,
     pub record: bool,
 }
+
+/// 只为一处具名构造或模式临时索引较宽且密集的字段表。
+/// 仍按源码顺序处理表达式和模式，表中只存声明位置，不遍历散列表。
+pub(in crate::semantics) struct FieldLookup<'a> {
+    fields: &'a [FieldInfo],
+    positions: Option<super::HashMap<&'a str, usize>>,
+}
+
+impl Constructor {
+    pub(in crate::semantics) fn field_lookup(&self, written: u32) -> FieldLookup<'_> {
+        let fields = &self.fields;
+        let positions =
+            (fields.len() >= 64 && written as usize >= fields.len().div_ceil(2)).then(|| {
+                let mut positions = super::HashMap::with_capacity(fields.len());
+                for (index, field) in fields.iter().enumerate() {
+                    positions.entry(field.name.as_str()).or_insert(index);
+                }
+                positions
+            });
+        FieldLookup { fields, positions }
+    }
+}
+
+impl<'a> FieldLookup<'a> {
+    pub(in crate::semantics) fn find(&self, name: &str) -> Option<(usize, &'a FieldInfo)> {
+        match &self.positions {
+            Some(positions) => positions.get(name).map(|&i| (i, &self.fields[i])),
+            None => self.fields.iter().enumerate().find(|(_, f)| f.name == name),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Nominal {
     pub definition: DefRef,

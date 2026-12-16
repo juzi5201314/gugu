@@ -58,6 +58,35 @@ fn projection_search_preserves_inference_order_and_short_circuiting() {
 }
 
 #[test]
+fn record_fields_use_declaration_slots_for_dense_and_sparse_inputs() {
+    let mut fields: Vec<_> = (0..65)
+        .map(|i| super::FieldInfo {
+            name: format!("part_{i}"),
+            ty: super::Ty::int(),
+            public: i % 3 != 0,
+        })
+        .collect();
+    // 在错误恢复中若有重名，仍和顺序查找一样取最先声明的位置。
+    fields.push(fields[17].clone());
+    let record = super::Constructor {
+        index: 0,
+        name: "Packet".into(),
+        fields,
+        record: true,
+    };
+    for count in [1, 32, 33, 66] {
+        let lookup = record.field_lookup(count);
+        assert!(lookup.find("missing").is_none());
+        for index in (0..65).rev() {
+            let expected = &record.fields[index];
+            let (slot, field) = lookup.find(&expected.name).unwrap();
+            assert_eq!(slot, index);
+            assert!(std::ptr::eq(field, expected));
+        }
+    }
+}
+
+#[test]
 fn type_diagnostics_point_to_the_innermost_invalid_source() {
     let cases = [
         ("泛型实参数量不符", "Cell"),

@@ -434,15 +434,14 @@ impl C<'_, '_> {
                             self.error("结构体模式类型或形状不符", &pat.span);
                         }
                         let mut ps = vec![P::Any; ctor.fields.len()];
+                        let lookup = ctor.field_lookup(fields.len);
                         let mut seen = BTreeSet::new();
                         for f in fields.as_slice(&a.field_pats) {
                             let name = self.model.name(self.module, f.name);
                             if !seen.insert(name) {
                                 self.error("模式重复字段", &f.span);
                             }
-                            if let Some((i, field)) =
-                                ctor.fields.iter().enumerate().find(|(_, f)| f.name == name)
-                            {
+                            if let Some((i, field)) = lookup.find(name) {
                                 if !field.public && self.model.def_module(ty) != Some(self.module) {
                                     self.error("模式不能点名私有字段", &f.span);
                                 }

@@ -245,6 +245,7 @@ impl Checker<'_, '_> {
             Ok(Some((ty, ctor))) => {
                 let mut seen = BTreeSet::new();
                 let mut unknown = Vec::new();
+                let lookup = ctor.field_lookup(fields.len);
                 for f in self.model.modules[self.module].active_field_exprs(fields) {
                     let name = self.model.name(self.module, f.name);
                     let first = seen.insert(name);
@@ -255,7 +256,7 @@ impl Checker<'_, '_> {
                             f.span.clone(),
                         );
                     }
-                    if let Some(field) = ctor.fields.iter().find(|f| f.name == name) {
+                    if let Some((_, field)) = lookup.find(name) {
                         if !field.public && self.model.def_module(&ty) != Some(self.module) {
                             self.error(
                                 DiagnosticCode::InvalidExpression,

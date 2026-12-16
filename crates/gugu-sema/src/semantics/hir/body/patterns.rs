@@ -199,14 +199,12 @@ impl BodyBuilder<'_, '_, '_, '_> {
             }
             ast::PatKind::Struct { path, fields, .. } => {
                 let constructor = self.pattern_constructor(*path, ty)?;
+                let lookup = constructor.field_lookup(fields.len);
                 let mut formed = Vec::with_capacity(fields.len as usize);
                 for field in fields.as_slice(&self.arena().field_pats) {
                     let name = self.compiler.model.name(self.module, field.name);
-                    let (index, shape) = constructor
-                        .fields
-                        .iter()
-                        .enumerate()
-                        .find(|(_, field)| field.name == name)
+                    let (index, shape) = lookup
+                        .find(name)
                         .ok_or_else(|| self.error("已检查记录模式字段消失"))?;
                     let pattern = if let Some(pattern) = field.pat {
                         self.pattern(pattern, &shape.ty)?

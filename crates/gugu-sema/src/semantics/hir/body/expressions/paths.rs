@@ -394,6 +394,7 @@ impl BodyBuilder<'_, '_, '_, '_> {
             .into_iter()
             .find(|variant| single || Some(variant.name.as_str()) == parts.last().copied())
             .ok_or_else(|| self.error("记录构造没有已选择变体"))?;
+        let lookup = constructor.field_lookup(fields.len);
         let mut formed = Vec::with_capacity(fields.len as usize);
         for (offset, field) in fields
             .as_slice(&self.arena().field_exprs)
@@ -407,11 +408,8 @@ impl BodyBuilder<'_, '_, '_, '_> {
                 continue;
             }
             let name = self.compiler.model.name(self.module, field.name);
-            let (index, shape) = constructor
-                .fields
-                .iter()
-                .enumerate()
-                .find(|(_, field)| field.name == name)
+            let (index, shape) = lookup
+                .find(name)
                 .ok_or_else(|| self.error("记录构造没有已解析字段"))?;
             let value = if let Some(value) = field.value {
                 self.expression(value)?
