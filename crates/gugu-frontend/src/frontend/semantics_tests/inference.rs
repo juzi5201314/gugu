@@ -539,6 +539,62 @@ fn local_suggestions_respect_scope_shadowing_and_initialization() {
 }
 
 #[test]
+fn method_typo_hints_follow_call_form_arity_and_independent_errors() {
+    assert_semantic_errors(
+        include_str!("fixtures/method_near_spelling.gg"),
+        &[
+            (21, 9, "Counter 没有适用的方法 `totla`；是否想写 `total`？"),
+            (22, 9, "Counter 没有适用的方法 `totl`；是否想写 `total`？"),
+            (23, 9, "Counter 没有适用的方法 `tottal`；是否想写 `total`？"),
+            (24, 9, "Counter 没有适用的方法 `totil`；是否想写 `total`？"),
+            (25, 9, "Counter 没有适用的方法 `reax`"),
+            (26, 9, "Counter 没有适用的方法 `apend`"),
+            (27, 9, "Counter 没有适用的方法 `apend`；是否想写 `append`？"),
+            (28, 9, "Counter 没有适用的方法 `cretae`"),
+            (29, 9, "Counter 没有适用的方法 `noitce`"),
+            (30, 9, "Counter 没有适用的方法 `to`"),
+            (32, 9, "Counter 没有适用的方法 `totla`；是否想写 `total`？"),
+            (33, 9, "Counter 没有适用的方法 `totla`"),
+            (34, 9, "Counter 没有适用的方法 `apend`；是否想写 `append`？"),
+            (34, 17, "未解析名称 `missing`"),
+        ],
+    );
+}
+
+#[test]
+fn external_method_typo_hints_exclude_hidden_and_disabled_candidates() {
+    let errors = frontend(
+        &[
+            ("main.gg", include_str!("fixtures/method_near_external.gg")),
+            ("shapes.gg", include_str!("fixtures/method_near_shapes.gg")),
+        ],
+        &QueryEngine::new(),
+    )
+    .unwrap_err();
+    let mut details: Vec<_> = errors
+        .iter()
+        .map(|error| {
+            let span = error.span().expect("方法调用须有源码位置");
+            (span.line(), span.column(), error.message())
+        })
+        .collect();
+    details.sort_unstable();
+    assert_eq!(
+        details,
+        [
+            (
+                6,
+                9,
+                "Counter 没有适用的方法 `display_same`；是否想写 `display_name`？"
+            ),
+            (7, 9, "Counter 没有适用的方法 `inner_coun`"),
+            (8, 9, "Counter 没有适用的方法 `display_gam`"),
+            (9, 9, "不能访问私有固有方法"),
+        ]
+    );
+}
+
+#[test]
 fn field_suggestions_require_one_edit_and_one_visible_candidate() {
     assert_semantic_errors(
         include_str!("fixtures/field_near_spelling.gg"),

@@ -1,0 +1,11 @@
+//! 未启用和私有的方法不应影响提示。
+use shapes.{Counter}
+
+fn main() {
+    let entry = Counter {}
+    _ = entry.display_same()
+    _ = entry.inner_coun()
+    _ = entry.display_gam()
+    _ = entry.display_game()
+    _ = entry.display_name()
+}

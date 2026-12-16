@@ -1,0 +1,10 @@
+//! 测试外部方法的可见性。
+/// 计数器。
+pub struct Counter {}
+impl Counter {
+    /// 公开的名字。
+    pub fn display_name(self: &Self) int { _ = self; 1 }
+    fn display_game(self: &Self) int { _ = self; 2 }
+    fn inner_count(self: &Self) int { _ = self; 3 }
+    #[cfg(false)] pub fn display_lame(self: &Self) int = 4
+}

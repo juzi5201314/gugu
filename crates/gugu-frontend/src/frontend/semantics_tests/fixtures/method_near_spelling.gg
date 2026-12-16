@@ -1,0 +1,35 @@
+//! 只在接收者和参数个数已确定时提示一个相近的固有方法。
+struct Counter {}
+impl Counter {
+    fn total(self: &Self) int { _ = self; 4 }
+    fn read(self: &Self) int { _ = self; 5 }
+    fn reap(self: &Self) int { _ = self; 6 }
+    fn append(self: &Self, n: int) int { _ = self; n }
+    fn create() Self = Counter {}
+    #[cfg(false)] fn totel(self: &Self) int = 7
+}
+
+trait Track {
+    fn notice(self: &Self) int
+}
+impl Track for Counter {
+    fn notice(self: &Self) int { _ = self; 3 }
+}
+
+fn main() {
+    let x = Counter::create()
+    _ = x.totla()
+    _ = x.totl()
+    _ = x.tottal()
+    _ = x.totil()
+    _ = x.reax()
+    _ = x.apend()
+    _ = x.apend(2)
+    _ = x.cretae()
+    _ = x.noitce()
+    _ = x.to()
+    let link = &x
+    _ = link.totla()
+    _ = Counter::totla(&x)
+    _ = x.apend(missing)
+}

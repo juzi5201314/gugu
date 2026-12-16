@@ -1,13 +1,44 @@
 use super::super::super::ast::{AstRange, BinOp, ExprId, ExprKind, GenericArg, ItemKind, PathId};
 use super::super::model::Ty;
-use super::super::traits::{MemberKind, TraitRef};
+use super::super::traits::{MemberKind, Method, Obligation, TraitRef};
 use super::Checker;
-use crate::{DiagnosticCode, Span};
+use crate::{Diagnostic, DiagnosticCode, Span};
 
 #[cfg(test)]
 mod tests;
 
 impl Checker<'_, '_> {
+    // 正常调用和拼写候选共用同一套逐层查找及约束错误优先级。
+    pub(super) fn probe_receiver<'t>(
+        &self,
+        mut target: &'t Ty,
+        interface: Option<&TraitRef>,
+        name: &str,
+        assumptions: &[Obligation],
+    ) -> (&'t Ty, u32, Result<Option<Method>, Diagnostic>) {
+        let mut dereferences = 0;
+        let mut missing_bound = None;
+        let selected = loop {
+            let candidate = self.model.probe_method(
+                self.module,
+                target,
+                interface,
+                name,
+                assumptions,
+                &mut missing_bound,
+            );
+            if !matches!(candidate, Ok(None)) {
+                break candidate;
+            }
+            let Ty::Ref(inner) = target else {
+                break missing_bound.map_or(Ok(None), Err);
+            };
+            target = inner;
+            dereferences += 1;
+        };
+        (target, dereferences, selected)
+    }
+
     pub(super) fn method_call(
         &mut self,
         callee: ExprId,
@@ -430,27 +461,8 @@ impl Checker<'_, '_> {
             }
         };
         let self_ty = self.resolve(&self_ty);
-        let mut target = &self_ty;
-        let mut dereferences = 0;
-        let mut missing_bound = None;
-        let selected = loop {
-            let candidate = self.model.probe_method(
-                self.module,
-                target,
-                interface.as_ref(),
-                name,
-                &assumptions,
-                &mut missing_bound,
-            );
-            if !matches!(candidate, Ok(None)) {
-                break candidate;
-            }
-            let Ty::Ref(inner) = target else {
-                break missing_bound.map_or(Ok(None), Err);
-            };
-            target = inner;
-            dereferences += 1;
-        };
+        let (target, dereferences, selected) =
+            self.probe_receiver(&self_ty, interface.as_ref(), name, &assumptions);
         // 约束或方法选择已经有结果时不改写调用；只有无候选的省略前缀才补查元组变体。
         if !receiver
             && interface.is_none()
@@ -478,14 +490,19 @@ impl Checker<'_, '_> {
         let method = match selected {
             Ok(Some(method)) => method,
             Ok(None) => {
-                self.error(
-                    DiagnosticCode::InvalidType,
-                    format!(
-                        "{} 没有适用的方法 `{name}`",
-                        self.model.diagnostic_type(target)
-                    ),
-                    span.clone(),
+                let mut message = format!(
+                    "{} 没有适用的方法 `{name}`",
+                    self.model.diagnostic_type(target)
                 );
+                if receiver
+                    && interface.is_none()
+                    && type_args.len == 0
+                    && let Some(candidate) =
+                        self.method_suggestion(&self_ty, name, args.len(), &assumptions)
+                {
+                    message.push_str(&format!("；是否想写 `{candidate}`？"));
+                }
+                self.error(DiagnosticCode::InvalidType, message, span.clone());
                 self.unmatched_arguments(remaining);
                 return Ty::Error;
             }
