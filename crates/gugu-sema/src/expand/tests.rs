@@ -25,7 +25,8 @@ fn cached_macro_replays_resource_cost_without_caching_action_exhaustion() {
     let model =
         crate::semantics::model::Model::new(&modules, &names, &std::collections::BTreeSet::new())
             .unwrap();
-    let calls = super::collect(&modules, 0);
+    let (calls, pending_items) = super::collect(&modules, 0);
+    assert!(pending_items.is_empty(), "表达式宏不改变模块导出表");
     let queries = crate::query::QueryEngine::new();
     let host = super::ExpandHost { queries: &queries };
     let run = |budget: &mut super::ExpansionBudget| {

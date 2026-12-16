@@ -1,0 +1,10 @@
+//! 在后续展开轮次以及普通代码中读取宏生成的公开项。
+use facade.{fetch as read}
+use std.io.{println}
+
+fn main() {
+    let value = comptime source {
+        std.syntax.parse_expr("comptime source { let x = read(); std.syntax.parse_expr(f\"{x}\") }")
+    }
+    println(value, ":", read())
+}

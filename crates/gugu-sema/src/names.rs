@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 mod model;
 mod prelude;
 
-/// 大括号优先解析公开项或再导出，只有回退到子模块时才检查私有路径。
-pub(crate) const IMPORT_SCHEMA: u32 = 2;
+/// 展开轮次允许模块项宏补全缺失的目标；最终解析不保留未绑定项。
+pub(crate) const IMPORT_SCHEMA: u32 = 3;
 
 use model::is_reserved_name;
 pub use model::{
@@ -82,6 +82,23 @@ pub fn analyze_with_prefix(
     modules: &[ParsedModule],
     prefix: Option<&crate::sema_prefix::SemaPrefix>,
 ) -> Result<NameResolution, Vec<Diagnostic>> {
+    analyze_with_pending_items(
+        package_identity,
+        external_packages,
+        modules,
+        prefix,
+        &BTreeSet::new(),
+    )
+}
+
+/// 当前展开轮的脚本只能使用已经解析的绑定。没有为将来的名字分配占位定义。
+pub(crate) fn analyze_with_pending_items(
+    package_identity: &str,
+    external_packages: &BTreeSet<String>,
+    modules: &[ParsedModule],
+    prefix: Option<&crate::sema_prefix::SemaPrefix>,
+    pending_items: &BTreeSet<usize>,
+) -> Result<NameResolution, Vec<Diagnostic>> {
     let mut diagnostics = validate_modules(external_packages, modules);
     let candidates = collect_candidates(package_identity, modules, &mut diagnostics, prefix);
     let offset = prefix.map_or(0, |prefix| prefix.definition_count());
@@ -116,6 +133,7 @@ pub fn analyze_with_prefix(
         &module_bindings,
         modules,
         &reexports,
+        pending_items,
         &mut diagnostics,
     ));
     let definition_spans = prefix
@@ -932,6 +950,7 @@ fn resolve_imports(
     definitions: &ModuleBindings,
     modules: &[ParsedModule],
     reexports: &BTreeMap<(ModuleId, String), Vec<Binding>>,
+    pending_items: &BTreeSet<usize>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Vec<ResolvedImport> {
     let mut module_paths = HashMap::with_capacity(modules.len());
@@ -951,6 +970,7 @@ fn resolve_imports(
     }
     let mut walk = ImportWalk {
         state: vec![ImportState::Pending; pending.len()],
+        pending_items,
         diagnostics,
     };
     let mut resolved = Vec::new();
@@ -1014,6 +1034,7 @@ enum ImportState {
 
 struct ImportWalk<'a> {
     state: Vec<ImportState>,
+    pending_items: &'a BTreeSet<usize>,
     diagnostics: &'a mut Vec<Diagnostic>,
 }
 
@@ -1175,6 +1196,11 @@ fn resolve_local_item(
     }
     if !bindings.is_empty() {
         return Some(bindings);
+    }
+    // 只暂缓本轮仍有顶层项宏的模块中不存在的名字。已有的私有声明不是缺失项。
+    // 每轮从头收集导入；最终解析传入空集，不会把未完成的再导出带入类型检查。
+    if !private && walk.pending_items.contains(&target_module.index()) {
+        return None;
     }
     let (code, message) = if private {
         (

@@ -395,6 +395,42 @@ fn action_key_is_sensitive_to_generated_text() {
 }
 
 #[test]
+fn generated_item_imports_resolve_after_splicing_and_require_a_final_target() {
+    let queries = crate::QueryEngine::new();
+    let facade = "pub use provider.{get as fetch}";
+    super::frontend(
+        &[
+            (
+                "main.gg",
+                include_str!("../fixtures/generated_import_call.gg"),
+            ),
+            ("facade.gg", facade),
+            (
+                "provider.gg",
+                r#"comptime source { std.syntax.parse_items("pub fn get() int = 42") }"#,
+            ),
+        ],
+        &queries,
+    )
+    .expect("新一轮展开和普通调用可用生成的公开项");
+
+    let absent = super::frontend(
+        &[
+            ("main.gg", "use facade.{fetch}\nfn main() { _ = fetch() }"),
+            ("facade.gg", facade),
+            (
+                "provider.gg",
+                r#"comptime source { std.syntax.parse_items("pub fn other() int = 42") }"#,
+            ),
+        ],
+        &queries,
+    )
+    .expect_err("展开后不存在的目标必须拒绝");
+    assert_eq!(absent.len(), 1, "{absent:?}");
+    assert_eq!(absent[0].code(), DiagnosticCode::ImportNotFound);
+}
+
+#[test]
 #[ignore]
 fn macro_free_sources_keep_baseline_pipeline() {
     // 无用户宏源码：只重放内建展开，用户源码不增加生成文件。

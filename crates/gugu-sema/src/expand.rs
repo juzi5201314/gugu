@@ -198,15 +198,20 @@ pub fn run(
                 &mut derived[index],
             )?;
         }
-        let calls = collect(modules, first_module);
+        let (calls, pending_items) = collect(modules, first_module);
         if calls.is_empty() {
             break;
         }
         round += 1;
         let fragments = {
             // 冻结输入，在同一语义模型上求值本轮全部宏脚本。
-            let names =
-                names::analyze_with_prefix(package_identity, external_packages, modules, prefix)?;
+            let names = names::analyze_with_pending_items(
+                package_identity,
+                external_packages,
+                modules,
+                prefix,
+                &pending_items,
+            )?;
             let mut model = semantics::model::Model::new(modules, &names, &BTreeSet::new())?;
             model.embed = embed.cloned();
             let mut round_hash = blake3::Hasher::new_derive_key("gugu-expand-round-input-v1");
@@ -258,16 +263,22 @@ pub fn run(
 }
 
 /// 收集本轮全部 active 源码宏，按调用位置稳定排序。
-fn collect(modules: &[ParsedModule], first_module: usize) -> Vec<MacroCall> {
+fn collect(modules: &[ParsedModule], first_module: usize) -> (Vec<MacroCall>, BTreeSet<usize>) {
     let mut calls = Vec::new();
+    let mut pending_items = BTreeSet::new();
     for (module, parsed) in modules.iter().enumerate().skip(first_module) {
         let arena = &parsed.arena;
         for (index, item) in arena.items.iter().enumerate() {
             let id = ItemId(index as u32);
             if let ItemKind::SourceMacro { body } = item.kind
                 && parsed.configured.item_active(id)
-                && item_active_in_containers(parsed, id)
             {
+                if parsed.file.items.as_slice(&arena.item_ids).contains(&id) {
+                    // 只有模块顶层的项宏才能为其他模块补上尚不存在的公开声明。
+                    pending_items.insert(module);
+                } else if !item_in_member_list(parsed, id) {
+                    continue;
+                }
                 calls.push(MacroCall {
                     module,
                     slot: SourceSlot::Item,
@@ -353,20 +364,12 @@ fn collect(modules: &[ParsedModule], first_module: usize) -> Vec<MacroCall> {
                 right.slot,
             ))
     });
-    calls
+    (calls, pending_items)
 }
 
-/// 判定 item slot 宏是否出现在某个 item 列表容器中（item 宏必须可被拼接定位）。
-fn item_active_in_containers(parsed: &ParsedModule, target: ItemId) -> bool {
+/// 成员列表里已拼接的宏仍保留在 arena 中，必须按当前列表判断是否待展开。
+fn item_in_member_list(parsed: &ParsedModule, target: ItemId) -> bool {
     let arena = &parsed.arena;
-    if parsed
-        .file
-        .items
-        .as_slice(&arena.item_ids)
-        .contains(&target)
-    {
-        return true;
-    }
     for item in &arena.items {
         let range = match item.kind {
             ItemKind::Trait { items, .. }
