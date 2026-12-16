@@ -88,7 +88,6 @@ pub fn parse_in_expansion(
         source_map,
         file,
         expansion,
-        token_base: 0,
         tokens: &buffer.tokens,
         trivia: &buffer.trivia,
         intern: &mut buffer.intern,
@@ -199,7 +198,6 @@ pub fn parse_fragment(
         source_map,
         file,
         expansion,
-        token_base,
         tokens: &buffer.tokens,
         trivia: &buffer.trivia,
         intern: &mut buffer.intern,
@@ -302,8 +300,6 @@ pub(super) struct Parser<'a> {
     pub(super) source_map: &'a SourceMap,
     pub(super) file: SourceFileId,
     pub(super) expansion: ExpansionId,
-    /// 片段解析时 token 流的起始下标；根解析为 0。
-    pub(super) token_base: usize,
     pub(super) tokens: &'a [Token],
     trivia: &'a [super::token::Trivia],
     pub(super) intern: &'a mut SymbolInterner,
@@ -663,9 +659,11 @@ impl<'a> Parser<'a> {
         if inner {
             self.bump();
         }
-        let open = self.expect(TokenKind::LBracket, "属性需要 `[`");
+        // cursor 与匹配位置都是合并记号流的绝对下标，不必按源码区间回查。
+        let token_open = super::token::checked_u32(self.cursor);
+        self.expect(TokenKind::LBracket, "属性需要 `[`");
         let close_idx = self.skip_to_matching_bracket();
-        let close = self.tokens[close_idx];
+        let token_close = super::token::checked_u32(close_idx);
         self.cursor = close_idx;
         // 属性内部跳过的括号不影响外层深度。闭合时由 bump 抵消开括号，仅在 EOF 恢复时手动抵消。
         if !self.eat(TokenKind::RBracket) {
@@ -673,13 +671,13 @@ impl<'a> Parser<'a> {
         }
         let kind = if inner {
             AttrKind::Inner {
-                token_open: self.token_index(open),
-                token_close: self.token_index(close),
+                token_open,
+                token_close,
             }
         } else {
             AttrKind::Outer {
-                token_open: self.token_index(open),
-                token_close: self.token_index(close),
+                token_open,
+                token_close,
             }
         };
         Attribute {
@@ -687,15 +685,6 @@ impl<'a> Parser<'a> {
             span: self.finish_span(mark),
             kind,
         }
-    }
-
-    fn token_index(&self, token: Token) -> u32 {
-        self.tokens
-            .iter()
-            .skip(self.token_base)
-            .position(|candidate| candidate.start == token.start && candidate.end == token.end)
-            .map(|offset| super::token::checked_u32(self.token_base + offset))
-            .unwrap_or(0)
     }
 
     fn skip_to_matching_bracket(&mut self) -> usize {

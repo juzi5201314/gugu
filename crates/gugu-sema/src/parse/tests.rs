@@ -225,6 +225,64 @@ fn semicolons_discard_expression_values_without_discarding_bare_tails() {
 }
 
 #[test]
+fn attribute_delimiters_keep_absolute_indices_in_appended_fragments() {
+    use crate::ast::AttrKind;
+    use crate::token::{TokenKind, checked_u32};
+
+    let source = include_str!("fixtures/attr_delimiters.gg");
+    let snapshot = SourceSnapshot::from_str("attributes.gg", source).expect("合法源码快照");
+    let sources = SourceMap::new(vec![snapshot.clone()]).expect("唯一源码路径");
+    let file = sources.file_id("attributes.gg").expect("已登记源码");
+    let lexed = crate::lex(&snapshot, &sources, file);
+    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
+    let mut buffer = lexed.buffer;
+    let parsed = parse(source, &sources, file, &mut buffer);
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+    let mut arena = parsed.arena;
+
+    // 宿主与两个片段的字节区间完全重合，但各自的属性必须引用自己的记号。
+    for _ in 0..2 {
+        let (_, next, diagnostics) = parse_fragment(
+            source,
+            &sources,
+            file,
+            ExpansionId::ROOT,
+            FragmentKind::Items,
+            arena,
+            &mut buffer,
+        );
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        arena = next;
+    }
+    // 此 fixture 只有属性使用方括号，注释里的右括号不算。
+    let brackets: Vec<_> = buffer
+        .tokens
+        .iter()
+        .enumerate()
+        .filter(|(_, token)| matches!(token.kind, TokenKind::LBracket | TokenKind::RBracket))
+        .map(|(index, _)| checked_u32(index))
+        .collect();
+    assert_eq!(brackets.len(), 18);
+    assert_eq!(arena.attrs.len(), 9);
+    for (i, attr) in arena.attrs.iter().enumerate() {
+        let token_open = brackets[2 * i];
+        let token_close = brackets[2 * i + 1];
+        let expected = if i % 3 == 0 {
+            AttrKind::Inner {
+                token_open,
+                token_close,
+            }
+        } else {
+            AttrKind::Outer {
+                token_open,
+                token_close,
+            }
+        };
+        assert_eq!(attr.kind, expected);
+    }
+}
+
+#[test]
 fn semicolons_preserve_statement_fragment_eof_and_tail_semantics() {
     let source = include_str!("fixtures/semicolon_fragment.gg").trim_end();
     for (source, discarded) in [(source.to_owned(), false), (format!("{source};"), true)] {

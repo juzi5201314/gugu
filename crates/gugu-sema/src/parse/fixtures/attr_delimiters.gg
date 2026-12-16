@@ -1,0 +1,4 @@
+#![allow(unused)]
+#[cfg(os = "[host]")]
+#[inline /* ] */]
+fn pick() int = 7
