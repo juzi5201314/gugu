@@ -93,6 +93,8 @@ fn main() {
 
 没有自然的初始值时可以用 `reduce`。例如 `values.iter().reduce(fn(a: int, b: int) int = a * 10 + b)` 先把 2 和 3 合成 23，再和 4 合成 234，返回 `Some(234)`。空序列返回 `None`。如果希望空序列返回指定的初值，就用 `fold`。
 
+如果回调可能失败，用 `try_fold` 或 `try_for_each`。例如 `values.iter().try_fold(0, add_checked)` 调用签名为 `fn add_checked(total: int, item: int) Result[int, string]` 的函数。假设输入为 2、3、4，第二次调用返回 `Err("超额")`，那么整个折叠返回原来的错误，不再读取 4。只关心每次访问是否成功时，用 `values.iter().try_for_each(save)`，其中 `save` 返回 `Result[(), string]`。
+
 当筛选条件本身就是一次转换时，用 `filter_map` 可以只解析一次。下面按逗号拆分文本，跳过空字段和非整数。`find_map` 找到第一个整数就返回；它按值接收迭代器，所以后面的 `filter_map` 仍从原来位置开始。
 
 ```gugu

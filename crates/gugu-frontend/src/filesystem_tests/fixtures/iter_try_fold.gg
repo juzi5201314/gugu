@@ -1,0 +1,77 @@
+//! 可失败的折叠和遍历保留首个错误，不额外读取下一项。
+use std.io.{println}
+
+struct Reader {
+    reads: &int
+}
+
+impl Iter for Reader {
+    type Item = int
+    fn next(self: &Self) Option[int] {
+        *self.reads += 1
+        if *self.reads >= 4 { return None }
+        Some(*self.reads)
+    }
+}
+
+fn success() int {
+    let items = [1, 2, 3, 4]
+    let values = Vec[int]::from_slice(&items)
+    let it = values.iter()
+    if it.next() != Some(1) { return -1 }
+    let calls = 0
+    let step = fn(n: int, item: int) Result[int, string] {
+        values.clear()
+        calls += 1
+        Ok(n * 10 + item)
+    }
+    let result = it.try_fold(1, step)
+    if result != Ok(1234) || it.next() != Some(2) { return -2 }
+    if values.iter().try_fold(17, step) != Ok(17) || calls != 3 { return -3 }
+    result.unwrap_or(0)
+}
+
+fn halted() int {
+    let reads = 0
+    let calls = 0
+    let reader = Reader { reads: &reads }
+    let result = reader.try_fold(0, fn(n: int, item: int) Result[int, string] {
+        calls += 1
+        if item == 2 { return Err("stop") }
+        Ok(n + item)
+    })
+    if result != Err("stop") || reads != 2 || calls != 2 { return -1 }
+    let seen = 0
+    let rest = reader.try_for_each(fn(item: int) Result[(), string] {
+        seen += item
+        Ok(())
+    })
+    if rest != Ok(()) || seen != 3 || reads != 4 { return -2 }
+    reads * 10 + calls
+}
+
+fn nested() int {
+    let options = Vec[Option[int]]::new()
+    let calls = 0
+    let visit = fn(value: Option[int]) Result[(), Option[int]] {
+        calls += 1
+        if value.is_none() { return Err(None) }
+        Ok(())
+    }
+    if options.iter().try_for_each(visit) != Ok(()) || calls != 0 { return -1 }
+    options.push(Some(5))
+    options.push(None)
+    options.push(Some(7))
+    let reads = 0
+    let it = options.iter().inspect(fn(item: Option[int]) {
+        _ = item
+        reads += 1
+    })
+    let result = it.try_for_each(visit)
+    if result != Err(None) || calls != 2 { return -2 }
+    reads * 10 + calls
+}
+
+fn main() {
+    println(success(), ":", halted(), ":", nested())
+}

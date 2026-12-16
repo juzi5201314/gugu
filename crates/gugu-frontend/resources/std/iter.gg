@@ -98,6 +98,10 @@ pub trait IterExt[T] {
     /// 以首项为初值从左向右合并；没有首项时返回 None。
     fn reduce[F: Fn(T, T) T](self: Self, combine: F) Option[T]
     fn fold[A, F: Fn(A, T) A](self: Self, initial: A, combine: F) A
+    /// 顺序折叠；遇到首个 Err 就返回它，不读取下一项。
+    fn try_fold[A, E, F: Fn(A, T) Result[A, E]](self: Self, initial: A, combine: F) Result[A, E]
+    /// 顺序访问；遇到首个 Err 就返回它，不读取下一项。
+    fn try_for_each[E, F: Fn(T) Result[(), E]](self: Self, visit: F) Result[(), E]
     /// 一次遍历，将匹配和不匹配的元素分别按原顺序收集。
     fn partition[F: Fn(T) bool](self: Self, predicate: F) (Vec[T], Vec[T])
     fn collect(self: Self) Vec[T]
@@ -196,6 +200,15 @@ impl[I: Iter] IterExt[I::Item] for I {
     fn reduce[F: Fn(I::Item, I::Item) I::Item](self: Self, combine: F) Option[I::Item] {
         let first = self.next()?
         Some(self.fold(first, combine))
+    }
+    fn try_fold[A, E, F: Fn(A, I::Item) Result[A, E]](self: Self, initial: A, combine: F) Result[A, E] {
+        let result = initial
+        while let Some(value) = self.next() { result = combine(result, value)? }
+        Ok(result)
+    }
+    fn try_for_each[E, F: Fn(I::Item) Result[(), E]](self: Self, visit: F) Result[(), E] {
+        while let Some(value) = self.next() { visit(value)? }
+        Ok(())
     }
     fn fold[A, F: Fn(A, I::Item) A](self: Self, initial: A, combine: F) A {
         let result = initial

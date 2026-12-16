@@ -70,6 +70,15 @@ fn iterator_predicates_short_circuit_and_preserve_the_value_cursor() {
 }
 
 #[test]
+fn fallible_iteration_stops_on_the_first_error_and_preserves_nested_absence() {
+    check_iterator_cases(
+        include_str!("fixtures/iter_try_fold.gg"),
+        &[("success", 1234), ("halted", 42), ("nested", 22)],
+        &[],
+    );
+}
+
+#[test]
 fn reduce_merges_from_the_current_position_and_keeps_nested_absence() {
     check_iterator_cases(
         include_str!("fixtures/iter_reduce.gg"),
