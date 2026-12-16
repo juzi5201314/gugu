@@ -8,6 +8,23 @@ fn compile(source: &str) -> hir::Validated {
 }
 
 #[test]
+fn projected_function_results_preserve_only_real_handle_erasures() {
+    let hir = compile(include_str!("fixtures/projected_function_result.gg"));
+    let module = hir.module();
+    let owner = module
+        .owners
+        .iter()
+        .find(|owner| Some(owner.definition) == module.entry)
+        .unwrap();
+    let erasures = owner
+        .adjustments
+        .iter()
+        .filter(|adjustment| matches!(adjustment, hir::Adjustment::Erase(_)))
+        .count();
+    assert_eq!(erasures, 1, "只应将 plain 从函数项擦除成句柄");
+}
+
+#[test]
 fn deferred_closures_capture_the_binding_before_shadowing() {
     let source = include_str!("fixtures/deferred_local_captures.gg");
     let hir = compile(source);

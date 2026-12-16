@@ -3,16 +3,17 @@ use super::*;
 
 impl Checker<'_, '_> {
     // 前置返回约束、实参推断后的复核和外层表达式都要参与推断。
-    // 只合并这次调用对同一结果重复产生的表达式错误，不跳过任何一次类型关系检查。
+    // 前置约束可延后待定的投影，复核时须检查完整结果。只合并该调用的重复表达式错误。
     pub(super) fn unify_call_result(
         &mut self,
         actual: &Ty,
         expected: &Ty,
         span: &Span,
         first_error: usize,
+        phase: RelationPhase,
     ) -> Ty {
         let before = self.errors.len();
-        let result = self.unify(actual, expected, span);
+        let result = self.relate_in(actual, expected, span, true, phase);
         if self.errors.len() > before && self.errors.len() > first_error + 1 {
             for error in self.errors.split_off(before) {
                 if error.code() != DiagnosticCode::InvalidExpression
@@ -358,7 +359,13 @@ impl Checker<'_, '_> {
             if let Some(expected) = expected
                 && !matches!(ret, Ty::Projection(..))
             {
-                self.unify_call_result(ret, expected, result_span, first_error);
+                self.unify_call_result(
+                    ret,
+                    expected,
+                    result_span,
+                    first_error,
+                    RelationPhase::BeforeArguments,
+                );
             }
             let offset = usize::from(receiver.is_some());
             if let Some(receiver) = receiver.as_ref()
@@ -416,7 +423,13 @@ impl Checker<'_, '_> {
                 }
             }
             if let Some(expected) = expected {
-                self.unify_call_result(ret, expected, result_span, first_error);
+                self.unify_call_result(
+                    ret,
+                    expected,
+                    result_span,
+                    first_error,
+                    RelationPhase::Check,
+                );
             }
             self.require_value_captures(callee);
             if let Ty::Callable(id, _, _) = &ty

@@ -19,6 +19,15 @@ fn iterator_adapters_are_lazy_generic_and_preserve_snapshots() {
 }
 
 #[test]
+fn argument_inference_precedes_nested_projection_comparison() {
+    check_iterator_cases(
+        include_str!("fixtures/deferred_return.gg"),
+        &[("siblings", 227), ("returns", 252)],
+        &[],
+    );
+}
+
+#[test]
 fn adapter_results_use_the_generic_bounds_of_the_enclosing_scope() {
     check_iterator_cases(
         include_str!("fixtures/scoped_projections.gg"),

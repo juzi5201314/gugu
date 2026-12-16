@@ -73,6 +73,11 @@ struct TryState {
     failures: Vec<State>,
     cleanup_floor: usize,
 }
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum RelationPhase {
+    BeforeArguments,
+    Check,
+}
 struct Checker<'m, 'a> {
     model: &'m Model<'a>,
     module: usize,
@@ -509,6 +514,17 @@ impl<'m, 'a> Checker<'m, 'a> {
     }
 
     fn relate(&mut self, actual: &Ty, expected: &Ty, span: &Span, coercion: bool) -> Ty {
+        self.relate_in(actual, expected, span, coercion, RelationPhase::Check)
+    }
+
+    fn relate_in(
+        &mut self,
+        actual: &Ty,
+        expected: &Ty,
+        span: &Span,
+        coercion: bool,
+        phase: RelationPhase,
+    ) -> Ty {
         let a = self.relation_input(actual, span);
         let b = self.relation_input(expected, span);
         if a == Ty::Error || b == Ty::Error {
@@ -519,6 +535,14 @@ impl<'m, 'a> Checker<'m, 'a> {
             return Ty::Error;
         }
         if a == b || coercion && a == Ty::Never {
+            return b;
+        }
+        // 不能由 I::Item = int 反推出唯一的 I。只延后这个投影，
+        // 让同一返回值的其它位置继续为实参提供类型上下文。
+        if phase == RelationPhase::BeforeArguments
+            && matches!(a, Ty::Projection(..))
+            && a.contains_inference()
+        {
             return b;
         }
         if let Some(ty) = self.opaque_relation(&a, &b, span, coercion) {
@@ -546,7 +570,7 @@ impl<'m, 'a> Checker<'m, 'a> {
                 let (Ty::Array(t, _), Ty::Slice(u)) = (&**x, &**y) else {
                     unreachable!()
                 };
-                self.relate(t, u, span, false);
+                self.relate_in(t, u, span, false, phase);
                 return b;
             }
             (Ty::Ref(x), Ty::Ref(y))
@@ -556,28 +580,34 @@ impl<'m, 'a> Checker<'m, 'a> {
             | (Ty::Chan(x), Ty::Chan(y))
             | (Ty::Join(x), Ty::Join(y))
             | (Ty::MaybeUninit(x), Ty::MaybeUninit(y)) => {
-                self.relate(x, y, span, false);
+                self.relate_in(x, y, span, false, phase);
                 return self.resolve(&b);
             }
             (Ty::Result(x, e), Ty::Result(y, f)) => {
-                self.relate(x, y, span, false);
-                self.relate(e, f, span, false);
+                self.relate_in(x, y, span, false, phase);
+                self.relate_in(e, f, span, false, phase);
                 return self.resolve(&b);
             }
             (Ty::Array(x, n), Ty::Array(y, m)) => {
-                self.relate(&self.length_type(n), &self.length_type(m), span, false);
-                self.relate(x, y, span, false);
+                self.relate_in(
+                    &self.length_type(n),
+                    &self.length_type(m),
+                    span,
+                    false,
+                    phase,
+                );
+                self.relate_in(x, y, span, false, phase);
                 return self.resolve(&b);
             }
             (Ty::Tuple(xs), Ty::Tuple(ys)) if xs.len() == ys.len() => {
                 for (x, y) in xs.iter().zip(ys) {
-                    self.relate(x, y, span, false);
+                    self.relate_in(x, y, span, false, phase);
                 }
                 return self.resolve(&b);
             }
             (Ty::Named(i, xs), Ty::Named(j, ys)) if i == j && xs.len() == ys.len() => {
                 for (x, y) in xs.iter().zip(ys) {
-                    self.relate(x, y, span, false);
+                    self.relate_in(x, y, span, false, phase);
                 }
                 return self.resolve(&b);
             }
@@ -585,9 +615,9 @@ impl<'m, 'a> Checker<'m, 'a> {
                 if left == right && args.len() == wanted.len() =>
             {
                 for (argument, expected) in args.iter().zip(wanted) {
-                    self.relate(argument, expected, span, false);
+                    self.relate_in(argument, expected, span, false, phase);
                 }
-                self.relate(signature, expected, span, false);
+                self.relate_in(signature, expected, span, false, phase);
                 return self.resolve(&b);
             }
             (Ty::Callable(_, _, signature), Ty::Function(_, _)) if coercion => {
@@ -599,14 +629,14 @@ impl<'m, 'a> Checker<'m, 'a> {
                     );
                     return Ty::Error;
                 }
-                self.relate(signature, &b, span, true);
+                self.relate_in(signature, &b, span, true, phase);
                 return self.resolve(&b);
             }
             (Ty::Function(xs, x), Ty::Function(ys, y)) if xs.len() == ys.len() => {
                 for (x, y) in xs.iter().zip(ys) {
-                    self.relate(x, y, span, false);
+                    self.relate_in(x, y, span, false, phase);
                 }
-                self.relate(x, y, span, coercion);
+                self.relate_in(x, y, span, coercion, phase);
                 return self.resolve(&b);
             }
             _ => {}

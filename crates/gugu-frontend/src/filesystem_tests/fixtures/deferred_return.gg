@@ -1,0 +1,38 @@
+//! 返回值中的关联投影依赖调用实参，其余位置仍提供类型上下文。
+use std.io.{println}
+
+fn first[I: Iter](it: I) Option[I::Item] = it.next()
+
+fn limited[I: Iter](it: I) Option[I::Item] = first(it.take(1))
+
+fn pair[I: Iter, T](it: I, n: T) (Option[I::Item], T) = (it.next(), n)
+
+fn tagged[I: Iter, T](it: I) (Option[I::Item], Option[T]) = (it.next(), None)
+
+fn twice[I: Iter](it: I) [Option[I::Item]; 2] = [it.next(), it.next()]
+
+fn nested[I: Iter](it: I) Result[Option[I::Item], string] = Ok(it.next())
+
+fn siblings() int {
+    let v = Vec[int]::new()
+    v.push(2)
+    v.push(5)
+    let x: (Option[int], u8) = pair(v.iter(), 7)
+    let y: (Option[int], Option[bool]) = tagged(v.iter())
+    if y.1.is_some() { return -1 }
+    x.0.unwrap_or(-1) * 100 + y.0.unwrap_or(-1) * 10 + int(x.1)
+}
+
+fn returns() int {
+    let v = Vec[int]::new()
+    v.push(2)
+    v.push(5)
+    let x: Option[int] = limited(v.iter())
+    let y: [Option[int]; 2] = twice(v.iter())
+    let z: Result[Option[int], string] = nested(v.iter())
+    x.unwrap_or(-1) * 100 + y[1].unwrap_or(-1) * 10 + z.unwrap_or(None).unwrap_or(-1)
+}
+
+fn main() {
+    println(siblings(), ":", returns())
+}

@@ -196,10 +196,13 @@ impl Checker<'_, '_> {
             }
         }
         let mut adjustments = std::mem::take(&mut self.adjustments);
-        for adjustment in &mut adjustments {
+        adjustments.retain_mut(|adjustment| {
             adjustment.source = self.normalized(&adjustment.source);
             adjustment.target = self.normalized(&adjustment.target);
-        }
+            // 实参确定后，签名中的关联投影可能已等于目标类型。
+            // 同一函数句柄不需要再次擦除；真实的函数项到句柄转换仍需保留。
+            adjustment.source != adjustment.target
+        });
         self.adjustments = adjustments;
         let mut reflections = std::mem::take(&mut self.reflections);
         for reflection in &mut reflections {

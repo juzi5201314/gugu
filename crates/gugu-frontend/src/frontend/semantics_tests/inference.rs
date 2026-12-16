@@ -848,6 +848,17 @@ fn impl_callable_bounds_and_dependent_projections_share_the_generic_scope() {
 }
 
 #[test]
+fn call_result_projections_report_concrete_mismatches_and_sibling_errors() {
+    assert_semantic_errors(
+        include_str!("fixtures/deferred_return_invalid.gg"),
+        &[
+            (9, 29, "类型不一致：int 与 bool"),
+            (10, 54, "整数字面量超出目标类型范围"),
+        ],
+    );
+}
+
+#[test]
 fn call_result_mismatches_point_to_each_complete_call_once() {
     let source = include_str!("fixtures/result_mismatch.gg");
     let errors = frontend(&[("main.gg", source)], &QueryEngine::new()).unwrap_err();

@@ -555,7 +555,7 @@ impl Checker<'_, '_> {
             Ty::Ref(target.clone())
         } else if let Some(expected) = expected {
             if matches!(expr.kind, ExprKind::Call { .. }) {
-                self.unify_call_result(&ty, expected, &expr.span, first_error)
+                self.unify_call_result(&ty, expected, &expr.span, first_error, RelationPhase::Check)
             } else {
                 self.unify(&ty, expected, &expr.span)
             }

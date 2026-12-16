@@ -1,0 +1,12 @@
+//! 实参确定后只报告具体类型冲突，兄弟位置的类型约束仍生效。
+fn first[I: Iter](it: I) Option[I::Item] = it.next()
+
+fn pair[I: Iter, T](it: I, n: T) (Option[I::Item], T) = (it.next(), n)
+
+fn main() {
+    let v = Vec[int]::new()
+    v.push(2)
+    let bad: Option[bool] = first(v.iter())
+    let overflow: (Option[int], u8) = pair(v.iter(), 300)
+    _ = (bad, overflow)
+}

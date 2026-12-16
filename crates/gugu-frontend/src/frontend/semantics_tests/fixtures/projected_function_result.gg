@@ -1,0 +1,21 @@
+trait Source {
+    type Item
+    fn read(self: &Self) Self::Item
+}
+
+struct One {}
+
+impl Source for One {
+    type Item = int
+    fn read(self: &Self) int { _ = self; 17 }
+}
+
+fn make[T: Source](value: T) fn() Option[T::Item] = fn() Option[T::Item] = Some(value.read())
+
+fn plain() Option[int] = Some(23)
+
+fn main() {
+    let projected: fn() Option[int] = make(One {})
+    let direct: fn() Option[int] = plain
+    _ = (projected(), direct())
+}
