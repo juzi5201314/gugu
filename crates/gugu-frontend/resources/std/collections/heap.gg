@@ -7,14 +7,34 @@ impl[T: Ord] BinaryHeap[T] {
     /// 按切片当前内容建立最大堆，从最后一个父节点起逐层下沉。
     pub fn from_slice(values: &[T]) Self {
         let heap = Self { values: Vec[T]::from_slice(values) }
-        let parent = heap.len() / 2
+        heap.heapify()
+        heap
+    }
+    /// 较短后缀逐项入堆，较长后缀按页追加后从最后一个父节点重新建堆。
+    pub fn extend_from_slice(self: &Self, values: &[T]) {
+        let added = values.len()
+        if added == 0 { return }
+        if added == 1 { self.push(values[0]); return }
+        let first = self.len()
+        if added > 9223372036854775807 - first { panic("BinaryHeap 长度溢出") }
+        let length = first + added
+        // 每项上浮至多比较 depth 次。用除法选取不超过两倍总长度的预算，避免长度乘法溢出。
+        let depth = 63 - int(uint(length).leading_zeros())
+        if first == 0 || added > length / ((depth + 1) / 2) {
+            self.values.extend_from_slice(values)
+            self.heapify()
+        } else {
+            for value in values { self.push(value) }
+        }
+    }
+    fn heapify(self: &Self) {
+        let parent = self.len() / 2
         while parent > 0 {
             parent -= 1
-            let value = heap.at(parent)
-            let slot = heap.sift_down(parent, value)
-            if slot != parent { _ = heap.values.set(slot, value) }
+            let value = self.at(parent)
+            let slot = self.sift_down(parent, value)
+            if slot != parent { _ = self.values.set(slot, value) }
         }
-        heap
     }
     pub fn len(self: &Self) int = self.values.len()
     pub fn is_empty(self: &Self) bool = self.values.is_empty()

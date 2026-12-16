@@ -175,6 +175,15 @@ fn iterator_limits_stay_lazy_and_never_pull_past_the_requested_page() {
 }
 
 fn check_iterator_cases(source: &str, cases: &[(&str, u64)], panics: &[(&str, &str)]) {
+    check_iterator_cases_with_capacity(source, cases, panics, 65536);
+}
+
+fn check_iterator_cases_with_capacity(
+    source: &str,
+    cases: &[(&str, u64)],
+    panics: &[(&str, &str)],
+    capacity: usize,
+) {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",
         source,
@@ -186,14 +195,12 @@ fn check_iterator_cases(source: &str, cases: &[(&str, u64)], panics: &[(&str, &s
         compiled.diagnostics().items()
     );
     let mut harness = Harness::new(&compiled);
-    let mut memory = vec![0; 65536];
+    let mut memory = vec![0; capacity];
     for &(entry, expected) in cases {
         harness.reset_for_next_call(&mut memory);
-        assert_eq!(
-            harness.invoke("main.gg", entry, &[], &mut memory),
-            [expected],
-            "{entry}"
-        );
+        let result = harness.invoke("main.gg", entry, &[], &mut memory);
+        assert!(harness.heap <= capacity, "{entry}: 固定测试堆容量不足");
+        assert_eq!(result, [expected], "{entry}");
     }
     for &(entry, expected) in panics {
         harness.reset_for_next_call(&mut memory);
@@ -369,6 +376,17 @@ fn clear_keeps_sequence_snapshots_and_retires_old_list_cursors() {
         include_str!("fixtures/clear_sequences.gg"),
         &[("queue", 1234), ("heap", 25), ("list", 1237)],
         &[("clear_view", "LinkedList 不能在 scoped view 内修改")],
+    );
+}
+
+#[test]
+fn binary_heap_extends_both_small_and_large_batches_without_changing_snapshots() {
+    // 逐个弹出 35 个带引用的记录，纯内存测试需为历次持久页保留空间。
+    check_iterator_cases_with_capacity(
+        include_str!("fixtures/heap_extension.gg"),
+        &[("mixed", 16), ("empty", 75), ("comparisons", 35)],
+        &[],
+        256 * 1024,
     );
 }
 

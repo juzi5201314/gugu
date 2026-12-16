@@ -1,0 +1,92 @@
+//! 批量追加不借用原切片；保持最大堆、共享身份与旧快照。
+use std.collections.{BinaryHeap}
+use std.io.{println}
+
+fn mixed() int {
+    let first: [i32; 3] = [8, 5, 3]
+    let values: [i32; 9] = [99, 6, 8, 12, -2, 5, 0, 4, 88]
+    let heap = BinaryHeap[i32]::from_slice(&first)
+    let alias = heap
+    let old = alias.iter()
+    heap.extend_from_slice(values[1..8])
+    values[3] = 54
+    if alias.len() != 10 || alias.peek() != Some(12) {
+        return -1
+    }
+    alias.extend_from_slice(values[1..1])
+    let expected: [i32; 10] = [12, 8, 8, 6, 5, 5, 4, 3, 0, -2]
+    for i in 0..10 {
+        if heap.peek() != Some(expected[i]) || alias.pop() != Some(expected[i]) {
+            return -2
+        }
+    }
+    if heap.pop() != None {
+        return -3
+    }
+    let total = 0
+    for n in old {
+        total += int(n)
+    }
+    total
+}
+
+fn empty() int {
+    let xs = BinaryHeap[int]::new()
+    let alias = xs
+    let data = [4, 2, 7, 1, 6, 3]
+    xs.extend_from_slice(data[2..2])
+    if !alias.is_empty() {
+        return -1
+    }
+    alias.extend_from_slice(data[..5])
+    xs.extend_from_slice(data[5..])
+    let Some(high) = alias.pop() else {
+        return -2
+    }
+    high * 10 + xs.len()
+}
+
+struct Rev {
+    value: int,
+    calls: &int,
+}
+impl Ord for Rev {
+    fn cmp(self: &Self, other: &Self) int {
+        *self.calls += 1
+        Ord::cmp(&other.value, &self.value)
+    }
+}
+
+fn comparisons() int {
+    let calls = 0
+    let data: [Rev; 35] = [Rev {
+        value: 0, calls: &calls
+    }; 35]
+    for i in 0..35 {
+        data[i].value = 35 - i
+    }
+    let heap = BinaryHeap[Rev]::from_slice(data[..2])
+    calls = 0
+    heap.extend_from_slice(data[2..33])
+    if calls == 0 || calls > 2 * 33 {
+        return -1
+    }
+    calls = 0
+    heap.extend_from_slice(data[33..35])
+    if calls == 0 || calls > 10 {
+        return -2
+    }
+    for i in 1..36 {
+        let Some(item) = heap.pop() else {
+            return -3
+        }
+        if item.value != i {
+            return -4
+        }
+    }
+    35
+}
+
+fn main() {
+    println(mixed(), ":", empty(), ":", comparisons())
+}
