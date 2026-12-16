@@ -87,6 +87,8 @@ fn main() {
 
 想按下标取值用 `nth`，想知道匹配项在哪里用 `position`。仍以 2、3、4 为例，`values.iter().nth(1)` 是 `Some(3)`，`values.iter().position(fn(n: int) bool = n > 2)` 是 `Some(1)`。`values.iter().count()` 是 `3`，`values.iter().last()` 是 `Some(4)`。如果已用 `next()` 取走 2，后续查询就以 3 为第 0 项。
 
+对 `Vec` 或 `Deque` 的快照，也可直接查还剩几项、其中某项是什么。假设 `values` 是 2、3、4，设 `it = values.iter()`，读一次 `it.next()` 后，`it.len()` 为 2，`it.get(0)` 是 `Some(3)`。再读 `it.next()` 仍会得到 3。读完后 `it.is_empty()` 为真。
+
 没有自然的初始值时可以用 `reduce`。例如 `values.iter().reduce(fn(a: int, b: int) int = a * 10 + b)` 先把 2 和 3 合成 23，再和 4 合成 234，返回 `Some(234)`。空序列返回 `None`。如果希望空序列返回指定的初值，就用 `fold`。
 
 当筛选条件本身就是一次转换时，用 `filter_map` 可以只解析一次。下面按逗号拆分文本，跳过空字段和非整数。`find_map` 找到第一个整数就返回；它按值接收迭代器，所以后面的 `filter_map` 仍从原来位置开始。

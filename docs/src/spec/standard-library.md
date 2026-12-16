@@ -723,6 +723,8 @@ Set 的 `insert` 只在新增元素时返回 true，`remove` 只在实际删除�
 
 集合返回的快照迭代器本身也实现 `IntoIter`。例如 `for value in queue.iter()` 可以直接遍历队列快照；如果先调用了 `cursor.next()`，再写 `for value in cursor`，循环就从剩余区间开始，不重新读取集合或重置位置。传入循环的是当前迭代器的值副本，原游标的位置不因循环而改变。此规则覆盖 `VecIter`、`DequeIter`、`BitSetIter`、`HashMapIter`、`HashSetIter`、`BTreeMapIter` 和 `BTreeSetIter`，不为用户自定义的 `Iter` 自动补充实现。
 
+`VecIter[T]` 和 `DequeIter[T]` 上的 `len() -> int` 与 `is_empty() -> bool` 只看未读区间，不遍历元素。`get(offset: int) -> Option[T]` 以这个区间的头为 0，按 `next()` 的顺序读取；负数和越界偏移返回 `None`。查询不移动任何一端，也不读取原集合后来写入的元素。`next()` 和 `next_back()` 都会缩小未读区间，复制游标会同时保留两端位置。
+
 SmallVec 的 N 必须是非负 comptime 整数。其 GC 对象内含 N 个连续内联槽，复制容器仍只复制共享身份句柄；元素超过 N 后溢出到堆 backing，别名、相等、修改和迭代语义不变。N 是调用方明确提供的小规模上界，不是运行时猜测阈值。
 
 LinkedList 的节点是具有稳定 GC 身份且不复用代际的对象。`ListCursor[T]` 绑定 list 身份、node 身份与 node generation；`cursor_front`、`cursor_back`、`insert_before`、`insert_after`、`remove`、`splice_before`、`splice_after` 和 `value` / `update` 都返回 `Result[..., StaleCursor]`，不暴露节点引用。另提供 `for_each_ref[F: Fn(&T) ()](self: &Self, f: F)`：它在一次受保护遍历中直接访问节点值，不创建 snapshot或复制 T；callback 不能结构性修改该 list，且遵守 scoped view 的无 suspend、无 escape 和 relocation 规则。插入和同一 list 内的重排不使既有 cursor 失效；删除节点会使其全部 cursor 变为 stale。把另一 list 的节点 splice 进当前 list 时，目标 cursor 以及两边未移动节点的 cursor 仍有效，绑定到被移动节点旧 list 身份的 cursor 变为 stale。StaleCursor 是普通领域错误，不是 panic 或未定义行为。

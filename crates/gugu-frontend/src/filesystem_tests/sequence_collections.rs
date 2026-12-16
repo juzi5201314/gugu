@@ -586,6 +586,15 @@ fn bitset_mixed_offsets_and_copied_cursors_survive_zero_words() {
 }
 
 #[test]
+fn snapshot_cursor_indices_follow_the_unread_range_from_both_ends() {
+    check_iterator_cases(
+        include_str!("fixtures/cursor_read.gg"),
+        &[("vector", 13), ("queue", 0), ("optional", 1)],
+        &[],
+    );
+}
+
+#[test]
 fn bitset_snapshot_keeps_order_across_missing_words_and_high_bits() {
     check_iterator_cases(
         include_str!("fixtures/bitset_scan.gg"),

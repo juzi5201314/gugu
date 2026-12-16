@@ -414,6 +414,16 @@ fn retain_prefix[T](root: &VecPage[T], level: uint, kept: uint, old: uint) &VecP
     }
 }
 impl[T] VecIter[T] {
+    /// 当前快照中尚未从两端取出的元素数。
+    pub fn len(self: &Self) int = self.length - self.index
+    /// 是否已读完当前快照。
+    pub fn is_empty(self: &Self) bool = self.index == self.length
+    /// 相对于下一次 next 的位置取值，不移动任一端。
+    pub fn get(self: &Self, offset: int) Option[T] {
+        // 在加上起点之前检查相对下标，极大的偏移也只返回 None。
+        if offset < 0 || offset >= self.len() { return None }
+        lookup(self.root, uint(self.level), uint(self.index + offset))
+    }
     // 从旧根的末尾向前读，按正序一次建好每个目标页。只在构造完毕后发布新根。
     fn reversed_page(self: &Self, level: uint, length: int) &VecPage[T] {
         if level == 0 {

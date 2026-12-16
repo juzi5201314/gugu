@@ -85,6 +85,17 @@ impl[T] Deque[T] {
     }
 }
 impl[T] DequeIter[T] {
+    /// 逆序队首和正序队尾中尚未读取的元素总数。
+    pub fn len(self: &Self) int = self.front.len() + self.back.len()
+    /// 两段都已读完时返回 true。
+    pub fn is_empty(self: &Self) bool = self.front.is_empty() && self.back.is_empty()
+    /// 在当前未读区间按出队顺序取值，不移动游标。
+    pub fn get(self: &Self, offset: int) Option[T] {
+        if offset < 0 { return None }
+        let split = self.front.len()
+        if offset < split { self.front.get(split - 1 - offset) }
+        else { self.back.get(offset - split) }
+    }
     /// 从快照尾部取出下一个元素；与 next 共享剩余区间。
     pub fn next_back(self: &Self) Option[T] {
         match self.back.next_back() { Some(value) => Some(value), None => self.front.next() }

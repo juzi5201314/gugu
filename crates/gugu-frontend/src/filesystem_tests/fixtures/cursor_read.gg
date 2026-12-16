@@ -1,0 +1,48 @@
+//! 从剩余区间取值不会消费元素，集合的后续修改也不进入快照。
+use std.collections.{Deque, SmallVec}
+use std.io.{println}
+
+fn vector() int {
+    let values = Vec[int]::new()
+    for i in 0..17 { values.push(i) }
+    let it = values.iter()
+    if it.next() != Some(0) || it.next_back() != Some(16) { return -1 }
+    let copy = it
+    values.clear()
+    if it.len() != 15 || it.is_empty() || it.get(0) != Some(1) { return -2 }
+    if it.get(7) != Some(8) || it.get(14) != Some(15) { return -3 }
+    if it.get(-1).is_some() || it.get(15).is_some() { return -4 }
+    if it.get(9223372036854775807).is_some() { return -5 }
+    if it.next() != Some(1) || it.next_back() != Some(15) { return -6 }
+    if copy.len() != 15 || copy.get(0) != Some(1) { return -7 }
+    it.len()
+}
+
+fn queue() int {
+    let tail = [3, 4, 5]
+    let values = Deque[int]::from_slice(&tail)
+    values.push_front(2)
+    values.push_front(1)
+    let it = values.iter()
+    values.clear()
+    if it.next() != Some(1) || it.next_back() != Some(5) { return -1 }
+    if it.len() != 3 || it.get(0) != Some(2) || it.get(1) != Some(3) { return -2 }
+    if it.get(2) != Some(4) || it.get(3).is_some() || it.get(-1).is_some() { return -3 }
+    if it.next_back() != Some(4) || it.next_back() != Some(3) { return -4 }
+    if it.is_empty() || it.get(0) != Some(2) || it.next_back() != Some(2) { return -5 }
+    if !it.is_empty() || it.get(0).is_some() || it.next().is_some() { return -6 }
+    it.len()
+}
+
+fn optional() int {
+    let values = SmallVec[Option[int], 2]::new()
+    values.push(None)
+    values.push(Some(7))
+    let it = values.iter()
+    values.push(Some(9))
+    if it.get(0) != Some(None) || it.get(2).is_some() { return -1 }
+    if it.next() != Some(None) || it.get(0) != Some(Some(7)) { return -2 }
+    it.len()
+}
+
+fn main() { println(vector(), ":", queue(), ":", optional()) }
