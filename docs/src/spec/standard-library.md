@@ -237,6 +237,7 @@ fn reserve(self: &Self, additional: int)
 fn shrink_to_fit(self: &Self)
 fn push(self: &Self, value: char)
 fn push_string(self: &Self, value: string)
+fn pop(self: &Self) Option[char]
 fn insert(self: &Self, byte_offset: int, value: char)
 fn remove(self: &Self, byte_offset: int) char
 fn truncate(self: &Self, byte_len: int)
@@ -271,6 +272,8 @@ fn normalize(self: &Self, form: NormalizationForm) string
 ```
 
 `len`、capacity、range 与修改位置都按 byte 计。`char_at` 按 Unicode scalar 计并允许线性复杂度；需要全量处理时使用 `chars()`。`cap()` 不小于 `len()`；`with_capacity`、`reserve` 与 `shrink_to_fit` 只是容量提示，不改变内容。负 capacity、负 additional 或用于访问元素的负索引 panic。`insert`、`remove`、`truncate`、`replace_range` 和 string range 的端点必须在范围内且位于 UTF-8 scalar 边界，否则 panic。
+
+`string.pop()` 移除并返回当前视图的最后一个 Unicode 标量，空串保持为空并返回 `None`。它不合并组合标记：例如 `let s = "e\u{301}"`，第一次 `s.pop()` 返回 `Some('\u{301}')`，留下 `"e"`。已有的字符串副本、字节视图和字符迭代器保留原内容。
 
 `string.is_ascii()` 与 `Bytes.is_ascii()` 只检查当前视图：所有字节都小于 128 时返回 `true`，空视图也返回 `true`。NUL 和 DEL 都属于 ASCII；原始字节不要求是合法 UTF-8。检查最多线性扫描一次，遇到首个非 ASCII 字节即可返回，无须分配或复制内容。
 

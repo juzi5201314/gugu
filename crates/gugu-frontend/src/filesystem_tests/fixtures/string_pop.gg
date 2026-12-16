@@ -1,0 +1,30 @@
+//! 移除末尾标量时不修改之前的快照、区间外文本或同值副本。
+use std.io.{println}
+use std.test.{assert}
+
+struct Row { name: string }
+
+fn main() {
+    let source = "X\0Aé茶🍵e\u{301}Y"
+    let row = Row { name: source[1..source.len() - 1] }
+    let original = row.name
+    let chars = row.name.char_indices()
+    let bytes = row.name.bytes_view()
+    assert(row.name.pop() == Some('\u{301}'))
+    assert(row.name.pop() == Some('e'))
+    assert(row.name.pop() == Some('🍵'))
+    assert(row.name == "\0Aé茶")
+    assert(row.name.pop() == Some('茶'))
+    assert(row.name.pop() == Some('é'))
+    assert(row.name.pop() == Some('A'))
+    assert(row.name.pop() == Some('\0'))
+    assert(row.name.is_empty())
+    assert(row.name.pop() == None)
+    assert(row.name.pop() == None)
+    assert(chars.next_back() == Some((12, '\u{301}')))
+    assert(bytes == original.bytes_view())
+    assert(original == "\0Aé茶🍵e\u{301}")
+    assert(source == "X\0Aé茶🍵e\u{301}Y")
+    row.name.push('茶')
+    println(original.len(), ":", row.name.len(), ":", source.len())
+}

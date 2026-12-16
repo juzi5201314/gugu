@@ -238,6 +238,12 @@ fn text_and_raw_byte_cursors_consume_a_single_range_from_both_ends() {
 }
 
 #[test]
+fn string_pop_removes_only_the_final_scalar_in_the_receiving_view() {
+    let actual = super::printing::output(include_str!("fixtures/string_pop.gg"), &[]);
+    assert_eq!(actual, [(1, b"14:3:16\n".to_vec())]);
+}
+
+#[test]
 fn char_indices_and_boundary_queries_use_the_current_utf8_snapshot() {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",

@@ -825,6 +825,18 @@ impl string {
     pub fn push(self: &Self, value: char) { *self = *self + encode_char(value) }
     pub fn push_string(self: &Self, value: string) { *self = *self + value }
 
+    /// 移除并返回末尾的 Unicode 标量；空字符串不变并返回 None。
+    pub fn pop(self: &Self) Option[char] {
+        let text = *self
+        let data = string_data(text)
+        let end = data.len()
+        if end == 0 { return None }
+        let at = previous_scalar(data, 0, end)
+        let value = decode_char(data, at, end - at)
+        *self = text[..at]
+        Some(value)
+    }
+
     pub fn insert(self: &Self, byte_offset: int, value: char) {
         let text = *self
         *self = text[..byte_offset] + encode_char(value) + text[byte_offset..]
