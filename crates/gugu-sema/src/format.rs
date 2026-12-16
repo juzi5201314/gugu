@@ -332,6 +332,31 @@ fn leading_trivia<'a>(token: &Token, trivia: &'a [Trivia]) -> &'a [Trivia] {
     &trivia[start..end]
 }
 
+// 十进制数与 .数字 贴合会被重新读作浮点数，或触发第二个小数点错误。
+// 元组索引、本身带基数前缀或指数的字面量不会再读入小数部分。
+fn separates_decimal_field(
+    source: &str,
+    previous: Option<TokenKind>,
+    remaining: &[Token],
+    trivia: &[Trivia],
+) -> bool {
+    let [number, dot, field, ..] = remaining else {
+        return false;
+    };
+    matches!(number.kind, TokenKind::Int | TokenKind::Float)
+        && previous != Some(TokenKind::Dot)
+        && dot.kind == TokenKind::Dot
+        && field.kind == TokenKind::Int
+        && !number
+            .text(source)
+            .bytes()
+            .any(|byte| byte.is_ascii_alphabetic())
+        && leading_trivia(dot, trivia)
+            .iter()
+            .chain(leading_trivia(field, trivia))
+            .all(|item| item.kind == TriviaKind::Whitespace)
+}
+
 // 只有分组导入使用 .{...}。按实际排版后的前缀和间隔计宽，换行、注释、属性留给块布局。
 fn inline_import(output: &str, tokens: &[Token], trivia: &[Trivia]) -> bool {
     let mut width = output
@@ -487,6 +512,7 @@ fn render(
     let mut previous = None;
     let mut previous_end = 0;
     let mut after_prefix = false;
+    let mut separate_dot = false;
     for (mut token, remaining) in layout_tokens(&buffer.tokens) {
         let parent = groups.last().map(|group| group.open);
         // 单行导入沿用方括号列表的间隔和分组规则，输出仍取源文件中的花括号。
@@ -581,7 +607,9 @@ fn render(
                 .all(|item| item.kind == TriviaKind::Whitespace);
         if !line_start
             && !after_receiver
-            && (separate || needs_space(previous, token.kind, after_prefix, leading))
+            && (separate_dot
+                || separate
+                || needs_space(previous, token.kind, after_prefix, leading))
         {
             output.push(' ');
         }
@@ -599,6 +627,7 @@ fn render(
                 indent += 1;
             }
         }
+        separate_dot = separates_decimal_field(source, previous, remaining, trivia);
         previous = Some(token.kind);
         previous_end = token.end;
         after_prefix = is_prefix(&token, prefixes);
@@ -811,16 +840,53 @@ fn permits_adjacent_delimiter(kind: TokenKind) -> bool {
 mod tests {
     use super::*;
 
+    fn lexemes(source: &str) -> Vec<(TokenKind, &str)> {
+        let snapshot = SourceSnapshot::from_str("main.gg", source).unwrap();
+        let map = SourceMap::new(vec![snapshot.clone()]).unwrap();
+        let file = map.file_id(snapshot.logical_path()).unwrap();
+        let lexed = lex(&snapshot, &map, file);
+        assert!(lexed.diagnostics.is_empty(), "{source:?}");
+        lexed
+            .buffer
+            .tokens
+            .iter()
+            .map(|token| (token.kind, token.text(source)))
+            .collect()
+    }
+
     fn assert_formats(cases: &[(&str, &str)]) {
         for &(source, expected) in cases {
             let formatted = format_source("main.gg", source).expect("格式化成功");
             assert_eq!(formatted, expected, "{source:?}");
+            assert_eq!(lexemes(source), lexemes(&formatted), "{source:?}");
             assert_eq!(
                 format_source("main.gg", &formatted).unwrap(),
                 formatted,
                 "{source:?}"
             );
         }
+    }
+
+    #[test]
+    fn tuple_fields_do_not_turn_decimal_literals_into_different_tokens() {
+        assert_formats(&[
+            (
+                "fn f(){_ = (1 . 2, 1. 2, -1_000 .0 .1, 1.2 . 3)}",
+                "fn f() {\n    _ = (1 .2, 1 .2, -1_000 .0.1, 1.2 .3)\n}\n",
+            ),
+            (
+                "#[cfg(false)]\r\nfn hidden(){_ = 1.2 . 3}\r\nfn main(){}",
+                "#[cfg(false)]\nfn hidden() {\n    _ = 1.2 .3\n}\nfn main() {}\n",
+            ),
+            (
+                "fn f(){_=(1e2 .0,1.2e-3 .0,0xF .0,0b10 .1,0o7 .2,1 . abs(),x .0 .1,(1) .2,1.2)}",
+                "fn f() {\n    _ = (1e2.0, 1.2e-3.0, 0xF.0, 0b10.1, 0o7.2, 1.abs(), x.0.1, (1).2, 1.2)\n}\n",
+            ),
+            (
+                "fn f(){_=(1/*x*/ .2,1 . /*x*/2,1 .\n2)}",
+                "fn f() {\n    _ = (1 /*x*/.2, 1. /*x*/2, 1.\n        2)\n}\n",
+            ),
+        ]);
     }
 
     #[test]
