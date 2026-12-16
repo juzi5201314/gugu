@@ -148,7 +148,7 @@ impl Model<'_> {
                 children.extend(self.modules[module].active_exprs(items))
             }
             ExprKind::Struct { fields, .. } => {
-                for field in fields.as_slice(&arena.field_exprs) {
+                for field in self.modules[module].active_field_exprs(fields) {
                     children.extend(field.value);
                 }
             }

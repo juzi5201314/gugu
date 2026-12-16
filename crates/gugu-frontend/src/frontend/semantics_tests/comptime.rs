@@ -109,6 +109,25 @@ fn main() {
 }
 
 #[test]
+fn configured_fields_keep_length_and_source_evaluation_early() {
+    let source = r#"struct Pair { x: int, y: int }
+const N = Pair { x: 1, #[cfg(false)] old: type_id_count(), y: 3 }.y
+comptime source {
+    let n = Pair { x: 1, y: 3, #[cfg(false)] y: 9 }.y
+    std.syntax.parse_items(f"const GENERATED: int = {n}")
+}
+fn main() {
+    let a: [int; 3] = [1; N]
+    let b: [int; 3] = [1; GENERATED]
+    _ = (a, b)
+}"#;
+    let queries = QueryEngine::new();
+    for _ in 0..2 {
+        frontend(&[("main.gg", source)], &queries).expect("禁用的初始化字段不得影响长度或源码生成");
+    }
+}
+
+#[test]
 fn imported_constant_calls_survive_length_requests_and_query_reuse() {
     use comptime::eval::ConstantValue;
     let queries = QueryEngine::new();

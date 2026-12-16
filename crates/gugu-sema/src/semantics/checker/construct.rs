@@ -245,17 +245,7 @@ impl Checker<'_, '_> {
             Ok(Some((ty, ctor))) => {
                 let mut seen = BTreeSet::new();
                 let mut unknown = Vec::new();
-                for (i, f) in fields
-                    .as_slice(&self.arena().field_exprs)
-                    .iter()
-                    .enumerate()
-                {
-                    if !self.model.modules[self.module]
-                        .configured
-                        .field_expr_active(fields.start as usize + i)
-                    {
-                        continue;
-                    }
+                for f in self.model.modules[self.module].active_field_exprs(fields) {
                     let name = self.model.name(self.module, f.name);
                     let first = seen.insert(name);
                     if !first {

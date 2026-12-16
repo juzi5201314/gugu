@@ -109,6 +109,21 @@ impl ParsedModule {
             .filter(|&id| self.configured.expr_active(id))
     }
 
+    pub(crate) fn active_field_exprs(
+        &self,
+        fields: ast::AstRange<ast::FieldExpr>,
+    ) -> impl Iterator<Item = &ast::FieldExpr> {
+        fields
+            .as_slice(&self.arena.field_exprs)
+            .iter()
+            .enumerate()
+            .filter_map(move |(i, field)| {
+                self.configured
+                    .field_expr_active(fields.start as usize + i)
+                    .then_some(field)
+            })
+    }
+
     pub fn local_path(&self) -> &str {
         self.package.as_ref().map_or(self.path.as_str(), |package| {
             self.path

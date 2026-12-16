@@ -876,6 +876,25 @@ fn array_len_preserves_acyclic_alias_length_dependencies() {
 }
 
 #[test]
+fn configured_struct_literals_ignore_removed_fields_in_source_order() {
+    for (fields, expected) in [
+        ("x: 1, y: 3, #[cfg(false)] y: 9", 3),
+        ("x: 1, #[cfg(true)] y: 9", 9),
+        ("#[cfg(false)] x: missing(), y: 3, x: 1", 3),
+        ("x: 1, #[cfg(false)] obsolete, y: 3", 3),
+        ("x: 1, #[cfg(false)] obsolete: 1 / 0, y: 3", 3),
+    ] {
+        let source =
+            format!("struct Pair {{ x: int, y: int }}\nconst OUTPUT = Pair {{ {fields} }}.y");
+        assert_eq!(
+            evaluate_last_constant(&source).unwrap(),
+            ConstantValue::Int(expected),
+            "{fields}"
+        );
+    }
+}
+
+#[test]
 fn scalar_constructors_preserve_width_rounding_and_inferred_types() {
     for (expression, expected) in [
         ("uint(7)", ConstantValue::Int(7)),

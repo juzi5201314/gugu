@@ -1076,7 +1076,7 @@ impl Model<'_> {
             }
             ExprKind::Struct { fields, .. } => {
                 let mut value = BTreeMap::new();
-                for field in fields.as_slice(&arena.field_exprs) {
+                for field in self.modules[module].active_field_exprs(fields) {
                     let name = self.name(module, field.name).to_owned();
                     let field_value = match field.value {
                         Some(value) => self.hinted_value(
