@@ -55,6 +55,12 @@ impl[T] Option[T] {
         match self { Some(value) => Ok(value), None => Err(error()) }
     }
 
+    /// 只在 Some 时访问一次载荷，返回原来的可选值。
+    pub fn inspect[F: Fn(T)](self: Self, visit: F) Self {
+        if let Some(value) = self { visit(value) }
+        self
+    }
+
     /// 只在 Some 时调用一次谓词，None 直接返回 false。
     pub fn is_some_and[F: Fn(T) bool](self: Self, predicate: F) bool {
         match self { Some(value) => predicate(value), None => false }

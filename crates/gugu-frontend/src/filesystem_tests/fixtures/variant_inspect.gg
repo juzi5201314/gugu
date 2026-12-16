@@ -1,0 +1,40 @@
+//! 观察操作立即执行，不消费成功值或丢弃错误。
+use std.io.{println}
+use std.test.{assert}
+
+fn main() {
+    let log = 0
+    let number = fn(n: int) {
+        log = log * 10 + n
+    }
+    let length = fn(message: string) {
+        log = log * 10 + message.len()
+    }
+    let empty: Option[int] = None
+    let start = Some(2)
+    assert(empty.inspect(number) == None)
+    let next = start.inspect(number).map(fn(n: int) int = n + 3)
+    assert(next == Some(5) && log == 2)
+    let good: Result[int, string] = Ok(7)
+    let bad: Result[int, string] = Err("茶")
+    let kept = good.inspect(number).inspect_err(length)
+    assert(kept == good && log == 27)
+    let failed = bad.inspect(number).inspect_err(length)
+    assert(failed == bad && log == 273)
+    let nested: Option[Option[int]] = Some(None)
+    let seen = 0
+    let outer = nested.inspect(fn(inner: Option[int]) {
+        seen += inner.unwrap_or(4)
+    })
+    assert(outer == nested && seen == 4)
+    let count = 0
+    let shared = Some(&count)
+    let saved = shared.inspect(fn(value: &int) {
+        *value += 1
+    })
+    let Some(alias) = saved else {
+        panic("lost reference")
+    }
+    *alias += 2
+    println(log, ":", seen, ":", count)
+}

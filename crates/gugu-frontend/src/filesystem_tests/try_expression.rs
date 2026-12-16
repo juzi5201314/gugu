@@ -54,6 +54,12 @@ fn mapping_defaults_preserve_eager_order_and_call_only_the_selected_branch() {
 }
 
 #[test]
+fn inspecting_variants_visits_only_the_selected_payload_and_returns_the_original() {
+    let actual = super::printing::output(include_str!("fixtures/variant_inspect.gg"), &[]);
+    assert_eq!(actual, [(1, b"273:4:3\n".to_vec())]);
+}
+
+#[test]
 fn variant_conditions_only_test_matching_payloads_and_filter_retains_original_values() {
     let actual = super::printing::output(include_str!("fixtures/variant_conditions.gg"), &[]);
     assert_eq!(actual, [(1, b"4:11:1\n".to_vec())]);

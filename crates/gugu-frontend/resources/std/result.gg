@@ -44,6 +44,18 @@ impl[T, E] Result[T, E] {
         match self { Ok(value) => Ok(value), Err(error) => Err(convert(error)) }
     }
 
+    /// 只在 Ok 时访问一次成功值，返回原来的结果。
+    pub fn inspect[F: Fn(T)](self: Self, visit: F) Self {
+        if let Ok(value) = self { visit(value) }
+        self
+    }
+
+    /// 只在 Err 时访问一次错误，返回原来的结果。
+    pub fn inspect_err[F: Fn(E)](self: Self, visit: F) Self {
+        if let Err(error) = self { visit(error) }
+        self
+    }
+
     /// 只在 Ok 时把成功值交给谓词，Err 直接返回 false。
     pub fn is_ok_and[F: Fn(T) bool](self: Self, predicate: F) bool {
         match self { Ok(value) => predicate(value), Err(_) => false }
