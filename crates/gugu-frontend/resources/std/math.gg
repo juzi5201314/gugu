@@ -293,9 +293,16 @@ comptime source {
         source += "pub fn min(self, other: Self) Self = if self < other { self } else { other }\n"
         source += "pub fn max(self, other: Self) Self = if self > other { self } else { other }\n"
         source += "pub fn clamp(self, low: Self, high: Self) Self { if low > high { panic(\"clamp 边界倒置\") }; self.max(low).min(high) }\n"
+        // 有符号数翻转最高位后映射到同宽的无符号有序区间，再用大数减小数。
+        // 不在原类型内先求差或取负，最小值到最大值的距离也能完整表示。
+        let unsigned = if index % 2 == 0 { types[index + 1] } else { ty }
+        let bias = if index % 2 == 0 { " ^ (" + unsigned + "(1) << (" + width + " - 1))" } else { "" }
+        source += "pub fn abs_diff(self, other: Self) " + unsigned + " {\n"
+        source += "let a = " + unsigned + "(self)" + bias + "\n let b = " + unsigned + "(other)" + bias + "\n"
+        source += "if a < b { b - a } else { a - b } }\n"
         // 先按实际位宽去掉符号扩展。位宽都是 2 的幂，反向步数对位宽取模后，
         // 整圈时两个移位量都是零，不会发生按位宽本身移位。
-        let raw = if index % 2 == 0 { types[index + 1] + "(self)" } else { "self" }
+        let raw = if index % 2 == 0 { unsigned + "(self)" } else { "self" }
         let turns = "let x = " + raw + "\n let step = count & (" + width + " - 1)\n"
         turns += "let other = (uint(0) - count) & (" + width + " - 1)\n " + ty
         source += "pub fn rotate_left(self, count: uint) Self { " + turns + "((x << step) | (x >> other)) }\n"

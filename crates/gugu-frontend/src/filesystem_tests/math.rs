@@ -4,6 +4,12 @@ use super::{
 };
 
 #[test]
+fn absolute_differences_preserve_the_full_unsigned_distance() {
+    let actual = super::printing::output(include_str!("fixtures/integer_abs_diff.gg"), &[]);
+    assert_eq!(actual, [(1, format!("255:{}\n", u128::MAX).into_bytes())]);
+}
+
+#[test]
 fn complement_bit_counts_respect_signed_width_and_cross_word_edges() {
     let actual = super::printing::output(include_str!("fixtures/bit_counts.gg"), &[]);
     assert_eq!(actual, [(1, b"63:64:1\n".to_vec())]);

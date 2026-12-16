@@ -1,0 +1,26 @@
+//! 绝对差以同宽无符号数表示；两端的完整距离也不会溢出。
+use std.io.{println}
+use std.test.{assert}
+
+fn distance(a: i8, b: i8) u8 = a.abs_diff(b)
+
+fn main() {
+    assert(distance(-128, 127) == 255 && distance(127, -128) == 255)
+    assert(distance(-100, -1) == 99 && distance(-128, -128) == 0)
+    assert(byte(9).abs_diff(byte(250)) == 241 && u8::abs_diff(250, 9) == 241)
+    let delta: u16 = i16::abs_diff(-32768, 32767)
+    assert(delta == 65535 && u16(0).abs_diff(65535) == delta)
+    let bottom = i32(1) << 31
+    let span: u32 = bottom.abs_diff(~bottom)
+    assert(span == ~u32(0) && u32::abs_diff(span, 0) == span)
+    let low = int(1) << 63
+    let width: uint = int::abs_diff(low, ~low)
+    assert(width == ~uint(0) && width.abs_diff(0) == width)
+    assert(i64(-7).abs_diff(4) == u64(11) && u64::abs_diff(7, 4) == 3)
+    let edge = i128(1) << 127
+    let wide: u128 = (~edge).abs_diff(edge)
+    assert(wide == ~u128(0) && edge.abs_diff(~edge) == wide)
+    let boundary = u128(1) << 64
+    assert(boundary.abs_diff(boundary - 1) == 1 && u128(0).abs_diff(wide) == wide)
+    println(distance(-128, 127), ":", wide)
+}

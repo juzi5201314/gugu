@@ -267,4 +267,6 @@ std.fs.open -> Result[File, std.fs.Error]
 
 数值运算使用 `value.checked_add(other)` 等整数固有方法，以及 `std.math.sqrt(value)`、`value.sqrt()` 等浮点入口。`std.math` 的浮点自由函数采用 `f64`，`f32` 固有方法保持 `f32`；`abs` 接受任意机器数值类型。整数进制转换使用 `T::parse(text, radix)` 和 `value.format_radix(radix)`，浮点解析使用 `f32::parse(text)` 或 `f64::parse(text)`。
 
+计算两个整数之间的距离时用 `a.abs_diff(b)`。例如 `i8(-128).abs_diff(127)` 得到 `u8(255)`。不要先算 `a - b` 再取绝对值，这个例子的差会先在 `i8` 中环绕。
+
 数学内核随工具链分发。来源为 [SLEEF 3.9.0](https://github.com/shibatch/sleef/tree/3.9.0)（Boost Software License 1.0）及 [CORE-MATH](https://github.com/inkydragon/core-math) `85430b3e`（MIT；与 `core-math-sys` 1.4.0 的发布源码一致）；移植源码保留原作者和许可全文。
