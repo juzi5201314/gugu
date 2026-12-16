@@ -302,6 +302,9 @@ comptime source {
         source += "pub fn rotate_right(self, count: uint) Self { " + turns + "((x >> step) | (x << other)) }\n"
         source += "pub fn leading_zeros(self) uint = zero_count(u128(self), " + width + ", true)\n"
         source += "pub fn trailing_zeros(self) uint = zero_count(u128(self), " + width + ", false)\n"
+        source += "pub fn leading_ones(self) uint = zero_count(~u128(self), " + width + ", true)\n"
+        source += "pub fn trailing_ones(self) uint = zero_count(~u128(self), " + width + ", false)\n"
+        source += "pub fn count_zeros(self) uint = uint(" + width + ") - self.count_ones()\n"
         if width == "128" {
             source += "pub fn count_ones(self) uint = ones(u128(self))\n"
         } else {

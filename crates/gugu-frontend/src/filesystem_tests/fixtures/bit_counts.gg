@@ -1,0 +1,18 @@
+//! 指定宽度的前导一、尾随一和零位总数。
+use std.io.{println}
+use std.test.{assert}
+
+fn main() {
+    let small = i8(-2)
+    assert(small.leading_ones() == 7 && small.trailing_ones() == 0 && small.count_zeros() == 1)
+    let both = u8(0xe7)
+    assert(u8::leading_ones(both) == 3 && both.trailing_ones() == 3 && u8::count_zeros(both) == 2)
+    assert(i16(-1).leading_ones() == 16 && i16(-1).trailing_ones() == 16)
+    assert(u32(0).count_zeros() == 32 && i32(0).leading_ones() == 0)
+    assert(i64(-1).count_zeros() == 0 && u64::trailing_ones(7) == 3)
+    assert(int(-1).leading_ones() == 64 && uint(0).count_zeros() == 64)
+    let wide = ~(u128(1) << 64)
+    assert(i128(wide).trailing_ones() == 64 && i128::count_zeros(-1) == 0)
+    assert(u128(0).count_zeros() == 128 && (~u128(0)).leading_ones() == 128)
+    println(wide.leading_ones(), ":", u128::trailing_ones(wide), ":", wide.count_zeros())
+}

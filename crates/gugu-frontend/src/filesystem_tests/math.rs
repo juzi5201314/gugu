@@ -4,6 +4,12 @@ use super::{
 };
 
 #[test]
+fn complement_bit_counts_respect_signed_width_and_cross_word_edges() {
+    let actual = super::printing::output(include_str!("fixtures/bit_counts.gg"), &[]);
+    assert_eq!(actual, [(1, b"63:64:1\n".to_vec())]);
+}
+
+#[test]
 fn integer_math_preserves_width_overflow_and_radix_contracts() {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",

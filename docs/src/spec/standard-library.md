@@ -1545,8 +1545,10 @@ fn panic(message: string) !
 
 `std.math` 只稳定机器整数和 IEEE `f32` / `f64` 的完整数值层。BigInt、Decimal、Rational、Complex 与 SIMD 是官方 Registry package，不进入 std。
 
-每个整数类型提供 checked、saturating 与 overflowing 的 add/sub/mul/div/rem/neg（无符号类型没有 neg），以及 rotate_left/right、leading/trailing_zeros、count_ones、swap_bytes、reverse_bits、min、max、clamp 和 radix parse/format。checked 运算失败返回 None；saturating 钳位到类型边界；overflowing 返回 `(wrapped_value, overflowed)`。运行时普通算术仍按[类型系统](types.md)的环绕规则。
+每个整数类型提供 checked、saturating 与 overflowing 的 add/sub/mul/div/rem/neg（无符号类型没有 neg），以及 rotate_left/right、leading/trailing_zeros、leading/trailing_ones、count_ones、count_zeros、swap_bytes、reverse_bits、min、max、clamp 和 radix parse/format。checked 运算失败返回 None；saturating 钳位到类型边界；overflowing 返回 `(wrapped_value, overflowed)`。运行时普通算术仍按[类型系统](types.md)的环绕规则。
 位计数以实际整数类型的全部位为范围，结果为 `uint`；例如 `int` 值 100 的 `leading_zeros()`、`trailing_zeros()`、`count_ones()` 分别为 57、2、3。零值的 `leading_zeros()` 和 `trailing_zeros()` 都等于该类型的位宽。有符号整数按同宽二进制位型计数，不把符号扩展出的高位算入结果。对 `u128(1) << 64`，两者分别为 63 和 64。
+
+`leading_ones()`、`trailing_ones()` 分别统计从最高位、最低位开始连续的 1，`count_zeros()` 统计全部零位。比如 `u8(0xe7)` 的位型是 `11100111`，三个结果依次为 3、3、2；`i8(-2)` 的位型是 `11111110`，结果为 7、0、1。全为 1 时两端计数均等于位宽，零位数为 0。
 
 `rotate_left(count: uint)` 和 `rotate_right(count: uint)` 在当前整数类型的位宽内循环移位，返回相同类型。旋转量按位宽取模，整圈保留原值。有符号整数也按位型轮转，不用符号位填充。例如 `i8(-128).rotate_left(1)` 得到 1，`i8(-127).rotate_right(9)` 得到 -64。
 
