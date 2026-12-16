@@ -498,11 +498,9 @@ fn append(
         unreachable!("派生 impl 是声明片段")
     };
     let configured = cfg::configure_fragment(
-        sources.snapshot(file).expect("派生快照"),
+        module,
         sources,
         file,
-        &module.arena,
-        &module.tokens,
         cfg,
         expansion,
         CfgRoots::Items {

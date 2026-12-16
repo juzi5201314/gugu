@@ -1,0 +1,7 @@
+//! 展开位置的禁止级别。
+#[forbid(unused)]
+fn main() {
+    comptime source {
+        std.syntax.parse_source("comptime source { std.syntax.parse_source(\"#[allow(unused)] let _ = 42\") }")
+    }
+}

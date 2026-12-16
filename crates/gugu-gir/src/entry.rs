@@ -48,11 +48,9 @@ pub(crate) fn install(
         unreachable!()
     };
     let configured = cfg::configure_fragment(
-        sources.snapshot(file).unwrap(),
+        module,
         sources,
         file,
-        &module.arena,
-        &module.tokens,
         module
             .package
             .as_ref()

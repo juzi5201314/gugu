@@ -82,11 +82,9 @@ fn append_fragment(
         panic!("声明片段")
     };
     let configured = crate::cfg::configure_fragment(
-        sources.snapshot(file).unwrap(),
+        module,
         sources,
         file,
-        &module.arena,
-        &module.tokens,
         cfg,
         expansion,
         CfgRoots::Items {

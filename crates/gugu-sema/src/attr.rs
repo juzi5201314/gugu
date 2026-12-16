@@ -113,6 +113,7 @@ pub(super) fn validate_lint_levels(
     arena: &AstArena,
     tokens: &TokenBuffer,
     configured: &ConfiguredAst,
+    inherited_forbid: impl FnOnce(u16) -> u16,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     struct Scope<'a> {
@@ -122,6 +123,7 @@ pub(super) fn validate_lint_levels(
         lower: Vec<(u16, &'a str, Span)>,
     }
     let mut scopes = Vec::new();
+    let mut lowered = 0;
     let mut add = |start, end, attributes: AstRange<Attribute>| {
         let mut scope = Scope {
             start,
@@ -148,16 +150,11 @@ pub(super) fn validate_lint_levels(
             if !matches!(level, "forbid" | "allow" | "warn" | "deny") {
                 continue;
             }
-            debug_assert!(NAMES.len() <= u16::BITS as usize);
-            let mut mask = 0;
-            for token in &body[2..body.len() - 1] {
-                if let Some(index) = NAMES.iter().position(|name| *name == token.text(source)) {
-                    mask |= 1 << index;
-                }
-            }
+            let mask = lint_mask(source, &body[2..body.len() - 1]);
             if level == "forbid" {
                 scope.forbid |= mask;
             } else {
+                lowered |= mask;
                 scope.lower.push((mask, level, attribute.span.clone()));
             }
         }
@@ -203,13 +200,17 @@ pub(super) fn validate_lint_levels(
             add(variant.span.start(), variant.span.end(), variant.attributes);
         }
     }
+    if lowered == 0 {
+        return;
+    }
+    let inherited = inherited_forbid(lowered);
     scopes.sort_by_key(|scope| (scope.start, std::cmp::Reverse(scope.end)));
     let mut stack: Vec<(u32, u16)> = Vec::new();
     for scope in scopes {
         while stack.last().is_some_and(|(end, _)| *end <= scope.start) {
             stack.pop();
         }
-        let mask = stack.last().map_or(0, |(_, mask)| *mask) | scope.forbid;
+        let mask = stack.last().map_or(inherited, |(_, mask)| *mask) | scope.forbid;
         for (lower, level, span) in scope.lower {
             let conflict = lower & mask;
             if conflict != 0 {
@@ -229,6 +230,29 @@ pub(super) fn validate_lint_levels(
         }
         stack.push((scope.end, mask));
     }
+}
+
+/// 片段尚未拼接，按调用处已有的 cfg 位和展开链查询实际尝试降低的级别。
+pub(super) fn forbidden_at_call(
+    module: &ParsedModule,
+    sources: &SourceMap,
+    expansion: ExpansionId,
+    mut lowered: u16,
+) -> u16 {
+    if expansion == ExpansionId::ROOT {
+        return 0;
+    }
+    let call = sources.expansions()[expansion.index() - 1].macro_call();
+    let mut inherited = 0;
+    while lowered != 0 {
+        let lint = lowered.trailing_zeros() as usize;
+        let bit = 1 << lint;
+        if lint_level(module, sources, call, lint) == LintLevel::Forbid {
+            inherited |= bit;
+        }
+        lowered &= !bit;
+    }
+    inherited
 }
 
 /// 词法嵌套范围内 `lint` 的有效级别；默认 `warn`。

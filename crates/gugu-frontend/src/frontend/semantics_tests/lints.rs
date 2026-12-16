@@ -626,7 +626,8 @@ fn generated_lints_preserve_source_locations_and_inherit_levels() {
     for (outer, inner, expected) in [
         ("deny", "", Some(Severity::Error)),
         ("deny", "#[allow(unused)] ", None),
-        ("forbid", "#[allow(unused)] ", Some(Severity::Error)),
+        ("forbid", "", Some(Severity::Error)),
+        ("forbid", "#[forbid(unused)] ", Some(Severity::Error)),
     ] {
         let source = format!(
             "#![{outer}(unused)]\ncomptime source {{ std.syntax.parse_items(\"{inner}fn generated(value: int) {{}}\") }}\nfn main() {{ generated(1) }}"
@@ -650,6 +651,60 @@ fn generated_lints_preserve_source_locations_and_inherit_levels() {
             );
         }
     }
+}
+
+#[test]
+fn generated_forbid_checks_reject_the_override_even_without_a_lint() {
+    for (source, line, depth, message) in [
+        (
+            include_str!("../fixtures/generated_forbid_combined.gg"),
+            3,
+            1,
+            "`warn` 不能覆盖 `forbid(unused, dead_code)`",
+        ),
+        (
+            include_str!("../fixtures/generated_forbid_nested.gg"),
+            4,
+            2,
+            "`allow` 不能覆盖 `forbid(unused)`",
+        ),
+        (
+            "#![forbid(unused)]\ncomptime source { std.syntax.parse_items(\"#[allow(unused)] fn generated(value: int) {}\") }\nfn main() { generated(1) }",
+            2,
+            1,
+            "`allow` 不能覆盖 `forbid(unused)`",
+        ),
+    ] {
+        let found = diagnostics(source);
+        let errors: Vec<_> = found
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "{found:?}");
+        assert_eq!(errors[0].code(), crate::DiagnosticCode::InvalidDeclaration);
+        assert_eq!(errors[0].message(), message);
+        let call = errors[0].span().expect("定位最外层宏调用");
+        assert_eq!(
+            (call.line(), call.expansion()),
+            (line, crate::ExpansionId::ROOT)
+        );
+        let generated = found
+            .iter()
+            .find(|d| d.severity() == Severity::Note && d.message() == "生成文本位置")
+            .and_then(Diagnostic::span)
+            .expect("保留引发冲突的生成属性");
+        assert_eq!(
+            generated
+                .path()
+                .to_string_lossy()
+                .matches("::macro")
+                .count(),
+            depth
+        );
+    }
+
+    let control = diagnostics(include_str!("../fixtures/generated_forbid_control.gg"));
+    assert!(control.is_empty(), "{control:?}");
 }
 
 #[test]

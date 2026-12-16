@@ -887,7 +887,6 @@ fn splice_one(
             .expect("已注册生成文件区域")
             .2 = Some(inherited_limit.min(limit));
     }
-    let fragment_snapshot = sources.snapshot(file).expect("生成快照已注册");
     let roots = match &fragment_ast {
         FragmentAst::Items {
             items,
@@ -901,16 +900,8 @@ fn splice_one(
         FragmentAst::Type(ty) => CfgRoots::Type(*ty),
         FragmentAst::Pattern(pat) => CfgRoots::Pattern(*pat),
     };
-    let fragment_configured = cfg::configure_fragment(
-        fragment_snapshot,
-        sources,
-        file,
-        &module.arena,
-        &module.tokens,
-        cfg,
-        expansion,
-        roots,
-    )?;
+    let fragment_configured =
+        cfg::configure_fragment(module, sources, file, cfg, expansion, roots)?;
     module.configured.merge_fragment(&fragment_configured, pre);
     budget.nodes_used += u64::from(module.arena.next_node - pre.next_node);
     if budget.nodes_used > budget.node_limit {

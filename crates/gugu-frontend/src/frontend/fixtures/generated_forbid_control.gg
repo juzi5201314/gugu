@@ -1,0 +1,13 @@
+//! 已删除语句不形成冲突，另一调用处仍允许覆盖 deny。
+#![deny(unused)]
+use std.io.{println}
+#[forbid(unused)]
+fn value() int {
+    comptime source {
+        std.syntax.parse_source("#[cfg(false)] #[allow(unused)] let ignored = 1")
+    }
+    42
+}
+comptime source {
+    std.syntax.parse_items("#[allow(unused)] fn main() { let ignored = 7; println(value()) }")
+}

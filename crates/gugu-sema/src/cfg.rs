@@ -306,32 +306,35 @@ pub fn configure(
         context,
         ExpansionId::ROOT,
         CfgRoots::File(file),
+        |_| 0,
     )
 }
 
-/// 对生成片段执行 cfg 裁项；`snapshot` 是生成文本快照，`expansion` 是其展开记录。
-#[expect(
-    clippy::too_many_arguments,
-    reason = "片段 cfg 需要源码、快照、token 表与展开记录共同定位"
-)]
+/// 对生成片段执行 cfg 裁项。宿主已追加片段的语法与记号，尚未合并它的活动位图。
 pub fn configure_fragment(
-    snapshot: &SourceSnapshot,
+    module: &crate::ParsedModule,
     source_map: &SourceMap,
     file: crate::source::SourceFileId,
-    arena: &AstArena,
-    tokens: &TokenBuffer,
     context: &CfgContext,
     expansion: ExpansionId,
     roots: CfgRoots<'_>,
 ) -> Result<ConfiguredAst, Vec<Diagnostic>> {
     configure_roots(
-        snapshot, source_map, file, arena, tokens, context, expansion, roots,
+        source_map.snapshot(file).expect("已注册的片段快照"),
+        source_map,
+        file,
+        &module.arena,
+        &module.tokens,
+        context,
+        expansion,
+        roots,
+        |lowered| super::attr::forbidden_at_call(module, source_map, expansion, lowered),
     )
 }
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "与 configure_fragment 保持同一参数面，便于直接转发"
+    reason = "完整文件和生成片段共享裁项过程，只有片段按需继承调用处的 lint 级别"
 )]
 fn configure_roots(
     snapshot: &SourceSnapshot,
@@ -342,6 +345,7 @@ fn configure_roots(
     context: &CfgContext,
     expansion: ExpansionId,
     roots: CfgRoots<'_>,
+    inherited_forbid: impl FnOnce(u16) -> u16,
 ) -> Result<ConfiguredAst, Vec<Diagnostic>> {
     let mut diagnostics = Vec::new();
     let (inner_attributes, walk) = match &roots {
@@ -427,6 +431,7 @@ fn configure_roots(
             arena,
             tokens,
             &configured,
+            inherited_forbid,
             &mut diagnostics,
         );
     }
