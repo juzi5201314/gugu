@@ -7,8 +7,8 @@ enum Page[K, V] {
     Branch([Option[&Page[K, V]]; 8]),
 }
 struct State[K, V] { root: Option[&Page[K, V]], length: int, views: int, hasher: Hasher }
-// 一次路径遍历同时取得旧值与新根；None 表示删除，Some(None) 仍然是插入。
-struct Edit[K, V] { key: K, value: Option[V], previous: Option[V] }
+// 一次路径遍历同时取得原条目与新根；None 表示删除，Some(None) 仍然是插入。
+struct Edit[K, V] { key: K, value: Option[V], previous: Option[&Bucket[K, V]] }
 pub struct HashMap[K, V] { state: &State[K, V] }
 pub struct SecureHashMap[K, V] { map: HashMap[K, V] }
 pub struct Entry[K, V] { map: HashMap[K, V], key: K }
@@ -51,7 +51,7 @@ fn bucket_edit[K: Eq, V](root: Option[&Bucket[K, V]], change: &Edit[K, V]) Optio
         },
         Some(node) => {
             if node.key == change.key {
-                change.previous = Some(node.value)
+                change.previous = Some(node)
                 return match change.value {
                     None => node.next,
                     Some(value) => { let updated = Bucket { key: node.key, value: value, next: node.next }
@@ -166,7 +166,7 @@ impl[K: Eq + Hash + StableHash, V] HashMap[K, V] {
         defer { self.state.views = self.state.views - 1 }
         visit(self.state.root, f)
     }
-    fn change(self: &Self, key: K, value: Option[V]) Option[V] {
+    fn change(self: &Self, key: K, value: Option[V]) Option[&Bucket[K, V]] {
         self.writable()
         let hash = digest(&key, self.state.hasher)
         let change: Edit[K, V] = Edit { key: key, value: value, previous: None }
@@ -181,8 +181,19 @@ impl[K: Eq + Hash + StableHash, V] HashMap[K, V] {
         self.state.root = root
         change.previous
     }
-    pub fn insert(self: &Self, key: K, value: V) Option[V] = self.change(key, Some(value))
-    pub fn remove(self: &Self, key: &K) Option[V] = self.change(*key, None)
+    pub fn insert(self: &Self, key: K, value: V) Option[V] {
+        let old = self.change(key, Some(value))?
+        Some(old.value)
+    }
+    pub fn remove(self: &Self, key: &K) Option[V] {
+        let old = self.change(*key, None)?
+        Some(old.value)
+    }
+    /// 删除条目，返回实际保存的键与当前值。
+    pub fn remove_entry(self: &Self, key: &K) Option[(K, V)] {
+        let old = self.change(*key, None)?
+        Some((old.key, old.value))
+    }
     pub fn update[F: Fn(V) V](self: &Self, key: &K, f: F) bool {
         self.writable()
         match self.get(key) {
@@ -264,6 +275,8 @@ impl[K: Eq + Hash + StableHash, V] SecureHashMap[K, V] {
     pub fn contains_key(self: &Self, key: &K) bool = self.map.contains_key(key)
     pub fn insert(self: &Self, key: K, value: V) Option[V] = self.map.insert(key, value)
     pub fn remove(self: &Self, key: &K) Option[V] = self.map.remove(key)
+    /// 删除条目，返回实际保存的键与当前值。
+    pub fn remove_entry(self: &Self, key: &K) Option[(K, V)] = self.map.remove_entry(key)
     pub fn update[F: Fn(V) V](self: &Self, key: &K, f: F) bool = self.map.update(key, f)
     pub fn entry(self: &Self, key: K) Entry[K, V] = self.map.entry(key)
     pub fn iter(self: &Self) HashMapIter[K, V] = self.map.iter()

@@ -199,13 +199,22 @@ impl[K: Ord + StableOrd, V] BTreeMap[K, V] {
         self.state.root = Some(root)
         match old { None => None, Some(node) => Some(node.value) }
     }
-    pub fn remove(self: &Self, key: &K) Option[V] {
+    fn remove_node(self: &Self, key: &K) Option[&Node[K, V]] {
         self.writable()
         let root = self.state.root
         let old = find(root, key)?
         self.state.root = if self.state.length == 1 { None } else { erase(root?, old) }
         self.state.length -= 1
+        Some(old)
+    }
+    pub fn remove(self: &Self, key: &K) Option[V] {
+        let old = self.remove_node(key)?
         Some(old.value)
+    }
+    /// 删除条目，返回实际保存的键与当前值，而非替代它的后继。
+    pub fn remove_entry(self: &Self, key: &K) Option[(K, V)] {
+        let old = self.remove_node(key)?
+        Some((old.key, old.value))
     }
     pub fn update[F: Fn(V) V](self: &Self, key: &K, f: F) bool {
         self.writable()

@@ -641,6 +641,7 @@ impl[K: Eq + Hash + StableHash, V] HashMap[K, V] {
     fn for_each_ref[F: Fn(&K, &V) ()](self: &Self, f: F)
     fn insert(self: &Self, key: K, value: V) Option[V]
     fn remove(self: &Self, key: &K) Option[V]
+    fn remove_entry(self: &Self, key: &K) Option[(K, V)]
     fn update[F: Fn(V) V](self: &Self, key: &K, f: F) bool
     fn entry(self: &Self, key: K) Entry[K, V]
     fn iter(self: &Self) HashMapIter[K, V]
@@ -662,6 +663,7 @@ impl[K: Ord + StableOrd, V] BTreeMap[K, V] {
     fn for_each_ref[F: Fn(&K, &V) ()](self: &Self, f: F)
     fn insert(self: &Self, key: K, value: V) Option[V]
     fn remove(self: &Self, key: &K) Option[V]
+    fn remove_entry(self: &Self, key: &K) Option[(K, V)]
     fn update[F: Fn(V) V](self: &Self, key: &K, f: F) bool
     fn entry(self: &Self, key: K) BTreeEntry[K, V]
     fn iter(self: &Self) BTreeMapIter[K, V]
@@ -688,7 +690,7 @@ impl[K: Ord + StableOrd, V] BTreeEntry[K, V] {
 
 Map 和 Set 的 `clear()` 在 O(1) 时间内移除全部条目，不逐个查询或删除键；这也适用于 `SecureHashMap` 和 `SecureHashSet`。所有别名立即观察到空集合。已创建的迭代器继续读取原快照；已取得的 Entry 仍关联同一张表，再次操作时按当前内容判断键是否存在。`clear` 是写操作，遵守与 `insert` 和 `remove` 相同的 scoped view 限制。
 
-SecureHashMap 提供与 HashMap 相同的 value 访问 API、契约和约束。`with_ref` 在 key 存在时对 value 建立 `ScopedRead` view，调用 callback 并返回 `Some` 结果；key 不存在时不调用 callback 并返回 `None`。`for_each_ref` 在一次共享结构访问期间逐项调用 callback，每个键恰好一次，空 Map 不调用 callback，不创建 snapshot，也不复制 K/V。两者都不能在 callback 中修改同一 map：通过任一别名发出的 `insert`、`remove`、`update` 与 Entry 写入在 view 内都是 panic，包括缺失键或本不会改变内容的写操作。整个 `with_ref` / `for_each_ref` 调用位于接收者的 view 动态 extent 内；callback 的无 suspend、无 escape 和 safepoint relocation 规则见[函数与闭包](functions.md#scoped-borrowed-view-callback)。
+SecureHashMap 提供与 HashMap 相同的 value 访问 API、契约和约束。`with_ref` 在 key 存在时对 value 建立 `ScopedRead` view，调用 callback 并返回 `Some` 结果；key 不存在时不调用 callback 并返回 `None`。`for_each_ref` 在一次共享结构访问期间逐项调用 callback，每个键恰好一次，空 Map 不调用 callback，不创建 snapshot，也不复制 K/V。两者都不能在 callback 中修改同一 map：通过任一别名发出的 `insert`、`remove`、`remove_entry`、`update` 与 Entry 写入在 view 内都是 panic，包括缺失键或本不会改变内容的写操作。整个 `with_ref` / `for_each_ref` 调用位于接收者的 view 动态 extent 内；callback 的无 suspend、无 escape 和 safepoint relocation 规则见[函数与闭包](functions.md#scoped-borrowed-view-callback)。
 
 `update` 只在键存在时调用一次 `f`，把当前 value 的语义副本交给它，再以返回值替换槽；存在时返回 true，缺失时不调用 f 并返回 false。`entry` 保存集合身份与键，不锁定当前是否存在；每次 Entry 操作都查询同一共享 Map 的当前状态。`and_modify` 等价于对该键 update 后返回 Entry；`or_insert` 在缺失时插入传入值，否则保留旧值；`or_insert_with` 只在缺失时调用一次 f 生成插入值。后两者返回最终 value 的语义副本。所有 Entry 操作只传入或返回语义副本，不产生集合内部引用。
 
@@ -735,6 +737,8 @@ impl[T: Ord + StableOrd] BTreeSet[T] {
 Set 的 `insert` 只在新增元素时返回 true，`remove` 只在实际删除时返回 true。`for_each_ref` 恰好访问每个现存元素一次，空 Set 不调用 callback；view 内通过任一别名写同一 Set 必须 panic。BTreeSet 的遍历为升序。三种 Map 与三种 Set 均实现 `IntoIter`；其关联迭代器实现 Iter，Map 的 Item 为 `(K, V)`，Set 为 T，耗尽后继续返回 None。
 
 `get_key_value(&key)` 查到条目时返回 `Some((原键, 当前值))`。Set 的 `get(&key)` 返回 `Some(原元素)`。两者都返回保存内容的语义副本，未命中返回 `None`，可在只读 view 中调用。比如只按编号比较成员时，先插入编号 1、名称为“甲”的键，再用编号 1、名称为“乙”的键更新值，取回的键名仍是“甲”。这同样适用于使用带随机种子的哈希集合。
+
+`HashMap`、`SecureHashMap` 与 `BTreeMap` 的 `remove_entry(&key)` 在删除时一并返回 `Some((原键, 当前值))`，不把查询键当成原键。值本身是 `None` 也算命中；未命中返回 `None` 且集合不变。和 `remove` 一样，已创建的快照不变，别名能看到删除。
 
 对于相同集合类型与元素类型的 `a` 和 `b`，`a.is_subset(&b)` 判断 `a` 的每一项是否都在 `b` 中，等价于 `b.is_superset(&a)`。相等的集合互为子集。`a.is_disjoint(&b)` 判断两者是否没有共同元素。空集是任意集合的子集，也与任意集合不相交。`HashSet`、`SecureHashSet` 和 `BTreeSet` 按各自的 `contains` 规则判断，不修改任一集合。
 

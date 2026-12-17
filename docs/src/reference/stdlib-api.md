@@ -44,6 +44,10 @@
 
 要颠倒全部元素，直接调用 `values.reverse()`。例如对 2、3、4、5 操作后，读到 5、4、3、2。这个方法也适用于 `SmallVec` 和 `Deque`，不需要把结果赋回 `values`。
 
+## 映射：删除时取回原键
+
+只要原值时用 `map.remove(&query)`，还需要保存的键时用 `map.remove_entry(&query)`。例如键只按编号比较，原条目记录编号 7、名称“甲”，查询键使用编号 7、名称“乙”，返回的仍是“甲”和当前值。若值类型是 `Option[int]`，`Some((key, None))` 表示删除成功；再次删除才是 `None`。
+
 ## 有序集合：查看或取走两端
 
 `BTreeMap` 按键排序，与插入顺序无关。只看下一项用 `first_key_value()`，要把它取出就用 `pop_first()`；另一端对应 `last_key_value()` 和 `pop_last()`。这四个方法在空表上都返回 `None`。

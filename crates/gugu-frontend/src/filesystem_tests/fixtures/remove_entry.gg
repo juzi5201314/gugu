@@ -1,0 +1,68 @@
+//! 只按编号比较；删除命中时返回最初保存的键和最近写入的值。
+use std.collections.{BTreeMap}
+use std.io.{println}
+
+struct Key { id: int, tag: int, probes: &int, hashes: &int }
+impl Eq for Key {
+    fn eq(self: &Self, other: &Self) bool {
+        *self.probes += 1
+        self.id == other.id
+    }
+}
+impl Hash for Key {
+    fn hash(self: &Self, h: &Hasher) {
+        *self.hashes += 1
+        h.write_int(self.id % 2)
+    }
+}
+impl Ord for Key {
+    fn cmp(self: &Self, other: &Self) int = Ord::cmp(&self.id, &other.id)
+}
+// tag 和访问计数不会参与哈希、相等或排序结果。
+unsafe impl StableHash for Key {}
+unsafe impl StableOrd for Key {}
+
+fn main() {
+    let probes = 0
+    let hashes = 0
+    let a = Key { id: 1, tag: 10, probes: &probes, hashes: &hashes }
+    let b = Key { id: 2, tag: 20, probes: &probes, hashes: &hashes }
+    let c = Key { id: 3, tag: 30, probes: &probes, hashes: &hashes }
+    let other_c = c
+    other_c.tag = 99
+    let map = HashMap[Key, Option[int]]::new()
+    let alias = map
+    _ = map.insert(a, Some(1))
+    _ = map.insert(c, Some(3))
+    if map.insert(other_c, None) != Some(Some(3)) { return }
+    let before = map.iter()
+    probes = 0
+    _ = map.get_key_value(&other_c)
+    let expected = probes
+    probes = 0
+    hashes = 0
+    let Some((key, value)) = alias.remove_entry(&other_c) else { return }
+    if key.tag != 30 || value != None || hashes != 1 || probes != expected { return }
+    if map.remove_entry(&c).is_some() || map.len() != 1 || map.get(&a) != Some(Some(1)) { return }
+    key.tag = 0
+    if key.tag != 0 { return }
+    let sum = 0
+    for (old, _) in before { sum += old.tag }
+    println(sum, ":", map.len())
+
+    let tree = BTreeMap[Key, Option[int]]::new()
+    _ = tree.insert(b, Some(2))
+    _ = tree.insert(a, Some(1))
+    _ = tree.insert(c, Some(3))
+    let other_b = b
+    other_b.tag = 77
+    if tree.insert(other_b, None) != Some(Some(2)) { return }
+    let saved = tree.iter()
+    let link = tree
+    let Some((stored, old)) = link.remove_entry(&other_b) else { return }
+    if old != None || stored.tag != 20 || tree.remove_entry(&b).is_some() { return }
+    if tree.get(&a) != Some(Some(1)) || tree.get(&c) != Some(Some(3)) { return }
+    let total = 0
+    for (item, _) in saved { total += item.tag }
+    println(stored.tag, ":", total, ":", tree.len())
+}

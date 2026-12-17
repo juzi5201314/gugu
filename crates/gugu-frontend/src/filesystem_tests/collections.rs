@@ -424,6 +424,14 @@ fn equivalent_queries_return_the_stored_key_including_inside_scoped_views() {
 }
 
 #[test]
+fn removing_entries_returns_stored_keys_and_preserves_old_snapshots() {
+    assert_eq!(
+        printed(include_str!("fixtures/remove_entry.gg")),
+        "40:1\n20:60:2\n"
+    );
+}
+
+#[test]
 fn clear_drops_current_map_and_set_roots_but_not_snapshots_or_entries() {
     assert_eq!(
         printed(include_str!("fixtures/clear_maps.gg")),
@@ -667,6 +675,23 @@ fn collections_maps_sets_and_scoped_views() {
             set.for_each_ref(fn(_: &int) {{ alias.clear() }})
         }}
 
+        fn case_remove_entry_during_lookup() {{
+            let map = HashMap[int, int]::new()
+            let one = 1
+            let missing = 2
+            _ = map.insert(1, 10)
+            let alias = map
+            _ = map.with_ref(&one, fn(value: &int) int {{ _ = alias.remove_entry(&missing)
+                *value }})
+        }}
+
+        fn case_remove_entry_during_visit() {{
+            let map = BTreeMap[int, int]::new()
+            _ = map.insert(1, 10)
+            let alias = map
+            map.for_each_ref(fn(key: &int, _: &int) {{ _ = alias.remove_entry(key) }})
+        }}
+
         fn case_first_during_lookup() {{
             let map = BTreeMap[int, int]::new()
             let one = 1
@@ -701,6 +726,8 @@ fn collections_maps_sets_and_scoped_views() {
             case_ordered_entry_write_in_view_panic()
             case_clear_during_lookup()
             case_clear_during_visit()
+            case_remove_entry_during_lookup()
+            case_remove_entry_during_visit()
             case_first_during_lookup()
             case_last_during_visit()
         }}
@@ -743,6 +770,8 @@ fn collections_maps_sets_and_scoped_views() {
         "case_ordered_entry_write_in_view_panic",
         "case_clear_during_lookup",
         "case_clear_during_visit",
+        "case_remove_entry_during_lookup",
+        "case_remove_entry_during_visit",
         "case_first_during_lookup",
         "case_last_during_visit",
     ] {
