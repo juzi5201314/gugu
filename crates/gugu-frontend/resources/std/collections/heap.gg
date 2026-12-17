@@ -63,6 +63,14 @@ impl[T: Ord] BinaryHeap[T] {
         }
         first
     }
+    /// 合并入堆与弹出：返回输入和原堆顶中较大者，不改变长度；等序时返回原堆顶。
+    pub fn push_pop(self: &Self, value: T) T {
+        let Some(previous) = self.peek() else { return value }
+        if value > previous { return value }
+        let slot = self.sift_down(0, value)
+        _ = self.values.set(slot, value)
+        previous
+    }
     /// 非空时替换堆顶并返回旧值；空堆保持不变。
     pub fn replace_top(self: &Self, value: T) Option[T] {
         let previous = self.peek()

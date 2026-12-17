@@ -456,6 +456,21 @@ fn binary_heap_replaces_the_top_with_one_sift_and_preserves_snapshots() {
 }
 
 #[test]
+fn binary_heap_push_pop_keeps_length_and_returns_the_larger_value() {
+    check_iterator_cases(
+        include_str!("fixtures/heap_push_pop.gg"),
+        &[
+            ("edge_cases", 1),
+            ("matches_separate_operations", 1),
+            ("preserves_distinct_tied_values", 1),
+            ("fused_needs_one_comparison", 1),
+            ("reference_needs_more_comparisons", 1),
+        ],
+        &[],
+    );
+}
+
+#[test]
 fn binary_heap_extends_both_small_and_large_batches_without_changing_snapshots() {
     // 逐个弹出 35 个带引用的记录，纯内存测试需为历次持久页保留空间。
     check_iterator_cases_with_capacity(

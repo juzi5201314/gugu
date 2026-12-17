@@ -1,0 +1,100 @@
+//! 合并入堆与弹出，覆盖等序对象、别名与原快照。
+use std.collections.{BinaryHeap}
+use std.io.{println}
+
+fn edge_cases() int {
+    let heap = BinaryHeap[int]::new()
+    let alias = heap
+    if heap.push_pop(7) != 7 || !alias.is_empty() { return 0 }
+    alias.push(7)
+    if heap.push_pop(9) != 9 || alias.len() != 1 || alias.peek() != Some(7) { return 0 }
+    if alias.push_pop(7) != 7 || heap.peek() != Some(7) { return 0 }
+    if heap.push_pop(-3) != 7 || alias.pop() != Some(-3) { return 0 }
+    if alias.is_empty() { 1 } else { 0 }
+}
+
+fn matches_separate_operations() int {
+    let data = [9, 7, 3, 7, 4, 5]
+    let heap = BinaryHeap[int]::from_slice(&data)
+    let reference = BinaryHeap[int]::from_slice(&data)
+    let alias = heap
+    let old = heap.iter()
+    for value in [11, 9, -4, 5, 3, 8] {
+        reference.push(value)
+        let Some(expected) = reference.pop() else { return 0 }
+        if alias.push_pop(value) != expected || heap.peek() != reference.peek() || alias.len() != 6 { return 0 }
+    }
+    while !reference.is_empty() {
+        if heap.pop() != reference.pop() { return 0 }
+    }
+    if !alias.is_empty() { return 0 }
+    let count = 0
+    let total = 0
+    let repeats = 0
+    for value in old {
+        count += 1
+        total += value
+        if value == 7 { repeats += 1 }
+    }
+    if count == 6 && total == 35 && repeats == 2 { 1 } else { 0 }
+}
+
+struct Rank { priority: int, identity: int, comparisons: &int }
+impl Ord for Rank {
+    fn cmp(self: &Self, other: &Self) int {
+        *self.comparisons += 1
+        if self.priority > other.priority { return 9 }
+        if self.priority < other.priority { return -7 }
+        0
+    }
+}
+
+fn preserves_distinct_tied_values() int {
+    let comparisons = 0
+    let heap = BinaryHeap[Rank]::new()
+    let old = Rank { priority: 10, identity: 1, comparisons: &comparisons }
+    let incoming = Rank { priority: 10, identity: 2, comparisons: &comparisons }
+    if heap.push_pop(old).identity != 1 || comparisons != 0 || !heap.is_empty() { return 0 }
+    heap.push(old)
+    let snapshot = heap.iter()
+    let returned = heap.push_pop(incoming)
+    let Some(stored) = heap.pop() else { return 0 }
+    let Some(previous) = snapshot.next() else { return 0 }
+    if returned.identity == 1 && stored.identity == 2 && previous.identity == 1 && heap.is_empty() { 1 } else { 0 }
+}
+
+fn larger_input_comparisons(fused: bool) int {
+    let comparisons = 0
+    let values = [Rank { priority: 0, identity: 0, comparisons: &comparisons }; 9]
+    for index in 0..9 {
+        values[index].priority = index + 1
+        values[index].identity = index + 10
+    }
+    let heap = BinaryHeap[Rank]::from_slice(&values)
+    let incoming = Rank { priority: 10, identity: 30, comparisons: &comparisons }
+    comparisons = 0
+    let returned = if fused { heap.push_pop(incoming) } else {
+        heap.push(incoming)
+        let Some(value) = heap.pop() else { return -1 }
+        value
+    }
+    let used = comparisons
+    if returned.identity != 30 || heap.len() != 9 { return -2 }
+    for index in 0..9 {
+        let Some(item) = heap.pop() else { return -3 }
+        if item.priority != 9 - index { return -4 }
+    }
+    if !heap.is_empty() { return -5 }
+    used
+}
+
+fn fused_needs_one_comparison() int = if larger_input_comparisons(true) == 1 { 1 } else { 0 }
+
+fn reference_needs_more_comparisons() int = if larger_input_comparisons(false) > 1 { 1 } else { 0 }
+
+fn main() {
+    if fused_needs_one_comparison() != 1 || reference_needs_more_comparisons() != 1 {
+        panic("较大输入应直接返回")
+    }
+    println(edge_cases(), ":", matches_separate_operations(), ":", preserves_distinct_tied_values(), ":", larger_input_comparisons(true), ":", larger_input_comparisons(false))
+}
