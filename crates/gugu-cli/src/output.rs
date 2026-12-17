@@ -1,6 +1,6 @@
 use std::{
     env, fmt,
-    io::IsTerminal,
+    io::{self, IsTerminal, Write},
     path::{Component, Path, PathBuf},
 };
 
@@ -216,15 +216,47 @@ fn print_compilation_text(compilation: &Compilation, options: &GlobalArgs, targe
         }
     }
     let color = should_color(options.color.unwrap_or_default());
-    let blocks = compilation
-        .diagnostics()
-        .items()
-        .iter()
-        .map(|diagnostic| diagnostic.render_human(compilation.source_map(), color))
-        .collect::<Vec<_>>();
-    if !blocks.is_empty() {
-        eprintln!("{}", blocks.join("\n\n"));
+    print_text_diagnostics(compilation, color);
+}
+
+fn print_text_diagnostics(compilation: &Compilation, color: bool) {
+    let items = compilation.diagnostics().items();
+    if items.is_empty() {
+        return;
     }
+    let blocks = items
+        .iter()
+        .map(|diagnostic| diagnostic.render_human(compilation.source_map(), color));
+    write_diagnostic_blocks(&mut io::stderr().lock(), blocks).expect("写入标准错误失败");
+}
+
+fn write_diagnostic_blocks(
+    output: &mut impl Write,
+    mut blocks: impl ExactSizeIterator<Item = String>,
+) -> io::Result<()> {
+    let count = blocks.len();
+    let Some(first) = blocks.next() else {
+        return Ok(());
+    };
+    if count == 1 {
+        output.write_all(first.as_bytes())?;
+        return output.write_all(b"\n");
+    }
+    // 批量输出只保留当前渲染块。用首块估算缓冲大小，小批次不占满上限。
+    let capacity = first
+        .len()
+        .saturating_add(2)
+        .saturating_mul(count)
+        .min(8192);
+    let mut output = io::BufWriter::with_capacity(capacity, output);
+    output.write_all(first.as_bytes())?;
+    drop(first);
+    for block in blocks {
+        output.write_all(b"\n\n")?;
+        output.write_all(block.as_bytes())?;
+    }
+    output.write_all(b"\n")?;
+    output.flush()
 }
 
 fn print_text_summary(
@@ -832,6 +864,24 @@ pub(crate) fn redact_secrets(message: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_diagnostic_blocks_keep_order_and_exact_spacing() {
+        for (blocks, expected) in [
+            (&[][..], ""),
+            (&[""][..], "\n"),
+            (&["warning: 单条"][..], "warning: 单条\n"),
+            (
+                &["warning: 茶🍊\n  --> main.gg:1:1", "error: 尾", "note: α"][..],
+                "warning: 茶🍊\n  --> main.gg:1:1\n\nerror: 尾\n\nnote: α\n",
+            ),
+            (&["one\n", "", "three"][..], "one\n\n\n\n\nthree\n"),
+        ] {
+            let mut output = Vec::new();
+            write_diagnostic_blocks(&mut output, blocks.iter().map(|s| (*s).to_owned())).unwrap();
+            assert_eq!(output, expected.as_bytes());
+        }
+    }
 
     #[test]
     fn json_diagnostics_preserve_doc_markers_and_redact_real_paths() {
