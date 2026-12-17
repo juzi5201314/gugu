@@ -67,6 +67,21 @@ fn scaling() bool {
     Duration::new(1, 1).checked_div(3) == Some(Duration::from_nanos(333333333))
 }
 
+fn distance() bool {
+    let zero = Duration::from_secs(0)
+    let one = Duration::from_nanos(1)
+    let max = Duration::new(~uint(0), 999999999)
+    if max.abs_diff(zero) != max || zero.abs_diff(max) != max { return false }
+    if max.abs_diff(max) != zero || zero.abs_diff(zero) != zero { return false }
+    if max.abs_diff(one) != Duration::new(~uint(0), 999999998) { return false }
+    let left = Duration::new(3, 1)
+    let right = Duration::new(1, 9)
+    let gap = Duration::new(1, 999999992)
+    if left.abs_diff(right) != gap || right.abs_diff(left) != gap { return false }
+    if Duration::new(1, 1000000001).abs_diff(Duration::new(2, 1)) != zero { return false }
+    Duration::new(2, 1).abs_diff(Duration::new(1, 999999999)) == Duration::from_nanos(2)
+}
+
 fn saturation() bool {
     let zero = Duration::from_secs(0)
     let one = Duration::from_nanos(1)
@@ -98,5 +113,5 @@ fn interval(start: Instant, delta: uint) bool {
 }
 
 fn main() {
-    println(units(), ":", ordered(), ":", arithmetic(), ":", scaling(), ":", saturation(), ":", checked_units())
+    println(units(), ":", ordered(), ":", arithmetic(), ":", scaling(), ":", saturation(), ":", checked_units(), ":", distance())
 }

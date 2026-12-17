@@ -257,6 +257,8 @@ Some(7):2
 
 比较时长可以直接写 `d > Duration::from_secs(2)`。需要知道结果能否表示时，用 `d.checked_add(other)` 或 `d.checked_sub(other)`，例如 `Duration::from_secs(1).checked_sub(d)` 返回 `None`。
 
+只关心两个时长相差多少时，用 `a.abs_diff(b)`，无需先比较大小。`Duration::from_millis(1500).abs_diff(Duration::from_secs(2))` 返回 500 毫秒；交换两个输入结果相同，相等时返回零。
+
 按倍数调整时长可用 `checked_mul` 和 `checked_div`。例如把 1 秒分成 4 份，`Duration::from_secs(1).checked_div(4)` 得到 `Some(Duration::from_millis(250))`。乘法溢出或除数为零时得到 `None`。
 
 扣除已用时间，剩余时间最少为零：`Duration::from_secs(1).saturating_sub(d)` 直接得到零时长。用 `delay.saturating_mul(2)` 加倍退避时长，或用 `delay.saturating_add(extra)` 延长等待时间，溢出时都得到最大时长。若需要区分刚好到达上限和溢出，仍用 `checked_*`。

@@ -46,6 +46,9 @@ impl Duration {
         }
         Some(Self { seconds, nanoseconds: nanoseconds - rhs.nanoseconds })
     }
+    /// 两个时长的绝对差，与参数顺序无关；结果总能表示。
+    pub fn abs_diff(self: &Self, rhs: Duration) Self =
+        if *self < rhs { rhs.saturating_sub(*self) } else { self.saturating_sub(rhs) }
     /// 从总毫秒数构造，超过最大可表示时长返回 None。
     pub fn checked_from_millis(millis: u128) Option[Self] =
         Self::checked_from_nanos(millis.checked_mul(1000000)?)
