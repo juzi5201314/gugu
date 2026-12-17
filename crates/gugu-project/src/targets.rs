@@ -1,5 +1,6 @@
 use std::{
     collections::BTreeSet,
+    ffi::OsStr,
     fs,
     path::{Component, Path, PathBuf},
 };
@@ -267,6 +268,9 @@ fn discover_directory_targets(
             message: error.to_string(),
         })?;
         let file_name = entry.file_name();
+        if file_type.is_dir() && ignored_source_name(&file_name) {
+            continue;
+        }
         let Some(file_name) = file_name.to_str() else {
             return Err(ProjectError::TargetDiscovery {
                 package: manifest.to_path_buf(),
@@ -422,16 +426,19 @@ fn check_module_conflicts(root: &Path, manifest: &Path) -> Result<(), ProjectErr
     Ok(())
 }
 
+// 自动发现与模块冲突检查必须跳过相同的输出目录和隐藏目录。
+fn ignored_source_name(name: &OsStr) -> bool {
+    let name = name.to_string_lossy();
+    name.starts_with('.') || name == "target"
+}
+
 fn collect_source_files(
     directory: &Path,
     files: &mut BTreeSet<PathBuf>,
     manifest: &Path,
 ) -> Result<(), ProjectError> {
     for entry in sorted_entries(directory, manifest)? {
-        let name = entry.file_name();
-        let name_str = name.to_string_lossy();
-        // 忽略构建输出目录 target 与隐藏目录（如 .git、.gugu 等）。
-        if name_str.starts_with('.') || name_str == "target" {
+        if ignored_source_name(&entry.file_name()) {
             continue;
         }
         let file_type = entry.file_type().map_err(|error| ProjectError::Io {

@@ -286,6 +286,48 @@ fn required_features_gate_default_build_and_all_selections() {
 }
 
 #[test]
+fn autodiscovery_ignores_hidden_and_output_directories_but_keeps_target_files() {
+    let root = TempDir::new().expect("tempdir");
+    let package = package(
+        &root,
+        "demo",
+        "[package]\nname = \"demo\"\n",
+        &[
+            ("src/bin/.scratch/main.gg", ""),
+            ("src/bin/target/main.gg", ""),
+            ("src/bin/target.gg", "fn main() {}\n"),
+            ("src/bin/tool/main.gg", "fn main() {}\n"),
+            ("tests/.scratch/main.gg", ""),
+            ("tests/target/main.gg", ""),
+            ("tests/basic.gg", ""),
+            ("benches/.scratch/main.gg", ""),
+            ("benches/target/main.gg", ""),
+            ("benches/basic.gg", ""),
+            ("examples/.scratch/main.gg", ""),
+            ("examples/target/main.gg", ""),
+            ("examples/hello/main.gg", "fn main() {}\n"),
+        ],
+    );
+
+    let project = Project::discover(&package).expect("discover visible targets");
+    let current = project.current_package().expect("current package");
+    assert_eq!(
+        target_summary(current),
+        vec![
+            (TargetKind::Bin, "target".into()),
+            (TargetKind::Bin, "tool".into()),
+            (TargetKind::Test, "basic".into()),
+            (TargetKind::Bench, "basic".into()),
+            (TargetKind::Example, "hello".into()),
+        ]
+    );
+    assert_eq!(
+        current.targets()[0].entry(),
+        package.join("src/bin/target.gg")
+    );
+}
+
+#[test]
 fn ignores_target_and_hidden_directories_during_conflict_check() {
     let root = TempDir::new().expect("tempdir");
     let package = package(
