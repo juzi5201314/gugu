@@ -1187,7 +1187,7 @@ impl<'a> PredicateParser<'a> {
                 .next()
                 .filter(|token| token.kind == TokenKind::String)
                 .ok_or_else(|| self.error(name_token, "cfg 键值谓词需要字符串值"))?;
-            let value = decode_string(value.text(self.source));
+            let value = crate::string::decode_string(value.text(self.source));
             return self.context.key_value(name, &value).ok_or_else(|| {
                 self.error(
                     name_token,
@@ -1207,18 +1207,21 @@ impl<'a> PredicateParser<'a> {
     }
 
     fn parse_group(&mut self, name_token: Token, name: &str) -> Result<bool, Diagnostic> {
-        let mut values = Vec::new();
+        // 不能短路：即使结果已经确定，后续未声明的 cfg 仍须报错。
+        let mut total = 0;
+        let mut matched = 0;
         while self.peek_kind() != Some(TokenKind::RParen) {
-            values.push(self.parse_predicate()?);
+            matched += usize::from(self.parse_predicate()?);
+            total += 1;
             if self.peek_kind() != Some(TokenKind::RParen) {
                 self.expect(TokenKind::Comma, "cfg 组合谓词参数之间需要逗号")?;
             }
         }
         self.expect(TokenKind::RParen, "cfg 组合谓词缺少右括号")?;
         match name {
-            "all" if !values.is_empty() => Ok(values.into_iter().all(|value| value)),
-            "any" if !values.is_empty() => Ok(values.into_iter().any(|value| value)),
-            "not" if values.len() == 1 => Ok(!values[0]),
+            "all" if total != 0 => Ok(matched == total),
+            "any" if total != 0 => Ok(matched != 0),
+            "not" if total == 1 => Ok(matched == 0),
             "not" => Err(self.error(name_token, "cfg not 恰好需要一个谓词")),
             "all" | "any" => Err(self.error(name_token, "cfg 组合谓词不能为空")),
             _ => Err(self.error(name_token, format!("未知 cfg 组合谓词 `{name}`"))),
@@ -1285,35 +1288,4 @@ impl<'a> PredicateParser<'a> {
         });
         self.error(token, message)
     }
-}
-
-fn decode_string(text: &str) -> String {
-    let mut decoded = String::with_capacity(text.len().saturating_sub(2));
-    let mut chars = text[1..text.len() - 1].chars();
-    while let Some(ch) = chars.next() {
-        if ch != '\\' {
-            decoded.push(ch);
-            continue;
-        }
-        match chars.next().expect("词法器已校验字符串转义") {
-            '\\' => decoded.push('\\'),
-            '"' => decoded.push('"'),
-            'n' => decoded.push('\n'),
-            'r' => decoded.push('\r'),
-            't' => decoded.push('\t'),
-            '0' => decoded.push('\0'),
-            '\'' => decoded.push('\''),
-            'u' => {
-                assert_eq!(chars.next(), Some('{'));
-                let digits = chars
-                    .by_ref()
-                    .take_while(|ch| *ch != '}')
-                    .collect::<String>();
-                let value = u32::from_str_radix(&digits, 16).expect("词法器已校验 Unicode 转义");
-                decoded.push(char::from_u32(value).expect("词法器已校验 Unicode scalar"));
-            }
-            _ => unreachable!("词法器已拒绝未知转义"),
-        }
-    }
-    decoded
 }

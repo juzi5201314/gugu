@@ -1,6 +1,13 @@
 use super::*;
 
 fn module(source: &str) -> Result<crate::ParsedModule, Vec<Diagnostic>> {
+    configured_module(source, &CfgContext::target_only(TargetName::X86_64Linux))
+}
+
+fn configured_module(
+    source: &str,
+    context: &CfgContext,
+) -> Result<crate::ParsedModule, Vec<Diagnostic>> {
     let sources =
         SourceMap::new(vec![SourceSnapshot::from_str("main.gg", source).unwrap()]).unwrap();
     let file = sources.file_id("main.gg").unwrap();
@@ -9,9 +16,57 @@ fn module(source: &str) -> Result<crate::ParsedModule, Vec<Diagnostic>> {
         &sources,
         file,
         "main".to_owned(),
-        &CfgContext::target_only(TargetName::X86_64Linux),
+        context,
         false,
     )
+}
+
+#[test]
+fn nested_predicates_compare_decoded_feature_and_custom_values() {
+    let context = CfgContext::new(
+        TargetName::X86_64Linux,
+        ["json".to_owned()],
+        ["json".to_owned()],
+        false,
+        false,
+        BTreeMap::from([("message".to_owned(), Some("茶\n\t\r\0\\\"'🍊".to_owned()))]),
+    );
+    let source = r#"#![cfg(all(
+        os = "lin\u{75}x",
+        any(arch = "aarch64", arch = "x86_64"),
+        feature = "j\u{73}on",
+        message = "茶\n\t\r\0\\\"\'\u{1f34a}",
+        not(any(test, bench)),
+    ))]
+    fn present() {}"#;
+    let parsed = configured_module(source, &context).unwrap();
+    assert!(parsed.configured.module_active());
+    let changed = source.replace("茶", "水");
+    assert!(
+        !configured_module(&changed, &context)
+            .unwrap()
+            .configured
+            .module_active()
+    );
+}
+
+#[test]
+fn decisive_group_values_still_check_later_operands() {
+    for group in [
+        "all(false, missing)",
+        "any(true, missing)",
+        "not(any(true, missing))",
+    ] {
+        let source = format!("#[cfg({group})] fn f() {{}}");
+        let diagnostics = module(&source).unwrap_err();
+        assert_eq!(diagnostics.len(), 1);
+        let span = diagnostics[0].span().unwrap();
+        assert_eq!(diagnostics[0].code(), DiagnosticCode::CfgInvalidPredicate);
+        assert_eq!(
+            &source[span.start() as usize..span.end() as usize],
+            "missing"
+        );
+    }
 }
 
 #[test]
