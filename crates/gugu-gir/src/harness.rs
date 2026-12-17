@@ -1,7 +1,7 @@
 //! 测试/bench harness：扫描 `#[test]`/`#[bench]` 项、校验签名与身份、收集 doctest、
 //! 生成 `__gugu_harness` 入口模块并把入口改写到生成的 `fn main`。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use gugu_base::{
     diagnostics::{Diagnostic, DiagnosticCode},
@@ -14,7 +14,7 @@ use gugu_sema::{
     ParsedModule,
     ast::{
         AstRange, AttrKind, Attribute, FnDecl, Item, ItemKind, StructBody, TyId, TyKind,
-        VariantKind, Visibility,
+        UseTreeKind, VariantKind, Visibility,
     },
     cfg::CfgContext,
     docs::{CodeFence, active_fields, active_variants, attribute_doc_line},
@@ -589,16 +589,14 @@ fn collect_doctests(
 }
 
 /// 仅在可能有入口时按普通模块预解析；注释、字面量和同名前缀不能改变包装方式。
-fn has_doctest_main(code: &str, cfg: &CfgContext) -> bool {
+fn doctest_program(code: &str, cfg: &CfgContext) -> Option<ParsedModule> {
     if !code.contains("fn") || !code.contains("main") {
-        return false;
+        return None;
     }
-    let Ok(snapshot) = SourceSnapshot::from_str("doctest.gg", code) else {
-        return false;
-    };
+    let snapshot = SourceSnapshot::from_str("doctest.gg", code).ok()?;
     let sources = SourceMap::new(vec![snapshot]).expect("单个文档片段的路径唯一");
     let file = sources.file_id("doctest.gg").expect("文档片段已登记");
-    parse_module(
+    let parsed = parse_module(
         sources.snapshot(file).expect("文档片段已登记"),
         &sources,
         file,
@@ -606,7 +604,9 @@ fn has_doctest_main(code: &str, cfg: &CfgContext) -> bool {
         cfg,
         false,
     )
-    .is_ok_and(|parsed| crate::active_main(&parsed).is_some())
+    .ok()?;
+    crate::active_main(&parsed)?;
+    Some(parsed)
 }
 
 /// 独立程序直接从生成模块导入 main，保留程序内对它的引用。复用普通测试的
@@ -650,25 +650,65 @@ fn build_doctest(
     Ok((module, case))
 }
 
+// 只收集模块实际引入的名字。导入的最终目标和可见性仍由正常名称解析检查。
+fn visit_doctest_bindings<'a>(module: &'a ParsedModule, mut visit: impl FnMut(&Item, &'a str)) {
+    for &id in module.file.items.as_slice(&module.arena.item_ids) {
+        if !module.configured.item_active(id) {
+            continue;
+        }
+        let item = &module.arena.items[id.0 as usize];
+        let mut add = |symbol| visit(item, module.tokens.intern.get_str(symbol));
+        match item.kind {
+            ItemKind::Use(UseTreeKind::Path { path, alias }) => {
+                let segments = module.arena.paths[path.0 as usize]
+                    .segments
+                    .as_slice(&module.arena.segments);
+                if let Some(last) = segments.last() {
+                    add(alias.unwrap_or(last.name));
+                }
+            }
+            ItemKind::Use(UseTreeKind::Brace { items, .. }) => {
+                for (offset, member) in items.as_slice(&module.arena.use_items).iter().enumerate() {
+                    if module
+                        .configured
+                        .use_item_active(items.start as usize + offset)
+                    {
+                        add(member.alias.unwrap_or(member.name));
+                    }
+                }
+            }
+            _ => {
+                if let Some(name) = item.name {
+                    add(name);
+                }
+            }
+        }
+    }
+}
+
 /// 文档测试共享当前模块的公开项；独立程序使用自身的 main。
 fn doctest_source(module: &ParsedModule, doctest: &Doctest, cfg: &CfgContext) -> String {
-    let program = has_doctest_main(&doctest.code, cfg);
+    let program = doctest_program(&doctest.code, cfg);
     let mut out = String::from("//! doctest 生成模块\n#![allow(missing_docs)]\n");
-    let pubs: Vec<String> = module
-        .file
-        .items
-        .as_slice(&module.arena.item_ids)
-        .iter()
-        .filter(|item| module.configured.item_active(**item))
-        .filter_map(|item| {
-            let item = &module.arena.items[item.0 as usize];
-            (item.visibility == Visibility::Pub)
-                .then_some(())
-                .and(item.name)
-                .map(|name| module.tokens.intern.get_str(name).to_owned())
-        })
-        .filter(|name| !program || name != "main")
-        .collect();
+    let mut explicit = BTreeSet::new();
+    if let Some(parsed) = &program {
+        visit_doctest_bindings(parsed, |_, name| {
+            explicit.insert(name);
+        });
+    }
+    let mut seen = BTreeSet::new();
+    let mut pubs = Vec::new();
+    visit_doctest_bindings(module, |item, name| {
+        if item.visibility != Visibility::Pub
+            || (program.is_some() && name == "main")
+            || (matches!(item.kind, ItemKind::Use(_)) && explicit.contains(name))
+        {
+            return;
+        }
+        if seen.insert(name) {
+            pubs.push(name);
+        }
+    });
     if !pubs.is_empty() {
         out.push_str(&format!(
             "#[allow(unused)]\nuse {}.{{{}}}\n",
@@ -676,7 +716,7 @@ fn doctest_source(module: &ParsedModule, doctest: &Doctest, cfg: &CfgContext) ->
             pubs.join(", ")
         ));
     }
-    if program {
+    if program.is_some() {
         out.push_str(&doctest.code);
     } else {
         out.push_str("#[test]\npub fn __gugu_dt_case() {\n");

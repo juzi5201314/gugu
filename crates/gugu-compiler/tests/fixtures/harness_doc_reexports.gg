@@ -1,0 +1,26 @@
+//! 文档示例直接使用当前模块的公开再导出。
+//! ```gugu
+//! verify(true)
+//! checks.assert_eq(3, 3)
+//! test.assert(true)
+//! ```
+//! ```gugu
+//! fn main() {
+//!     same(4, 4)
+//! }
+//! ```
+//! ```gugu
+//! use std.test.{assert as verify}
+//! fn same(value: int) int = value
+//! fn main() {
+//!     verify(same(5) == 5)
+//! }
+//! ```
+pub use std.test.{assert as verify, #[cfg(false)] missing as hidden}
+pub use std.test.{#[cfg(test)] assert_eq as same}
+pub use std.test as checks
+pub use std.test
+#[cfg(false)]
+pub use std.test.{assert as disabled}
+#[allow(unused)]
+use std.test.{assert_ne as private_ne}
