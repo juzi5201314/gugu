@@ -78,6 +78,9 @@ impl Duration {
     pub fn saturating_mul(self: &Self, factor: uint) Self =
         self.checked_mul(factor).unwrap_or(Self::maximum())
 }
+impl Default for Duration {
+    fn default() Self = Self::from_secs(0)
+}
 impl Eq for Duration {
     fn eq(self: &Self, other: &Self) bool =
         self.seconds == other.seconds && self.nanoseconds == other.nanoseconds

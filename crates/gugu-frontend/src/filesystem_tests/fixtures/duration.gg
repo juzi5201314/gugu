@@ -33,6 +33,22 @@ fn checked_units() bool {
 
 fn earlier[T: Ord](a: T, b: T) bool = a < b
 
+fn default_value[T: Default](_seed: T) T = T::default()
+
+fn defaults() bool {
+    let zero = Duration::from_secs(0)
+    let value = Duration::default()
+    if value != zero || !value.is_zero() { return false }
+    if value.as_secs() != 0 || value.subsec_nanos() != 0 || value.as_nanos() != 0 { return false }
+    if default_value(Duration::from_nanos(7)) != zero { return false }
+    let values: [Duration; 3] = Default::default()
+    if values != [zero, zero, zero] { return false }
+    let pair: (Duration, bool) = Default::default()
+    if pair != (zero, false) { return false }
+    let empty: [Duration; 0] = Default::default()
+    empty.len() == 0
+}
+
 fn ordered() bool {
     let a = Duration::new(1, 1000000001)
     let b = Duration::new(2, 1)
@@ -113,5 +129,5 @@ fn interval(start: Instant, delta: uint) bool {
 }
 
 fn main() {
-    println(units(), ":", ordered(), ":", arithmetic(), ":", scaling(), ":", saturation(), ":", checked_units(), ":", distance())
+    println(units(), ":", defaults(), ":", ordered(), ":", arithmetic(), ":", scaling(), ":", saturation(), ":", checked_units(), ":", distance())
 }

@@ -15,6 +15,7 @@ fn check_duration_values(target: TargetName) {
     let mut memory = vec![0; 65536];
     for entry in [
         "units",
+        "defaults",
         "ordered",
         "arithmetic",
         "scaling",
