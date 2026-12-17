@@ -605,6 +605,17 @@ fn execute(cli: Cli, internal: bool) -> i32 {
             print_version(format);
             return 0;
         }
+        Command::Explain { code, .. } => {
+            // 内置诊断目录不依赖项目配置，否则配置本身损坏时也无法查询说明。
+            let format = match resolve_format(&cli.global) {
+                Ok(format) => format,
+                Err(error) => return commands::fail(OutputFormat::Text, 2, error),
+            };
+            if let Err(error) = validate_internal_flags(&cli.global, internal) {
+                return commands::fail(format, 2, error);
+            }
+            return package_cmds::run_explain(code.as_deref(), format);
+        }
         _ => {}
     }
 

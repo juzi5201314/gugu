@@ -5,11 +5,7 @@ use std::fmt::Write;
 use gugu_compiler::DiagnosticCode;
 use serde_json::json;
 
-use crate::{
-    GlobalArgs,
-    commands::{fail, format_of},
-    output::OutputFormat,
-};
+use crate::{commands::fail, output::OutputFormat};
 
 const CODED_LINTS: [(DiagnosticCode, &str); 8] = [
     (DiagnosticCode::LargeCopy, "large_copy"),
@@ -106,8 +102,7 @@ fn explain_lint(query: &str) -> Option<Explanation> {
         .map(Explanation::named)
 }
 
-pub(crate) fn run_explain(code: Option<&str>, options: &GlobalArgs) -> i32 {
-    let format = format_of(options);
+pub(crate) fn run_explain(code: Option<&str>, format: OutputFormat) -> i32 {
     let report = match code {
         Some(code) => explain_report(code, format),
         None => Ok(list_report(format)),
@@ -165,6 +160,37 @@ fn list_report(format: OutputFormat) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explain_does_not_load_build_config_but_keeps_usage_checks() {
+        use crate::Cli;
+        use clap::Parser;
+        use std::ffi::OsString;
+
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("broken.toml");
+        std::fs::write(&config, "[build\n").unwrap();
+        let root = [
+            OsString::from("gugu"),
+            OsString::from("--config"),
+            config.into_os_string(),
+            OsString::from("--format"),
+            OsString::from("json"),
+        ];
+        let execute = |args: &[&str]| {
+            let cli = Cli::try_parse_from(
+                root.iter()
+                    .cloned()
+                    .chain(args.iter().copied().map(OsString::from)),
+            )
+            .unwrap();
+            crate::execute(cli, false)
+        };
+        assert_eq!(execute(&["explain", "E0038"]), 0);
+        assert_eq!(execute(&["explain", "--list"]), 0);
+        assert_eq!(execute(&["explain", "E9999"]), 2);
+        assert_eq!(execute(&["explain", "E0038", "-Z", "dump-gir"]), 2);
+    }
 
     #[test]
     fn explanation_results_are_not_diagnostics() {

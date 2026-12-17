@@ -374,6 +374,8 @@ API 页面只列出当前配置启用的结构体和 union 公共字段、枚举
 
 用上表的代码或名称查询会得到相同的结果。例如，`gugu explain non_snake_case` 与 `gugu explain E0066` 都返回 `E0066 NonSnakeCase` 及其说明。另有三个仅按名称查询的 lint：`bad_initialism`、`long_line`、`use_order`，它们的 `code` 和 `name` 都是小写的 lint 名。
 
+单项查询和 `--list` 都只查询工具链内置的诊断目录，不要求项目，也不读取用户、工作区或 `--config` 指定的构建配置。配置损坏时仍可查询说明；命令行参数仍按原有规则校验，输出格式仍由 `--format`、`GUGU_FORMAT` 和默认值决定。
+
 文本输出包含诊断码、登记名称和说明；`--format json` 输出为含 `kind: "explain"`、`code`、`name`、`description` 的单个对象，说明与文本输出一致。`json-diagnostic-short` 不输出成功查询结果。未知诊断码或 lint 名以退出码 `2` 失败，两种 JSON 格式都输出 `cli-error`。
 
 `gugu explain --list` 在项目目录外也能列出所有可查询项。诊断码按编号升序排列，带 lint 别名的诊断只列一次，末尾按名称列出仅有名称的 lint。文本模式每行显示一个条目，例如 `E0064 Unused (unused)`。`--format json` 输出一个 `kind: "explain-list"` 对象，`entries` 数组中每项包含与单独查询一致的 `code`、`name`、`description`，另有 `lint` 字段，非 lint 为 `null`，否则为可查询的 lint 名。`json-diagnostic-short` 成功时无输出。`--list` 与单条查询参数必须二选一，重复或同时指定以退出码 `2` 失败。

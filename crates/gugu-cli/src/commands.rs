@@ -96,7 +96,6 @@ pub(crate) fn dispatch(command: &Command, options: &GlobalArgs) -> i32 {
             registry,
             token_stdin,
         } => crate::package_cmds::run_login(registry, *token_stdin, options),
-        Command::Explain { code, .. } => crate::package_cmds::run_explain(code.as_deref(), options),
         _ => unreachable!("dispatch 只接收未在 execute 提前分支的命令"),
     }
 }
