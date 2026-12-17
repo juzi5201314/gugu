@@ -1,7 +1,9 @@
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::source::{ExpansionId, SourceMap};
 
-use super::ast::{AstArena, AstRange, AttrKind, Attribute, ExprId, ItemId, StmtId};
+use super::ast::{
+    AstArena, AstRange, AttrKind, Attribute, ExprId, ItemId, ItemKind, StmtId, StructBody,
+};
 use super::cfg::ConfiguredAst;
 use super::token::{Token, TokenBuffer, TokenKind};
 use crate::{ParsedModule, Span};
@@ -129,6 +131,16 @@ fn visit_lint_nodes(
             && (configured.item_active(ItemId(index as u32)) || location == Some(&item.span))
         {
             visit(item.span.start(), item.span.end(), item.attributes);
+        }
+        // newtype 的唯一字段内嵌在项里，不会出现在下面的 arena.fields 中。
+        if let ItemKind::Struct {
+            body: StructBody::Newtype(field),
+            ..
+        } = &item.kind
+            && applies(&field.span, field.attributes)
+            && configured.item_active(ItemId(index as u32))
+        {
+            visit(field.span.start(), field.span.end(), field.attributes);
         }
     }
     for (index, expr) in arena.exprs.iter().enumerate() {

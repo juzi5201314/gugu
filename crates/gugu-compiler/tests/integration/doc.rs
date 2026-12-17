@@ -398,6 +398,45 @@ fn variant_signatures_and_public_fields_follow_the_configured_payload() {
 }
 
 #[test]
+fn newtype_field_documentation_uses_its_own_location_and_lint_scope() {
+    let compiler = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS);
+    let source = include_str!("../fixtures/doc_newtype_lints.gg");
+    let check = |src: &str, expected: &[(u32, u32, &str, &str)]| {
+        let output = single_file(&compiler, src);
+        let diagnostics = output.diagnostics().items();
+        assert_eq!(output.is_success(), expected.is_empty(), "{diagnostics:?}");
+        assert_eq!(diagnostics.len(), expected.len(), "{diagnostics:?}");
+        for (d, &(line, column, code, message)) in diagnostics.iter().zip(expected) {
+            let span = d.span().unwrap();
+            assert_eq!((span.line(), span.column()), (line, column));
+            assert_eq!(d.code().to_string(), code);
+            assert_eq!(d.severity(), Severity::Error);
+            assert_eq!(d.message(), message);
+        }
+    };
+    let missing = "公共字段 `0` 缺少 `///` 文档";
+    check(
+        source,
+        &[(12, 9, "E0063", missing), (15, 27, "E0063", missing)],
+    );
+    check(
+        &source.replace("deny(missing_docs)", "forbid(missing_docs)"),
+        &[(22, 5, "E0040", "`allow` 不能覆盖 `forbid(missing_docs)`")],
+    );
+    check(
+        &source.replace("deny(missing_docs)", "allow(missing_docs)"),
+        &[],
+    );
+    check(
+        &source.replace("#[cfg(true)]", "/// 数字。").replace(
+            "pub (T, int)",
+            "\n    /// 一个值和编号。\n    pub (T, int)\n",
+        ),
+        &[],
+    );
+}
+
+#[test]
 fn missing_docs_checks_active_public_fields_of_public_record_variants() {
     let compiler = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS);
     let source = include_str!("../fixtures/doc_variant_field_lints.gg");

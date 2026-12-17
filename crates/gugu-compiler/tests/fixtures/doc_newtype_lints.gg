@@ -1,0 +1,30 @@
+//! 公开 newtype 的位置字段也需要文档。
+#![deny(missing_docs)]
+
+/// 正常。
+pub struct Documented(
+    /// 字段说明。
+    pub uint
+)
+/// 缺少字段说明。
+pub struct Id(
+    #[cfg(true)]
+    pub uint
+)
+/// 泛型的类型也是字段。
+pub struct Wrapper[T](pub (T, int))
+/// 私有载荷。
+pub struct Hidden(int)
+/// 位置载荷不属于 newtype。
+pub enum Value { Word(int) }
+/// 仅允许这个字段没有说明。
+pub struct Opaque(
+    #[allow(missing_docs)]
+    pub int
+)
+/// 留给测试。
+#[cfg(test)]
+pub struct Internal(pub int)
+struct Local(pub int)
+
+fn main() { _ = Local(8) }

@@ -463,11 +463,8 @@ fn variant_doc(module: &ParsedModule, source: &DocSource<'_>, variant: &Variant)
     }
 }
 
-fn field_doc(module: &ParsedModule, source: &DocSource<'_>, field: &Field) -> Option<DocItem> {
-    if field.visibility != Visibility::Pub {
-        return None;
-    }
-    let (name, span) = if let Some(name) = field.name {
+fn field_label<'a>(module: &'a ParsedModule, field: &'a Field) -> (&'a str, &'a Span) {
+    if let Some(name) = field.name {
         (
             module.tokens.intern.get_str(name),
             field.name_span.as_ref().unwrap_or(&field.span),
@@ -475,7 +472,14 @@ fn field_doc(module: &ParsedModule, source: &DocSource<'_>, field: &Field) -> Op
     } else {
         // 此处无名字段只来自 newtype。链接指向类型，而不是前面的属性。
         ("0", &module.arena.tys[field.ty.0 as usize].span)
-    };
+    }
+}
+
+fn field_doc(module: &ParsedModule, source: &DocSource<'_>, field: &Field) -> Option<DocItem> {
+    if field.visibility != Visibility::Pub {
+        return None;
+    }
+    let (name, span) = field_label(module, field);
     Some(DocItem {
         name: name.to_owned(),
         kind: "field",
@@ -821,16 +825,11 @@ fn lint_field(
     if doc_text(source_map, field.attributes, &module.arena.attrs).is_some() {
         return;
     }
-    let Some(name) = field.name else { return };
-    let name = module.tokens.intern.get_str(name).to_owned();
-    let span = field
-        .name_span
-        .clone()
-        .unwrap_or_else(|| field.span.clone());
+    let (name, span) = field_label(module, field);
     emit_doc_lint(
         module,
         source_map,
-        &span,
+        span,
         &format!("公共字段 `{name}` 缺少 `///` 文档"),
         diagnostics,
     );
