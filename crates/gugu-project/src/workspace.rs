@@ -163,7 +163,15 @@ fn expand_exclude_pattern(
         workspace: root.to_path_buf(),
     })?;
     let mut matches = Vec::new();
-    match_directories(directories, root, &components, 0, &mut matches)?;
+    let mut expanded_roots = BTreeMap::new();
+    match_directories(
+        directories,
+        root,
+        &components,
+        0,
+        &mut expanded_roots,
+        &mut matches,
+    )?;
     matches.sort();
     Ok(matches)
 }
@@ -177,6 +185,7 @@ fn match_directories(
     directory: &Path,
     pattern: &[String],
     index: usize,
+    expanded_roots: &mut BTreeMap<PathBuf, usize>,
     matches: &mut Vec<PathBuf>,
 ) -> Result<(), ProjectError> {
     if index == pattern.len() {
@@ -184,17 +193,34 @@ fn match_directories(
         return Ok(());
     }
     let current = &pattern[index];
+    let recursive = current == "**";
     let subdirectories = directories.matching_children(directory, current)?;
-    if current == "**" {
+    if recursive {
         // 零层：跳过 `**`，直接匹配剩余 pattern。
-        match_directories(directories, directory, pattern, index + 1, matches)?;
+        match_directories(
+            directories,
+            directory,
+            pattern,
+            index + 1,
+            expanded_roots,
+            matches,
+        )?;
     }
+    // 下钻一层时保留 **，其它分量则移到下一项。
+    let next = if recursive { index } else { index + 1 };
+    // 首个 ** 之后，才可能以不同前缀进入同一个递归后缀。
+    let starts_suffix = !recursive
+        && pattern.get(next).is_some_and(|part| part == "**")
+        && pattern[..index].iter().any(|part| part == "**");
     for path in subdirectories {
-        if current == "**" {
-            // 一层：子目录消费 `**` 后继续匹配。
-            match_directories(directories, &path, pattern, index, matches)?;
-        } else {
-            match_directories(directories, &path, pattern, index + 1, matches)?;
+        // 零层优先。如果这个子树已经用更靠后的 ** 展开过，从更早的
+        // 分量进入也必须经过该 **，不可能再匹配出其它目录。
+        if expanded_roots.get(&path).is_some_and(|&done| next <= done) {
+            continue;
+        }
+        match_directories(directories, &path, pattern, next, expanded_roots, matches)?;
+        if starts_suffix {
+            expanded_roots.insert(path, next);
         }
     }
     Ok(())
@@ -208,6 +234,10 @@ fn split_pattern(pattern: &str) -> Option<Vec<String>> {
     for component in pattern.split('/') {
         if component.is_empty() || component == "." || component == ".." {
             return None;
+        }
+        // 两个相邻的 ** 与单个 ** 可匹配的目录层数完全相同。
+        if component == "**" && components.last().is_some_and(|last| last == "**") {
+            continue;
         }
         components.push(component.to_owned());
     }

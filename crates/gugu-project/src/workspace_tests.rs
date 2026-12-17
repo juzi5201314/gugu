@@ -205,6 +205,47 @@ fn component_stars_match_ordinary_text_even_when_it_contains_stars() {
 }
 
 #[test]
+fn recursive_components_emit_each_matching_directory_once() {
+    let root = TempDir::new().unwrap();
+    for name in ["app", "other/app", "pkg/a/pkg/app", "pkg/b/app"] {
+        fs::create_dir_all(root.path().join("apps").join(name)).unwrap();
+    }
+    let mut directories = super::WorkspaceDirectories::new(root.path());
+    for (pattern, expected) in [
+        ("apps/**/pkg/**/app", vec!["pkg/a/pkg/app", "pkg/b/app"]),
+        (
+            "apps/**/**/app",
+            vec!["app", "other/app", "pkg/a/pkg/app", "pkg/b/app"],
+        ),
+        ("apps/**/pkg/**/pkg/**/app", vec!["pkg/a/pkg/app"]),
+        ("apps/**/*/*/**/app", vec!["pkg/a/pkg/app", "pkg/b/app"]),
+        (
+            "apps/**/*/**/app",
+            vec!["other/app", "pkg/a/pkg/app", "pkg/b/app"],
+        ),
+        (
+            "apps/**/pkg/**",
+            vec![
+                "pkg",
+                "pkg/a",
+                "pkg/a/pkg",
+                "pkg/a/pkg/app",
+                "pkg/b",
+                "pkg/b/app",
+            ],
+        ),
+        ("apps/**/pkg/*/app", vec!["pkg/b/app"]),
+    ] {
+        let matched = super::expand_directory_pattern(&mut directories, pattern).unwrap();
+        let paths: Vec<_> = expected
+            .iter()
+            .map(|name| root.path().join("apps").join(name))
+            .collect();
+        assert_eq!(matched, paths, "{pattern}");
+    }
+}
+
+#[test]
 fn member_patterns_share_directory_names_only_during_one_discovery() {
     let root = TempDir::new().unwrap();
     fs::write(
