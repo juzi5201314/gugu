@@ -232,11 +232,17 @@ impl Project {
         }
         // workspace 根启动：依次使用 default-members、根 package 或全部成员。
         if !self.workspace.default_members().is_empty() {
+            // 发现时已按 packages 的顺序验证、去重；不要为每个默认成员从头查找。
+            let mut packages = self.packages.iter();
             return Ok(self
                 .workspace
                 .default_members()
                 .iter()
-                .filter_map(|root| self.packages.iter().find(|package| package.root() == root))
+                .map(|root| {
+                    packages
+                        .find(|package| package.root() == root)
+                        .expect("默认成员是有序的工作区子集")
+                })
                 .collect());
         }
         if let Some(root_package) = self

@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -54,19 +54,28 @@ pub(crate) fn resolve_default_members(
     let Some(workspace) = workspace_manifest.workspace.as_ref() else {
         return Ok(Vec::new());
     };
-    let mut defaults = BTreeSet::new();
+    if workspace.default_members.is_empty() {
+        return Ok(Vec::new());
+    }
+    // packages 已按规范相对路径排序；Path 的分量序并不等价（如 a-b 和 a/b）。
+    let positions: BTreeMap<_, _> = packages
+        .iter()
+        .enumerate()
+        .map(|(index, package)| (package.root(), index))
+        .collect();
+    let mut defaults = BTreeMap::new();
     for pattern in &workspace.default_members {
         for directory in expand_directory_pattern(root, pattern)? {
-            if !packages.iter().any(|package| package.root() == directory) {
+            let Some(&index) = positions.get(directory.as_path()) else {
                 return Err(ProjectError::WorkspaceMember {
                     path: directory,
                     workspace: root.to_path_buf(),
                 });
-            }
-            defaults.insert(directory);
+            };
+            defaults.insert(index, directory);
         }
     }
-    Ok(defaults.into_iter().collect())
+    Ok(defaults.into_values().collect())
 }
 
 fn expand_directory_pattern(root: &Path, pattern: &str) -> Result<Vec<PathBuf>, ProjectError> {

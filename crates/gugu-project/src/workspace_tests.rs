@@ -183,6 +183,42 @@ fn virtual_workspace_resolves_members_globs_and_defaults() {
 }
 
 #[test]
+fn default_members_preserve_workspace_path_order_across_nested_directories() {
+    let root = TempDir::new().unwrap();
+    let write_manifest = |patterns: &str| {
+        fs::write(
+            root.path().join("gugu.toml"),
+            format!(
+                "[workspace]\nmembers = [\"a/*\", \"a-b\", \"other\"]\ndefault-members = [{patterns}]\n"
+            ),
+        )
+        .unwrap();
+    };
+    for (path, name) in [("a/b", "nested"), ("other", "other"), ("a-b", "flat")] {
+        package(
+            &root,
+            path,
+            &format!("[package]\nname = \"{name}\"\n"),
+            &[("src/lib.gg", "")],
+        );
+    }
+    write_manifest(r#""a/*", "a-b", "a/b""#);
+    let project = Project::discover(root.path()).unwrap();
+    let defaults = project.select_packages(None, false).unwrap();
+    let names: Vec<_> = defaults.iter().map(|package| package.name()).collect();
+    assert_eq!(names, ["flat", "nested"]);
+    assert_eq!(
+        project.workspace().default_members(),
+        [defaults[0].root(), defaults[1].root()]
+    );
+    write_manifest(r#""a""#);
+    assert!(matches!(
+        Project::discover(root.path()),
+        Err(crate::ProjectError::WorkspaceMember { .. })
+    ));
+}
+
+#[test]
 fn root_package_workspace_selects_root_package() {
     let root = TempDir::new().expect("tempdir");
     let package_root = package(
