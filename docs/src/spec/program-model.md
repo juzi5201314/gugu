@@ -19,6 +19,8 @@ gugu build main.gg
 
 宿主文件系统对同一 package 的不同物理路径表示不得改变源码的 package 相对逻辑路径，也不得改变依赖解析结果。
 
+同一源码表中，每个逻辑路径只能对应一个文件。若内建源码之间或内建源码与已有源码之间出现重名，拒绝本次装入；原有输入、文件编号和诊断位置必须保持可用。
+
 依赖源码按其锁图所属的 normal、test 或 build 域启用 feature。example、test 与 bench 消费测试图，build task 消费宿主 build 图；依赖自身仅传播 normal 依赖，消费者的 `cfg(test)`、`cfg(bench)` 和自定义 cfg 不传入依赖。依赖内部的 `embed_file` 只能读取该 package 已验证输入中的文件。依赖源码、启用 feature、直接别名映射与嵌入文件内容都参与本次编译身份；依赖变化不得复用旧的 build task 执行结果。
 
 因此，程序可观察模型满足：

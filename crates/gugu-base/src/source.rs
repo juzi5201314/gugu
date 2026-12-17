@@ -1,5 +1,6 @@
 use std::{
     cmp::Ordering,
+    collections::BTreeMap,
     fmt,
     path::{Component, Path, PathBuf},
     sync::{Arc, OnceLock},
@@ -664,7 +665,7 @@ pub struct SourceMap {
     snapshots: Vec<SourceSnapshot>,
     /// 原始快照按逻辑路径排序；生成快照按注册顺序追加。
     /// 逻辑路径到文件 ID 的稳定索引，覆盖两段快照。
-    path_index: std::collections::BTreeMap<String, u32>,
+    path_index: BTreeMap<String, u32>,
     expansions: Vec<ExpansionRecord>,
 }
 
@@ -679,12 +680,7 @@ impl SourceMap {
                 ));
             }
         }
-        checked_u32(snapshots.len());
-        let path_index = snapshots
-            .iter()
-            .enumerate()
-            .map(|(index, snapshot)| (snapshot.data.logical_path.clone(), index as u32))
-            .collect();
+        let path_index = Self::index_paths(&snapshots);
         Ok(Self {
             table: SourceTableId::from_content(&snapshots),
             snapshots,
@@ -735,18 +731,13 @@ impl SourceMap {
         Ok(SourceFileId::new(index as u32))
     }
 
-    /// 重排后的快照表重新建立路径索引与 ID 分配。
-    fn reindex(&mut self, snapshots: Vec<SourceSnapshot>) -> Result<(), SourceMapError> {
-        if snapshots.len() > u32::MAX as usize {
-            return Err(SourceMapError::UnknownFile(SourceFileId::new(u32::MAX)));
-        }
-        self.path_index = snapshots
+    fn index_paths(snapshots: &[SourceSnapshot]) -> BTreeMap<String, u32> {
+        checked_u32(snapshots.len());
+        snapshots
             .iter()
             .enumerate()
             .map(|(index, snapshot)| (snapshot.data.logical_path.clone(), index as u32))
-            .collect();
-        self.snapshots = snapshots;
-        Ok(())
+            .collect()
     }
 
     /// 把内建源装到文件 ID 前缀，用户快照按逻辑路径排序追加在后。
@@ -754,38 +745,39 @@ impl SourceMap {
     /// 编号前缀是内建块身份的一部分：物化表的每个下标都以「内建块占 [0, N)」为前提，
     /// 用户模块只能落在前缀之后。调用方负责给出「已物化的源在前、未物化的内建源在后」的
     /// manifest 顺序（探针源这类未物化内建源会让前缀不是全局升序），这里只钉住两条硬约束：
-    /// 前缀内部没有重复逻辑路径，用户快照与内建源不同名。
+    /// 前缀内部没有重复逻辑路径，用户快照与内建源不同名。拒绝前缀不改变原表。
     pub fn prepend_builtin_prefix(
         &mut self,
         prefix: impl IntoIterator<Item = SourceSnapshot>,
     ) -> Result<(), SourceMapError> {
-        let mut user = std::mem::take(&mut self.snapshots);
-        user.sort_by(|left, right| left.data.logical_path.cmp(&right.data.logical_path));
-        let combined: Vec<SourceSnapshot> = prefix.into_iter().collect();
+        let mut combined: Vec<SourceSnapshot> = prefix.into_iter().collect();
         let mut paths: Vec<&str> = combined.iter().map(SourceSnapshot::logical_path).collect();
         paths.sort_unstable();
         if let Some(pair) = paths.windows(2).find(|pair| pair[0] == pair[1]) {
             return Err(SourceMapError::DuplicatePath(pair[0].to_owned()));
         }
-        if let Some(duplicate) = user
-            .iter()
-            .find(|snapshot| paths.binary_search(&snapshot.logical_path()).is_ok())
+        // new 和 push_snapshot 已保证用户路径唯一。按索引的有序键检查重名，
+        // 无需在可能返回错误时取走或重排当前会话的快照。
+        if let Some(duplicate) = self
+            .path_index
+            .keys()
+            .find(|path| paths.binary_search(&path.as_str()).is_ok())
         {
-            return Err(SourceMapError::DuplicatePath(
-                duplicate.data.logical_path.clone(),
-            ));
+            return Err(SourceMapError::DuplicatePath(duplicate.clone()));
         }
-        if let Some(pair) = user
-            .windows(2)
-            .find(|pair| pair[0].logical_path() == pair[1].logical_path())
+        let prefix_len = combined.len();
+        if prefix_len
+            .checked_add(self.snapshots.len())
+            .is_none_or(|count| count > u32::MAX as usize)
         {
-            return Err(SourceMapError::DuplicatePath(
-                pair[0].data.logical_path.clone(),
-            ));
+            return Err(SourceMapError::UnknownFile(SourceFileId::new(u32::MAX)));
         }
-        let mut combined = combined;
-        combined.extend(user);
-        self.reindex(combined)
+
+        combined.append(&mut self.snapshots);
+        combined[prefix_len..].sort_by(|a, b| a.data.logical_path.cmp(&b.data.logical_path));
+        self.path_index = Self::index_paths(&combined);
+        self.snapshots = combined;
+        Ok(())
     }
 
     /// 按逻辑路径查找稳定文件 ID。
@@ -1415,6 +1407,40 @@ mod tests {
             Err(SourceMapError::DuplicatePath("src/main.gg".to_owned()))
         );
         assert_eq!(map.snapshots().len(), 3);
+    }
+
+    #[test]
+    fn rejected_builtin_prefix_preserves_file_ids_spans_and_retry_order() {
+        let mut map = SourceMap::new(vec![snapshot("user/z.gg", "茶\nend")]).unwrap();
+        let file = map.file_id("user/z.gg").unwrap();
+        let span = map.span(file, 4, 7, ExpansionId::ROOT).unwrap();
+        map.push_snapshot(snapshot("user/a.gg", "added last"))
+            .unwrap();
+        let original = map.clone();
+        for (first, second, duplicate) in [
+            ("std/b.gg", "std/b.gg", "std/b.gg"),
+            ("user/z.gg", "user/a.gg", "user/a.gg"),
+        ] {
+            assert_eq!(
+                map.prepend_builtin_prefix([snapshot(first, "one"), snapshot(second, "two")]),
+                Err(SourceMapError::DuplicatePath(duplicate.to_owned()))
+            );
+            assert_eq!(map, original);
+            assert_eq!(map.restore_span(&span).unwrap(), span);
+            assert_eq!(map.snapshot(file).unwrap().content(), "茶\nend");
+        }
+
+        map.prepend_builtin_prefix([snapshot("std/z.gg", "z"), snapshot("std/a.gg", "a")])
+            .unwrap();
+        assert_eq!(map.table(), original.table());
+        for (index, path) in ["std/z.gg", "std/a.gg", "user/a.gg", "user/z.gg"]
+            .into_iter()
+            .enumerate()
+        {
+            let id = map.file_id(path).unwrap();
+            assert_eq!(id.index(), index);
+            assert_eq!(map.snapshot(id).unwrap().logical_path(), path);
+        }
     }
 
     #[test]
