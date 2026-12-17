@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ParsedModule;
 use crate::ast::{
-    AstRange, AttrKind, Attribute, Field, Item, ItemId, ItemKind, StructBody, TyKind, UseTreeKind,
-    Variant, VariantKind, Visibility,
+    AstRange, AttrKind, Attribute, Field, Item, ItemId, ItemKind, StructBody, TyKind, UseItem,
+    UseTreeKind, Variant, VariantKind, Visibility,
 };
 use crate::attr::{self, LintLevel};
 use crate::diagnostics::{Diagnostic, DiagnosticCode, Severity};
@@ -356,13 +356,7 @@ fn append_reexports(
         }
         UseTreeKind::Brace { path, items } => {
             let prefix = source.signature(&module.arena.paths[path.0 as usize].span);
-            for (offset, member) in items.as_slice(&module.arena.use_items).iter().enumerate() {
-                if !module
-                    .configured
-                    .use_item_active(items.start as usize + offset)
-                {
-                    continue;
-                }
+            for member in active_use_items(module, items) {
                 let original = text(member.name);
                 let name = text(member.alias.unwrap_or(member.name));
                 let signature = if member.alias.is_some() {
@@ -482,6 +476,23 @@ fn field_doc(module: &ParsedModule, source: &DocSource<'_>, field: &Field) -> Op
             .line(),
         members: Vec::new(),
     })
+}
+
+/// API 文档、文档测试与其隐式导入按相同顺序取分组内启用的成员。
+pub fn active_use_items(
+    module: &ParsedModule,
+    items: AstRange<UseItem>,
+) -> impl Iterator<Item = &UseItem> {
+    items
+        .as_slice(&module.arena.use_items)
+        .iter()
+        .enumerate()
+        .filter_map(move |(offset, member)| {
+            module
+                .configured
+                .use_item_active(items.start as usize + offset)
+                .then_some(member)
+        })
 }
 
 /// 字段的 cfg 位以整个 arena 的下标登记，不能从当前声明的第一个字段重新计数。

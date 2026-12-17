@@ -1,0 +1,37 @@
+//! 分组导入文档测试。
+#[allow(unused)]
+use std.test.{
+    /// ```gugu
+    /// std.test.assert(true)
+    /// ```
+    assert_ne as private_ne,
+}
+
+/// 整组说明只收集一次，未单写文档的成员不会让它重复。
+/// ```gugu
+/// verify(true)
+/// ```
+pub use std.test.{
+    /// ```gugu
+    /// verify(1 == 1)
+    /// ```
+    assert as verify,
+    /// ```gugu
+    /// disabled_member()
+    /// ```
+    #[cfg(false)]
+    assert_ne as hidden,
+    /// ```
+    /// fn main() { same(4, 4) }
+    /// ```
+    assert_eq as same,
+    assert_ne as different,
+}
+
+#[cfg(false)]
+pub use std.test.{
+    /// ```gugu
+    /// disabled_group()
+    /// ```
+    assert as disabled,
+}

@@ -17,7 +17,7 @@ use gugu_sema::{
         UseTreeKind, VariantKind, Visibility,
     },
     cfg::CfgContext,
-    docs::{CodeFence, active_fields, active_variants, attribute_doc_line},
+    docs::{CodeFence, active_fields, active_use_items, active_variants, attribute_doc_line},
     modules::{parse_module, parse_module_in_expansion},
     token::TokenKind,
 };
@@ -511,6 +511,11 @@ fn invalid(message: &str, span: &Span) -> Diagnostic {
 fn visit_item_docs(module: &ParsedModule, item: &Item, mut visit: impl FnMut(AstRange<Attribute>)) {
     visit(item.attributes);
     match &item.kind {
+        ItemKind::Use(UseTreeKind::Brace { items, .. }) => {
+            for member in active_use_items(module, *items) {
+                visit(member.attributes);
+            }
+        }
         ItemKind::Struct {
             body: StructBody::Newtype(field),
             ..
@@ -668,13 +673,8 @@ fn visit_doctest_bindings<'a>(module: &'a ParsedModule, mut visit: impl FnMut(&I
                 }
             }
             ItemKind::Use(UseTreeKind::Brace { items, .. }) => {
-                for (offset, member) in items.as_slice(&module.arena.use_items).iter().enumerate() {
-                    if module
-                        .configured
-                        .use_item_active(items.start as usize + offset)
-                    {
-                        add(member.alias.unwrap_or(member.name));
-                    }
+                for member in active_use_items(module, items) {
+                    add(member.alias.unwrap_or(member.name));
                 }
             }
             _ => {

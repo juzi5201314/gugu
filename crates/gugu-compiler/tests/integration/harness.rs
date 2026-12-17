@@ -179,6 +179,26 @@ fn doctests_import_active_reexports_without_shadowing_program_bindings() {
 }
 
 #[test]
+fn doctests_collect_enabled_use_members_once_in_source_order() {
+    let request = CompileRequest::single_file_test(
+        "main.gg",
+        include_str!("../fixtures/harness_doc_use_members.gg"),
+        TargetName::X86_64Linux,
+    );
+    let output = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS).compile_sema_for_test(request);
+    assert!(output.is_success(), "{:?}", output.diagnostics().items());
+    assert_eq!(
+        names_table(&generated(&output, "__gugu_harness")),
+        [
+            "doctest:main:11:1",
+            "doctest:main:15:2",
+            "doctest:main:24:3",
+            "doctest:main:4:0",
+        ]
+    );
+}
+
+#[test]
 fn doctest_member_collection_preserves_source_order_and_skips_disabled_members() {
     let request = CompileRequest::single_file_test(
         "main.gg",
