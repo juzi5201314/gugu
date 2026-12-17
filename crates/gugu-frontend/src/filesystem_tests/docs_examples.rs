@@ -278,6 +278,9 @@ doc_example_groups! {
     guide_values_handles {
         "guide/values-handles.md": 1..=4;
     }
+    guide_bounded_heap {
+        "guide/values-handles.md": 5..=5;
+    }
     reference_cheatsheet {
         "reference/syntax-cheatsheet.md": 1..=3;
     }

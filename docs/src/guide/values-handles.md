@@ -118,3 +118,57 @@ fn write_greeting(path: Path) Result[(), Error] {
 | 共享同一个可变集合 | 按值传 `Vec[T]` |
 | 递归结构 | `&T` 或句柄字段 |
 | 外部代码可见的缓冲 | `std.mem.pin` 或非移动拷贝 |
+
+## 用堆维护最小的三项 {#bounded-heap}
+
+要从一串输入中保留最小的三项，可以先用前三项建一个最大堆。堆顶是当前候选中最大的值；`push_pop` 每次淘汰新值和堆顶中较大的一项，不改变堆长，也不必把所有输入存下来。
+
+下面的 `keep_smallest` 按值接收堆句柄，仍修改调用者的堆。之前创建的迭代器则保留最初三项的快照。要让较小的优先级先出队，可以给元素套上 `Reverse`，继续使用同一个 `BinaryHeap` 类型。
+
+```gugu
+//! 用固定大小的堆筛选输入，并对比别名与快照。
+use std.cmp.{Reverse}
+use std.collections.{BinaryHeap}
+use std.io
+
+fn keep_smallest(heap: BinaryHeap[int], candidates: &[int]) {
+    for candidate in candidates {
+        _ = heap.push_pop(candidate)
+    }
+}
+
+fn main() {
+    let first = [8, 3, 10]
+    let heap = BinaryHeap[int]::from_slice(&first)
+    let original = heap.iter()
+    let more = [6, 2, 2, 12]
+    keep_smallest(heap, &more)
+    while let Some(value) = heap.pop() {
+        io.println(value)
+    }
+
+    let total = 0
+    for value in original {
+        total += value
+    }
+    io.println("旧快照合计: ", total)
+
+    let ready = BinaryHeap[Reverse[int]]::new()
+    ready.push(Reverse[int]::new(8))
+    ready.push(Reverse[int]::new(3))
+    if let Some(next) = ready.pop() {
+        io.println("先出队: ", next.value)
+    }
+}
+```
+
+<!-- docs-example: output -->
+```text
+3
+2
+2
+旧快照合计: 21
+先出队: 3
+```
+
+保留下来的是 `2`、`2`、`3`，从最大堆弹出时是降序；`Reverse[int]` 则让最后一个队列先返回 `3`，原值仍通过 `value` 读取。

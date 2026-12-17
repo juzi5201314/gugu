@@ -620,7 +620,7 @@ Vec、Deque、BinaryHeap、LinkedList、BitSet、SmallVec 和全部 Map/Set 都�
 
 `BinaryHeap[T].replace_top(value: T) -> Option[T]` 在非空时返回原先的最大元素并纳入 `value`，长度不变。若 `value` 小于其余某项，则新的堆顶是剩余元素中的最大值。空堆返回 `None` 且不插入。非空时只需沿一条堆路径恢复顺序，比较次数为 O(log len)；单元素堆无需比较。等序元素仍分别保留。别名能看到替换结果，既有快照保持原内容。
 
-`BinaryHeap[T].push_pop(value: T) -> T` 返回 `value` 和原堆顶中较大的元素，堆长不变。空堆直接返回 `value`；`value` 严格大于堆顶时只比较一次并返回它，不修改堆。否则返回原堆顶并纳入 `value`，包括两者等序时，此时至多沿一条堆路径恢复顺序。别名观察更新，已有迭代器仍读取先前快照。比如维护包含三个最小值的堆时，可对后续元素调用 `push_pop` 并丢弃返回的较大值。
+`BinaryHeap[T].push_pop(value: T) -> T` 返回 `value` 和原堆顶中较大的元素，堆长不变。空堆直接返回 `value`；`value` 严格大于堆顶时只比较一次并返回它，不修改堆。否则返回原堆顶并纳入 `value`，包括两者等序时，此时至多沿一条堆路径恢复顺序。别名观察更新，已有迭代器仍读取先前快照。完整示例见[用堆维护最小的三项](../guide/values-handles.md#bounded-heap)。
 
 `BitSet` 保存非负 int，提供 `new`、`len`、`is_empty`、`contains(value)`、`insert(value) -> bool`、`remove(value) -> bool`、`clear` 与 `iter`。len 是元素数；插入新元素、删除已有元素分别返回 true。负数查询/删除返回 false，插入负数 panic；迭代严格升序且保持创建时快照。迭代只需扫描到快照中最大的成员，不受曾插入又删除的更大键影响；空快照立即结束。耗尽后重复调用 `next()` 仍返回 `None`。Deque、BinaryHeap、BitSet 均实现 IntoIter。
 
