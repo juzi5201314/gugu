@@ -424,7 +424,7 @@ impl<'a> Lexer<'a> {
                         self.pos = decoded.next;
                     }
                     Err(error) => {
-                        self.report_escape(error);
+                        self.report_escape(error, b'"');
                         return;
                     }
                 }
@@ -448,7 +448,7 @@ impl<'a> Lexer<'a> {
             match scan_escape(self.source, self.pos, byte_char, true) {
                 Ok(decoded) => (decoded.next, decoded.utf8_len),
                 Err(error) => {
-                    self.report_escape(error);
+                    self.report_escape(error, b'\'');
                     return;
                 }
             }
@@ -627,7 +627,7 @@ impl<'a> Lexer<'a> {
                 match scan_escape(self.source, self.pos, false, true) {
                     Ok(decoded) => self.pos = decoded.next,
                     Err(error) => {
-                        self.report_escape(error);
+                        self.report_escape(error, b'"');
                         return;
                     }
                 }
@@ -735,16 +735,26 @@ impl<'a> Lexer<'a> {
         self.push(TokenKind::FStringInterpClose, close, self.pos, None);
     }
 
-    fn report_escape(&mut self, error: EscapeError) {
+    fn report_escape(&mut self, error: EscapeError, delimiter: u8) {
         self.error(error.start, error.end, error.code, error.message);
         self.pos = error.end.max(self.pos);
-        while self.pos < self.bytes.len()
-            && !matches!(self.bytes[self.pos], b'"' | b'\'' | b'\n' | b'\r')
-        {
+        while let Some(&byte) = self.bytes.get(self.pos) {
+            if matches!(byte, b'\n' | b'\r') {
+                break;
+            }
             self.pos += 1;
-        }
-        if matches!(self.bytes.get(self.pos), Some(b'"' | b'\'')) {
-            self.pos += 1;
+            if byte == delimiter {
+                break;
+            }
+            // 另一种引号只是正文，已经转义的引号也不是字面量的结尾。
+            if byte == b'\\'
+                && self
+                    .bytes
+                    .get(self.pos)
+                    .is_some_and(|&next| next == b'\\' || next == delimiter)
+            {
+                self.pos += 1;
+            }
         }
         self.push(TokenKind::Error, error.start, self.pos, None);
     }

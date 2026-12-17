@@ -156,7 +156,7 @@ pub(super) fn scan_escape(
     if kind == b'u' {
         return scan_unicode_escape(source, slash, allow_unicode);
     }
-    let end = slash + 1 + utf8_len_at(bytes, slash + 1);
+    let end = escape_error_end(source, slash + 1, 1);
     Err(EscapeError {
         code: DiagnosticCode::LexInvalidEscape,
         start: slash,
@@ -179,21 +179,13 @@ fn scan_hex_escape(
         });
     }
     let bytes = source.as_bytes();
-    let hi = bytes.get(slash + 2).copied();
-    let lo = bytes.get(slash + 3).copied();
+    let hi = bytes.get(slash + 2).copied().and_then(from_hex);
+    let lo = bytes.get(slash + 3).copied().and_then(from_hex);
     let (Some(hi), Some(lo)) = (hi, lo) else {
         return Err(EscapeError {
             code: DiagnosticCode::LexInvalidEscape,
             start: slash,
-            end: source.len().min(slash + 4),
-            message: "\\x 转义必须恰好两位十六进制",
-        });
-    };
-    let (Some(hi), Some(lo)) = (from_hex(hi), from_hex(lo)) else {
-        return Err(EscapeError {
-            code: DiagnosticCode::LexInvalidEscape,
-            start: slash,
-            end: slash + 4,
+            end: escape_error_end(source, slash + 2, 2),
             message: "\\x 转义必须恰好两位十六进制",
         });
     };
@@ -224,7 +216,7 @@ fn scan_unicode_escape(
         return Err(EscapeError {
             code: DiagnosticCode::LexInvalidEscape,
             start: slash,
-            end: (slash + 3).min(source.len()),
+            end: escape_error_end(source, slash + 2, 1),
             message: "Unicode 转义必须写成 \\u{HEX}",
         });
     }
@@ -288,10 +280,14 @@ fn from_hex(byte: u8) -> Option<u8> {
     }
 }
 
-fn utf8_len_at(bytes: &[u8], offset: usize) -> usize {
-    match bytes.get(offset) {
-        Some(byte) if byte.is_ascii() => 1,
-        Some(&byte) => byte.leading_ones() as usize,
-        None => 0,
+/// 误写的转义后缀也可能是多字节字符。按标量截取，分隔符与换行留给词法恢复。
+fn escape_error_end(source: &str, start: usize, limit: usize) -> usize {
+    let mut end = start;
+    for ch in source[start..].chars().take(limit) {
+        if matches!(ch, '\'' | '"' | '\\' | '\r' | '\n') {
+            break;
+        }
+        end += ch.len_utf8();
     }
+    end
 }

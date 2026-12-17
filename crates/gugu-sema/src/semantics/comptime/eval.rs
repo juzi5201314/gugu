@@ -39,7 +39,7 @@ mod tests;
 
 /// ParseSource query 的 schema 版本。语法判定或返回给脚本的错误位置变化时递增；
 /// 源码宏展开键也依赖此版本，避免命中旧展开后跳过新版解析。
-pub const PARSE_SOURCE_SCHEMA_VERSION: u32 = 8;
+pub const PARSE_SOURCE_SCHEMA_VERSION: u32 = 9;
 
 /// 单次求值的确定性资源边界，由 compiler profile 固定并进入编译输入。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -380,6 +380,47 @@ fn attribute_name_lists_suggest_a_unique_unwritten_name_without_accepting_it() {
 }
 
 #[test]
+fn invalid_escapes_keep_scalar_spans_and_resume_after_the_matching_quote() {
+    for (literal, marked) in [
+        (r#"b"\x茶""#, r"\x茶"),
+        (r#"c"\xA🍊""#, r"\xA🍊"),
+        (r#"b'\x茶'"#, r"\x茶"),
+        (r#""\u茶""#, r"\u茶"),
+        (r#"b"\x""#, r"\x"),
+        (r#"b'\xA'"#, r"\xA"),
+        (r#""\u""#, r"\u"),
+        (r#""\q'no""#, r"\q"),
+        (r#""\q\"no""#, r"\q"),
+        (r#"f"\q\"no""#, r"\q"),
+        (r#"'\q"no'"#, r"\q"),
+    ] {
+        let source = format!("/* 橘🍊 */ {literal} + 42\r\n1foo");
+        let snapshot = SourceSnapshot::from_str("lex.gg", &source).unwrap();
+        let map = SourceMap::new(vec![snapshot.clone()]).unwrap();
+        let lexed = lex(&snapshot, &map, map.file_id("lex.gg").unwrap());
+        assert_eq!(lexed.diagnostics.len(), 2, "{literal}");
+        let first = &lexed.diagnostics[0];
+        assert_eq!(first.code(), DiagnosticCode::LexInvalidEscape);
+        let span = first.span().unwrap();
+        assert_eq!(&source[span.start() as usize..span.end() as usize], marked);
+        assert_eq!(
+            span.column() as usize,
+            source[..source.find('\\').unwrap()].chars().count() + 1
+        );
+        let second = &lexed.diagnostics[1];
+        assert_eq!(second.code(), DiagnosticCode::LexInvalidNumeric);
+        assert_eq!(second.span().unwrap().line(), 2);
+        let tokens = &lexed.buffer.tokens;
+        assert!(tokens.iter().any(|t| t.kind == TokenKind::Plus));
+        assert!(
+            tokens
+                .iter()
+                .any(|t| t.kind == TokenKind::Int && t.text(&source) == "42")
+        );
+    }
+}
+
+#[test]
 fn invalid_escapes_and_c_string_nul() {
     let (_, codes) = lex_source(r#""\q""#);
     assert_eq!(codes, [DiagnosticCode::LexInvalidEscape]);

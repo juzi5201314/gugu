@@ -131,7 +131,7 @@ query kind 使用固定 `u16` 编号和独立 schema 版本。表中编号和名
 | 18 | `RuntimeMetadata` | closed-world type/instance set + late table | metadata sections |
 | 19 | `PlanImage` | target + roots + fragments + late table | 镜像布局与重定位计划 |
 | 20 | `EmitImage` | image plan fingerprint | 最终镜像 |
-| 21 | `ParseSource` | 生成源码指纹 + source slot（schema 8） | 解析成功或脚本可读的语法错误与字节偏移 |
+| 21 | `ParseSource` | 生成源码指纹 + source slot（schema 9） | 解析成功或脚本可读的语法错误与字节偏移 |
 | 22 | `ExpandSourceMacro` | stable macro call + round + source slot + script inputs + `ParseSource` schema（域 `gugu-expand-macro-input-v2`） | generated source/fragment + expansion record |
 | 23 | `FunctionAnalysisSummary` | `MonoKey` + analysis policy + world 输入（schema 5） | completed SCC 中的函数摘要投影 |
 | 24 | `WholeProgramAnalysis` | closed-world instance graph + analysis policy + late table（schema 7，输入含冻结 HIR 指纹、generic GIR 指纹与实例图/late 指纹） | 排序摘要、world-local 证明事实与按调用闭包传播的预算耗尽 owner 表 |

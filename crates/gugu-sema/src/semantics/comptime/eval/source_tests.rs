@@ -77,6 +77,14 @@ fn initializer(module: &ParsedModule, name: &str) -> ExprId {
 }
 
 #[test]
+fn source_fragment_reports_the_invalid_escape_byte_after_multibyte_text() {
+    let text = r#"/* 茶 */ b"\x🍊""#;
+    let (message, offset) = validate_source_fragment(text, SourceSlot::Expression).unwrap_err();
+    assert!(message.contains("十六进制"));
+    assert_eq!(offset as usize, text.find('\\').unwrap());
+}
+
+#[test]
 fn imported_source_queries_evaluate_in_early_const_and_source_expand() {
     for (imports, file, line, column) in [
         ("use std.src.{file, line, column}", "file", "line", "column"),
