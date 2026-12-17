@@ -1,6 +1,6 @@
 //! 依赖树是锁图的只读视图；文本与 JSON 按同一方向查询相邻包。
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, btree_map::Entry},
     path::Path,
 };
 
@@ -107,44 +107,79 @@ struct Visit {
 impl<'a> Visits<'a> {
     fn record(&mut self, id: &'a PackageId, depth: Option<u32>) -> Visit {
         let remaining = depth.unwrap_or(u32::MAX);
-        let previous = self.remaining.get(id).copied();
-        let extends = previous.is_none_or(|known| remaining > known);
-        if extends {
-            self.remaining.insert(id, remaining);
-        }
+        let (repeated, extends) = match self.remaining.entry(id) {
+            Entry::Vacant(entry) => {
+                entry.insert(remaining);
+                (false, true)
+            }
+            Entry::Occupied(mut entry) => {
+                let extends = remaining > *entry.get();
+                if extends {
+                    entry.insert(remaining);
+                }
+                (true, extends)
+            }
+        };
         Visit {
-            repeated: previous.is_some(),
+            repeated,
             truncated: remaining == 0,
             expand: extends && remaining != 0,
         }
     }
 }
 
-fn print_tree<'a>(
+fn visit_text_node<'a>(
     tree: &Tree<'a>,
     id: &'a PackageId,
     depth: Option<u32>,
-    prefix: &str,
+    prefix: &mut String,
     last: bool,
     visits: &mut Visits<'a>,
+    line: &mut impl FnMut(&str, &str, &PackageId),
 ) {
     let marker = if last { "└── " } else { "├── " };
-    println!("{prefix}{marker}{id}");
+    line(prefix, marker, id);
     if !visits.record(id, depth).expand {
         return;
     }
     let next_depth = depth.map(|d| d.saturating_sub(1));
     let children = tree.children(id);
-    let child_prefix = format!("{prefix}{}   ", if last { " " } else { "│" });
+    if children.is_empty() {
+        return;
+    }
+    // 只保留当前路径的前缀；回到父节点时按原字节长度恢复。
+    let parent_len = prefix.len();
+    prefix.push_str(if last { "    " } else { "│   " });
     let count = children.len();
     for (index, child) in children.iter().enumerate() {
-        print_tree(
+        visit_text_node(
             tree,
             child,
             next_depth,
-            &child_prefix,
+            prefix,
             index + 1 == count,
             visits,
+            line,
+        );
+    }
+    prefix.truncate(parent_len);
+}
+
+fn visit_text_lines(
+    tree: &Tree<'_>,
+    depth: Option<u32>,
+    mut line: impl FnMut(&str, &str, &PackageId),
+) {
+    let mut prefix = String::new();
+    for id in &tree.roots {
+        visit_text_node(
+            tree,
+            id,
+            depth,
+            &mut prefix,
+            true,
+            &mut Visits::default(),
+            &mut line,
         );
     }
 }
@@ -230,10 +265,9 @@ pub(crate) fn run_tree(
     };
     match format {
         OutputFormat::Text => {
-            for id in &tree.roots {
-                let mut visits = Visits::default();
-                print_tree(&tree, id, depth, "", true, &mut visits);
-            }
+            visit_text_lines(&tree, depth, |prefix, marker, id| {
+                println!("{prefix}{marker}{id}");
+            });
         }
         OutputFormat::Json => emit_event("package-tree", tree_payload(&tree, depth)),
         OutputFormat::JsonDiagnosticShort => {}
@@ -244,6 +278,7 @@ pub(crate) fn run_tree(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fmt::Write as _;
 
     fn lock_id(name: &str) -> PackageId {
         PackageId::new(
@@ -354,6 +389,52 @@ mod tests {
         }
         let empty = Tree::reverse(&lock, None, true).unwrap();
         assert_eq!(tree_payload(&empty, None), json!({ "roots": [] }));
+    }
+
+    #[test]
+    fn text_tree_restores_branch_prefixes_and_restarts_each_root() {
+        let [a, b, left, right, shared, tip, lone] =
+            ["a", "b", "left", "right", "shared", "tip", "lone"].map(lock_id);
+        let lock = LockGraph {
+            version: 1,
+            packages: vec![
+                package(
+                    &a,
+                    &[("left", &left), ("right", &right), ("shared", &shared)],
+                ),
+                package(&b, &[("shared", &shared)]),
+                package(&left, &[("shared", &shared)]),
+                package(&right, &[("lone", &lone)]),
+                package(&shared, &[("tip", &tip)]),
+                package(&tip, &[]),
+                package(&lone, &[]),
+            ],
+        };
+        let tree = Tree::forward(
+            &lock,
+            Path::new("ws"),
+            [Path::new("ws/a"), Path::new("ws/b")],
+        );
+        let mut text = String::new();
+        visit_text_lines(&tree, Some(2), |prefix, marker, id| {
+            writeln!(text, "{prefix}{marker}{id}").unwrap();
+        });
+        assert_eq!(
+            text,
+            format!(
+                "└── {a}\n\
+                 {p}├── {left}\n\
+                 {p}│   └── {shared}\n\
+                 {p}├── {right}\n\
+                 {p}│   └── {lone}\n\
+                 {p}└── {shared}\n\
+                 {p}{p}└── {tip}\n\
+                 └── {b}\n\
+                 {p}└── {shared}\n\
+                 {p}{p}└── {tip}\n",
+                p = "    "
+            )
+        );
     }
 
     #[test]
