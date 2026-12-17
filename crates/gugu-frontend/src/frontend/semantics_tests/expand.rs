@@ -395,6 +395,19 @@ fn action_key_is_sensitive_to_generated_text() {
 }
 
 #[test]
+fn configured_block_tails_agree_in_source_and_generated_fragments() {
+    assert!(accepts(include_str!("fixtures/cfg_block_tails.gg")));
+    rejects_with(
+        "fn answer() int { 8\n #[cfg(false)] 42 }\nfn main() { _ = answer() }",
+        DiagnosticCode::InvalidExpression,
+    );
+    rejects_with(
+        "fn main() { #[cfg(true)] unavailable() }",
+        DiagnosticCode::InvalidType,
+    );
+}
+
+#[test]
 fn generated_item_imports_resolve_after_splicing_and_require_a_final_target() {
     let queries = crate::QueryEngine::new();
     let facade = "pub use provider.{get as fetch}";

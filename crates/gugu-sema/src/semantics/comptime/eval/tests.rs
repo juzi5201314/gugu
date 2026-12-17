@@ -10,13 +10,13 @@ fn evaluate_last_constant(source: &str) -> Result<ConstantValue, Diagnostic> {
     let snapshot = sources.snapshot(file).expect("源码快照存在");
     let mut lexed = crate::lex(snapshot, &sources, file);
     assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = crate::parse(source, &sources, file, &mut lexed.buffer);
+    let mut parsed = crate::parse(source, &sources, file, &mut lexed.buffer);
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
     let configured = crate::cfg::configure(
         snapshot,
         &sources,
         &parsed.file,
-        &parsed.arena,
+        &mut parsed.arena,
         &lexed.buffer,
         &CfgContext::target_only(TargetName::X86_64Linux),
     )
@@ -57,6 +57,7 @@ fn evaluate_last_constant(source: &str) -> Result<ConstantValue, Diagnostic> {
 #[test]
 fn removed_statements_do_not_execute_in_constant_blocks() {
     for (body, expected) in [
+        ("{ #[cfg(false)] unavailable() }\n 42", 42),
         ("let n = 3\n #[cfg(false)] n = 9\n n", 3),
         ("let n = 3\n #[cfg(true)] n = 9\n n", 9),
         ("#[cfg(false)] return 9\n 3", 3),

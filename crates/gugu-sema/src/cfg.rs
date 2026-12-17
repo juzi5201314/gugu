@@ -296,11 +296,11 @@ pub fn configure(
     snapshot: &SourceSnapshot,
     source_map: &SourceMap,
     file: &AstFile,
-    arena: &AstArena,
+    arena: &mut AstArena,
     tokens: &TokenBuffer,
     context: &CfgContext,
 ) -> Result<ConfiguredAst, Vec<Diagnostic>> {
-    configure_roots(
+    let configured = configure_roots(
         snapshot,
         source_map,
         file.source,
@@ -310,19 +310,20 @@ pub fn configure(
         ExpansionId::ROOT,
         CfgRoots::File(file),
         |_| 0,
-    )
+    )?;
+    Ok(configured.finish(arena))
 }
 
 /// 对生成片段执行 cfg 裁项。宿主已追加片段的语法与记号，尚未合并它的活动位图。
 pub fn configure_fragment(
-    module: &crate::ParsedModule,
+    module: &mut crate::ParsedModule,
     source_map: &SourceMap,
     file: crate::source::SourceFileId,
     context: &CfgContext,
     expansion: ExpansionId,
     roots: CfgRoots<'_>,
 ) -> Result<ConfiguredAst, Vec<Diagnostic>> {
-    configure_roots(
+    let configured = configure_roots(
         source_map.snapshot(file).expect("已注册的片段快照"),
         source_map,
         file,
@@ -332,7 +333,26 @@ pub fn configure_fragment(
         expansion,
         roots,
         |lowered| super::attr::forbidden_at_call(module, source_map, expansion, lowered),
-    )
+    )?;
+    Ok(configured.finish(&mut module.arena))
+}
+
+struct ConfiguredRoots {
+    active: ConfiguredAst,
+    removed_tails: Vec<ExprId>,
+}
+
+impl ConfiguredRoots {
+    // tail 不在语句列表里。只断开被裁掉的可选引用，保留表达式编号与原始记号。
+    fn finish(self, arena: &mut AstArena) -> ConfiguredAst {
+        for block in self.removed_tails {
+            let ExprKind::Block { tail, .. } = &mut arena.exprs[block.0 as usize].kind else {
+                unreachable!("只有块能登记待移除的尾表达式")
+            };
+            *tail = None;
+        }
+        self.active
+    }
 }
 
 #[expect(
@@ -349,8 +369,9 @@ fn configure_roots(
     expansion: ExpansionId,
     roots: CfgRoots<'_>,
     inherited_forbid: impl FnOnce(u16) -> u16,
-) -> Result<ConfiguredAst, Vec<Diagnostic>> {
+) -> Result<ConfiguredRoots, Vec<Diagnostic>> {
     let mut diagnostics = Vec::new();
+    let mut removed_tails = Vec::new();
     let (inner_attributes, walk) = match &roots {
         CfgRoots::File(file) => (file.inner_attributes, Roots::File(file)),
         CfgRoots::Items {
@@ -395,6 +416,7 @@ fn configure_roots(
             tokens,
             context,
             configured: &mut configured,
+            removed_tails: &mut removed_tails,
             diagnostics: &mut diagnostics,
             file,
             expansion,
@@ -439,7 +461,10 @@ fn configure_roots(
         );
     }
     if diagnostics.is_empty() {
-        Ok(configured)
+        Ok(ConfiguredRoots {
+            active: configured,
+            removed_tails,
+        })
     } else {
         Err(diagnostics)
     }
@@ -461,6 +486,7 @@ struct Configurator<'a> {
     tokens: &'a TokenBuffer,
     context: &'a CfgContext,
     configured: &'a mut ConfiguredAst,
+    removed_tails: &'a mut Vec<ExprId>,
     diagnostics: &'a mut Vec<Diagnostic>,
     file: crate::source::SourceFileId,
     expansion: ExpansionId,
@@ -678,11 +704,11 @@ impl Configurator<'_> {
             }
             return false;
         }
-        self.expr_children(expr.kind);
+        self.expr_children(expr_id, expr.kind);
         true
     }
 
-    fn expr_children(&mut self, kind: ExprKind) {
+    fn expr_children(&mut self, id: ExprId, kind: ExprKind) {
         match kind {
             ExprKind::Path(path) => self.path(path),
             ExprKind::Paren(expr)
@@ -707,8 +733,10 @@ impl Configurator<'_> {
                 for &stmt in stmts.as_slice(&self.arena.stmt_ids) {
                     self.stmt(stmt);
                 }
-                if let Some(tail) = tail {
-                    self.expr(tail, true);
+                if let Some(tail) = tail
+                    && !self.expr(tail, true)
+                {
+                    self.removed_tails.push(id);
                 }
             }
             ExprKind::If {

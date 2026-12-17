@@ -165,7 +165,7 @@ pub fn parse_module_in_expansion(
         return Err(lexed.diagnostics);
     }
     let mut tokens = lexed.buffer;
-    let parsed =
+    let mut parsed =
         parse::parse_in_expansion(snapshot.content(), source_map, file, expansion, &mut tokens);
     if !parsed.diagnostics.is_empty() {
         return Err(parsed.diagnostics);
@@ -174,7 +174,7 @@ pub fn parse_module_in_expansion(
         snapshot,
         source_map,
         &parsed.file,
-        &parsed.arena,
+        &mut parsed.arena,
         &tokens,
         cfg,
     )?;

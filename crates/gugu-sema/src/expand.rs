@@ -984,7 +984,7 @@ fn splice_ast(
             };
             let n = stmts.len();
             let is_last = at + 1 == range_start + range_len;
-            if let Some(tail) = tail {
+            if let Some(tail) = tail.filter(|&id| module.configured.expr_active(id)) {
                 if is_last && block_tail_is_none(module, block) {
                     set_block_tail(module, block, tail);
                 } else {

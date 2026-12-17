@@ -22,6 +22,22 @@ fn configured_module(
 }
 
 #[test]
+fn only_disabled_optional_tails_are_detached() {
+    let source = "fn f() { #[cfg(false)] missing() }\nfn g() int { #[cfg(true)] 42 }";
+    let parsed = module(source).unwrap();
+    let bodies = parsed.arena.fns.iter().map(|f| {
+        let FnBody::Block(id) = f.body else {
+            panic!("预期函数块")
+        };
+        let ExprKind::Block { tail, .. } = parsed.arena.exprs[id.0 as usize].kind else {
+            panic!("预期块表达式")
+        };
+        tail.is_some()
+    });
+    assert_eq!(bodies.collect::<Vec<_>>(), [false, true]);
+}
+
+#[test]
 fn nested_predicates_compare_decoded_feature_and_custom_values() {
     let context = CfgContext::new(
         TargetName::X86_64Linux,

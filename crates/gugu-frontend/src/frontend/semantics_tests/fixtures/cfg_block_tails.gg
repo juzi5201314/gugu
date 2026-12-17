@@ -1,0 +1,20 @@
+//! 普通块、生成声明和生成语句使用同一种块尾过滤规则。
+comptime source {
+    std.syntax.parse_items("fn generated() { #[cfg(false)] unavailable() }")
+}
+fn enabled() int { #[cfg(true)] 42 }
+fn nested() {
+    if true { #[cfg(false)] unavailable() }
+    #[cfg(false)]
+    std.test.assert_eq(unavailable(), 42)
+}
+fn main() {
+    generated()
+    nested()
+    comptime source {
+        std.syntax.parse_source("#[cfg(false)] unavailable()")
+    }
+    std.test.assert_eq(enabled(), 42)
+    #[cfg(false)]
+    unavailable()
+}

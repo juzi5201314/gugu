@@ -23,13 +23,13 @@ fn with_model(source: &str, test: impl FnOnce(&Model<'_>, &[ParsedModule])) {
             let snapshot = sources.snapshot(file).unwrap();
             let mut lexed = crate::lex(snapshot, &sources, file);
             assert!(lexed.diagnostics.is_empty());
-            let parsed = crate::parse(text, &sources, file, &mut lexed.buffer);
+            let mut parsed = crate::parse(text, &sources, file, &mut lexed.buffer);
             assert!(parsed.diagnostics.is_empty());
             let configured = crate::cfg::configure(
                 snapshot,
                 &sources,
                 &parsed.file,
-                &parsed.arena,
+                &mut parsed.arena,
                 &lexed.buffer,
                 &cfg,
             )

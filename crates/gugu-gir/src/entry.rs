@@ -47,14 +47,12 @@ pub(crate) fn install(
     else {
         unreachable!()
     };
+    let package = module.package.clone();
     let configured = cfg::configure_fragment(
         module,
         sources,
         file,
-        module
-            .package
-            .as_ref()
-            .map_or(context, |package| &package.cfg),
+        package.as_ref().map_or(context, |package| &package.cfg),
         ExpansionId::ROOT,
         cfg::CfgRoots::Items {
             inner_attributes,
