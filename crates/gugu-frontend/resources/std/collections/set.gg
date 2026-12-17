@@ -33,6 +33,11 @@ impl[T: Eq + Hash + StableHash] HashSet[T] {
     pub fn remove(self: &Self, key: &T) bool {
         match self.map.remove(key) { None => false, Some(value) => true }
     }
+    /// 移除并返回集合中与查询键等价的原元素。
+    pub fn take(self: &Self, key: &T) Option[T] {
+        let (stored, _) = self.map.remove_entry(key)?
+        Some(stored)
+    }
     pub fn iter(self: &Self) HashSetIter[T] = HashSetIter { inner: self.map.iter() }
     pub fn for_each_ref[F: Fn(&T)](self: &Self, f: F) {
         self.map.for_each_ref(fn(key: &T, value: &()) { f(key) })
@@ -82,6 +87,11 @@ impl[T: Eq + Hash + StableHash] SecureHashSet[T] {
     }
     pub fn remove(self: &Self, key: &T) bool {
         match self.map.remove(key) { None => false, Some(value) => true }
+    }
+    /// 移除并返回集合中与查询键等价的原元素。
+    pub fn take(self: &Self, key: &T) Option[T] {
+        let (stored, _) = self.map.remove_entry(key)?
+        Some(stored)
     }
     pub fn iter(self: &Self) HashSetIter[T] = HashSetIter { inner: self.map.iter() }
     pub fn for_each_ref[F: Fn(&T)](self: &Self, f: F) {
@@ -145,6 +155,11 @@ impl[T: Ord + StableOrd] BTreeSet[T] {
     }
     pub fn remove(self: &Self, key: &T) bool {
         match self.map.remove(key) { None => false, Some(value) => true }
+    }
+    /// 移除并返回集合中与查询键等价的原元素。
+    pub fn take(self: &Self, key: &T) Option[T] {
+        let (stored, _) = self.map.remove_entry(key)?
+        Some(stored)
     }
     pub fn iter(self: &Self) BTreeSetIter[T] = BTreeSetIter { inner: self.map.iter() }
     pub fn for_each_ref[F: Fn(&T)](self: &Self, f: F) {

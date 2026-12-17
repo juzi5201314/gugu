@@ -1,0 +1,43 @@
+//! 用不同的等价键取走元素，旧快照和相邻元素保持不变。
+use std.collections.{BTreeSet}
+use std.io.{println}
+
+struct Key { id: int, tag: int }
+impl Eq for Key {
+    fn eq(self: &Self, other: &Self) bool = self.id == other.id
+}
+impl Ord for Key {
+    fn cmp(self: &Self, other: &Self) int = Ord::cmp(&self.id, &other.id)
+}
+impl Hash for Key {
+    fn hash(self: &Self, h: &Hasher) { h.write_int(self.id % 2) }
+}
+// 只有编号参与相等、哈希和比较。
+unsafe impl StableHash for Key {}
+unsafe impl StableOrd for Key {}
+
+fn main() {
+    let a = Key { id: 1, tag: 17 }
+    let b = Key { id: 3, tag: 23 }
+    let query = Key { id: 3, tag: 99 }
+    let h = HashSet[Key]::new()
+    let t = BTreeSet[Key]::new()
+    if !h.insert(a) || !t.insert(a) || !h.insert(b) || !t.insert(b) { return }
+    if h.insert(query) || t.insert(query) { return }
+    let hash_alias = h
+    let tree_alias = t
+    let before = h.iter()
+    let sorted = t.iter()
+    let Some(x) = hash_alias.take(&query) else { return }
+    let Some(y) = tree_alias.take(&query) else { return }
+    if x.tag != 23 || y.tag != 23 || h.len() != 1 || t.len() != 1 { return }
+    if h.take(&query).is_some() || t.take(&query).is_some() { return }
+    if !h.contains(&a) || !t.contains(&a) { return }
+    if !h.insert(query) || !t.insert(query) { return }
+    let Some(next) = h.take(&b) else { return }
+    let Some(other) = t.take(&b) else { return }
+    let sum = 0
+    for stored in before { sum += stored.tag }
+    for stored in sorted { sum += stored.tag }
+    println(sum, ":", next.tag, ":", other.tag)
+}

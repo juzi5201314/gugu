@@ -432,6 +432,11 @@ fn removing_entries_returns_stored_keys_and_preserves_old_snapshots() {
 }
 
 #[test]
+fn taking_equivalent_set_elements_returns_the_current_stored_key() {
+    assert_eq!(printed(include_str!("fixtures/set_take.gg")), "80:99:99\n");
+}
+
+#[test]
 fn clear_drops_current_map_and_set_roots_but_not_snapshots_or_entries() {
     assert_eq!(
         printed(include_str!("fixtures/clear_maps.gg")),
@@ -692,6 +697,21 @@ fn collections_maps_sets_and_scoped_views() {
             map.for_each_ref(fn(key: &int, _: &int) {{ _ = alias.remove_entry(key) }})
         }}
 
+        fn case_take_during_visit() {{
+            let set = HashSet[int]::new()
+            let absent = 2
+            _ = set.insert(1)
+            let alias = set
+            set.for_each_ref(fn(_: &int) {{ _ = alias.take(&absent) }})
+        }}
+
+        fn case_ordered_take_during_visit() {{
+            let set = BTreeSet[int]::new()
+            _ = set.insert(1)
+            let alias = set
+            set.for_each_ref(fn(key: &int) {{ _ = alias.take(key) }})
+        }}
+
         fn case_first_during_lookup() {{
             let map = BTreeMap[int, int]::new()
             let one = 1
@@ -728,6 +748,8 @@ fn collections_maps_sets_and_scoped_views() {
             case_clear_during_visit()
             case_remove_entry_during_lookup()
             case_remove_entry_during_visit()
+            case_take_during_visit()
+            case_ordered_take_during_visit()
             case_first_during_lookup()
             case_last_during_visit()
         }}
@@ -772,6 +794,8 @@ fn collections_maps_sets_and_scoped_views() {
         "case_clear_during_visit",
         "case_remove_entry_during_lookup",
         "case_remove_entry_during_visit",
+        "case_take_during_visit",
+        "case_ordered_take_during_visit",
         "case_first_during_lookup",
         "case_last_during_visit",
     ] {

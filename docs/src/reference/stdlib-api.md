@@ -44,9 +44,11 @@
 
 要颠倒全部元素，直接调用 `values.reverse()`。例如对 2、3、4、5 操作后，读到 5、4、3、2。这个方法也适用于 `SmallVec` 和 `Deque`，不需要把结果赋回 `values`。
 
-## 映射：删除时取回原键
+## 映射与集合：删除时取回原键或元素
 
 只要原值时用 `map.remove(&query)`，还需要保存的键时用 `map.remove_entry(&query)`。例如键只按编号比较，原条目记录编号 7、名称“甲”，查询键使用编号 7、名称“乙”，返回的仍是“甲”和当前值。若值类型是 `Option[int]`，`Some((key, None))` 表示删除成功；再次删除才是 `None`。
+
+对 `HashSet`、`SecureHashSet` 或 `BTreeSet`，用 `set.take(&query)` 取走原元素。仍以上面的编号为例，它返回的是存入的“甲”，再次查找返回 `None`。不删除时用 `get`；只关心是否删除成功时用 `remove`。
 
 ## 有序集合：查看或取走两端
 
