@@ -281,6 +281,14 @@ fn ordered_extrema_preserve_ties_and_compare_only_once() {
 }
 
 #[test]
+fn reverse_order_swaps_comparison_inputs_and_preserves_equality() {
+    check_order(
+        include_str!("fixtures/reverse_order.gg"),
+        b"true:true:true:3\ntrue:false:5:6\n29:0:1\n-17:1:1\n1\n",
+    );
+}
+
+#[test]
 fn comparison_operands_share_literal_constraints_before_dispatch() {
     check_order(
         include_str!("fixtures/comparison_literals.gg"),

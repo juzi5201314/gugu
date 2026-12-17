@@ -9,3 +9,20 @@ pub fn max[T: Ord](left: T, right: T) T = if left > right { left } else { right 
 /// 只比较一次，按非降序返回二者；相等时保持输入顺序。
 pub fn min_max[T: Ord](left: T, right: T) (T, T) =
     if left > right { (right, left) } else { (left, right) }
+
+/// 保留载荷和相等关系，只把载荷的比较次序反转。
+pub struct Reverse[T] {
+    /// 未修改的原值。
+    pub value: T,
+}
+impl[T] Reverse[T] {
+    /// 用原值构造一个反序包装。
+    pub fn new(value: T) Self = Self { value }
+}
+impl[T: Eq] Eq for Reverse[T] {
+    fn eq(self: &Self, other: &Self) bool = Eq::eq(&self.value, &other.value)
+}
+impl[T: Ord] Ord for Reverse[T] {
+    // Ord 的返回值不一定是 -1、0 或 1，反序应交换两侧而非取反结果。
+    fn cmp(self: &Self, other: &Self) int = Ord::cmp(&other.value, &self.value)
+}

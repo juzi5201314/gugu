@@ -70,6 +70,8 @@ Read Write HashMap HashSet Path Duration
 
 `min` 取较小者，`max` 取较大者；比较相等时分别取左侧和右侧。`min_max` 按非降序返回两个输入，相等时保持原顺序。比较依据是 `T` 的 `Ord`，不因其它字段或存放位置而改变相等时的选择。
 
+`std.cmp.Reverse[T]` 用于复用按 `Ord` 排序的算法，同时反转次序。用 `Reverse[T]::new(value)` 构造，通过公开字段 `value` 读取原值。`T` 实现 `Eq` 时包装值仍按原值判等；`T` 实现 `Ord` 时，包装值只交换比较的两个操作数，不对 `cmp` 返回值取负。因此可用 `BinaryHeap[Reverse[int]]` 先弹出底层最小的 `int`。`Reverse` 不加入 Prelude。
+
 ## 错误模型
 
 标准库使用具体、可穷举的领域错误。文件和通用 I/O 返回 `std.io.Error`，地址解析返回 `std.net.ParseError`，文本解析返回相应解析错误；不能把所有失败折叠进一个无边界的通用错误结构。

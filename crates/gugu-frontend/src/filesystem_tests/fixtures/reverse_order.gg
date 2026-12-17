@@ -1,0 +1,48 @@
+//! 反转比较但不改变载荷；能用现有最大堆按升序弹出。
+use std.cmp.{Reverse}
+use std.collections.{BinaryHeap}
+use std.io.{println}
+
+struct Label { id: int, stamp: int }
+impl Eq for Label {
+    fn eq(self: &Self, other: &Self) bool = self.id == other.id
+}
+
+struct Rank { value: int, calls: &int }
+impl Ord for Rank {
+    fn cmp(self: &Self, other: &Self) int {
+        *self.calls += 1
+        if self.value > other.value { return 29 }
+        if self.value < other.value { return -17 }
+        0
+    }
+}
+
+fn minimum_heap() int {
+    let input = [Reverse[int]::new(8), Reverse[int]::new(3), Reverse[int]::new(3), Reverse[int]::new(-2)]
+    let heap = BinaryHeap[Reverse[int]]::from_slice(&input)
+    for expected in [-2, 3, 3, 8] {
+        let Some(item) = heap.pop() else { return 0 }
+        if item.value != expected { return 0 }
+    }
+    if heap.is_empty() && input[0].value == 8 { 1 } else { 0 }
+}
+
+fn main() {
+    let low = Reverse[int]::new(3)
+    let high = Reverse[int]::new(8)
+    println(low > high, ":", high < low, ":", low != high, ":", low.value)
+    let first = Reverse[Label]::new(Label { id: 4, stamp: 5 })
+    let second = Reverse[Label]::new(Label { id: 4, stamp: 6 })
+    let third = Reverse[Label]::new(Label { id: 8, stamp: 6 })
+    println(first == second, ":", first == third, ":", first.value.stamp, ":", second.value.stamp)
+    let left_calls = 0
+    let right_calls = 0
+    let left = Reverse[Rank]::new(Rank { value: 1, calls: &left_calls })
+    let right = Reverse[Rank]::new(Rank { value: 3, calls: &right_calls })
+    let upward = Ord::cmp(&left, &right)
+    println(upward, ":", left_calls, ":", right_calls)
+    let downward = Ord::cmp(&right, &left)
+    println(downward, ":", left_calls, ":", right_calls)
+    println(minimum_heap())
+}
