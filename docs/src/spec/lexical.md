@@ -109,6 +109,8 @@ fn linux_only() {}
 
 `cfg`、`not`、`all` 和 `any` 括号中不能省略谓词。空组报 `E0015`，位置是该组的左圆括号。例如 `#[cfg(all(true, any()))]` 指向 `any` 后的 `(`，即使组内只有注释也如此。
 
+顶层 `cfg` 与嵌套的 `not`、`all`、`any` 一样，最后一个谓词后可以留一个逗号。顶层多个谓词按逻辑与组合，例如 `#[cfg(test, os = "linux",)]` 只在 Linux 的测试目标上启用。尾逗号不增加谓词数量，也不允许省略中间的谓词。即使前面的条件已经决定结果，后续谓词仍要检查。
+
 未知谓词、未定义 feature 或未由 build.gg 注册的自定义 cfg 是编译错误。`os` 与 `arch` 是本版本仅有的内建平台键；模块级 `#![cfg(...)]` 使整个文件在该 target 上不存在。语言没有 `cfg(debug)`、`cfg(release)`、`cfg(strip)`、`cfg(race)` 或 `cfg(coverage)`。
 
 ### 诊断

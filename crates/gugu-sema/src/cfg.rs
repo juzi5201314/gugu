@@ -16,6 +16,9 @@ use super::{
     token::{Token, TokenBuffer, TokenKind},
 };
 
+#[cfg(test)]
+mod tests;
+
 /// cfg 裁项遍历的入口根集合。
 pub enum CfgRoots<'a> {
     /// 完整文件：内属性加顶层 item 列表。
@@ -1165,6 +1168,10 @@ impl<'a> PredicateParser<'a> {
         let mut value = self.parse_predicate()?;
         while self.cursor < self.tokens.len() {
             self.expect(TokenKind::Comma, "cfg 谓词之间需要逗号")?;
+            // 顶层切片不包含右括号；最后一个逗号与组合谓词里的尾逗号等价。
+            if self.cursor == self.tokens.len() {
+                break;
+            }
             value &= self.parse_predicate()?;
         }
         Ok(value)
