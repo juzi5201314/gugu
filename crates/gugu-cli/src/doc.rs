@@ -6,6 +6,7 @@
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -415,11 +416,14 @@ fn esc(text: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-fn page(title: &str, body: &str) -> String {
-    format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>{}</title><style>{STYLE}</style></head><body>{body}</body></html>",
+fn page(title: &str, write_body: impl FnOnce(&mut String)) -> String {
+    let mut html = format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>{}</title><style>{STYLE}</style></head><body>",
         esc(title)
-    )
+    );
+    write_body(&mut html);
+    html.push_str("</body></html>");
+    html
 }
 
 fn backtick_runs(text: &str) -> impl Iterator<Item = (usize, usize)> + Clone {
@@ -582,7 +586,9 @@ fn module_html(module: &DocModule, package: &str) -> String {
             body.push_str(&item_html(item, module, &anchor));
         }
     }
-    page(&format!("{package} — {}", module.path), &body)
+    page(&format!("{package} — {}", module.path), |html| {
+        html.push_str(&body);
+    })
 }
 
 // 包目录固定占用 index.html；在大小写不敏感的文件系统上也要避开它。
@@ -609,7 +615,9 @@ fn index_html(package: &str, world: &DocWorld, relative: &Path) -> String {
         ));
     }
     body.push_str("</table>");
-    page(&format!("{package} API 文档"), &body)
+    page(&format!("{package} API 文档"), |html| {
+        html.push_str(&body);
+    })
 }
 
 // 使用编译会话已有的路径索引，避免为每个模块从头遍历全部内建和用户快照。
@@ -622,21 +630,27 @@ fn module_source<'a>(sources: &'a gugu_compiler::SourceMap, path: &str) -> Resul
 }
 
 fn source_html(module: &DocModule, package: &str, source: &str) -> String {
-    let mut body = format!(
-        "<nav><a href=\"../index.html\">{}</a> › <a href=\"../{}\">{}</a> › 源码</nav><div class=\"src\">",
-        esc(package),
-        esc(&module_page(&module.path)),
-        esc(&module.path)
-    );
-    for (index, line) in source.lines().enumerate() {
-        let number = index + 1;
-        body.push_str(&format!(
-            "<span class=\"line\" id=\"L{number}\"><a class=\"l\" href=\"#L{number}\">{number}</a>{}</span>\n",
-            esc(line)
-        ));
-    }
-    body.push_str("</div>");
-    page(&format!("{package} — {} 源码", module.path), &body)
+    page(&format!("{package} — {} 源码", module.path), |html| {
+        // 直接写入最终页面，不单独拼出带锚点的行或整页正文。
+        write!(
+            html,
+            "<nav><a href=\"../index.html\">{}</a> › <a href=\"../{}\">{}</a> › 源码</nav><div class=\"src\">",
+            esc(package),
+            esc(&module_page(&module.path)),
+            esc(&module.path)
+        )
+        .expect("写入 String 不会失败");
+        for (index, line) in source.lines().enumerate() {
+            let number = index + 1;
+            writeln!(
+                html,
+                "<span class=\"line\" id=\"L{number}\"><a class=\"l\" href=\"#L{number}\">{number}</a>{}</span>",
+                esc(line)
+            )
+            .expect("写入 String 不会失败");
+        }
+        html.push_str("</div>");
+    })
 }
 
 /// 编译按包进行，只保留页面而不保留每个包的完整编译结果。
@@ -716,7 +730,7 @@ fn overview_html(packages: &[(String, PathBuf)]) -> String {
         ));
     }
     body.push_str("</table>");
-    page("Gugu API 文档", &body)
+    page("Gugu API 文档", |html| html.push_str(&body))
 }
 
 #[cfg(target_os = "macos")]
@@ -1236,6 +1250,31 @@ required-features = ["extra"]
         assert_eq!(module_source(&sources, "src/empty.gg").unwrap(), "");
         let error = module_source(&sources, "src/other/item.gg").unwrap_err();
         assert!(error.contains("src/other/item.gg"));
+    }
+
+    #[test]
+    fn source_rows_preserve_blank_lines_and_final_line_anchors() {
+        let module = DocModule {
+            path: "math.vector".into(),
+            docs: String::new(),
+            source_path: "src/math/vector.gg".into(),
+            items: Vec::new(),
+        };
+        let render = |source| source_html(&module, "geometry", source);
+        let mixed = render("  茶 &amp; <> \"\r\n\r\n尾");
+        let (_, rows) = mixed.split_once("<div class=\"src\">").unwrap();
+        assert_eq!(
+            rows,
+            concat!(
+                "<span class=\"line\" id=\"L1\"><a class=\"l\" href=\"#L1\">1</a>  茶 &amp;amp; &lt;&gt; &quot;</span>\n",
+                "<span class=\"line\" id=\"L2\"><a class=\"l\" href=\"#L2\">2</a></span>\n",
+                "<span class=\"line\" id=\"L3\"><a class=\"l\" href=\"#L3\">3</a>尾</span>\n",
+                "</div></body></html>",
+            )
+        );
+        assert_eq!(render("尾"), render("尾\n"));
+        assert_eq!(render("尾\r\n"), render("尾\n"));
+        assert_eq!(render("\n\r\n").matches("class=\"line\"").count(), 2);
     }
 
     #[test]
