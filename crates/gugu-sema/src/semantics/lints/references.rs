@@ -1,6 +1,9 @@
 use super::*;
-use crate::ast::{ExprId, ExprKind, ItemId, ItemKind, PatKind, StmtId, StmtKind};
+use crate::ast::{
+    ExprId, ExprKind, GenericArg, ItemId, ItemKind, PatKind, PathSegment, StmtId, StmtKind, TyKind,
+};
 use crate::hir::Location;
+use crate::names::Namespace;
 use std::collections::BTreeSet;
 
 pub(super) struct References {
@@ -58,6 +61,45 @@ fn public_imports(model: &Model<'_>, names: &NameResolution, used: &mut Referenc
     }
 }
 
+// 只给无歧义的位置指定命名空间。调用头也可能是构造器或转换，
+// 泛型实参的单个名字也可能是常量；不能只根据它们的 AST 外形推断。
+fn path_namespaces(module: &ParsedModule) -> Vec<Option<Namespace>> {
+    let arena = &module.arena;
+    let mut slots = vec![None; arena.paths.len()];
+    for ty in &arena.tys {
+        if let TyKind::Path(path) = ty.kind {
+            slots[path.0 as usize] = Some(Namespace::Type);
+        }
+    }
+    for expr in &arena.exprs {
+        if let ExprKind::Path(path) = expr.kind {
+            slots[path.0 as usize] = Some(Namespace::Value);
+        }
+    }
+    for expr in &arena.exprs {
+        if let ExprKind::Call { callee, .. } = expr.kind
+            && let ExprKind::Path(path) = arena.exprs[callee.0 as usize].kind
+        {
+            slots[path.0 as usize] = None;
+        }
+    }
+    for arg in &arena.generic_args {
+        match *arg {
+            GenericArg::Type(id) => {
+                if let TyKind::Path(path) = arena.tys[id.0 as usize].kind {
+                    slots[path.0 as usize] = None;
+                }
+            }
+            GenericArg::Expr(id) => {
+                if let ExprKind::Path(path) = arena.exprs[id.0 as usize].kind {
+                    slots[path.0 as usize] = None;
+                }
+            }
+        }
+    }
+    slots
+}
+
 fn module_paths(
     model: &Model<'_>,
     id: usize,
@@ -80,7 +122,7 @@ fn module_paths(
     script_locals(model, id, scripts, &mut locals);
     locals.sort_unstable();
     let excluded = excluded_ranges(module);
-    for path in &module.arena.paths {
+    for (path, preferred) in module.arena.paths.iter().zip(path_namespaces(module)) {
         let location = Location::from_span(&path.span);
         let start = source_start(&location);
         let at = excluded.partition_point(|range| source_start(range) <= start);
@@ -103,8 +145,9 @@ fn module_paths(
             continue;
         }
         used.names[id].insert((*first).to_owned());
+        let preferred = PathSegment::local_root(segments).and(preferred);
         for end in (1..=names.len()).rev() {
-            if let Ok(definition) = model.resolve(id, &names[..end]) {
+            if let Ok(definition) = model.resolve_in(id, &names[..end], preferred) {
                 debug_assert!(
                     (definition.item.0 as usize) < used.definitions[definition.module].len()
                 );

@@ -547,7 +547,7 @@ fn item_definition_kind(kind: &ItemKind) -> Option<DefinitionKind> {
     })
 }
 
-fn item_namespace(kind: &ItemKind) -> Option<Namespace> {
+pub(crate) fn item_namespace(kind: &ItemKind) -> Option<Namespace> {
     match kind {
         ItemKind::Function(_) | ItemKind::Const { .. } | ItemKind::Static { .. } => {
             Some(Namespace::Value)

@@ -3,7 +3,7 @@ use super::super::{
     ParsedModule,
     ast::*,
     intern::Symbol,
-    names::{NameResolution, ResolvedTarget},
+    names::{NameResolution, Namespace, ResolvedTarget},
 };
 use crate::{Diagnostic, DiagnosticCode};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -618,33 +618,22 @@ impl<'a> Model<'a> {
         Diagnostic::error(DiagnosticCode::InvalidType, message, Some(span.clone()))
     }
     pub fn resolve(&self, module: usize, path: &[&str]) -> Result<DefRef, Diagnostic> {
+        self.resolve_in(module, path, None)
+    }
+
+    pub(super) fn resolve_in(
+        &self,
+        module: usize,
+        path: &[&str],
+        preferred: Option<Namespace>,
+    ) -> Result<DefRef, Diagnostic> {
         let Some(first) = path.first() else {
             return Err(self.error(module, "空名称路径"));
         };
         if path.len() == 1
-            && let Some(items) = self.local_items_by_name[module].get(first)
+            && let Some(definition) = self.local_definition(module, first, preferred)
         {
-            for item_id in items {
-                let i = item_id.0 as usize;
-                let item = &self.modules[module].arena.items[i];
-                if self.modules[module].configured.item_active(*item_id)
-                    && (matches!(item.kind, ItemKind::Trait { .. })
-                        || self
-                            .traits
-                            .owners
-                            .get(module)
-                            .and_then(|owners| owners.get(i))
-                            .copied()
-                            .flatten()
-                            .is_none())
-                    && item.name.is_some_and(|s| self.name(module, s) == *first)
-                {
-                    return Ok(DefRef {
-                        module,
-                        item: *item_id,
-                    });
-                }
-            }
+            return Ok(definition);
         }
         if let Some(imports) = self.imports_by_alias[module].get(first) {
             for &import_index in imports {
@@ -844,6 +833,18 @@ impl<'a> Model<'a> {
         params: &BTreeMap<String, Ty>,
         stack: &mut Vec<DefRef>,
     ) -> Result<Ty, Diagnostic> {
+        self.form_kind_in(module, kind, span, params, stack, Some(Namespace::Type))
+    }
+
+    fn form_kind_in(
+        &self,
+        module: usize,
+        kind: TyKind,
+        span: &crate::Span,
+        params: &BTreeMap<String, Ty>,
+        stack: &mut Vec<DefRef>,
+        preferred: Option<Namespace>,
+    ) -> Result<Ty, Diagnostic> {
         let a = &self.modules[module].arena;
         Ok(match kind {
             TyKind::Never => Ty::Never,
@@ -926,13 +927,15 @@ impl<'a> Model<'a> {
                     };
                     return Ok(Ty::MaybeUninit(Box::new(inner.clone())));
                 }
-                let def = self.resolve(module, &parts).map_err(|error| {
-                    Diagnostic::error(
-                        error.code(),
-                        error.message(),
-                        Some(a.paths[path.0 as usize].span.clone()),
-                    )
-                })?;
+                let def = self
+                    .resolve_in(module, &parts, preferred)
+                    .map_err(|error| {
+                        Diagnostic::error(
+                            error.code(),
+                            error.message(),
+                            Some(a.paths[path.0 as usize].span.clone()),
+                        )
+                    })?;
                 self.check_generic_kinds(def, &args, span)?;
                 if let Some(&i) = self.nominal_by_def.get(&def) {
                     let n = &self.nominal[i];
@@ -984,10 +987,17 @@ impl<'a> Model<'a> {
         stack: &mut Vec<DefRef>,
     ) -> Result<Ty, Diagnostic> {
         match arg {
-            GenericArg::Type(t) => self.form_inner(module, t, params, stack).or_else(|error| {
-                let TyKind::Path(path) = self.modules[module].arena.tys[t.0 as usize].kind else {
-                    return Err(error);
+            GenericArg::Type(t) => {
+                let node = &self.modules[module].arena.tys[t.0 as usize];
+                let TyKind::Path(path) = node.kind else {
+                    return self.form_inner(module, t, params, stack);
                 };
+                // 未定种类的单个名字也可能是 comptime 实参，不能强制当成类型标注。
+                let error =
+                    match self.form_kind_in(module, node.kind, &node.span, params, stack, None) {
+                        Ok(ty) => return Ok(ty),
+                        Err(error) => error,
+                    };
                 if let Some(value @ Ty::Const(_)) = params.get(&self.path(module, path).join("::"))
                 {
                     return Ok(value.clone());
@@ -1003,16 +1013,17 @@ impl<'a> Model<'a> {
                 };
                 self.array_length_with_context(def.module, value, &BTreeMap::new(), stack)
                     .map(Ty::Const)
-            }),
+            }
             GenericArg::Expr(expr) => {
                 match self.modules[module].arena.exprs[expr.0 as usize].kind {
                     ExprKind::Path(path) => self
-                        .form_kind(
+                        .form_kind_in(
                             module,
                             TyKind::Path(path),
                             &self.modules[module].arena.exprs[expr.0 as usize].span,
                             params,
                             stack,
+                            None,
                         )
                         .or_else(|error| self.const_argument(module, expr, params, error, stack)),
                     _ => self
@@ -1484,7 +1495,7 @@ impl<'a> Model<'a> {
 }
 
 fn semantic_name_fingerprint(names: &NameResolution, modules: &[ParsedModule]) -> [u8; 32] {
-    let mut hash = blake3::Hasher::new_derive_key("gugu-semantic-names-v1");
+    let mut hash = blake3::Hasher::new_derive_key("gugu-semantic-names-v2");
     for definition in &names.definitions {
         hash.update(&definition.stable_key);
     }

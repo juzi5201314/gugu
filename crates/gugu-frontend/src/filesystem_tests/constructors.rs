@@ -177,6 +177,37 @@ fn self_constructors_check_fields_patterns_and_reapplied_arguments() {
 }
 
 #[test]
+fn module_types_and_values_are_not_selected_by_declaration_order() {
+    let source = include_str!("fixtures/module_namespaces.gg");
+    assert_eq!(stdout(source), b"51:51:9:8\n");
+}
+
+#[test]
+fn using_one_namespace_does_not_mark_the_other_as_referenced() {
+    let source = include_str!("fixtures/module_namespace_lints.gg");
+    let compiled = Compiler::shared().compile_sema_for_test(CompileRequest::single_file(
+        "main.gg",
+        source,
+        TargetName::X86_64Linux,
+    ));
+    assert!(!compiled.is_success());
+    let mut messages: Vec<_> = compiled
+        .diagnostics()
+        .items()
+        .iter()
+        .map(|d| (d.span().unwrap().line(), d.message()))
+        .collect();
+    messages.sort_unstable();
+    assert_eq!(
+        messages,
+        [
+            (4, "dead_code：`A` 私有声明从未被引用"),
+            (6, "dead_code：`B` 私有声明从未被引用"),
+        ]
+    );
+}
+
+#[test]
 fn type_paths_do_not_project_fields_from_a_same_named_local() {
     let source = include_str!("fixtures/qualified_local_root.gg");
     assert_eq!(stdout(source), b"1234\n42:42:9:42\n5:8:7:7\n");

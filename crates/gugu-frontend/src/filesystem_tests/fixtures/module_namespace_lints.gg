@@ -1,0 +1,12 @@
+//! 使用类型 A 和静态项 B；静态项 A 和类型 B 均未使用。
+#![deny(dead_code)]
+
+static A: int = 3
+type A = int
+type B = int
+static B: int = 7
+
+fn main() {
+    let item: A = B
+    _ = item
+}

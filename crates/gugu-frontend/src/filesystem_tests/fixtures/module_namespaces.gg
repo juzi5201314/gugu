@@ -1,0 +1,25 @@
+//! 纯类型标注和普通值路径不受声明顺序影响。
+#![deny(dead_code)]
+use std.io.{println}
+
+type A = int
+const A: A = 21
+const B: B = 30
+type B = int
+type C = int
+static C: C = 7
+static D: D = 5
+type D = int
+
+const TOTAL: A = A + B
+fn combine(x: A, y: B) B = x + y
+
+fn main() {
+    let first: A = A
+    let second: B = B
+    C += 2
+    D += 3
+    let left: C = C
+    let right: D = D
+    println(combine(first, second), ":", TOTAL, ":", left, ":", right)
+}

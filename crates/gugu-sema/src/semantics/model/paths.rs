@@ -1,4 +1,4 @@
-use super::{DefRef, Model, Ty, Visibility};
+use super::{DefRef, ItemKind, Model, Namespace, Ty, Visibility};
 use crate::{Diagnostic, DiagnosticCode};
 
 impl Model<'_> {
@@ -25,17 +25,53 @@ impl Model<'_> {
         Ok(Some(ty))
     }
 
+    pub(super) fn local_definition(
+        &self,
+        module: usize,
+        name: &str,
+        preferred: Option<Namespace>,
+    ) -> Option<DefRef> {
+        let items = self.local_items_by_name[module].get(name)?;
+        let parsed = &self.modules[module];
+        let mut fallback = None;
+        for &id in items {
+            let index = id.0 as usize;
+            let item = &parsed.arena.items[index];
+            if !parsed.configured.item_active(id)
+                || (!matches!(item.kind, ItemKind::Trait { .. })
+                    && self
+                        .traits
+                        .owners
+                        .get(module)
+                        .and_then(|owners| owners.get(index))
+                        .is_some_and(Option::is_some))
+            {
+                continue;
+            }
+            let definition = DefRef { module, item: id };
+            if items.len() == 1
+                || preferred.is_none()
+                || crate::names::item_namespace(&item.kind) == preferred
+            {
+                return Some(definition);
+            }
+            // 只有另一类同名声明时沿用原诊断，不把它改报为名字不存在。
+            fallback.get_or_insert(definition);
+        }
+        fallback
+    }
+
     pub(in super::super) fn value_path_root(
         &self,
         module: usize,
         path: &[&str],
     ) -> Result<(DefRef, usize), Diagnostic> {
-        let error = match self.resolve(module, path) {
+        let error = match self.resolve_in(module, path, Some(Namespace::Value)) {
             Ok(definition) => return Ok((definition, path.len())),
             Err(error) => error,
         };
         for length in (1..path.len()).rev() {
-            if let Ok(definition) = self.resolve(module, &path[..length])
+            if let Ok(definition) = self.resolve_in(module, &path[..length], Some(Namespace::Value))
                 && matches!(
                     self.modules[definition.module].arena.items[definition.item.0 as usize].kind,
                     crate::ast::ItemKind::Static { .. } | crate::ast::ItemKind::Const { .. }
