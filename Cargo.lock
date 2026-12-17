@@ -391,6 +391,7 @@ dependencies = [
  "flate2",
  "gugu-compiler",
  "gugu-registry",
+ "memchr",
  "serde",
  "serde_json",
  "tar",

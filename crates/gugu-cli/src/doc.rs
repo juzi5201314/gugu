@@ -377,11 +377,42 @@ table{border-collapse:collapse}td,th{padding:.2em .8em .2em 0;text-align:left;ve
 h3:target,h4:target,h5:target,.src .line:target{background:#fff3bf;scroll-margin-top:1em}\
 a{color:#0969da;text-decoration:none}a:hover,a:focus-visible{text-decoration:underline}";
 
-fn esc(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
+fn esc(text: &str) -> Cow<'_, str> {
+    let bytes = text.as_bytes();
+    let mut entities = memchr::memchr3_iter(b'&', b'<', b'>', bytes);
+    let mut quotes = memchr::memchr_iter(b'"', bytes);
+    let mut entity = entities.next().unwrap_or(text.len());
+    let mut quote = quotes.next().unwrap_or(text.len());
+    if entity == text.len() && quote == text.len() {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut start = 0;
+    // 合并两个递增游标，跳过没有记号的长段，不重新扫描已写出的实体。
+    while entity < text.len() || quote < text.len() {
+        let index = if entity < quote {
+            let index = entity;
+            entity = entities.next().unwrap_or(text.len());
+            index
+        } else {
+            let index = quote;
+            quote = quotes.next().unwrap_or(text.len());
+            index
+        };
+        let replacement = match bytes[index] {
+            b'&' => "&amp;",
+            b'<' => "&lt;",
+            b'>' => "&gt;",
+            b'"' => "&quot;",
+            _ => unreachable!("HTML marker iterators return only the four ASCII markers"),
+        };
+        // 只有单字节 ASCII 记号触发切分，UTF-8 的其它字节整段保留。
+        out.push_str(&text[start..index]);
+        out.push_str(replacement);
+        start = index + 1;
+    }
+    out.push_str(&text[start..]);
+    Cow::Owned(out)
 }
 
 fn page(title: &str, body: &str) -> String {
@@ -402,7 +433,7 @@ fn backtick_runs(text: &str) -> impl Iterator<Item = (usize, usize)> + Clone {
 
 fn inline_html(text: &str) -> String {
     if !text.contains('`') {
-        return esc(text);
+        return esc(text).into_owned();
     }
     let mut runs = backtick_runs(text);
     // 先标记每种长度的末次位置。孤立标记保留为正文，不吞掉后面其它长度的代码段。
@@ -934,6 +965,39 @@ required-features = ["extra"]
         );
         for format in [OutputFormat::Text, OutputFormat::JsonDiagnosticShort] {
             assert_eq!(generated_payload(format, dir, &written), None);
+        }
+    }
+
+    #[test]
+    fn html_text_escaping_borrows_plain_text_and_encodes_each_marker_once() {
+        let expected = |text: &str| {
+            text.replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;")
+                .replace('"', "&quot;")
+        };
+        for text in ["", "plain", "茶🍊e\u{301}", "'` /\\\n\r\t\0"] {
+            assert!(matches!(esc(text), Cow::Borrowed(value) if value == text));
+        }
+        let plain = "茶🍊".repeat(64);
+        assert!(matches!(esc(&plain), Cow::Borrowed(value) if value == plain));
+        assert_eq!(esc("&<>\""), "&amp;&lt;&gt;&quot;");
+        assert_eq!(esc("&amp; &lt; &#34;"), "&amp;amp; &amp;lt; &amp;#34;");
+        let chunks = ["", "tea", "茶🍊", "&", "<", ">", "\"", "e\u{301}"];
+        for left in chunks {
+            for middle in chunks {
+                for right in chunks {
+                    let text = format!("{left}{middle}{right}");
+                    assert_eq!(esc(&text), expected(&text), "{text:?}");
+                }
+            }
+        }
+        for length in [0, 1, 15, 16, 31, 32, 63, 64] {
+            let prefix = "é".repeat(length);
+            for marker in ['&', '<', '>', '"'] {
+                let text = format!("{prefix}{marker}茶🍊{marker}{prefix}");
+                assert_eq!(esc(&text), expected(&text), "{text:?}");
+            }
         }
     }
 
