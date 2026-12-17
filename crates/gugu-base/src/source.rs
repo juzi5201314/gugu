@@ -840,16 +840,22 @@ impl SourceMap {
         Ok(id)
     }
 
-    /// 按调用位置、轮次和片段顺序稳定注册多个展开。
+    /// 按调用位置、轮次和片段顺序稳定注册多个展开。失败时不保留本批记录。
     pub fn register_expansions(
         &mut self,
         mut inputs: Vec<ExpansionInput>,
     ) -> Result<Vec<ExpansionId>, SourceMapError> {
         inputs.sort_by(expansion_input_order);
-        inputs
+        // 同一批中后面的片段可以引用先前登记的父展开，不能只对原表预检。
+        let first = self.expansions.len();
+        let result: Result<Vec<_>, _> = inputs
             .into_iter()
             .map(|input| self.register_expansion(input))
-            .collect()
+            .collect();
+        if result.is_err() {
+            self.expansions.truncate(first);
+        }
+        result
     }
 
     /// 返回所有成功展开记录。
@@ -1541,6 +1547,45 @@ mod tests {
             })
             .is_err()
         );
+    }
+
+    #[test]
+    fn rejected_expansion_batch_preserves_the_parent_chain_and_next_id() {
+        let source = "comptime source { }";
+        let mut map = SourceMap::new(vec![
+            snapshot("main.gg", source),
+            snapshot("output.gg", "42"),
+        ])
+        .unwrap();
+        let main = map.file_id("main.gg").unwrap();
+        let generated = map.file_id("output.gg").unwrap();
+        let call = map.span(main, 0, source.len(), ExpansionId::ROOT).unwrap();
+        let input = |order: u32| ExpansionInput {
+            parent: ExpansionId::new(order),
+            macro_call: call.clone(),
+            macro_definition: call.clone(),
+            generated_source: generated,
+            fragment_kind: SourceSlot::Expression,
+            round: 1,
+            fragment_order: order,
+        };
+        let root = map.register_expansion(input(0)).unwrap();
+        let original = map.clone();
+        let missing = SourceFileId::new(42);
+        let mut broken = input(2);
+        broken.generated_source = missing;
+        assert_eq!(
+            map.register_expansions(vec![broken, input(1)]),
+            Err(SourceMapError::UnknownFile(missing))
+        );
+        assert_eq!(map, original);
+
+        let ids = map.register_expansions(vec![input(2), input(1)]).unwrap();
+        assert_eq!(ids, [ExpansionId::new(2), ExpansionId::new(3)]);
+        assert_eq!(map.expansions()[1].parent(), root);
+        assert_eq!(map.expansions()[2].parent(), ids[0]);
+        assert!(map.register_expansions(vec![]).unwrap().is_empty());
+        assert_eq!(map.expansions().len(), 3);
     }
 
     #[test]

@@ -193,6 +193,8 @@ ExpansionRecord {
 
 `ExpansionId` 在一次 action 内按外层调用位置、展开轮次和生成片段顺序确定分配；它不是持久语义身份，不能进入稳定定义键、`MonoKey` 或规范常量值。生成节点的路径解析上下文由语言规范的 source slot 规则决定，不能用 `ExpansionId` 的数值偶然消歧。
 
+`SourceMap::register_expansions` 排序后按单项登记规则逐条验证和追加，使同批后项可以引用已登记的前项。任一项出错时退回批前的记录数，保留早先已成功的批次，并返回排序后的首个错误。
+
 lexer 输出一个连续 `TokenBuffer`。每个 token 保存 `kind`、半开字节区间和可选 `Symbol`；空白、换行、行注释（`//` / `///` / `//!`）和可嵌套块注释作为 trivia 连续保存在每个 token 的前导范围里。文件末尾的空白和注释归属 EOF token，全部 trivia 恰好覆盖一次，生成片段沿用同一规则。AST 不复制注释正文。格式化器读取同一 `TokenBuffer` 与 AST，因此注释、raw 字符串和字面量原始拼写不会在解析阶段丢失。
 
 `.` 后接数字、以及整数后的孤立 `.`，都拆成 `Dot` 与 `Int`，不形成 `Float`。行末能否结束语句由记号的 `continues_line` 谓词（二元运算符、`(`、`[`、`{`、`,`、`.`、`::`、`..`、`:`、`=`、`=>`、`?`）加上 parser 的括号深度共同决定；词法器把换行保留为 trivia，不插入 `terminator`。`#[]` / `#![]` 内部是扁平记号；词法器校验闭集属性名与 `repr`/`derive`/lint/`ffi`/`cfg` 记号形状，不求值 feature 或自定义 cfg。
