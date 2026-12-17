@@ -49,6 +49,22 @@ fn wildcard_requirements_enforce_component_count_and_complete_suffixes() {
 }
 
 #[test]
+fn version_display_preserves_optional_suffixes_and_identifiers() {
+    for text in [
+        "0.0.0",
+        "1.2.3-rc",
+        "1.2.3+build",
+        "1.2.3-rc.7+ci.0001",
+        "1.2.3-BETA-x.0.20000000000000000000001+OS.00.sha-dead-beef",
+    ] {
+        let version = Version::parse(text).unwrap();
+        assert_eq!(format!("[{version}]"), format!("[{text}]"));
+    }
+    let text = "=1.2.3-rc.7+ci.0001, <2.0.0";
+    assert_eq!(VersionReq::parse(text).unwrap().to_string(), text);
+}
+
+#[test]
 fn semver_supports_caret_wildcards_relational_and_prerelease() {
     let version = |value| Version::parse(value).expect("valid version");
 

@@ -95,11 +95,16 @@ impl Version {
 impl fmt::Display for Version {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "{}.{}.{}", self.major, self.minor, self.patch)?;
-        if !self.pre.is_empty() {
-            write!(formatter, "-{}", self.pre.join("."))?;
-        }
-        if !self.build.is_empty() {
-            write!(formatter, "+{}", self.build.join("."))?;
+        // 现有标识符直接写入输出，不另行拼接预发布或构建后缀。
+        for (separator, parts) in [("-", &self.pre), ("+", &self.build)] {
+            if let Some((first, rest)) = parts.split_first() {
+                formatter.write_str(separator)?;
+                formatter.write_str(first)?;
+                for part in rest {
+                    formatter.write_str(".")?;
+                    formatter.write_str(part)?;
+                }
+            }
         }
         Ok(())
     }
