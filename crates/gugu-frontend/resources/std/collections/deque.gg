@@ -53,6 +53,29 @@ impl[T] Deque[T] {
         if index < front { self.state.front.set(front - index - 1, value) }
         else { self.state.back.set(index - front, value) }
     }
+    /// 在队首起第 index 项之前插入，允许在末尾插入；越界不修改。
+    pub fn insert(self: &Self, index: int, value: T) bool {
+        let length = self.len()
+        if index < 0 || index > length { return false }
+        if length == 9223372036854775807 { panic("Deque 长度溢出") }
+        let front = self.state.front.len()
+        // 分界点可插入任一半的开头，选择需要移动的元素较少的一半。
+        if index < front || (index == front && front <= length - front) {
+            self.state.front.insert(front - index, value)
+        } else {
+            self.state.back.insert(index - front, value)
+        }
+    }
+    /// 按队首起的下标删除，保留其余元素的相对顺序。
+    pub fn remove(self: &Self, index: int) Option[T] {
+        let length = self.len()
+        if index < 0 || index >= length { return None }
+        if index == 0 { return self.pop_front() }
+        if index == length - 1 { return self.pop_back() }
+        let front = self.state.front.len()
+        if index < front { self.state.front.remove(front - index - 1) }
+        else { self.state.back.remove(index - front) }
+    }
     pub fn pop_front(self: &Self) Option[T] {
         if self.state.front.is_empty() { return self.rebalance(true) }
         self.state.front.pop()

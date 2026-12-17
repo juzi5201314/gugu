@@ -1,0 +1,51 @@
+//! 队列下标编辑保持相对顺序，别名共享修改，先前的快照不变。
+use std.collections.{Deque}
+use std.io.{println}
+
+fn mixed() int {
+    let q = Deque[int]::new()
+    q.push_front(3)
+    q.push_front(1)
+    q.push_back(5)
+    q.push_back(7)
+    let alias = q
+    let old = q.iter()
+    if !q.insert(1, 2) || !alias.insert(3, 4) || !q.insert(5, 6) { return -1 }
+    let full = q.iter()
+    if alias.remove(1) != Some(2) || q.remove(4) != Some(6) { return -2 }
+    if q.remove(2) != Some(4) || alias.len() != 4 { return -3 }
+    let decimal = fn(value: int, digit: int) int = value * 10 + digit
+    if old.fold(0, decimal) != 1357 || full.fold(0, decimal) != 1234567 { return -4 }
+    q.reverse()
+    if !q.insert(2, 4) || q.remove(3) != Some(3) { return -5 }
+    alias.iter().fold(0, decimal)
+}
+
+fn endpoints() int {
+    let q = Deque[int]::new()
+    if q.insert(-1, 1) || q.insert(1, 1) || q.remove(0) != None { return -1 }
+    if !q.insert(0, 3) || !q.insert(0, 2) || !q.insert(q.len(), 4) { return -2 }
+    if q.insert(4, 5) || q.remove(-1) != None || q.remove(q.len()) != None { return -3 }
+    if q.remove(q.len() - 1) != Some(4) || q.remove(0) != Some(2) { return -4 }
+    if q.remove(0) != Some(3) || !q.is_empty() { return -5 }
+    let source = [4, 5, 6, 7]
+    q.extend_from_slice(&source)
+    if q.remove(0) != Some(4) || q.remove(2) != Some(7) { return -6 }
+    q.iter().fold(0, fn(a: int, n: int) int = a * 10 + n)
+}
+
+fn optional() int {
+    let q = Deque[Option[int]]::new()
+    q.push_front(Some(2))
+    q.push_back(Some(3))
+    if !q.insert(1, None) { return -1 }
+    let old = q.iter()
+    if q.remove(1) != Some(None) || q.remove(2) != None { return -2 }
+    if old.next() != Some(Some(2)) || old.next_back() != Some(Some(3)) { return -3 }
+    if old.next() != Some(None) || old.next_back() != None { return -4 }
+    q.len()
+}
+
+fn main() {
+    println(mixed(), ":", endpoints(), ":", optional())
+}

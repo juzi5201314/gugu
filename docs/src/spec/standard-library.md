@@ -586,7 +586,7 @@ Vec、Deque、BinaryHeap、LinkedList、BitSet、SmallVec 和全部 Map/Set 都�
 
 `Vec` 和 `SmallVec` 的 `first()`、`last()` 返回首项和末项的 `Option[T]`，不删除元素，也不要求 `T` 实现比较。空集合返回 `None`；若首项本身是空的 Option，则 `first()` 返回 `Some(None)`。当 `T: Eq` 时，`Vec`、`SmallVec` 和 `Deque` 还提供 `contains(value: &T) -> bool`：从头到尾比较，遇到相等的元素立即返回 true，否则返回 false。
 
-要保留顺序时，`Vec` 和 `SmallVec` 都可以用 `insert(index: int, value: T) -> bool` 和 `remove(index: int) -> Option[T]`。在 `0..=len()` 内插入返回 true，原位置起的元素右移；在末尾插入等同于 `push`。负下标或大于长度时返回 false。删除已有位置会返回 `Some(原值)`，后续元素左移；位置无效时返回 `None`。两种操作失败时都不修改集合，成功也不调用 `Clone`，不改变已有快照。例如从 `[1, 2, 3, 4]` 删除位置 1，`remove` 留下 `[1, 3, 4]`，`swap_remove` 则留下 `[1, 4, 3]`。
+要保留顺序时，`Vec`、`SmallVec` 和 `Deque` 都可以用 `insert(index: int, value: T) -> bool` 和 `remove(index: int) -> Option[T]`。在 `0..=len()` 内插入返回 true，原位置起的元素右移；在末尾插入等同于 `push`（队列为 `push_back`）。负下标或大于长度时返回 false。删除已有位置会返回 `Some(原值)`，后续元素左移；位置无效时返回 `None`。两种操作失败时都不修改集合，成功也不调用 `Clone`，不改变已有快照。例如在 `Vec` 的 `[1, 2, 3, 4]` 中删除位置 1，`remove` 留下 `[1, 3, 4]`，`swap_remove` 则留下 `[1, 4, 3]`。
 
 在 `Vec[Option[T]]` 中，插入的 `None` 仍占一个位置，移除它返回 `Some(None)`。扩展或收缩存储时也保留这一点；其他位置上的引用仍指向原来的值。
 
@@ -602,7 +602,7 @@ Vec、Deque、BinaryHeap、LinkedList、BitSet、SmallVec 和全部 Map/Set 都�
 
 `Vec.resize(n: int, value: T)` 把长度调整为 n。负数立即 panic；缩短时等同于 `truncate(n)`，原有前缀不变。增长时用 `value` 填满新增位置。实参照常求值一次，元素按传值规则复制，不要求 `Clone`，也不调用元素的 `clone`。修改单个位置不影响其它位置，但复制的引用或集合句柄仍指向原对象。所有别名观察到新长度；已有迭代快照不变。
 
-`Deque[T]` 提供 `new`、`from_slice`、`extend_from_slice`、`len`、`is_empty`、`get`、`contains`、`set`、`front`、`back`、`push_front`、`push_back`、`pop_front`、`pop_back`、`reverse`、`clear` 与 `iter`。下标从队首开始；查询、写入和空队列弹出沿用 Vec 的 Option/bool 契约。迭代从队首到队尾。`DequeIter.next_back()` 从同一快照的队尾取出元素，与 `next()` 共用剩余区间，可以交替调用。两端都不会重复已取出的元素；相遇后两个方法都持续返回 `None`。从一端连续添加再从另一端逐项取出，得到的顺序与添加顺序相同。弹出时不调用元素的 `Clone`，也不影响先前的快照。
+`Deque[T]` 提供 `new`、`from_slice`、`extend_from_slice`、`len`、`is_empty`、`get`、`contains`、`set`、`insert`、`remove`、`front`、`back`、`push_front`、`push_back`、`pop_front`、`pop_back`、`reverse`、`clear` 与 `iter`。下标从队首开始；查询、写入和空队列弹出沿用 Vec 的 Option/bool 契约。迭代从队首到队尾。`DequeIter.next_back()` 从同一快照的队尾取出元素，与 `next()` 共用剩余区间，可以交替调用。两端都不会重复已取出的元素；相遇后两个方法都持续返回 `None`。从一端连续添加再从另一端逐项取出，得到的顺序与添加顺序相同。弹出时不调用元素的 `Clone`，也不影响先前的快照。
 
 用 `Deque[T]::from_slice(values)` 创建队列时，切片的第一项在队首。`extend_from_slice(values)` 把切片依次追加到队尾，相当于按顺序多次 `push_back`。两者按传值规则复制元素，不保留源槽，也不调用元素的 `Clone`。空切片不增加任何元素；追加后长度超过 int 范围时先 panic。原有别名看到追加结果，已有迭代器仍读取原来的快照。
 
