@@ -77,10 +77,8 @@ pub(crate) fn should_color(mode: ColorMode) -> bool {
 }
 
 pub(crate) fn emit_event(reason: &str, payload: Value) {
-    let envelope = json!({
-        "reason": reason,
-        "payload": payload
-    });
+    let mut envelope = json!({ "reason": reason });
+    envelope["payload"] = payload;
     println!("{envelope}");
 }
 

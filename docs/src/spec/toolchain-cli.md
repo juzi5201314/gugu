@@ -284,7 +284,9 @@ API 页面只列出当前配置启用的结构体和 union 公共字段、枚举
 
 `--depth <n>` 从根开始按依赖边数限制深度，`0` 只显示根。
 
-同一个包通常只展开一次。设置 `--depth` 后，如果后来从更短的路径遇到它，就会按新路径的剩余层数继续展开。例如 `app` 同时依赖 `a` 和 `shared`，`a` 也依赖 `shared`，而 `shared` 依赖 `tip`。`--depth 2` 会在 `app → a → shared` 处停止，但仍会显示 `app → shared → tip`。第二次出现的 `shared` 在 JSON 中仍标为 `repeated: true`。
+每个根独立记录已经访问的包。例如两个根都依赖 `shared` 时，两棵树都会展开它，第一次出现时均为 `repeated: false`。没有子节点或不再展开时，JSON 中的 `dependencies` 是空数组。
+
+在同一棵树中，同一个包通常只展开一次。设置 `--depth` 后，如果后来从更短的路径遇到它，就会按新路径的剩余层数继续展开。例如 `app` 同时依赖 `a` 和 `shared`，`a` 也依赖 `shared`，而 `shared` 依赖 `tip`。`--depth 2` 会在 `app → a → shared` 处停止，但仍会显示 `app → shared → tip`。第二次出现的 `shared` 在 JSON 中仍标为 `repeated: true`。
 
 `gugu tree --duplicates` 找出锁图中同时存在多个版本的包，按包名、版本和来源分别列为根，并反向显示谁引入了各版本。例如 `left` 依赖 `core@1.1.0`，`right` 依赖 `core@2.0.0`，结果中能分别看到 `core@1.1.0 → left` 和 `core@2.0.0 → right`。只想比较版本时用 `--duplicates --depth 0`。
 

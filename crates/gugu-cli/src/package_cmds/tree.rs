@@ -5,7 +5,7 @@ use std::{
 };
 
 use gugu_compiler::{LockGraph, PackageId, PackageSource};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::{
     GlobalArgs,
@@ -149,7 +149,7 @@ fn print_tree<'a>(
     }
 }
 
-fn package_source_json(source: &PackageSource) -> serde_json::Value {
+fn package_source_json(source: &PackageSource) -> Value {
     match source {
         PackageSource::Path { path } => json!({ "kind": "path", "path": path }),
         PackageSource::Git { url, commit, tree } => json!({
@@ -170,23 +170,35 @@ fn tree_json<'a>(
     id: &'a PackageId,
     depth: Option<u32>,
     visits: &mut Visits<'a>,
-) -> serde_json::Value {
+) -> Value {
     let visit = visits.record(id, depth);
-    let mut dependencies = Vec::new();
-    if visit.expand {
-        let next_depth = depth.map(|value| value.saturating_sub(1));
-        for child in tree.children(id) {
-            dependencies.push(tree_json(tree, child, next_depth, visits));
-        }
-    }
-    json!({
+    let children = if visit.expand { tree.children(id) } else { &[] };
+    let next_depth = depth.map(|value| value.saturating_sub(1));
+    let dependencies = children
+        .iter()
+        .map(|child| tree_json(tree, child, next_depth, visits))
+        .collect();
+    let mut node = json!({
         "name": id.name(),
         "version": id.version().to_string(),
-        "source": package_source_json(id.source()),
         "repeated": visit.repeated,
         "truncated": visit.truncated,
-        "dependencies": dependencies,
-    })
+    });
+    // 直接移入子树；把 Vec<Value> 交给 json! 会在每层重新序列化全部后代。
+    node["source"] = package_source_json(id.source());
+    node["dependencies"] = Value::Array(dependencies);
+    node
+}
+
+fn tree_payload(tree: &Tree<'_>, depth: Option<u32>) -> Value {
+    let roots = tree
+        .roots
+        .iter()
+        .map(|id| tree_json(tree, id, depth, &mut Visits::default()))
+        .collect();
+    let mut payload = json!({});
+    payload["roots"] = Value::Array(roots);
+    payload
 }
 
 pub(crate) fn run_tree(
@@ -223,17 +235,7 @@ pub(crate) fn run_tree(
                 print_tree(&tree, id, depth, "", true, &mut visits);
             }
         }
-        OutputFormat::Json => {
-            let roots = tree
-                .roots
-                .iter()
-                .map(|id| {
-                    let mut visits = Visits::default();
-                    tree_json(&tree, id, depth, &mut visits)
-                })
-                .collect::<Vec<_>>();
-            emit_event("package-tree", json!({ "roots": roots }));
-        }
+        OutputFormat::Json => emit_event("package-tree", tree_payload(&tree, depth)),
         OutputFormat::JsonDiagnosticShort => {}
     }
     0
@@ -319,6 +321,39 @@ mod tests {
                 .collect(),
             features: Default::default(),
         }
+    }
+
+    #[test]
+    fn json_roots_expand_their_own_shared_dependencies() {
+        let [a, b, shared, leaf] = ["a", "b", "shared", "leaf"].map(lock_id);
+        let lock = LockGraph {
+            version: 1,
+            packages: vec![
+                package(&a, &[("shared", &shared)]),
+                package(&b, &[("shared", &shared)]),
+                package(&shared, &[("leaf", &leaf)]),
+                package(&leaf, &[]),
+            ],
+        };
+        let tree = Tree::forward(
+            &lock,
+            Path::new("ws"),
+            [Path::new("ws/a"), Path::new("ws/b")],
+        );
+        let payload = tree_payload(&tree, None);
+        let roots = payload["roots"].as_array().unwrap();
+        assert_eq!(roots.len(), 2);
+        for (root, name) in roots.iter().zip(["a", "b"]) {
+            assert_eq!(root["name"], name);
+            let child = &root["dependencies"][0];
+            assert_eq!(child["name"], "shared");
+            assert_eq!(child["repeated"], false);
+            let leaf = &child["dependencies"][0];
+            assert_eq!(leaf["name"], "leaf");
+            assert_eq!(leaf["dependencies"], json!([]));
+        }
+        let empty = Tree::reverse(&lock, None, true).unwrap();
+        assert_eq!(tree_payload(&empty, None), json!({ "roots": [] }));
     }
 
     #[test]
