@@ -1,0 +1,64 @@
+//! 缩短到逆序段内部时仍保留队首，增长时只填充队尾。
+use std.collections.{Deque}
+use std.io.{println}
+
+fn mixed() int {
+    let q = Deque[int]::new()
+    for n in 0..4 { q.push_front(4 - n) }
+    q.push_back(5)
+    q.push_back(6)
+    let alias = q
+    let before = q.iter()
+    alias.truncate(3)
+    let decimal = fn(a: int, b: int) int = 10 * a + b
+    if q.iter().fold(0, decimal) != 123 || before.fold(0, decimal) != 123456 { return -1 }
+    q.reverse()
+    alias.resize(5, 8)
+    let full = q.iter()
+    if !q.set(4, 9) || alias.get(3) != Some(8) { return -2 }
+    q.truncate(4)
+    q.truncate(9)
+    if q.iter().fold(0, decimal) != 3218 || full.fold(0, decimal) != 32188 { return -3 }
+    q.resize(3, 7)
+    if alias.len() != 3 || alias.back() != Some(1) { return -4 }
+    alias.resize(2, 6)
+    q.iter().fold(0, decimal)
+}
+
+fn nested() int {
+    let q = Deque[Option[int]]::new()
+    q.push_front(None)
+    q.push_back(Some(1))
+    q.resize(10, None)
+    if q.get(1) != Some(Some(1)) || q.get(9) != Some(None) { return -1 }
+    let old = q.iter()
+    q.truncate(1)
+    if q.pop_back() != Some(None) || !q.is_empty() { return -2 }
+    q.resize(4, Some(5))
+    q.truncate(0)
+    if !q.is_empty() || old.next_back() != Some(None) { return -3 }
+    old.len()
+}
+
+struct Item { copies: &int }
+impl Clone for Item {
+    fn clone(self: &Self) Self { *self.copies += 1; *self }
+}
+
+fn arguments() int {
+    let copies = 0
+    let calls = 0
+    let q = Deque[Item]::new()
+    q.resize(9, { calls += 1; Item { copies: &copies } })
+    q.reverse()
+    q.resize(3, { calls += 1; Item { copies: &copies } })
+    q.resize(3, { calls += 1; Item { copies: &copies } })
+    if copies != 0 || calls != 3 { return -1 }
+    q.len()
+}
+
+#[used]
+fn negative_resize() { Deque[int]::new().resize(-1, 5) }
+#[used]
+fn negative_truncate() { Deque[int]::new().truncate(-1) }
+fn main() { println(mixed(), ":", nested(), ":", arguments()) }

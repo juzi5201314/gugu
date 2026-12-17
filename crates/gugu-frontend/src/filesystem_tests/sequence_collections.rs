@@ -481,6 +481,18 @@ fn deque_swap_and_swap_remove_choose_the_requested_end() {
 }
 
 #[test]
+fn deque_resize_preserves_the_logical_front_and_old_snapshots() {
+    check_iterator_cases(
+        include_str!("fixtures/deque_resize.gg"),
+        &[("mixed", 32), ("nested", 9), ("arguments", 3)],
+        &[
+            ("negative_resize", "negative resize length"),
+            ("negative_truncate", "negative truncate length"),
+        ],
+    );
+}
+
+#[test]
 fn deque_slice_appends_preserve_both_ends_and_existing_snapshots() {
     check_iterator_cases(
         include_str!("fixtures/deque_slices.gg"),

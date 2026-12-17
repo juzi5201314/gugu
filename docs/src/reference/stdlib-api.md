@@ -34,9 +34,9 @@
 
 从 `std.collections` 导入 `SmallVec`。若 `data` 是 `[2, 3, 4]`，`let values = SmallVec[int, 2]::from_slice(data[..2])` 先放入 2、3，再用 `values.extend_from_slice(data[2..])` 追加 4。超过内联容量 2 时不必手动换容器。
 
-要把已有 `Vec` 或 `SmallVec` 缩短到最多五项，调用 `values.truncate(5)`；一项都不留则用 `values.clear()`。两个方法都会影响同一集合的所有别名。若只想读取前五项，不改动集合，用 `values.iter().take(5)`。
+要把已有 `Vec`、`SmallVec` 或 `Deque` 缩短到最多五项，调用 `values.truncate(5)`；一项都不留则用 `values.clear()`。两个方法都会影响同一集合的所有别名。若只想读取前五项，不改动集合，用 `values.iter().take(5)`。
 
-需要补足长度时用 `Vec.resize` 或 `SmallVec.resize`。例如在存有 2、3 的 `Vec[int]` 上调用 `values.resize(5, 0)`，结果是 2、3、0、0、0。再调用 `values.resize(1, 9)` 只保留开头的 2，不会用 9 覆盖它。
+需要补足长度时用 `Vec.resize`、`SmallVec.resize` 或 `Deque.resize`。例如在存有 2、3 的 `Vec[int]` 上调用 `values.resize(5, 0)`，结果是 2、3、0、0、0。再调用 `values.resize(1, 9)` 只保留开头的 2，不会用 9 覆盖它。队列从队首保留元素，在队尾补足长度。
 
 要在中间增删元素并保留顺序，`Vec`、`SmallVec` 和 `Deque` 都支持 `insert` 和 `remove`。例如队列从队首起为 2、4、5，`values.insert(1, 3)` 返回 `true`，队列变为 2、3、4、5；接着 `values.remove(2)` 得到 `Some(4)`，队列变为 2、3、5。插入时可用 `values.len()` 指定末尾，删除时该下标越界。
 
