@@ -411,6 +411,14 @@ fn ordered_endpoints_read_the_live_root_without_comparing_or_removing_keys() {
 }
 
 #[test]
+fn ordered_nearest_queries_include_the_key_and_keep_the_original_entry() {
+    assert_eq!(
+        printed(include_str!("fixtures/btree_neighbors.gg")),
+        "1:1:2:2\n"
+    );
+}
+
+#[test]
 fn set_relations_use_current_membership_and_allow_nested_read_only_queries() {
     assert_eq!(printed(include_str!("fixtures/set_relations.gg")), "2:12\n");
 }

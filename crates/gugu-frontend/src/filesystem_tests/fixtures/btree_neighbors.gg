@@ -1,0 +1,109 @@
+//! 有序近邻查询包含等价键，保留原条目并读取当前根。
+use std.collections.{BTreeMap, BTreeSet}
+use std.io.{println}
+
+fn value(n: int) Option[int] = if n == 5 { None } else { Some(n * 10) }
+
+fn pair(n: Option[int]) Option[(int, Option[int])] {
+    let key = n?
+    Some((key, value(key)))
+}
+
+fn bounds_match(
+    map: &BTreeMap[int, Option[int]], set: &BTreeSet[int],
+    queries: &[int], floors: &[Option[int]], ceilings: &[Option[int]],
+) bool {
+    for i in 0..queries.len() {
+        let key = queries[i]
+        if map.floor_key_value(&key) != pair(floors[i]) || map.ceiling_key_value(&key) != pair(ceilings[i]) { return false }
+        if set.floor(&key) != floors[i] || set.ceiling(&key) != ceilings[i] { return false }
+    }
+    true
+}
+
+fn ascending() int {
+    let map = BTreeMap[int, Option[int]]::new()
+    let set = BTreeSet[int]::new()
+    let zero = 0
+    if map.floor_key_value(&zero) != None || map.ceiling_key_value(&zero) != None { return 0 }
+    if set.floor(&zero) != None || set.ceiling(&zero) != None { return 0 }
+    for key in [9, 1, 13, 5, 17] {
+        _ = map.insert(key, value(key))
+        _ = set.insert(key)
+    }
+    let low_queries = [-1, 1, 4, 5, 7]
+    let low_floors: [Option[int]; 5] = [None, Some(1), Some(1), Some(5), Some(5)]
+    let low_ceilings: [Option[int]; 5] = [Some(1), Some(1), Some(5), Some(5), Some(9)]
+    let high_queries = [9, 10, 13, 17, 18]
+    let high_floors: [Option[int]; 5] = [Some(9), Some(9), Some(13), Some(17), Some(17)]
+    let high_ceilings: [Option[int]; 5] = [Some(9), Some(13), Some(13), Some(17), None]
+    if !bounds_match(&map, &set, &low_queries, &low_floors, &low_ceilings) { return 0 }
+    if !bounds_match(&map, &set, &high_queries, &high_floors, &high_ceilings) { return 0 }
+    let changes = map
+    let old = map.iter()
+    let old_set = set.iter()
+    let nine = 9
+    _ = changes.remove(&nine)
+    _ = changes.insert(8, Some(81))
+    _ = set.remove(&nine)
+    _ = set.insert(8)
+    let seven = 7
+    if map.len() != 5 || set.len() != 5 || map.floor_key_value(&seven) != Some((5, None)) { return 0 }
+    if map.ceiling_key_value(&seven) != Some((8, Some(81))) || set.ceiling(&seven) != Some(8) { return 0 }
+    for key in [1, 5, 9, 13, 17] {
+        if old.next() != Some((key, value(key))) || old_set.next() != Some(key) { return 0 }
+    }
+    if old.next() == None && old_set.next() == None { 1 } else { 0 }
+}
+
+struct Key { id: int, stamp: int, comparisons: &int }
+impl Eq for Key {
+    fn eq(self: &Self, other: &Self) bool = self.id == other.id
+}
+impl Ord for Key {
+    fn cmp(self: &Self, other: &Self) int {
+        *self.comparisons += 1
+        Ord::cmp(&other.id, &self.id) * 19
+    }
+}
+// 只有不可变的 id 值参与排序，stamp 和计数不改变比较结果。
+unsafe impl StableOrd for Key {}
+
+fn reverse() (int, int, int) {
+    let comparisons = 0
+    let map = BTreeMap[Key, int]::new()
+    let keys = BTreeSet[Key]::new()
+    for n in [10, 20, 30] {
+        let key = Key { id: n, stamp: n * 10, comparisons: &comparisons }
+        _ = map.insert(key, n)
+        _ = keys.insert(key)
+    }
+    let same = Key { id: 20, stamp: 999, comparisons: &comparisons }
+    _ = map.insert(same, 91)
+    _ = keys.insert(same)
+    let Some((exact, latest)) = map.floor_key_value(&same) else { return (0, 0, 0) }
+    let Some((other_exact, other_latest)) = map.ceiling_key_value(&same) else { return (0, 0, 0) }
+    let Some(actual) = keys.floor(&same) else { return (0, 0, 0) }
+    let Some(other_actual) = keys.ceiling(&same) else { return (0, 0, 0) }
+    if exact.stamp != 200 || latest != 91 || other_exact.stamp != 200 || other_latest != 91 { return (0, 0, 0) }
+    if actual.stamp != 200 || other_actual.stamp != 200 { return (0, 0, 0) }
+
+    let middle = Key { id: 25, stamp: 0, comparisons: &comparisons }
+    comparisons = 0
+    let Some((lower, lower_value)) = map.floor_key_value(&middle) else { return (0, 0, 0) }
+    let lower_checks = comparisons
+    comparisons = 0
+    let Some((upper, upper_value)) = map.ceiling_key_value(&middle) else { return (0, 0, 0) }
+    let upper_checks = comparisons
+    if lower.id != 30 || lower_value != 30 || upper.id != 20 || upper_value != 91 { return (0, 0, 0) }
+    let high = Key { id: 40, stamp: 0, comparisons: &comparisons }
+    let low = Key { id: 0, stamp: 0, comparisons: &comparisons }
+    if map.floor_key_value(&high).is_some() || map.ceiling_key_value(&low).is_some() { return (0, 0, 0) }
+    if keys.floor(&high).is_some() || keys.ceiling(&low).is_some() { return (0, 0, 0) }
+    (1, lower_checks, upper_checks)
+}
+
+fn main() {
+    let (ok, floor_checks, ceiling_checks) = reverse()
+    println(ascending(), ":", ok, ":", floor_checks, ":", ceiling_checks)
+}
