@@ -147,6 +147,8 @@ workspace 共享根目录的 `gugu.lock` 和 `target/`。在根执行命令时�
 
 例如，`src/bin/target/main.gg` 和 `src/bin/.scratch/main.gg` 不会生成 bin；同级的普通文件 `src/bin/target.gg` 仍会生成名为 `target` 的 bin。`tests/`、`benches/` 和 `examples/` 也遵循这一目录过滤规则。
 
+从文件名推导 target 名时只去掉最后一个 `.gg`。例如，`src/bin/tool.gg.gg` 推导出含有点的 `tool.gg`，不能作为合法 target 名，不会自动缩成 `tool`。只指定 `path` 而省略 `name` 的显式 target 也按最后一个扩展名取文件主名。
+
 自动发现的 target 入口先按宿主目录分隔符转换为 `/` 分隔的 package 相对路径，再执行入口校验；显式清单中的 `path` 必须直接使用 `/`，在 Windows 宿主上也不能写反斜杠。
 
 编译本地 package 的每个 target 时，先从源码根排除其它可执行 target 的入口与专属子目录。文件入口 `tests/a.gg` 对应 `tests/a/`，目录入口 `tests/a/main.gg` 对应其所在目录；源码根本身不算专属目录。当前入口、同根的库入口和共享模块仍然可用。例如 `src/main.gg` 与 `src/bin/tool.gg` 都能使用 `src/lib.gg` 和 `src/util.gg`，但单独编译其中一个 bin 不要求另一个入口也能通过语法检查。清单、路径与模块冲突仍在发现整个 package 时检查。

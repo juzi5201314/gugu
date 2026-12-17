@@ -277,8 +277,9 @@ fn discover_directory_targets(
                 message: "target 名必须是 UTF-8".to_owned(),
             });
         };
-        let (name, path) = if file_type.is_file() && file_name.ends_with(".gg") {
-            let name = file_name.trim_end_matches(".gg");
+        let (name, path) = if file_type.is_file()
+            && let Some(name) = file_name.strip_suffix(".gg")
+        {
             (name.to_owned(), entry.path())
         } else if file_type.is_dir() {
             let main = entry.path().join("main.gg");
@@ -407,10 +408,12 @@ fn check_module_conflicts(root: &Path, manifest: &Path) -> Result<(), ProjectErr
         let Some(name) = file.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
-        if !name.ends_with(".gg") || name == "mod.gg" {
+        let Some(stem) = name.strip_suffix(".gg") else {
+            continue;
+        };
+        if stem == "mod" {
             continue;
         }
-        let stem = name.trim_end_matches(".gg");
         let directory_form = file.with_file_name(stem).join("mod.gg");
         if files.contains(&directory_form) {
             return Err(ProjectError::TargetDiscovery {

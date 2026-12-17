@@ -149,6 +149,61 @@ fn rejects_module_file_and_directory_conflict() {
 }
 
 #[test]
+fn repeated_extensions_do_not_alias_shorter_target_names() {
+    let root = TempDir::new().expect("tempdir");
+    let auto = package(
+        &root,
+        "auto",
+        "[package]\nname = \"auto\"\n",
+        &[("src/bin/tool.gg.gg", "fn main() {}\n")],
+    );
+    let explicit = package(
+        &root,
+        "explicit",
+        "[package]\nname = \"explicit\"\nauto-bins = false\n[[bin]]\npath = \"src/bin/tool.gg.gg\"\n",
+        &[("src/bin/tool.gg.gg", "fn main() {}\n")],
+    );
+    for dir in [auto, explicit] {
+        assert!(matches!(
+            Project::discover(&dir),
+            Err(ProjectError::TargetDiscovery { message, .. })
+                if message == "target 名 `tool.gg` 不是合法名称"
+        ));
+    }
+}
+
+#[test]
+fn repeated_extensions_only_conflict_with_their_actual_module_directory() {
+    let root = TempDir::new().expect("tempdir");
+    let modules = package(
+        &root,
+        "modules",
+        "[package]\nname = \"modules\"\n",
+        &[
+            ("src/main.gg", "fn main() {}\n"),
+            ("src/foo.gg.gg", ""),
+            ("src/foo/mod.gg", ""),
+        ],
+    );
+    assert!(Project::discover(&modules).is_ok());
+    let conflict = package(
+        &root,
+        "conflict",
+        "[package]\nname = \"conflict\"\n",
+        &[
+            ("src/main.gg", "fn main() {}\n"),
+            ("src/foo.gg.gg", ""),
+            ("src/foo.gg/mod.gg", ""),
+        ],
+    );
+    assert!(matches!(
+        Project::discover(&conflict),
+        Err(ProjectError::TargetDiscovery { message, .. })
+            if message.contains("foo.gg.gg") && message.contains("mod.gg")
+    ));
+}
+
+#[test]
 fn rejects_duplicate_targets_and_escaping_entries() {
     let root = TempDir::new().expect("tempdir");
     let duplicated = package(
