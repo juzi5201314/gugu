@@ -4,6 +4,7 @@
 //! HTML：模块页列出公共项签名与文档，项链接到带行锚点的源码页。`--no-deps`
 //! 只生成所选 package；默认同时生成锁图中依赖 package 的文档。
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -497,17 +498,26 @@ fn declaration_html(item: &DocItem, module: &DocModule, level: u8, name: &str) -
     )
 }
 
-fn item_html(item: &DocItem, module: &DocModule) -> String {
-    let mut out = declaration_html(item, module, 3, &item.name);
+// 不同命名空间的项、字段与方法、不同特化的方法都可以同名。
+fn anchored(items: &[DocItem]) -> impl Iterator<Item = (&DocItem, Cow<'_, str>)> {
     let mut occurrences = BTreeMap::new();
-    for member in &item.members {
-        // 字段与方法可以同名；不同特化也可各自提供同名方法。
-        let number = occurrences.entry(&member.name).or_insert(0);
+    items.iter().map(move |item| {
+        let number = occurrences.entry(item.name.as_str()).or_insert(0_usize);
         *number += 1;
-        let mut name = format!("{}.{}", item.name, member.name);
-        if *number > 1 {
-            name.push_str(&format!("-{number}"));
-        }
+        let anchor = if *number == 1 {
+            Cow::Borrowed(item.name.as_str())
+        } else {
+            Cow::Owned(format!("{}-{number}", item.name))
+        };
+        (item, anchor)
+    })
+}
+
+fn item_html(item: &DocItem, module: &DocModule, anchor: &str) -> String {
+    let mut out = declaration_html(item, module, 3, anchor);
+    for (member, suffix) in anchored(&item.members) {
+        // 只有类型带成员；值与类型重名时，成员链接仍用原类型名。
+        let name = format!("{}.{suffix}", item.name);
         out.push_str(&declaration_html(member, module, 4, &name));
         for field in &member.members {
             let qualified = format!("{name}.{}", field.name);
@@ -526,18 +536,19 @@ fn module_html(module: &DocModule, package: &str) -> String {
     body.push_str(&docs_html(&module.docs));
     if !module.items.is_empty() {
         body.push_str("<h2>公共项</h2><table>");
-        for item in &module.items {
+        let entries: Vec<_> = anchored(&module.items).collect();
+        for (item, anchor) in &entries {
             body.push_str(&format!(
                 "<tr><td class=\"kind\">{}</td><td><a href=\"#i-{}\"><code>{}</code></a></td><td>{}</td></tr>",
                 item.kind,
-                esc(&item.name),
+                esc(anchor),
                 esc(&item.name),
                 summary_html(&item.docs),
             ));
         }
         body.push_str("</table>");
-        for item in &module.items {
-            body.push_str(&item_html(item, module));
+        for (item, anchor) in entries {
+            body.push_str(&item_html(item, module, &anchor));
         }
     }
     page(&format!("{package} — {}", module.path), &body)
@@ -1046,6 +1057,42 @@ required-features = ["extra"]
         assert!(page.contains("id=\"i-Count.value-2\""));
         assert!(page.contains("href=\"#i-Count.value-2\""));
         assert!(page.contains("href=\"src/lib.html#L7\""));
+    }
+
+    #[test]
+    fn same_named_type_and_value_have_separate_links_but_keep_member_anchors() {
+        let item = |kind, name: &str, line, members| DocItem {
+            name: name.to_owned(),
+            kind,
+            signature: name.to_owned(),
+            docs: String::new(),
+            source_path: "src/lib.gg".into(),
+            line,
+            members,
+        };
+        let field = item("field", "value", 4, vec![]);
+        let module = DocModule {
+            path: "lib".to_owned(),
+            docs: String::new(),
+            source_path: "src/lib.gg".into(),
+            items: vec![
+                item("fn", "Count", 1, vec![]),
+                item("struct", "Count", 3, vec![field]),
+            ],
+        };
+        let page = module_html(&module, "math");
+        let (table, details) = page.split_once("</table>").unwrap();
+        for (anchor, line) in [("Count", 1), ("Count-2", 3)] {
+            let link = format!(r##"href="#i-{anchor}"><code>Count</code>"##);
+            assert_eq!(table.matches(&link).count(), 1);
+            assert_eq!(details.matches(&link).count(), 1);
+            let id = format!(r#"id="i-{anchor}""#);
+            assert_eq!(details.matches(&id).count(), 1);
+            let (_, start) = details.split_once(&id).unwrap();
+            let (heading, _) = start.split_once("</h3>").unwrap();
+            assert!(heading.contains(&format!("src/lib.html#L{line}\"")));
+        }
+        assert!(details.contains("id=\"i-Count.value\""));
     }
 
     #[test]
