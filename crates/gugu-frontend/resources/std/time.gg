@@ -57,6 +57,16 @@ impl Duration {
     /// 按总纳秒数整除，舍去不足一纳秒的部分；除数为零返回 None。
     pub fn checked_div(self: &Self, divisor: uint) Option[Self] =
         Self::checked_total(self.as_nanos().checked_div(u128(divisor))?)
+    fn maximum() Self = Self { seconds: ~uint(0), nanoseconds: 999999999 }
+    /// 相加超过可表示范围时返回最大时长。
+    pub fn saturating_add(self: &Self, rhs: Duration) Self =
+        self.checked_add(rhs).unwrap_or(Self::maximum())
+    /// 扣除的时长大于原值时返回零。
+    pub fn saturating_sub(self: &Self, rhs: Duration) Self =
+        self.checked_sub(rhs).unwrap_or(Self::from_secs(0))
+    /// 按非负整数倍缩放，超过可表示范围时返回最大时长。
+    pub fn saturating_mul(self: &Self, factor: uint) Self =
+        self.checked_mul(factor).unwrap_or(Self::maximum())
 }
 impl Eq for Duration {
     fn eq(self: &Self, other: &Self) bool =

@@ -239,6 +239,8 @@ Some(7):2
 
 按倍数调整时长可用 `checked_mul` 和 `checked_div`。例如把 1 秒分成 4 份，`Duration::from_secs(1).checked_div(4)` 得到 `Some(Duration::from_millis(250))`。乘法溢出或除数为零时得到 `None`。
 
+扣除已用时间，剩余时间最少为零：`Duration::from_secs(1).saturating_sub(d)` 直接得到零时长。用 `delay.saturating_mul(2)` 加倍退避时长，或用 `delay.saturating_add(extra)` 延长等待时间，溢出时都得到最大时长。若需要区分刚好到达上限和溢出，仍用 `checked_*`。
+
 比较两次保存的 `Instant` 时，`end - start` 会把逆序和相等都算作零。需要发现顺序颠倒时，用 `end.checked_duration_since(start)`：若 `end` 更早，得到 `None`；若两者相等，得到 `Some(Duration::from_nanos(0))`。
 
 ## 常用条目

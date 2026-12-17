@@ -49,6 +49,23 @@ fn scaling() bool {
     Duration::new(1, 1).checked_div(3) == Some(Duration::from_nanos(333333333))
 }
 
+fn saturation() bool {
+    let zero = Duration::from_secs(0)
+    let one = Duration::from_nanos(1)
+    let second = Duration::from_secs(1)
+    let top = ~uint(0)
+    let max = Duration::new(top, 999999999)
+    let almost = Duration::new(top, 999999998)
+    if second.saturating_sub(one).saturating_add(one) != second { return false }
+    if one.saturating_sub(second) != zero || almost.saturating_sub(max) != zero { return false }
+    if almost.saturating_add(one) != max || max.saturating_add(one) != max { return false }
+    if max.saturating_add(second) != max || max.saturating_sub(one) != almost { return false }
+    if max.saturating_mul(0) != zero { return false }
+    if one.saturating_mul(top) != Duration::from_nanos(top) { return false }
+    if Duration::new(top >> 1, 999999999).saturating_mul(2) != almost { return false }
+    max.saturating_mul(2) == max && max.saturating_mul(top) == max
+}
+
 // 只检查给定两个时刻和差值之间的关系，不读取当前时间。
 #[used]
 fn interval(start: Instant, delta: uint) bool {
@@ -63,5 +80,5 @@ fn interval(start: Instant, delta: uint) bool {
 }
 
 fn main() {
-    println(units(), ":", ordered(), ":", arithmetic(), ":", scaling())
+    println(units(), ":", ordered(), ":", arithmetic(), ":", scaling(), ":", saturation())
 }
