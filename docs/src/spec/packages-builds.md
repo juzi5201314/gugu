@@ -123,6 +123,8 @@ unused = "warn"
 
 `default-members` 选出的包沿用完整工作区的相对顺序，重复匹配只保留一次。排序比较以 `/` 分隔的整条相对路径，例如 `a-b` 排在 `a/b` 之前，不按各级目录名分别比较。指定未纳入工作区的目录仍然报错。
 
+单个模式的展开结果在校验成员之前也按上述完整相对路径排序。若同一模式选出多个没有清单的目录，或多个未纳入工作区的默认成员，先报告此顺序中的第一个错误目录；例如 `**/bad` 同时选中 `a-b/bad` 和 `a/bad` 时，先报告 `a-b/bad`。模式列表之间仍按清单中的书写顺序处理。
+
 成员可用 `{ workspace = true }` 继承 `[workspace.package]` 字段、`[workspace.dependencies]` 条目和 `[workspace.lints]`。成员不能覆盖已经继承的 source、版本约束或 lint 级别后再声称继承；需要不同值时必须完全写出本地条目。依赖 feature 可以在继承条目上追加，不能删除根条目启用的 feature。
 
 `[package]` 可显式继承 `owner`、`version`、`description`、`license`、`repository`、`homepage`、`documentation`、`readme`、`authors`、`keywords` 和 `categories`。只有写了 `{ workspace = true }` 的字段取自 `[workspace.package]`，不自动填充未写的字段。继承标记不能与本地值混用；缺少对应根字段、标记不为 `true` 或根值类型不符都会报清单错误。包名和发布开关不能继承。工作区根同时也是包时同样适用。

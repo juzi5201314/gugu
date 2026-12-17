@@ -172,7 +172,8 @@ fn expand_exclude_pattern(
         &mut expanded_roots,
         &mut matches,
     )?;
-    matches.sort();
+    // 完整规范路径顺序也决定配置错误的首个位置，不能使用 Path 的分量序。
+    matches.sort_by_cached_key(|path| relative_path(root, path));
     Ok(matches)
 }
 

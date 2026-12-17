@@ -246,6 +246,58 @@ fn recursive_components_emit_each_matching_directory_once() {
 }
 
 #[test]
+fn glob_results_use_complete_relative_paths_before_member_validation() {
+    let root = TempDir::new().unwrap();
+    for name in ["a/bad", "a-b/bad", "a.b/bad", "a_2/bad"] {
+        fs::create_dir_all(root.path().join(name)).unwrap();
+    }
+    let mut directories = super::WorkspaceDirectories::new(root.path());
+    let matched = super::expand_directory_pattern(&mut directories, "**/bad").unwrap();
+    let expected: Vec<_> = ["a-b/bad", "a.b/bad", "a/bad", "a_2/bad"]
+        .iter()
+        .map(|name| root.path().join(name))
+        .collect();
+    assert_eq!(matched, expected);
+}
+
+#[test]
+fn invalid_glob_members_and_defaults_report_first_normalized_path() {
+    let root = TempDir::new().unwrap();
+    package(
+        &root,
+        "valid",
+        "[package]\nname = \"valid\"\n",
+        &[("src/lib.gg", "")],
+    );
+    for name in ["a/bad", "a-b/bad"] {
+        fs::create_dir_all(root.path().join(name)).unwrap();
+    }
+    for (manifest, expected) in [
+        ("[workspace]\nmembers = [\"**/bad\"]\n", "a-b/bad"),
+        (
+            "[workspace]\nmembers = [\"valid\"]\ndefault-members = [\"**/bad\"]\n",
+            "a-b/bad",
+        ),
+        ("[workspace]\nmembers = [\"a/bad\", \"**/bad\"]\n", "a/bad"),
+        (
+            "[workspace]\nmembers = [\"valid\"]\ndefault-members = [\"a/bad\", \"**/bad\"]\n",
+            "a/bad",
+        ),
+        (
+            "[workspace]\nmembers = [\"**/bad\"]\nexclude = [\"a-b/bad\"]\n",
+            "a/bad",
+        ),
+    ] {
+        fs::write(root.path().join("gugu.toml"), manifest).unwrap();
+        let error = Project::discover(root.path()).unwrap_err();
+        let super::ProjectError::WorkspaceMember { path, .. } = error else {
+            panic!("expected invalid workspace member: {error:?}");
+        };
+        assert_eq!(path, fs::canonicalize(root.path()).unwrap().join(expected));
+    }
+}
+
+#[test]
 fn member_patterns_share_directory_names_only_during_one_discovery() {
     let root = TempDir::new().unwrap();
     fs::write(
