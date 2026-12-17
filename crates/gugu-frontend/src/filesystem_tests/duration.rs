@@ -13,7 +13,14 @@ fn check_duration_values(target: TargetName) {
     );
     let mut harness = Harness::new(&compiled);
     let mut memory = vec![0; 65536];
-    for entry in ["units", "ordered", "arithmetic", "scaling", "saturation"] {
+    for entry in [
+        "units",
+        "ordered",
+        "arithmetic",
+        "scaling",
+        "saturation",
+        "checked_units",
+    ] {
         harness.reset_for_next_call(&mut memory);
         assert_eq!(
             harness.invoke("main.gg", entry, &[], &mut memory),

@@ -1395,6 +1395,8 @@ Duration 分开保存秒和不足一秒的纳秒。`new(seconds: uint, nanosecon
 
 `as_secs()` 返回 `uint` 个完整秒，`as_millis()`、`as_micros()`、`as_nanos()` 返回 `u128` 个相应单位的总量。`subsec_millis()`、`subsec_micros()`、`subsec_nanos()` 只换算不足一秒的余量，返回 `uint`。返回整数单位时舍去小于该单位的部分，不四舍五入。
 
+`Duration::checked_from_millis(millis: u128)`、`Duration::checked_from_micros(micros: u128)`、`Duration::checked_from_nanos(nanos: u128)` 从相应单位的总量构造 `Option[Duration]`，不先收窄为 `uint`。可表示时返回精确的 `Some`，超过最大时长时返回 `None`。因此 `Duration::checked_from_nanos(d.as_nanos()) == Some(d)` 对所有时长成立；从总微秒数或总毫秒数还原时，先前舍去的余量不会恢复。
+
 Duration 实现 `Eq` 与 `Ord`，按归一化后的时长比较。`checked_add(rhs: Duration)` 和 `checked_sub(rhs: Duration)` 返回 `Option[Duration]`，纳秒进位或借位后能表示即返回 `Some`，秒数溢出或结果为负时返回 `None`。
 
 `checked_mul(factor: uint)` 与 `checked_div(divisor: uint)` 同样返回 `Option[Duration]`。乘法对整个时长缩放，结果超过最大时长时返回 `None`，任何时长乘零都得到零。除数为零时返回 `None`，否则按总纳秒数整除，舍去不足一纳秒的部分，不分别对两个字段取整。

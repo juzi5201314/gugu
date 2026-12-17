@@ -46,17 +46,24 @@ impl Duration {
         }
         Some(Self { seconds, nanoseconds: nanoseconds - rhs.nanoseconds })
     }
-    fn checked_total(nanos: u128) Option[Self] {
+    /// 从总毫秒数构造，超过最大可表示时长返回 None。
+    pub fn checked_from_millis(millis: u128) Option[Self] =
+        Self::checked_from_nanos(millis.checked_mul(1000000)?)
+    /// 从总微秒数构造，超过最大可表示时长返回 None。
+    pub fn checked_from_micros(micros: u128) Option[Self] =
+        Self::checked_from_nanos(micros.checked_mul(1000)?)
+    /// 从总纳秒数构造；完整覆盖 as_nanos 的值域，不先收窄到 uint。
+    pub fn checked_from_nanos(nanos: u128) Option[Self] {
         let seconds = nanos / 1000000000
         if seconds > u128(~uint(0)) { return None }
         Some(Self { seconds: uint(seconds), nanoseconds: uint(nanos % 1000000000) })
     }
     /// 按非负整数倍缩放，超过最大可表示时长返回 None。
     pub fn checked_mul(self: &Self, factor: uint) Option[Self] =
-        Self::checked_total(self.as_nanos().checked_mul(u128(factor))?)
+        Self::checked_from_nanos(self.as_nanos().checked_mul(u128(factor))?)
     /// 按总纳秒数整除，舍去不足一纳秒的部分；除数为零返回 None。
     pub fn checked_div(self: &Self, divisor: uint) Option[Self] =
-        Self::checked_total(self.as_nanos().checked_div(u128(divisor))?)
+        Self::checked_from_nanos(self.as_nanos().checked_div(u128(divisor))?)
     fn maximum() Self = Self { seconds: ~uint(0), nanoseconds: 999999999 }
     /// 相加超过可表示范围时返回最大时长。
     pub fn saturating_add(self: &Self, rhs: Duration) Self =
