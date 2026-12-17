@@ -581,6 +581,15 @@ fn index_html(package: &str, world: &DocWorld, relative: &Path) -> String {
     page(&format!("{package} API 文档"), &body)
 }
 
+// 使用编译会话已有的路径索引，避免为每个模块从头遍历全部内建和用户快照。
+fn module_source<'a>(sources: &'a gugu_compiler::SourceMap, path: &str) -> Result<&'a str, String> {
+    sources
+        .file_id(path)
+        .and_then(|file| sources.snapshot(file))
+        .map(|snapshot| snapshot.content())
+        .ok_or_else(|| format!("无法生成源码页：没有 `{path}` 对应的源码快照"))
+}
+
 fn source_html(module: &DocModule, package: &str, source: &str) -> String {
     let mut body = format!(
         "<nav><a href=\"../index.html\">{}</a> › <a href=\"../{}\">{}</a> › 源码</nav><div class=\"src\">",
@@ -633,13 +642,7 @@ impl DocOutput {
                 relative.join(module_page(&module.path)),
                 module_html(module, &name),
             )?;
-            let source = compilation
-                .source_map()
-                .snapshots()
-                .iter()
-                .find(|snapshot| snapshot.logical_path() == module.source_path)
-                .map(|snapshot| snapshot.content())
-                .unwrap_or_default();
+            let source = module_source(compilation.source_map(), &module.source_path)?;
             self.add_page(
                 relative.join("src").join(format!("{}.html", module.path)),
                 source_html(module, &name, source),
@@ -1147,6 +1150,28 @@ required-features = ["extra"]
             assert!(!source.contains(r#"id="L1""#));
             assert!(source.contains(&format!(r#"href="../{}">{path}</a>"#, module_page(path))));
         }
+    }
+
+    #[test]
+    fn source_pages_resolve_full_logical_paths_and_distinguish_empty_from_absent() {
+        use gugu_compiler::{SourceMap, SourceSnapshot};
+        let sources = SourceMap::new(vec![
+            SourceSnapshot::from_str("src/right/item.gg", "//! 乙。\n").unwrap(),
+            SourceSnapshot::from_str("src/empty.gg", "").unwrap(),
+            SourceSnapshot::from_str("src/left/item.gg", "//! 甲。\r\n").unwrap(),
+        ])
+        .unwrap();
+        assert_eq!(
+            module_source(&sources, "src/left/item.gg").unwrap(),
+            "//! 甲。\r\n"
+        );
+        assert_eq!(
+            module_source(&sources, "src/right/item.gg").unwrap(),
+            "//! 乙。\n"
+        );
+        assert_eq!(module_source(&sources, "src/empty.gg").unwrap(), "");
+        let error = module_source(&sources, "src/other/item.gg").unwrap_err();
+        assert!(error.contains("src/other/item.gg"));
     }
 
     #[test]
