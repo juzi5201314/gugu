@@ -245,47 +245,57 @@ pub struct SourceSnapshot {
 }
 
 impl SourceSnapshot {
-    /// 从 UTF-8 字节创建源码快照。
+    /// 从借用的 UTF-8 字节创建独立源码快照。
     pub fn from_bytes(
         path: impl AsRef<Path>,
         bytes: impl AsRef<[u8]>,
     ) -> Result<Self, SourceError> {
-        let logical_path = normalize_logical_path(path.as_ref())?;
         let bytes = bytes.as_ref();
-        if bytes.len() > MAX_SOURCE_BYTES {
-            return Err(SourceError::TooLarge { path: logical_path });
+        let logical_path = checked_source_path(path.as_ref(), bytes)?;
+        match std::str::from_utf8(bytes) {
+            Ok(content) => Ok(Self::from_validated(logical_path, content.to_owned())),
+            Err(error) => Err(invalid_utf8(logical_path, bytes, error.valid_up_to())),
         }
-        if bytes.starts_with(b"\xef\xbb\xbf") {
-            return Err(SourceError::Bom { path: logical_path });
+    }
+
+    /// 从已经读入的文件创建源码快照，成功时接管原缓冲区。
+    pub fn from_owned_bytes(path: impl AsRef<Path>, bytes: Vec<u8>) -> Result<Self, SourceError> {
+        let logical_path = checked_source_path(path.as_ref(), &bytes)?;
+        match String::from_utf8(bytes) {
+            Ok(content) => Ok(Self::from_validated(logical_path, content)),
+            Err(error) => Err(invalid_utf8(
+                logical_path,
+                error.as_bytes(),
+                error.utf8_error().valid_up_to(),
+            )),
         }
-        let content = match std::str::from_utf8(bytes) {
-            Ok(content) => content,
-            Err(error) => {
-                let offset = error.valid_up_to();
-                return Err(SourceError::InvalidUtf8 {
-                    path: logical_path,
-                    offset: checked_u32(offset),
-                    position: valid_prefix_end(&bytes[..offset]),
-                });
-            }
-        };
-        let (line_starts, ascii_lines, column_checkpoints) = build_line_index(bytes);
-        Ok(Self {
+    }
+
+    /// 从借用的 UTF-8 文本创建独立源码快照。
+    pub fn from_str(path: impl AsRef<Path>, source: &str) -> Result<Self, SourceError> {
+        let logical_path = checked_source_path(path.as_ref(), source.as_bytes())?;
+        Ok(Self::from_validated(logical_path, source.to_owned()))
+    }
+
+    /// 接管调用方给出的 UTF-8 文本，无需再次解码或复制正文。
+    pub fn from_string(path: impl AsRef<Path>, source: String) -> Result<Self, SourceError> {
+        let logical_path = checked_source_path(path.as_ref(), source.as_bytes())?;
+        Ok(Self::from_validated(logical_path, source))
+    }
+
+    fn from_validated(logical_path: String, content: String) -> Self {
+        let (line_starts, ascii_lines, column_checkpoints) = build_line_index(&content);
+        Self {
             data: Arc::new(SourceSnapshotData {
                 path: Arc::new(PathBuf::from(&logical_path)),
                 logical_path,
-                content: content.to_owned(),
-                content_hash: *blake3::hash(bytes).as_bytes(),
+                content_hash: *blake3::hash(content.as_bytes()).as_bytes(),
+                content,
                 line_starts,
                 ascii_lines,
                 column_checkpoints,
             }),
-        })
-    }
-
-    /// 从 UTF-8 字符串创建源码快照。
-    pub fn from_str(path: impl AsRef<Path>, source: &str) -> Result<Self, SourceError> {
-        Self::from_bytes(path, source.as_bytes())
+        }
     }
 
     /// 返回 package-relative 的规范逻辑路径。
@@ -973,6 +983,25 @@ pub fn normalize_logical_path(path: &Path) -> Result<String, SourceError> {
     Ok(components.join("/"))
 }
 
+fn checked_source_path(path: &Path, bytes: &[u8]) -> Result<String, SourceError> {
+    let path = normalize_logical_path(path)?;
+    if bytes.len() > MAX_SOURCE_BYTES {
+        return Err(SourceError::TooLarge { path });
+    }
+    if bytes.starts_with(b"\xef\xbb\xbf") {
+        return Err(SourceError::Bom { path });
+    }
+    Ok(path)
+}
+
+fn invalid_utf8(path: String, bytes: &[u8], offset: usize) -> SourceError {
+    SourceError::InvalidUtf8 {
+        path,
+        offset: checked_u32(offset),
+        position: valid_prefix_end(&bytes[..offset]),
+    }
+}
+
 /// 不含行尾字节的物理行范围，保留空文件的首行和换行后的空行。
 fn line_ranges(bytes: &[u8]) -> impl Iterator<Item = (usize, usize)> {
     let mut next = Some(0);
@@ -1003,7 +1032,8 @@ fn valid_prefix_end(bytes: &[u8]) -> LineColumn {
     }
 }
 
-fn build_line_index(bytes: &[u8]) -> (Vec<u32>, Vec<u64>, Vec<ColumnCheckpoint>) {
+fn build_line_index(content: &str) -> (Vec<u32>, Vec<u64>, Vec<ColumnCheckpoint>) {
+    let bytes = content.as_bytes();
     let mut starts = Vec::with_capacity(bytes.len().min(128));
     let mut ascii_lines = Vec::new();
     let mut column_checkpoints = Vec::new();
@@ -1012,19 +1042,15 @@ fn build_line_index(bytes: &[u8]) -> (Vec<u32>, Vec<u64>, Vec<ColumnCheckpoint>)
         if line_index % 64 == 0 {
             ascii_lines.push(0);
         }
-        let ascii = bytes[line_start..line_end].is_ascii();
-        if ascii {
+        let line = &content[line_start..line_end];
+        if line.is_ascii() {
             ascii_lines[line_index / 64] |= 1 << (line_index % 64);
         } else {
             column_checkpoints.push(ColumnCheckpoint {
                 offset: checked_u32(line_start),
                 column: 0,
             });
-            for (column, (offset, _)) in std::str::from_utf8(&bytes[line_start..line_end])
-                .expect("快照创建前已校验 UTF-8")
-                .char_indices()
-                .enumerate()
-            {
+            for (column, (offset, _)) in line.char_indices().enumerate() {
                 if column != 0 && column % COLUMN_CHECKPOINT_INTERVAL == 0 {
                     column_checkpoints.push(ColumnCheckpoint {
                         offset: checked_u32(line_start + offset),
@@ -1176,6 +1202,43 @@ mod tests {
                 assert_eq!((span.line(), span.column()), (line, column));
             }
         }
+    }
+
+    #[test]
+    fn owned_source_buffers_become_the_same_snapshot_without_copying_text() {
+        let path = "src/main.gg";
+        let text = "一\r\n二🍊\rthree\n";
+        let expected = snapshot(path, text);
+        let owned = text.to_owned();
+        let address = owned.as_ptr();
+        let from_text = SourceSnapshot::from_string(path, owned).unwrap();
+        assert_eq!(from_text.bytes().as_ptr(), address);
+        assert_eq!(from_text, expected);
+        let bytes = text.as_bytes().to_vec();
+        let address = bytes.as_ptr();
+        let from_file = SourceSnapshot::from_owned_bytes(path, bytes).unwrap();
+        assert_eq!(from_file.bytes().as_ptr(), address);
+        assert_eq!(from_file, expected);
+        assert_eq!(SourceSnapshot::from_bytes(path, text), Ok(expected));
+
+        for bytes in [b"\xef\xbb\xbf\xff".as_slice(), b"one\r\n\xe4\xb8"] {
+            let error = SourceSnapshot::from_bytes(path, bytes).unwrap_err();
+            if bytes.starts_with(b"\xef\xbb\xbf") {
+                assert!(matches!(error, SourceError::Bom { .. }));
+            } else {
+                assert!(matches!(error, SourceError::InvalidUtf8 { offset: 5, .. }));
+            }
+            assert_eq!(
+                SourceSnapshot::from_owned_bytes(path, bytes.to_vec()),
+                Err(error)
+            );
+        }
+        let bom = "\u{feff}fn main() {}";
+        let error = SourceSnapshot::from_str(path, bom).unwrap_err();
+        assert_eq!(
+            SourceSnapshot::from_string(path, bom.to_owned()),
+            Err(error)
+        );
     }
 
     #[test]

@@ -1811,9 +1811,8 @@ fn load_input(input: CompileInput, target: TargetName) -> Result<LoadedInput, Lo
             test,
             bench,
         } => {
-            let snapshot =
-                SourceSnapshot::from_bytes(logical_input_path(&path), source.into_bytes())
-                    .map_err(LoadInputError::Snapshot)?;
+            let snapshot = SourceSnapshot::from_string(logical_input_path(&path), source)
+                .map_err(LoadInputError::Snapshot)?;
             loaded_single(snapshot, target, true, None, test, bench)
         }
         CompileInput::File {
@@ -1845,8 +1844,8 @@ fn load_input(input: CompileInput, target: TargetName) -> Result<LoadedInput, Lo
             )]
             .into_iter()
             .collect();
-            let snapshot =
-                SourceSnapshot::from_bytes(logical, bytes).map_err(LoadInputError::Snapshot)?;
+            let snapshot = SourceSnapshot::from_owned_bytes(logical, bytes)
+                .map_err(LoadInputError::Snapshot)?;
             loaded_single(
                 snapshot,
                 target,
@@ -1986,13 +1985,12 @@ fn load_project_sources(
                 message,
             }
         })?;
-        let snapshot =
-            SourceSnapshot::from_bytes(&logical, content.into_bytes()).map_err(|error| {
-                LoadInputError::ModuleTree {
-                    path: package_root.to_path_buf(),
-                    message: format!("build task 生成模块 `{name}` 无效: {error}"),
-                }
-            })?;
+        let snapshot = SourceSnapshot::from_string(&logical, content).map_err(|error| {
+            LoadInputError::ModuleTree {
+                path: package_root.to_path_buf(),
+                message: format!("build task 生成模块 `{name}` 无效: {error}"),
+            }
+        })?;
         snapshots.push(snapshot);
     }
     let mut embed = EmbedHost::new(embed_root, embed_dirs);
@@ -2058,7 +2056,7 @@ fn read_project_snapshot(path: &Path, logical: &str) -> Result<SourceSnapshot, L
         path: path.to_path_buf(),
         error,
     })?;
-    SourceSnapshot::from_bytes(logical, bytes).map_err(LoadInputError::Snapshot)
+    SourceSnapshot::from_owned_bytes(logical, bytes).map_err(LoadInputError::Snapshot)
 }
 
 fn project_logical_path(package_root: &Path, path: &Path) -> Result<String, LoadInputError> {

@@ -163,7 +163,7 @@ fn install_library(
     for (path, bytes) in library.input.files().files() {
         if path.starts_with(&prefix) && path.ends_with(".gg") {
             snapshots.push(
-                SourceSnapshot::from_bytes(format!("{logical_root}/{path}"), bytes.clone())
+                SourceSnapshot::from_bytes(format!("{logical_root}/{path}"), bytes)
                     .map_err(LoadInputError::Snapshot)?,
             );
         }
