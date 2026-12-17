@@ -86,10 +86,11 @@ impl Project {
             .expect("manifest always has a parent")
             .to_path_buf();
         let started_at_root = start == workspace_root;
+        let mut directories = workspace::WorkspaceDirectories::new(&workspace_root);
         let mut manifest_paths = workspace_raw
             .workspace
             .as_ref()
-            .map(|raw| workspace::discover_workspace_members(&workspace_root, raw))
+            .map(|raw| workspace::discover_workspace_members(&mut directories, raw))
             .transpose()?
             .unwrap_or_default();
 
@@ -141,7 +142,7 @@ impl Project {
                 .cmp(&workspace::relative_path(&workspace_root, right.root()))
         });
         let default_members =
-            workspace::resolve_default_members(&workspace_root, workspace_raw, &packages)?;
+            workspace::resolve_default_members(&mut directories, workspace_raw, &packages)?;
         let current_package = packages
             .iter()
             .find(|package| package.manifest() == manifest_path)
@@ -300,6 +301,6 @@ pub(crate) fn sorted_entries(
             path: manifest.to_path_buf(),
             message: error.to_string(),
         })?;
-    entries.sort_by_key(|entry| entry.file_name());
+    entries.sort_by_cached_key(fs::DirEntry::file_name);
     Ok(entries)
 }

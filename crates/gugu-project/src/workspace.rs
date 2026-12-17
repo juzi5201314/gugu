@@ -1,5 +1,6 @@
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, btree_map::Entry},
+    ffi::OsStr,
     fs,
     path::{Path, PathBuf},
 };
@@ -10,21 +11,81 @@ use super::{
     model::Package,
 };
 
+/// 仅在一次项目发现中共享名称。精确分量用同一份实际目录名查找，
+/// 不直接拼接用户输入，以保留大小写匹配和不跟随符号链接的规则。
+pub(crate) struct WorkspaceDirectories<'a> {
+    root: &'a Path,
+    names: BTreeMap<PathBuf, Vec<String>>,
+}
+
+impl<'a> WorkspaceDirectories<'a> {
+    pub(crate) fn new(root: &'a Path) -> Self {
+        Self {
+            root,
+            names: BTreeMap::new(),
+        }
+    }
+
+    fn matching_children(
+        &mut self,
+        directory: &Path,
+        component: &str,
+    ) -> Result<Vec<PathBuf>, ProjectError> {
+        let names = match self.names.entry(directory.to_path_buf()) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(child_names(self.root, directory)?),
+        };
+        if !component.contains('*') {
+            // 沿用 sorted_entries 的平台文件名顺序，过滤不改变顺序。
+            return Ok(names
+                .binary_search_by(|name| OsStr::new(name).cmp(OsStr::new(component)))
+                .into_iter()
+                .map(|index| directory.join(&names[index]))
+                .collect());
+        }
+        Ok(names
+            .iter()
+            .filter(|name| component == "**" || wildcard_component(component, name))
+            .map(|name| directory.join(name))
+            .collect())
+    }
+}
+
+fn child_names(root: &Path, directory: &Path) -> Result<Vec<String>, ProjectError> {
+    let mut names = Vec::new();
+    for entry in super::sorted_entries(directory, directory)? {
+        let file_type = entry.file_type().map_err(|error| ProjectError::Io {
+            path: entry.path(),
+            message: error.to_string(),
+        })?;
+        if file_type.is_symlink() || !file_type.is_dir() {
+            continue;
+        }
+        if let Ok(name) = entry.file_name().into_string()
+            && entry.path().starts_with(root)
+        {
+            names.push(name);
+        }
+    }
+    Ok(names)
+}
+
 pub(crate) fn discover_workspace_members(
-    root: &Path,
+    directories: &mut WorkspaceDirectories<'_>,
     workspace: &RawWorkspace,
 ) -> Result<BTreeSet<PathBuf>, ProjectError> {
+    let root = directories.root;
     // exclude 必须在要求清单之前生效：target/、vendor/ 等被排除目录
     // 不含 gugu.toml，不能在 member glob 展开时报错。
     let mut excluded = BTreeSet::new();
     for pattern in &workspace.exclude {
-        for directory in expand_exclude_pattern(root, pattern)? {
+        for directory in expand_exclude_pattern(directories, pattern)? {
             excluded.insert(fs::canonicalize(&directory).unwrap_or(directory));
         }
     }
     let mut members = BTreeSet::new();
     for pattern in &workspace.members {
-        for directory in expand_directory_pattern(root, pattern)? {
+        for directory in expand_directory_pattern(directories, pattern)? {
             if excluded.contains(&fs::canonicalize(&directory).unwrap_or(directory.clone())) {
                 continue;
             }
@@ -47,7 +108,7 @@ pub(crate) fn discover_workspace_members(
 }
 
 pub(crate) fn resolve_default_members(
-    root: &Path,
+    directories: &mut WorkspaceDirectories<'_>,
     workspace_manifest: &RawManifest,
     packages: &[Package],
 ) -> Result<Vec<PathBuf>, ProjectError> {
@@ -65,11 +126,11 @@ pub(crate) fn resolve_default_members(
         .collect();
     let mut defaults = BTreeMap::new();
     for pattern in &workspace.default_members {
-        for directory in expand_directory_pattern(root, pattern)? {
+        for directory in expand_directory_pattern(directories, pattern)? {
             let Some(&index) = positions.get(directory.as_path()) else {
                 return Err(ProjectError::WorkspaceMember {
                     path: directory,
-                    workspace: root.to_path_buf(),
+                    workspace: directories.root.to_path_buf(),
                 });
             };
             defaults.insert(index, directory);
@@ -78,24 +139,31 @@ pub(crate) fn resolve_default_members(
     Ok(defaults.into_values().collect())
 }
 
-fn expand_directory_pattern(root: &Path, pattern: &str) -> Result<Vec<PathBuf>, ProjectError> {
-    let matches = expand_exclude_pattern(root, pattern)?;
+fn expand_directory_pattern(
+    directories: &mut WorkspaceDirectories<'_>,
+    pattern: &str,
+) -> Result<Vec<PathBuf>, ProjectError> {
+    let matches = expand_exclude_pattern(directories, pattern)?;
     if matches.is_empty() {
         return Err(ProjectError::WorkspaceMember {
-            path: root.join(pattern),
-            workspace: root.to_path_buf(),
+            path: directories.root.join(pattern),
+            workspace: directories.root.to_path_buf(),
         });
     }
     Ok(matches)
 }
 
-fn expand_exclude_pattern(root: &Path, pattern: &str) -> Result<Vec<PathBuf>, ProjectError> {
+fn expand_exclude_pattern(
+    directories: &mut WorkspaceDirectories<'_>,
+    pattern: &str,
+) -> Result<Vec<PathBuf>, ProjectError> {
+    let root = directories.root;
     let components = split_pattern(pattern).ok_or_else(|| ProjectError::WorkspaceMember {
         path: root.join(pattern),
         workspace: root.to_path_buf(),
     })?;
     let mut matches = Vec::new();
-    match_directories(root, root, &components, 0, &mut matches)?;
+    match_directories(directories, root, &components, 0, &mut matches)?;
     matches.sort();
     Ok(matches)
 }
@@ -105,7 +173,7 @@ fn expand_exclude_pattern(root: &Path, pattern: &str) -> Result<Vec<PathBuf>, Pr
 /// `**` 匹配零层或任意层：先消费掉 `**` 的零层匹配（继续匹配剩余
 /// pattern），再对每个子目录保留 `**` 继续下钻。
 fn match_directories(
-    root: &Path,
+    directories: &mut WorkspaceDirectories<'_>,
     directory: &Path,
     pattern: &[String],
     index: usize,
@@ -116,49 +184,17 @@ fn match_directories(
         return Ok(());
     }
     let current = &pattern[index];
-    let mut entries = fs::read_dir(directory)
-        .map_err(|error| ProjectError::Io {
-            path: directory.to_path_buf(),
-            message: error.to_string(),
-        })?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| ProjectError::Io {
-            path: directory.to_path_buf(),
-            message: error.to_string(),
-        })?;
-    entries.sort_by_key(|entry| entry.file_name());
-    let mut subdirectories = Vec::new();
-    for entry in entries {
-        let file_type = entry.file_type().map_err(|error| ProjectError::Io {
-            path: entry.path(),
-            message: error.to_string(),
-        })?;
-        // 符号链接既不算成员目录，也不是可安全下钻的目标。
-        if file_type.is_symlink() || !file_type.is_dir() {
-            continue;
-        }
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else {
-            continue;
-        };
-        let path = entry.path();
-        if !path.starts_with(root) {
-            continue;
-        }
-        if current == "**" || wildcard_component(current, name) {
-            subdirectories.push(path);
-        }
-    }
+    let subdirectories = directories.matching_children(directory, current)?;
     if current == "**" {
         // 零层：跳过 `**`，直接匹配剩余 pattern。
-        match_directories(root, directory, pattern, index + 1, matches)?;
+        match_directories(directories, directory, pattern, index + 1, matches)?;
     }
     for path in subdirectories {
         if current == "**" {
             // 一层：子目录消费 `**` 后继续匹配。
-            match_directories(root, &path, pattern, index, matches)?;
+            match_directories(directories, &path, pattern, index, matches)?;
         } else {
-            match_directories(root, &path, pattern, index + 1, matches)?;
+            match_directories(directories, &path, pattern, index + 1, matches)?;
         }
     }
     Ok(())

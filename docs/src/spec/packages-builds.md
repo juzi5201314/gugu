@@ -113,6 +113,8 @@ unused = "warn"
 
 成员只来自 `workspace.members` 展开后减去 `exclude` 的结果。glob 展开按规范相对路径排序；同一路径匹配多次只算一个成员。`exclude` 允许指定不存在的目录或 glob 模式；`members` 模式若无法匹配任何目录则是配置错误。path 依赖不会自动成为 workspace 成员，workspace 外的 `gugu.toml` 也不会因位于子目录而自动加入。成员路径必须位于 workspace 根之下且最终指向恰好一个清单。
 
+`members`、`exclude` 和 `default-members` 按实际目录名逐级匹配。精确分量与通配分量都区分大小写，普通文件和符号链接不参与目录匹配。`*` 匹配单个分量内的任意文本，独立的 `**` 可以匹配零层或多层目录。再次发现工作区时重新读取目录，新加入的匹配成员无需修改根清单即可生效。
+
 `default-members` 选出的包沿用完整工作区的相对顺序，重复匹配只保留一次。排序比较以 `/` 分隔的整条相对路径，例如 `a-b` 排在 `a/b` 之前，不按各级目录名分别比较。指定未纳入工作区的目录仍然报错。
 
 成员可用 `{ workspace = true }` 继承 `[workspace.package]` 字段、`[workspace.dependencies]` 条目和 `[workspace.lints]`。成员不能覆盖已经继承的 source、版本约束或 lint 级别后再声称继承；需要不同值时必须完全写出本地条目。依赖 feature 可以在继承条目上追加，不能删除根条目启用的 feature。

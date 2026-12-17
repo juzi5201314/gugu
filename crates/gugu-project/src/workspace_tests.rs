@@ -183,6 +183,55 @@ fn virtual_workspace_resolves_members_globs_and_defaults() {
 }
 
 #[test]
+fn member_patterns_share_directory_names_only_during_one_discovery() {
+    let root = TempDir::new().unwrap();
+    fs::write(
+        root.path().join("gugu.toml"),
+        r#"
+[workspace]
+members = ["packages/*", "packages/app"]
+exclude = ["packages/legacy"]
+default-members = ["packages/**/app", "packages/*pp"]
+"#,
+    )
+    .unwrap();
+    package(
+        &root,
+        "packages/app",
+        "[package]\nname = \"app\"\n",
+        &[("src/lib.gg", "")],
+    );
+    fs::create_dir(root.path().join("packages/legacy")).unwrap();
+    fs::write(root.path().join("packages/not_a_directory"), "").unwrap();
+    let project = Project::discover(root.path()).unwrap();
+    assert_eq!(project.packages().len(), 1);
+    assert_eq!(project.workspace().default_members().len(), 1);
+
+    let mut directories = super::WorkspaceDirectories::new(root.path());
+    let apps = super::expand_directory_pattern(&mut directories, "packages/*pp").unwrap();
+    assert!(super::expand_directory_pattern(&mut directories, "packages/APP").is_err());
+    package(
+        &root,
+        "packages/橘子",
+        "[package]\nname = \"orange\"\n",
+        &[("src/lib.gg", "")],
+    );
+    assert_eq!(
+        super::expand_directory_pattern(&mut directories, "packages/app").unwrap(),
+        apps
+    );
+    assert!(super::expand_directory_pattern(&mut directories, "packages/橘子").is_err());
+
+    let refreshed = Project::discover(root.path()).unwrap();
+    let names: Vec<_> = refreshed.packages().iter().map(|p| p.name()).collect();
+    assert_eq!(names, ["app", "orange"]);
+    assert_eq!(
+        refreshed.workspace().default_members(),
+        project.workspace().default_members()
+    );
+}
+
+#[test]
 fn default_members_preserve_workspace_path_order_across_nested_directories() {
     let root = TempDir::new().unwrap();
     let write_manifest = |patterns: &str| {
