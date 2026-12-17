@@ -300,6 +300,14 @@ comptime source {
         source += "pub fn abs_diff(self, other: Self) " + unsigned + " {\n"
         source += "let a = " + unsigned + "(self)" + bias + "\n let b = " + unsigned + "(other)" + bias + "\n"
         source += "if a < b { b - a } else { a - b } }\n"
+        if index % 2 != 0 {
+            // 对 self - 1 计前导零，已为二次幂时不会越级。先检查结果能否放入原位宽。
+            source += "pub fn is_power_of_two(self) bool = self != 0 && (self & (self - 1)) == 0\n"
+            source += "pub fn checked_next_power_of_two(self) Option[Self] {\n"
+            source += "if self <= 1 { return Some(" + ty + "(1)) }\n"
+            source += "let zeros = (self - 1).leading_zeros()\n if zeros == 0 { return None }\n"
+            source += "Some(" + ty + "(1) << (uint(" + width + ") - zeros)) }\n"
+        }
         // 先按实际位宽去掉符号扩展。位宽都是 2 的幂，反向步数对位宽取模后，
         // 整圈时两个移位量都是零，不会发生按位宽本身移位。
         let raw = if index % 2 == 0 { unsigned + "(self)" } else { "self" }

@@ -269,4 +269,6 @@ std.fs.open -> Result[File, std.fs.Error]
 
 计算两个整数之间的距离时用 `a.abs_diff(b)`。例如 `i8(-128).abs_diff(127)` 得到 `u8(255)`。不要先算 `a - b` 再取绝对值，这个例子的差会先在 `i8` 中环绕。
 
+要把容量向上取整到二次幂，可用 `uint(33).checked_next_power_of_two()`，结果为 `Some(64)`。已有的二次幂会原样保留；位宽不足则返回 `None`。只需判断时用 `uint(64).is_power_of_two()`。
+
 数学内核随工具链分发。来源为 [SLEEF 3.9.0](https://github.com/shibatch/sleef/tree/3.9.0)（Boost Software License 1.0）及 [CORE-MATH](https://github.com/inkydragon/core-math) `85430b3e`（MIT；与 `core-math-sys` 1.4.0 的发布源码一致）；移植源码保留原作者和许可全文。

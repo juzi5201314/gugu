@@ -1,0 +1,25 @@
+//! 无符号整数的二次幂判断和受检查的向上取整。
+use std.io.{println}
+use std.test.{assert}
+
+fn main() {
+    let zero: byte = 0
+    assert(!zero.is_power_of_two() && zero.checked_next_power_of_two() == Some(byte(1)))
+    assert(u8::is_power_of_two(1) && u8::checked_next_power_of_two(1) == Some(u8(1)))
+    assert(!u8(3).is_power_of_two() && u8(3).checked_next_power_of_two() == Some(u8(4)))
+    assert(u8(128).is_power_of_two() && u8(128).checked_next_power_of_two() == Some(u8(128)))
+    assert(u8(129).checked_next_power_of_two().is_none() && u8(255).checked_next_power_of_two().is_none())
+    let high16 = u16(1) << 15
+    assert(high16.is_power_of_two() && (high16 - 1).checked_next_power_of_two() == Some(high16))
+    let high32 = u32(1) << 31
+    assert((high32 + 1).checked_next_power_of_two().is_none() && high32.is_power_of_two())
+    let high64 = uint(1) << 63
+    assert(u64::is_power_of_two(high64) && u64::checked_next_power_of_two(high64 - 1) == Some(high64))
+    assert((high64 + 1).checked_next_power_of_two().is_none())
+    let limb = u128(1) << 64
+    assert(limb.is_power_of_two() && (limb + 1).checked_next_power_of_two() == Some(limb << 1))
+    let high = u128(1) << 127
+    assert(high.is_power_of_two() && high.checked_next_power_of_two() == Some(high))
+    assert((high + 1).checked_next_power_of_two().is_none() && !(~u128(0)).is_power_of_two())
+    println(u16(33).checked_next_power_of_two(), ":", (high + 1).checked_next_power_of_two())
+}
