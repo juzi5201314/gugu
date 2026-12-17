@@ -435,9 +435,10 @@ fn backtick_runs(text: &str) -> impl Iterator<Item = (usize, usize)> + Clone {
     })
 }
 
-fn inline_html(text: &str) -> String {
+fn write_inline_html(out: &mut String, text: &str) {
     if !text.contains('`') {
-        return esc(text).into_owned();
+        out.push_str(&esc(text));
+        return;
     }
     let mut runs = backtick_runs(text);
     // 先标记每种长度的末次位置。孤立标记保留为正文，不吞掉后面其它长度的代码段。
@@ -445,7 +446,6 @@ fn inline_html(text: &str) -> String {
     for (start, width) in runs.clone() {
         last.insert(width, start);
     }
-    let mut out = String::with_capacity(text.len());
     let mut cursor = 0;
     while let Some((start, width)) = runs.next() {
         if last[&width] == start {
@@ -461,7 +461,6 @@ fn inline_html(text: &str) -> String {
         cursor = end + width;
     }
     out.push_str(&esc(&text[cursor..]));
-    out
 }
 
 enum DocView {
@@ -469,17 +468,9 @@ enum DocView {
     Summary,
 }
 
-fn docs_html(docs: &str) -> String {
-    render_docs(docs, DocView::Body)
-}
-
-fn summary_html(docs: &str) -> String {
-    render_docs(docs, DocView::Summary)
-}
-
 // 目录摘要和详情共用段落、围栏边界。先合并同一段的行，再匹配行内反引号。
-fn render_docs(docs: &str, view: DocView) -> String {
-    let mut out = String::new();
+fn render_docs(out: &mut String, docs: &str, view: DocView) {
+    let mut paragraph = String::new();
     let mut lines = docs.lines().peekable();
     while let Some(line) = lines.next() {
         let line = line.trim();
@@ -501,36 +492,52 @@ fn render_docs(docs: &str, view: DocView) -> String {
             out.push_str("</code></pre>");
             continue;
         }
-        let mut paragraph = line.to_owned();
+        // 单行段落直接借用；仅需要合并多行时才填入可复用的缓冲区。
+        paragraph.clear();
         while let Some(row) =
             lines.next_if(|s| !s.trim().is_empty() && CodeFence::open(s).is_none())
         {
+            if paragraph.is_empty() {
+                paragraph.push_str(line);
+            }
             paragraph.push(' ');
             paragraph.push_str(row.trim());
         }
-        let html = inline_html(&paragraph);
+        let text = if paragraph.is_empty() {
+            line
+        } else {
+            &paragraph
+        };
         if matches!(view, DocView::Summary) {
-            return html;
+            write_inline_html(out, text);
+            return;
         }
         out.push_str("<p>");
-        out.push_str(&html);
+        write_inline_html(out, text);
         out.push_str("</p>");
     }
-    out
 }
 
-fn declaration_html(item: &DocItem, module: &DocModule, level: u8, name: &str) -> String {
+fn write_declaration_html(
+    out: &mut String,
+    item: &DocItem,
+    module: &DocModule,
+    level: u8,
+    name: &str,
+) {
     let anchor = esc(name);
-    format!(
+    write!(
+        out,
         "<h{level} id=\"i-{anchor}\"><span class=\"kind\">{}</span> <a href=\"#i-{anchor}\"><code>{}</code></a> <a href=\"src/{}.html#L{}\">[source]</a></h{level}>\
-         <pre class=\"sig\"><code>{}</code></pre>{}",
+         <pre class=\"sig\"><code>{}</code></pre>",
         item.kind,
         esc(&item.name),
         esc(&module.path),
         item.line,
-        esc(&item.signature),
-        docs_html(&item.docs)
+        esc(&item.signature)
     )
+    .expect("写入 String 不会失败");
+    render_docs(out, &item.docs, DocView::Body);
 }
 
 // 不同命名空间的项、字段与方法、不同特化的方法都可以同名。
@@ -548,46 +555,49 @@ fn anchored(items: &[DocItem]) -> impl Iterator<Item = (&DocItem, Cow<'_, str>)>
     })
 }
 
-fn item_html(item: &DocItem, module: &DocModule, anchor: &str) -> String {
-    let mut out = declaration_html(item, module, 3, anchor);
+fn write_item_html(out: &mut String, item: &DocItem, module: &DocModule, anchor: &str) {
+    write_declaration_html(out, item, module, 3, anchor);
     for (member, suffix) in anchored(&item.members) {
         // 只有类型带成员；值与类型重名时，成员链接仍用原类型名。
         let name = format!("{}.{suffix}", item.name);
-        out.push_str(&declaration_html(member, module, 4, &name));
+        write_declaration_html(out, member, module, 4, &name);
         for field in &member.members {
             let qualified = format!("{name}.{}", field.name);
-            out.push_str(&declaration_html(field, module, 5, &qualified));
+            write_declaration_html(out, field, module, 5, &qualified);
         }
     }
-    out
 }
 
 fn module_html(module: &DocModule, package: &str) -> String {
-    let path = esc(&module.path);
-    let mut body = format!(
-        "<nav><a href=\"index.html\">{package}</a> › {path} › <a href=\"src/{path}.html\">源码</a></nav>\
-         <h1>模块 <code>{path}</code></h1>"
-    );
-    body.push_str(&docs_html(&module.docs));
-    if !module.items.is_empty() {
-        body.push_str("<h2>公共项</h2><table>");
-        let entries: Vec<_> = anchored(&module.items).collect();
-        for (item, anchor) in &entries {
-            body.push_str(&format!(
-                "<tr><td class=\"kind\">{}</td><td><a href=\"#i-{}\"><code>{}</code></a></td><td>{}</td></tr>",
-                item.kind,
-                esc(anchor),
-                esc(&item.name),
-                summary_html(&item.docs),
-            ));
-        }
-        body.push_str("</table>");
-        for (item, anchor) in entries {
-            body.push_str(&item_html(item, module, &anchor));
-        }
-    }
     page(&format!("{package} — {}", module.path), |html| {
-        html.push_str(&body);
+        let path = esc(&module.path);
+        write!(
+            html,
+            "<nav><a href=\"index.html\">{package}</a> › {path} › <a href=\"src/{path}.html\">源码</a></nav>\
+             <h1>模块 <code>{path}</code></h1>"
+        )
+        .expect("写入 String 不会失败");
+        render_docs(html, &module.docs, DocView::Body);
+        if !module.items.is_empty() {
+            html.push_str("<h2>公共项</h2><table>");
+            let entries: Vec<_> = anchored(&module.items).collect();
+            for (item, anchor) in &entries {
+                write!(
+                    html,
+                    "<tr><td class=\"kind\">{}</td><td><a href=\"#i-{}\"><code>{}</code></a></td><td>",
+                    item.kind,
+                    esc(anchor),
+                    esc(&item.name),
+                )
+                .expect("写入 String 不会失败");
+                render_docs(html, &item.docs, DocView::Summary);
+                html.push_str("</td></tr>");
+            }
+            html.push_str("</table>");
+            for (item, anchor) in entries {
+                write_item_html(html, item, module, &anchor);
+            }
+        }
     })
 }
 
@@ -602,21 +612,25 @@ fn module_page(path: &str) -> String {
 
 fn index_html(package: &str, world: &DocWorld, relative: &Path) -> String {
     let root = "../".repeat(relative.components().count());
-    let mut body = format!(
-        "<nav><a href=\"{root}index.html\">所有包</a> › {0}</nav><h1>{0} API 文档</h1><table>",
-        esc(package)
-    );
-    for module in &world.modules {
-        body.push_str(&format!(
-            "<tr><td><a href=\"{}\"><code>{}</code></a></td><td>{}</td></tr>",
-            esc(&module_page(&module.path)),
-            esc(&module.path),
-            summary_html(&module.docs),
-        ));
-    }
-    body.push_str("</table>");
     page(&format!("{package} API 文档"), |html| {
-        html.push_str(&body);
+        write!(
+            html,
+            "<nav><a href=\"{root}index.html\">所有包</a> › {0}</nav><h1>{0} API 文档</h1><table>",
+            esc(package)
+        )
+        .expect("写入 String 不会失败");
+        for module in &world.modules {
+            write!(
+                html,
+                "<tr><td><a href=\"{}\"><code>{}</code></a></td><td>",
+                esc(&module_page(&module.path)),
+                esc(&module.path),
+            )
+            .expect("写入 String 不会失败");
+            render_docs(html, &module.docs, DocView::Summary);
+            html.push_str("</td></tr>");
+        }
+        html.push_str("</table>");
     })
 }
 
@@ -758,6 +772,24 @@ fn open_browser(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn inline_html(text: &str) -> String {
+        let mut out = String::new();
+        write_inline_html(&mut out, text);
+        out
+    }
+
+    fn docs_html(docs: &str) -> String {
+        let mut out = String::new();
+        render_docs(&mut out, docs, DocView::Body);
+        out
+    }
+
+    fn summary_html(docs: &str) -> String {
+        let mut out = String::new();
+        render_docs(&mut out, docs, DocView::Summary);
+        out
+    }
 
     #[test]
     fn explicit_doc_targets_do_not_fall_back_or_ignore_features() {
@@ -1033,6 +1065,22 @@ required-features = ["extra"]
         assert_eq!(
             docs_html("```gugu\n`x`\n```"),
             "<pre><code>`x`\n</code></pre>"
+        );
+    }
+
+    #[test]
+    fn doc_fragments_append_without_changing_surrounding_html() {
+        let docs = "  ````text\r\n  a & b\r\n  ````\r\n\r\n  读 `left\r\n  + right` 🍊\r\n\r\n继续 < 行。\r\n第二行。\r\n\r\n单行 &amp;。";
+        let mut page = String::from("<section>");
+        render_docs(&mut page, docs, DocView::Body);
+        page.push_str("</section><td>");
+        render_docs(&mut page, docs, DocView::Summary);
+        page.push_str("</td><td>");
+        render_docs(&mut page, "```text\n仅示例。\n```", DocView::Summary);
+        page.push_str("</td>");
+        assert_eq!(
+            page,
+            "<section><pre><code>  a &amp; b\n</code></pre><p>读 <code>left + right</code> 🍊</p><p>继续 &lt; 行。 第二行。</p><p>单行 &amp;amp;。</p></section><td>读 <code>left + right</code> 🍊</td><td></td>"
         );
     }
 
