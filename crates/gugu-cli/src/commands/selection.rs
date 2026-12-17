@@ -1,6 +1,4 @@
 //! 执行命令先检查选择器，再解析项目。不能忽略用户点名的目标而执行默认集合。
-use std::fs;
-
 use gugu_compiler::{Package, TargetKind, TargetSelection};
 
 use crate::{GlobalArgs, RunDomain, target_selection};
@@ -49,36 +47,25 @@ impl RunSelector {
     }
 }
 
-fn default_run_name(package: &Package) -> Option<String> {
-    let text = fs::read_to_string(package.manifest()).ok()?;
-    let value: toml::Value = toml::from_str(&text).ok()?;
-    value
-        .get("package")?
-        .get("default-run")?
-        .as_str()
-        .map(str::to_owned)
-}
-
 /// 没有位置参数和显式 bin 名时，先用 default-run，再尝试唯一 bin。
 fn default_bin(package: &Package) -> Result<String, String> {
-    let bins = package
+    let mut bins = package
         .targets()
         .iter()
-        .filter(|target| target.kind() == TargetKind::Bin)
-        .collect::<Vec<_>>();
-    if let Some(name) = default_run_name(package) {
-        if bins.iter().any(|target| target.name() == name) {
-            return Ok(name);
+        .filter(|target| target.kind() == TargetKind::Bin);
+    if let Some(name) = package.default_run() {
+        if bins.any(|target| target.name() == name) {
+            return Ok(name.to_owned());
         }
         return Err(format!("default-run `{name}` 不是已发现的 bin target"));
     }
-    match bins.len() {
-        1 => Ok(bins[0].name().to_owned()),
-        0 => Err(format!(
+    match bins.next() {
+        Some(bin) if bins.next().is_none() => Ok(bin.name().to_owned()),
+        None => Err(format!(
             "package `{}` 没有 bin target",
             package.package_name()
         )),
-        _ => Err(format!(
+        Some(_) => Err(format!(
             "package `{}` 有多个 bin target，请用 `gugu run <name>` 指定",
             package.package_name()
         )),
@@ -125,6 +112,43 @@ impl SuiteSelection {
 mod tests {
     use super::*;
     use clap::Parser;
+
+    #[test]
+    fn default_run_and_bins_come_from_the_same_project_discovery() {
+        use gugu_compiler::Project;
+        use std::fs;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let write_manifest = |name: &str| {
+            fs::write(
+                root.join("gugu.toml"),
+                format!("[package]\nname = \"app\"\ndefault-run = \"{name}\"\n"),
+            )
+            .unwrap();
+        };
+        fs::create_dir_all(root.join("src/bin")).unwrap();
+        for name in ["left", "right"] {
+            fs::write(root.join(format!("src/bin/{name}.gg")), "fn main() {}\n").unwrap();
+        }
+        write_manifest("left");
+        let old = Project::discover(root).unwrap();
+        write_manifest("right");
+        let new = Project::discover(root).unwrap();
+        for (project, expected) in [(&old, "left"), (&new, "right")] {
+            let package = project.current_package().unwrap();
+            assert_eq!(default_bin(package).unwrap(), expected);
+        }
+        write_manifest("missing");
+        let invalid = Project::discover(root).unwrap();
+        let package = invalid.current_package().unwrap();
+        assert!(default_bin(package).unwrap_err().contains("missing"));
+        let explicit = RunSelector::Bin(Some("left".to_owned()));
+        assert_eq!(
+            explicit.resolve(package).unwrap().0,
+            TargetSelection::Bin(Some("left".to_owned()))
+        );
+    }
 
     fn options(command: &str, args: &[&str]) -> GlobalArgs {
         crate::Cli::try_parse_from(["gugu", command].into_iter().chain(args.iter().copied()))

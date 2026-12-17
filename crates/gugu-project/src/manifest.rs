@@ -309,7 +309,8 @@ pub(crate) fn build_loaded_package(
         declared_features,
         targets,
     )
-    .with_readme(package.readme.clone()))
+    .with_readme(package.readme.clone())
+    .with_default_run(package.default_run.clone()))
 }
 
 pub(crate) fn validate_feature_name(

@@ -135,6 +135,7 @@ pub struct Package {
     name: String,
     version: String,
     readme: Option<String>,
+    default_run: Option<String>,
     declared_features: Vec<String>,
     targets: Vec<Target>,
 }
@@ -157,6 +158,7 @@ impl Package {
             name,
             version,
             readme: None,
+            default_run: None,
             declared_features,
             targets,
         }
@@ -197,6 +199,16 @@ impl Package {
         self.readme
             .as_deref()
             .map(|path| path.trim_start_matches("./"))
+    }
+
+    pub(crate) fn with_default_run(mut self, default_run: Option<String>) -> Self {
+        self.default_run = default_run;
+        self
+    }
+
+    /// 项目发现时清单显式指定的默认 bin 名，不含唯一 bin 的隐式选择。
+    pub fn default_run(&self) -> Option<&str> {
+        self.default_run.as_deref()
     }
 
     /// 返回规范 package 身份；没有 owner 时只有短名。
