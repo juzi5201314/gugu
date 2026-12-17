@@ -1,0 +1,25 @@
+//! 同名类型和常量按泛型声明的形参种类分别解析。
+#![deny(dead_code)]
+use std.io.{println}
+
+const N: int = 3
+type N = int
+type M = int
+const M: int = 2
+
+struct Grid[T, comptime L: int] { items: [T; L] }
+impl[T, comptime L: int] Grid[T, L] { fn width() int = L }
+type Row[T, comptime L: int] = [T; L]
+enum Data[T, comptime L: int] { Full([T; L]), Empty }
+
+fn last(grid: Grid[N, N]) int = grid.items[2]
+fn head(row: Row[M, M]) int = row[0]
+fn read(value: Data[int, 2]) int {
+    match value { Data::Full(items) => items[1], Data::Empty => 0 }
+}
+
+fn main() {
+    let grid = Grid[N, N] { items: [11, 12, 13] }
+    println(last(grid), ":", Grid[M, M]::width(), ":", head([15, 16]))
+    println(read(Data[M, M]::Full([17, 18])), ":", Option[N]::Some(19).unwrap_or(0))
+}

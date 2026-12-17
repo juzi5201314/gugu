@@ -221,6 +221,7 @@ impl Model<'_> {
         params: &BTreeMap<String, Ty>,
         error: Diagnostic,
         stack: &[DefRef],
+        preferred: Option<Namespace>,
     ) -> Result<Ty, Diagnostic> {
         let ExprKind::Path(path) = self.modules[module].arena.exprs[expression.0 as usize].kind
         else {
@@ -230,7 +231,7 @@ impl Model<'_> {
         if let Some(value @ Ty::Const(_)) = params.get(&parts.join("::")) {
             return Ok(value.clone());
         }
-        if let Ok(definition) = self.resolve(module, &parts)
+        if let Ok(definition) = self.resolve_in(module, &parts, preferred)
             && matches!(
                 self.modules[definition.module].arena.items[definition.item.0 as usize].kind,
                 ItemKind::Const { .. }
@@ -283,6 +284,59 @@ impl Model<'_> {
         }
         Ok(())
     }
+    pub(in super::super) fn argument_path(&self, module: usize, arg: GenericArg) -> Option<PathId> {
+        let arena = &self.modules[module].arena;
+        match arg {
+            GenericArg::Type(id) => match arena.tys[id.0 as usize].kind {
+                TyKind::Path(path) => Some(path),
+                _ => None,
+            },
+            GenericArg::Expr(id) => match arena.exprs[id.0 as usize].kind {
+                ExprKind::Path(path) => Some(path),
+                _ => None,
+            },
+        }
+    }
+
+    pub(in super::super) fn ambiguous_argument(&self, module: usize, path: PathId) -> bool {
+        let arena = &self.modules[module].arena;
+        let [name] = arena.paths[path.0 as usize]
+            .segments
+            .as_slice(&arena.segments)
+        else {
+            return false;
+        };
+        name.args.len == 0
+            && self.local_items_by_name[module]
+                .get(self.name(module, name.name))
+                .is_some_and(|declarations| declarations.len() > 1)
+    }
+
+    // 只有单段实参可能在同一模块同时找到类型和值。其余情况不必再查一次类型头，
+    // 也保留旧的种类不匹配诊断。形参绑定仍由 form_kind_in 优先处理。
+    pub(in super::super) fn type_argument_namespace(
+        &self,
+        module: usize,
+        owner: &[&str],
+        position: usize,
+        arg: GenericArg,
+    ) -> Option<(PathId, Namespace)> {
+        let path = self.argument_path(module, arg)?;
+        if !self.ambiguous_argument(module, path) {
+            return None;
+        }
+        let namespace = if matches!(owner, ["Option" | "Result" | "Join"]) {
+            Namespace::Type
+        } else {
+            let definition = self.resolve_type(module, owner).ok()?;
+            match self.type_parameters(definition).get(position)?.kind {
+                GenericParamKind::Type { .. } => Namespace::Type,
+                GenericParamKind::Comptime { .. } => Namespace::Value,
+            }
+        };
+        Some((path, namespace))
+    }
+
     fn type_parameters(&self, definition: DefRef) -> &[GenericParam] {
         let parsed = &self.modules[definition.module];
         let generics = match parsed.arena.items[definition.item.0 as usize].kind {

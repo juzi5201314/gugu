@@ -1,0 +1,13 @@
+//! 泛型实参只引用形参要求的那一个声明。
+#![deny(dead_code)]
+
+static A: int = 2
+type A = int
+type B = int
+const B: int = 3
+struct Grid[T, comptime L: int] { items: [T; L] }
+
+fn main() {
+    let grid: Grid[A, B] = Grid[int, 3] { items: [1, 2, 3] }
+    _ = grid
+}

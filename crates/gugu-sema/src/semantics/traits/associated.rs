@@ -75,7 +75,11 @@ impl Model<'_> {
         }
         let args = arguments
             .iter()
-            .map(|arg| self.form_scoped_argument(module, *arg, params))
+            .enumerate()
+            .map(|(position, &arg)| {
+                let slot = self.type_argument_namespace(module, prefix, position, arg);
+                self.form_scoped_argument(module, arg, params, slot.map(|(_, ns)| ns))
+            })
             .collect::<Result<Vec<_>, _>>()?;
         if let Some(ty) = self.prelude_type(prefix, &args, &node.span)? {
             return Ok(Some(ty));

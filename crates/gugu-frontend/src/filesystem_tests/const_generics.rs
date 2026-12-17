@@ -29,6 +29,45 @@ fn check_frontend_error(source: &str, needle: &str) {
 }
 
 #[test]
+fn type_arguments_distinguish_same_named_types_and_lengths_by_slot() {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/nominal_argument_namespaces.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    assert_eq!(run_stdout(&compiled, "main"), b"13:2:15\n18:19\n");
+}
+
+#[test]
+fn generic_slots_only_count_the_corresponding_module_declarations_as_used() {
+    let compiled = Compiler::shared().compile_sema_for_test(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/nominal_argument_lints.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(!compiled.is_success());
+    let mut messages = compiled
+        .diagnostics()
+        .items()
+        .iter()
+        .map(|d| (d.span().unwrap().line(), d.message()))
+        .collect::<Vec<_>>();
+    messages.sort_unstable();
+    assert_eq!(
+        messages,
+        [
+            (4, "dead_code：`A` 私有声明从未被引用"),
+            (6, "dead_code：`B` 私有声明从未被引用"),
+        ]
+    );
+}
+
+#[test]
 fn record_arguments_and_qualified_variants_infer_types_and_lengths_from_fields() {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",

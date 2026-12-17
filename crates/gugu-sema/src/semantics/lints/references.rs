@@ -1,7 +1,6 @@
 use super::*;
 use crate::ast::{
-    BoundKind, ExprId, ExprKind, GenericArg, ItemId, ItemKind, PatKind, PathSegment, StmtId,
-    StmtKind, TyKind,
+    BoundKind, ExprId, ExprKind, ItemId, ItemKind, PatKind, PathSegment, StmtId, StmtKind, TyKind,
 };
 use crate::hir::Location;
 use crate::names::Namespace;
@@ -64,7 +63,8 @@ fn public_imports(model: &Model<'_>, names: &NameResolution, used: &mut Referenc
 
 // 只给无歧义的位置指定命名空间。调用头也可能是构造器或转换，
 // 泛型实参的单个名字也可能是常量；不能只根据它们的 AST 外形推断。
-fn path_namespaces(module: &ParsedModule) -> Vec<Option<Namespace>> {
+fn path_namespaces(model: &Model<'_>, id: usize) -> Vec<Option<Namespace>> {
+    let module = &model.modules[id];
     let arena = &module.arena;
     let mut slots = vec![None; arena.paths.len()];
     for bound in &arena.bounds {
@@ -89,21 +89,49 @@ fn path_namespaces(module: &ParsedModule) -> Vec<Option<Namespace>> {
             slots[path.0 as usize] = None;
         }
     }
-    for arg in &arena.generic_args {
-        match *arg {
-            GenericArg::Type(id) => {
-                if let TyKind::Path(path) = arena.tys[id.0 as usize].kind {
-                    slots[path.0 as usize] = None;
+    let mut has_ambiguous = false;
+    for &arg in &arena.generic_args {
+        if let Some(path) = model.argument_path(id, arg) {
+            slots[path.0 as usize] = None;
+            has_ambiguous |= model.ambiguous_argument(id, path);
+        }
+    }
+    if has_ambiguous {
+        type_argument_references(model, id, &mut slots);
+    }
+    slots
+}
+
+fn type_argument_references(model: &Model<'_>, id: usize, slots: &mut [Option<Namespace>]) {
+    let arena = &model.modules[id].arena;
+    for (index, path) in arena.paths.iter().enumerate() {
+        let segments = path.segments.as_slice(&arena.segments);
+        for (head, segment) in segments.iter().enumerate() {
+            // 普通值的 x[i] 是下标，不能按某个同名类型的形参统计。
+            if segment.args.len == 0
+                || match segments.get(head + 1) {
+                    Some(next) => !next.colon,
+                    None => slots[index] == Some(Namespace::Value),
                 }
+            {
+                continue;
             }
-            GenericArg::Expr(id) => {
-                if let ExprKind::Path(path) = arena.exprs[id.0 as usize].kind {
-                    slots[path.0 as usize] = None;
+            let names = segments[..=head]
+                .iter()
+                .map(|s| model.name(id, s.name))
+                .collect::<Vec<_>>();
+            for (position, &arg) in segment
+                .args
+                .as_slice(&arena.generic_args)
+                .iter()
+                .enumerate()
+            {
+                if let Some((path, ns)) = model.type_argument_namespace(id, &names, position, arg) {
+                    slots[path.0 as usize] = Some(ns);
                 }
             }
         }
     }
-    slots
 }
 
 fn module_paths(
@@ -128,7 +156,7 @@ fn module_paths(
     script_locals(model, id, scripts, &mut locals);
     locals.sort_unstable();
     let excluded = excluded_ranges(module);
-    for (path, preferred) in module.arena.paths.iter().zip(path_namespaces(module)) {
+    for (path, preferred) in module.arena.paths.iter().zip(path_namespaces(model, id)) {
         let location = Location::from_span(&path.span);
         let start = source_start(&location);
         let at = excluded.partition_point(|range| source_start(range) <= start);

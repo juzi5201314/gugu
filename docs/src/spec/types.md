@@ -17,6 +17,8 @@
 
 泛型参数和实参一律方括号：`Vec[T]`、`fn id[T](x: T) T`、`impl Foo[T]`、`Foo[string]`。不用尖括号。
 
+类型的每个实参分别按对应的形参解析。例如，给定 `struct Grid[T, comptime L: int] { items: [T; L] }`，同一模块内有 `type N = int` 和 `const N: int = 3` 时，`Grid[N, N]` 表示 `Grid[int, 3]`。这与两条声明的先后顺序无关，在类型标注、记录构造和 `Grid[N, N]::width()` 这样的关联路径中一致。泛型形参仍然遮蔽同名模块项。
+
 不用 `<T>` 的原因：表达式里 `f<T>(x)` 会先被看成小于号；`Map<K, Vec<V>>` 还有 `>>`。那是 C++ / Rust 才需要 turbofish `::<>` 的根源。方括号没有这个问题。
 
 和数组 / 下标的区分：

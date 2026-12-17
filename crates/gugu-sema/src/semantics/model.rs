@@ -789,7 +789,7 @@ impl<'a> Model<'a> {
             GenericArg::Expr(expr) => &self.modules[module].arena.exprs[expr.0 as usize].span,
         };
         let params = self.parameters_at(module, span);
-        self.form_scoped_argument(module, argument, &params)
+        self.form_scoped_argument(module, argument, &params, None)
     }
 
     pub(super) fn form_scoped_argument(
@@ -797,6 +797,7 @@ impl<'a> Model<'a> {
         module: usize,
         argument: GenericArg,
         params: &BTreeMap<String, Ty>,
+        preferred: Option<Namespace>,
     ) -> Result<Ty, Diagnostic> {
         if let GenericArg::Expr(expression) = argument
             && self.has_const_parameter(module, expression, params)
@@ -805,7 +806,7 @@ impl<'a> Model<'a> {
                 .const_arithmetic(module, expression, params)
                 .map(Ty::Const);
         }
-        self.form_arg(module, argument, params, &mut Vec::new())
+        self.form_arg_in(module, argument, params, &mut Vec::new(), preferred)
     }
     pub(super) fn form_inner(
         &self,
@@ -920,7 +921,11 @@ impl<'a> Model<'a> {
                     .args
                     .as_slice(&a.generic_args)
                     .iter()
-                    .map(|arg| self.form_arg(module, *arg, params, stack))
+                    .enumerate()
+                    .map(|(position, &arg)| {
+                        let slot = self.type_argument_namespace(module, &parts, position, arg);
+                        self.form_arg_in(module, arg, params, stack, slot.map(|(_, ns)| ns))
+                    })
                     .collect::<Result<_, _>>()?;
                 if let Some(ty) = self.prelude_type(&parts, &args, span)? {
                     return Ok(ty);
@@ -990,6 +995,17 @@ impl<'a> Model<'a> {
         params: &BTreeMap<String, Ty>,
         stack: &mut Vec<DefRef>,
     ) -> Result<Ty, Diagnostic> {
+        self.form_arg_in(module, arg, params, stack, None)
+    }
+
+    fn form_arg_in(
+        &self,
+        module: usize,
+        arg: GenericArg,
+        params: &BTreeMap<String, Ty>,
+        stack: &mut Vec<DefRef>,
+        preferred: Option<Namespace>,
+    ) -> Result<Ty, Diagnostic> {
         match arg {
             GenericArg::Type(t) => {
                 let node = &self.modules[module].arena.tys[t.0 as usize];
@@ -997,16 +1013,17 @@ impl<'a> Model<'a> {
                     return self.form_inner(module, t, params, stack);
                 };
                 // 未定种类的单个名字也可能是 comptime 实参，不能强制当成类型标注。
-                let error =
-                    match self.form_kind_in(module, node.kind, &node.span, params, stack, None) {
-                        Ok(ty) => return Ok(ty),
-                        Err(error) => error,
-                    };
+                let error = match self
+                    .form_kind_in(module, node.kind, &node.span, params, stack, preferred)
+                {
+                    Ok(ty) => return Ok(ty),
+                    Err(error) => error,
+                };
                 if let Some(value @ Ty::Const(_)) = params.get(&self.path(module, path).join("::"))
                 {
                     return Ok(value.clone());
                 }
-                let Ok(def) = self.resolve(module, &self.path(module, path)) else {
+                let Ok(def) = self.resolve_in(module, &self.path(module, path), preferred) else {
                     return Err(error);
                 };
                 let ItemKind::Const {
@@ -1027,9 +1044,11 @@ impl<'a> Model<'a> {
                             &self.modules[module].arena.exprs[expr.0 as usize].span,
                             params,
                             stack,
-                            None,
+                            preferred,
                         )
-                        .or_else(|error| self.const_argument(module, expr, params, error, stack)),
+                        .or_else(|error| {
+                            self.const_argument(module, expr, params, error, stack, preferred)
+                        }),
                     _ => self
                         .array_length_with_context(module, expr, params, stack)
                         .map(Ty::Const),
@@ -1522,7 +1541,7 @@ impl<'a> Model<'a> {
 }
 
 fn semantic_name_fingerprint(names: &NameResolution, modules: &[ParsedModule]) -> [u8; 32] {
-    let mut hash = blake3::Hasher::new_derive_key("gugu-semantic-names-v3");
+    let mut hash = blake3::Hasher::new_derive_key("gugu-semantic-names-v4");
     for definition in &names.definitions {
         hash.update(&definition.stable_key);
     }
