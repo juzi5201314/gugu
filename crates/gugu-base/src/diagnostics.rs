@@ -471,16 +471,10 @@ impl Diagnostic {
 
     /// 创建源码快照校验错误诊断。
     pub fn source_error(error: &SourceError) -> Self {
-        let (path, offset) = match error {
-            SourceError::TooLarge { path } => (path, 0),
-            SourceError::InvalidUtf8 { path, offset } => (path, *offset as usize),
-            SourceError::Bom { path } => (path, 0),
-            SourceError::InvalidPath { path } => (path, 0),
-        };
         Self::error(
             source_error_code(error),
             error.to_string(),
-            Some(Span::detached(std::path::Path::new(path), offset, offset)),
+            Some(error.span()),
         )
     }
 

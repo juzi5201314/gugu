@@ -154,6 +154,8 @@ pub enum SourceError {
         path: String,
         /// 首个非法字节偏移。
         offset: u32,
+        /// 合法前缀结束处的行号与 Unicode 标量列号。
+        position: LineColumn,
     },
     /// 源文件含有 UTF-8 BOM。
     Bom {
@@ -171,7 +173,7 @@ impl fmt::Display for SourceError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::TooLarge { path } => write!(formatter, "源文件 `{path}` 超过 u32 字节范围"),
-            Self::InvalidUtf8 { path, offset } => {
+            Self::InvalidUtf8 { path, offset, .. } => {
                 write!(formatter, "源文件 `{path}` 含有非法 UTF-8（字节 {offset}）")
             }
             Self::Bom { path } => write!(formatter, "源文件 `{path}` 不能包含 UTF-8 BOM"),
@@ -186,6 +188,25 @@ impl fmt::Display for SourceError {
 }
 
 impl std::error::Error for SourceError {}
+
+impl SourceError {
+    pub(crate) fn span(&self) -> Span {
+        match self {
+            Self::InvalidUtf8 {
+                path,
+                offset,
+                position,
+            } => Span {
+                line: position.line,
+                column: position.column,
+                ..Span::detached(Path::new(path), *offset as usize, *offset as usize)
+            },
+            Self::TooLarge { path } | Self::Bom { path } | Self::InvalidPath { path } => {
+                Span::detached(Path::new(path), 0, 0)
+            }
+        }
+    }
+}
 
 /// UTF-8 源码中的一行一列位置，均从 1 开始。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -237,10 +258,17 @@ impl SourceSnapshot {
         if bytes.starts_with(b"\xef\xbb\xbf") {
             return Err(SourceError::Bom { path: logical_path });
         }
-        let content = std::str::from_utf8(bytes).map_err(|error| SourceError::InvalidUtf8 {
-            path: logical_path.clone(),
-            offset: checked_u32(error.valid_up_to()),
-        })?;
+        let content = match std::str::from_utf8(bytes) {
+            Ok(content) => content,
+            Err(error) => {
+                let offset = error.valid_up_to();
+                return Err(SourceError::InvalidUtf8 {
+                    path: logical_path,
+                    offset: checked_u32(offset),
+                    position: valid_prefix_end(&bytes[..offset]),
+                });
+            }
+        };
         let (line_starts, ascii_lines, column_checkpoints) = build_line_index(bytes);
         Ok(Self {
             data: Arc::new(SourceSnapshotData {
@@ -944,19 +972,43 @@ pub fn normalize_logical_path(path: &Path) -> Result<String, SourceError> {
     }
     Ok(components.join("/"))
 }
-fn build_line_index(bytes: &[u8]) -> (Vec<u32>, Vec<u64>, Vec<ColumnCheckpoint>) {
-    let mut starts = Vec::with_capacity(bytes.len().min(128));
-    let mut ascii_lines = Vec::new();
-    let mut column_checkpoints = Vec::new();
-    starts.push(0);
-    let mut line_start = 0;
-    loop {
+
+/// 不含行尾字节的物理行范围，保留空文件的首行和换行后的空行。
+fn line_ranges(bytes: &[u8]) -> impl Iterator<Item = (usize, usize)> {
+    let mut next = Some(0);
+    std::iter::from_fn(move || {
+        let line_start = next?;
         let mut line_end = line_start;
         while line_end < bytes.len() && !matches!(bytes[line_end], b'\r' | b'\n') {
             line_end += 1;
         }
+        next = bytes.get(line_end).map(|&ending| {
+            let crlf = ending == b'\r' && bytes.get(line_end + 1) == Some(&b'\n');
+            line_end + 1 + usize::from(crlf)
+        });
+        Some((line_start, line_end))
+    })
+}
 
-        let line_index = starts.len() - 1;
+/// 快照创建失败时只求合法前缀的末尾位置，不复制源码或分配整份行索引。
+fn valid_prefix_end(bytes: &[u8]) -> LineColumn {
+    let (line, (start, end)) = line_ranges(bytes)
+        .enumerate()
+        .last()
+        .expect("空文件也有首行");
+    let tail = std::str::from_utf8(&bytes[start..end]).expect("已验证的 UTF-8 前缀");
+    LineColumn {
+        line: checked_u32(line + 1),
+        column: checked_u32(tail.chars().count() + 1),
+    }
+}
+
+fn build_line_index(bytes: &[u8]) -> (Vec<u32>, Vec<u64>, Vec<ColumnCheckpoint>) {
+    let mut starts = Vec::with_capacity(bytes.len().min(128));
+    let mut ascii_lines = Vec::new();
+    let mut column_checkpoints = Vec::new();
+    for (line_index, (line_start, line_end)) in line_ranges(bytes).enumerate() {
+        starts.push(checked_u32(line_start));
         if line_index % 64 == 0 {
             ascii_lines.push(0);
         }
@@ -981,15 +1033,6 @@ fn build_line_index(bytes: &[u8]) -> (Vec<u32>, Vec<u64>, Vec<ColumnCheckpoint>)
                 }
             }
         }
-
-        if line_end == bytes.len() {
-            break;
-        }
-        line_start = line_end + 1;
-        if bytes[line_end] == b'\r' && bytes.get(line_start) == Some(&b'\n') {
-            line_start += 1;
-        }
-        starts.push(checked_u32(line_start));
     }
     (starts, ascii_lines, column_checkpoints)
 }
@@ -1095,9 +1138,44 @@ mod tests {
             invalid.unwrap_err(),
             SourceError::InvalidUtf8 {
                 path: "src/main.gg".to_owned(),
-                offset: 12
+                offset: 12,
+                position: LineColumn {
+                    line: 1,
+                    column: 13
+                },
             }
         );
+    }
+
+    #[test]
+    fn invalid_utf8_diagnostics_point_to_the_end_of_the_valid_prefix() {
+        use crate::diagnostics::{Diagnostic, DiagnosticCode};
+
+        let path = "src/main.gg";
+        for (prefix, line, column) in [
+            ("", 1, 1),
+            ("ascii", 1, 6),
+            ("中文🍊e\u{301}", 1, 6),
+            ("尾\r", 2, 1),
+            ("尾\n", 2, 1),
+            ("尾\r\n", 2, 1),
+            ("// 🙂\r\n// hello\r// 书\n// 中e\u{301}", 4, 7),
+        ] {
+            let offset = prefix.len();
+            let expected = LineColumn { line, column };
+            assert_eq!(snapshot(path, prefix).line_column(offset), Ok(expected));
+            for suffix in [b"\xff\n".as_slice(), b"\xe4\xb8"] {
+                let bytes = [prefix.as_bytes(), suffix].concat();
+                let error = SourceSnapshot::from_bytes(path, bytes).unwrap_err();
+                let diagnostic = Diagnostic::source_error(&error);
+                assert_eq!(diagnostic.code(), DiagnosticCode::InvalidUtf8);
+                let span = diagnostic.span().unwrap();
+                assert_eq!(span.path(), Path::new(path));
+                assert_eq!(span.start() as usize, offset);
+                assert_eq!(span.start(), span.end());
+                assert_eq!((span.line(), span.column()), (line, column));
+            }
+        }
     }
 
     #[test]
