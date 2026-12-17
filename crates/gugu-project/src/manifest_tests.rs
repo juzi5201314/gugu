@@ -143,6 +143,45 @@ fn rejects_std_package_and_std_dependency() {
 }
 
 #[test]
+fn project_construction_reuses_loaded_manifests_but_discovery_refreshes_them() {
+    let dir = TempDir::new().unwrap();
+    let root = package(
+        &dir,
+        "root",
+        "[package]\nname = \"root\"\nversion.workspace = true\n[workspace]\nmembers = [\"app\"]\n[workspace.package]\nversion = \"1.2.3\"\n",
+        &[("src/lib.gg", "")],
+    );
+    let app = package(
+        &dir,
+        "root/app",
+        "[package]\nname = \"app\"\nversion.workspace = true\n",
+        &[("src/main.gg", "fn main() {}\n")],
+    );
+    let path = app.join("gugu.toml");
+    let local = read_manifest(&path).unwrap();
+    let (outer, workspace) = find_workspace_parent(&path, &local).unwrap().unwrap();
+    assert_eq!(outer, root.join("gugu.toml"));
+    assert!(find_workspace_parent(&outer, &workspace).unwrap().is_none());
+
+    // 在两个阶段之间改写清单，不使用竞态或依赖时间戳。当前构造仍消费原有元数据。
+    fs::write(&outer, "[package]\nname = \"new-root\"\n[workspace]\nmembers = [\"app\"]\n[workspace.package]\nversion = \"2.0.0\"\n").unwrap();
+    fs::write(
+        &path,
+        "[package]\nname = \"new-app\"\nversion.workspace = true\n",
+    )
+    .unwrap();
+    let saved = Project::from_manifests(&app, path, &local, outer, &workspace).unwrap();
+    assert_eq!(saved.current_package().unwrap().name(), "app");
+    assert_eq!(saved.packages().len(), 2);
+    assert_eq!(saved.packages()[0].name(), "root");
+    assert!(saved.packages().iter().all(|p| p.version() == "1.2.3"));
+    let fresh = Project::discover(&app).unwrap();
+    assert_eq!(fresh.packages()[0].name(), "new-root");
+    let current = fresh.current_package().unwrap();
+    assert_eq!((current.name(), current.version()), ("new-app", "2.0.0"));
+}
+
+#[test]
 fn discovery_uses_the_nearest_member_from_its_source_file_or_directory() {
     let root = TempDir::new().unwrap();
     fs::write(

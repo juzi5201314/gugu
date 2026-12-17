@@ -13,7 +13,7 @@ use super::{
 pub(crate) fn discover_workspace_members(
     root: &Path,
     workspace: &RawWorkspace,
-) -> Result<Vec<PathBuf>, ProjectError> {
+) -> Result<BTreeSet<PathBuf>, ProjectError> {
     // exclude 必须在要求清单之前生效：target/、vendor/ 等被排除目录
     // 不含 gugu.toml，不能在 member glob 展开时报错。
     let mut excluded = BTreeSet::new();
@@ -43,7 +43,7 @@ pub(crate) fn discover_workspace_members(
             );
         }
     }
-    Ok(members.into_iter().collect())
+    Ok(members)
 }
 
 pub(crate) fn resolve_default_members(

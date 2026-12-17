@@ -59,6 +59,8 @@ artifact schema 7、prebuilt schema 10 增加展开后解析表与内建单态�
 
 `Project::discover` 先规范化一次输入路径，从文件出发时取其父目录。`find_manifest` 借用该目录沿祖先查找，不在失败时丢失起点。`Project::discover` 统一规范化 package 根和发现的 target 路径；直接构造 `Target` 的调用方及测试也必须使用同一规范化根。依赖回归从 `package.root()` 派生入口与源码根，避免把 macOS 临时目录别名或 Windows 短路径与已规范化 package 根混用。
 
+`find_workspace_parent` 只返回另一个包含 workspace 的祖先清单。入口自身是根或没有上级 workspace 时，直接沿用入口的解析结果。`Project::from_manifests` 构造入口和根 package 时复用这两份数据，不做跨次缓存。成员展开直接把去重后的有序集合交给项目构造，不再转成列表后重新建集合。独立加载的路径依赖和其他成员按原有规则从各自路径找最近的继承来源。
+
 `CompileRequest::project_target` 记录同包其它入口和专属子目录。`load_project_sources` 先检查源码树结构，再从快照列表剔除这些路径，避免解析未选中入口；库入口、当前入口（含别名）和共享模块保留。源码筛选与 harness 收集共用 `target_module_directory` 计算入口所属目录。
 
 `source` 模块落地源码快照与 Span 系统：`load-sources` 把每个输入固化为不可变 `SourceSnapshot`——UTF-8 校验、BOM 拒绝、`u32` 长度上限、BLAKE3-256 内容摘要与规范行首表。逻辑路径按词法归一：解析 `.` 与 `..`、统一为正斜杠分隔符、拒绝绝对路径、反斜杠与越界回溯，保证相同输入在不同操作系统、工作目录与换行环境下产生相同 span。Span 端点必须落在 UTF-8 字符边界，行首表的列号按 Unicode 标量而非字节数计算；Span 携带所属源码表的 `SourceTableId`，跨表的 span 在宏展开注册时被拒绝。`SourceTableId` 由源码表内容派生（快照逻辑路径与内容摘要），同一份源码表在任何会话、任何编译顺序下都得到同一编号，身份在建表时定死，不随后续追加的生成快照或展开记录改变——否则同一个编译里更早形成的 span 会被判成外来 span。这个编号只是会话内的跨表标记：它不进规范编码，物化表、query 缓存与诊断因此都能被另一会话逐字节重建；反序列化得到的 span 没有表身份，跨表校验按「未知」放过，其余位置校验照旧。

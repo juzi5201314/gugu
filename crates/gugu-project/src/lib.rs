@@ -6,7 +6,6 @@
 //! 只依赖 `gugu-base`，不依赖任何编译阶段；driver 用它发现项目并计算 action key。
 
 use std::{
-    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
 };
@@ -61,25 +60,39 @@ impl Project {
         }
         let manifest_path = manifest::find_manifest(&start)?;
         let local = manifest::read_manifest(&manifest_path)?;
-        let (workspace_manifest, workspace_raw) =
-            manifest::find_workspace_manifest(&manifest_path, &local)?;
+        let parent = manifest::find_workspace_parent(&manifest_path, &local)?;
+        let (workspace_manifest, workspace_raw) = match &parent {
+            Some((path, raw)) => (path.clone(), raw),
+            None => (manifest_path.clone(), &local),
+        };
+        Self::from_manifests(
+            &start,
+            manifest_path,
+            &local,
+            workspace_manifest,
+            workspace_raw,
+        )
+    }
+
+    fn from_manifests(
+        start: &Path,
+        manifest_path: PathBuf,
+        local: &manifest::RawManifest,
+        workspace_manifest: PathBuf,
+        workspace_raw: &manifest::RawManifest,
+    ) -> Result<Self, ProjectError> {
         let workspace_root = workspace_manifest
             .parent()
             .expect("manifest always has a parent")
             .to_path_buf();
         let started_at_root = start == workspace_root;
-        let member_manifests = workspace_raw
+        let mut manifest_paths = workspace_raw
             .workspace
             .as_ref()
             .map(|raw| workspace::discover_workspace_members(&workspace_root, raw))
             .transpose()?
             .unwrap_or_default();
 
-        let mut manifest_paths = BTreeSet::new();
-        if local.package.is_some() && manifest_path == workspace_manifest {
-            manifest_paths.insert(manifest_path.clone());
-        }
-        manifest_paths.extend(member_manifests);
         // workspace 根清单同时是 package 时，无论从根还是成员目录启动，
         // 都把它作为 workspace 的保留 package 纳入模型（根 package 本身也是成员）。
         if workspace_raw.package.is_some() {
@@ -94,14 +107,11 @@ impl Project {
                 workspace: workspace_root,
             });
         }
-        if workspace_raw.workspace.is_none() {
-            if local.package.is_none() {
-                return Err(ProjectError::InvalidManifest {
-                    path: workspace_manifest,
-                    message: "清单必须包含 [package] 或 [workspace]".to_owned(),
-                });
-            }
-            manifest_paths.insert(manifest_path.clone());
+        if workspace_raw.workspace.is_none() && local.package.is_none() {
+            return Err(ProjectError::InvalidManifest {
+                path: workspace_manifest,
+                message: "清单必须包含 [package] 或 [workspace]".to_owned(),
+            });
         }
 
         let workspace_dependencies = workspace_raw
@@ -110,14 +120,28 @@ impl Project {
             .and_then(|ws| ws.dependencies.as_ref());
         let mut packages = manifest_paths
             .into_iter()
-            .map(|path| manifest::build_package(&path, workspace_dependencies))
+            .map(|path| {
+                let raw = if path == manifest_path {
+                    local
+                } else if path == workspace_manifest {
+                    workspace_raw
+                } else {
+                    return manifest::build_package(&path, workspace_dependencies);
+                };
+                manifest::build_loaded_package(
+                    &path,
+                    raw,
+                    workspace_dependencies,
+                    Some(workspace_raw),
+                )
+            })
             .collect::<Result<Vec<_>, _>>()?;
         packages.sort_by(|left, right| {
             workspace::relative_path(&workspace_root, left.root())
                 .cmp(&workspace::relative_path(&workspace_root, right.root()))
         });
         let default_members =
-            workspace::resolve_default_members(&workspace_root, &workspace_raw, &packages)?;
+            workspace::resolve_default_members(&workspace_root, workspace_raw, &packages)?;
         let current_package = packages
             .iter()
             .find(|package| package.manifest() == manifest_path)

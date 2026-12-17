@@ -170,27 +170,39 @@ pub(crate) fn expand_package_fields(
     Ok(!selected.is_empty())
 }
 
-fn resolve_package_fields(raw: &mut RawManifest, manifest: &Path) -> Result<(), ProjectError> {
+fn inherited_package(
+    raw: &RawManifest,
+    manifest: &Path,
+    known_root: Option<&RawManifest>,
+) -> Result<Option<RawPackage>, ProjectError> {
     let Some(mut fields) = raw
         .package
-        .as_mut()
-        .and_then(|package| package.pending_fields.take())
+        .as_ref()
+        .and_then(|package| package.pending_fields.clone())
     else {
-        return Ok(());
+        return Ok(None);
     };
-    let (_, root) = find_workspace_manifest(manifest, raw)?;
+    // 入口和根的归属已经确定。独立加载的路径依赖或其他成员仍按自己的祖先查找。
+    let parent = if known_root.is_none() {
+        find_workspace_parent(manifest, raw)?
+    } else {
+        None
+    };
+    let root = known_root
+        .or_else(|| parent.as_ref().map(|(_, root)| root))
+        .unwrap_or(raw);
     let defaults = root
         .workspace
         .as_ref()
         .and_then(|workspace| workspace.package.as_ref());
     expand_package_fields(&mut fields, defaults, manifest)?;
-    raw.package = Some(toml::Value::Table(fields).try_into().map_err(|error| {
-        ProjectError::InvalidManifest {
+    toml::Value::Table(fields)
+        .try_into()
+        .map(Some)
+        .map_err(|error| ProjectError::InvalidManifest {
             path: manifest.to_owned(),
             message: format!("从 [workspace.package] 继承的字段无效：{error}"),
-        }
-    })?);
-    Ok(())
+        })
 }
 
 // discover 已将目录或文件转换为规范化的搜索起点。不要在向上查找时改写它。
@@ -204,27 +216,24 @@ pub(crate) fn find_manifest(directory: &Path) -> Result<PathBuf, ProjectError> {
         })
 }
 
-pub(crate) fn find_workspace_manifest(
+pub(crate) fn find_workspace_parent(
     local_manifest: &Path,
     local: &RawManifest,
-) -> Result<(PathBuf, RawManifest), ProjectError> {
+) -> Result<Option<(PathBuf, RawManifest)>, ProjectError> {
     if local.workspace.is_some() {
-        return Ok((local_manifest.to_path_buf(), read_manifest(local_manifest)?));
+        return Ok(None);
     }
-    let mut directory = local_manifest
-        .parent()
-        .expect("manifest has a parent")
-        .to_path_buf();
-    while directory.pop() {
+    // 略过清单文件和它所在的目录，后者已经由 local 表示。
+    for directory in local_manifest.ancestors().skip(2) {
         let candidate = directory.join("gugu.toml");
         if candidate.is_file() {
             let raw = read_manifest(&candidate)?;
             if raw.workspace.is_some() {
-                return Ok((candidate, raw));
+                return Ok(Some((candidate, raw)));
             }
         }
     }
-    Ok((local_manifest.to_path_buf(), read_manifest(local_manifest)?))
+    Ok(None)
 }
 
 pub(crate) fn read_manifest(path: &Path) -> Result<RawManifest, ProjectError> {
@@ -242,15 +251,27 @@ pub(crate) fn build_package(
     manifest: &Path,
     workspace_dependencies: Option<&BTreeMap<String, toml::Value>>,
 ) -> Result<Package, ProjectError> {
-    let mut raw = read_manifest(manifest)?;
-    resolve_package_fields(&mut raw, manifest)?;
-    let package = raw
-        .package
-        .as_ref()
-        .ok_or_else(|| ProjectError::InvalidManifest {
+    build_loaded_package(
+        manifest,
+        &read_manifest(manifest)?,
+        workspace_dependencies,
+        None,
+    )
+}
+
+pub(crate) fn build_loaded_package(
+    manifest: &Path,
+    raw: &RawManifest,
+    workspace_dependencies: Option<&BTreeMap<String, toml::Value>>,
+    known_root: Option<&RawManifest>,
+) -> Result<Package, ProjectError> {
+    let inherited = inherited_package(raw, manifest, known_root)?;
+    let package = inherited.as_ref().or(raw.package.as_ref()).ok_or_else(|| {
+        ProjectError::InvalidManifest {
             path: manifest.to_path_buf(),
             message: "workspace 成员必须包含 [package]".to_owned(),
-        })?;
+        }
+    })?;
     let name = package
         .name
         .as_ref()
@@ -266,16 +287,16 @@ pub(crate) fn build_package(
             message: format!("[package].version 必须是完整的 SemVer：{reason}"),
         })?;
     }
-    reject_std_dependency(&raw, manifest)?;
+    reject_std_dependency(raw, manifest)?;
     let root = manifest.parent().expect("manifest has a parent");
     let root = fs::canonicalize(root).map_err(|error| ProjectError::Io {
         path: root.to_path_buf(),
         message: error.to_string(),
     })?;
     let manifest = root.join("gugu.toml");
-    let targets = discover_targets(&root, package, &raw, &manifest)?;
+    let targets = discover_targets(&root, package, raw, &manifest)?;
     let declared_features =
-        crate::dependencies::declared_features(&raw, &manifest, workspace_dependencies)?;
+        crate::dependencies::declared_features(raw, &manifest, workspace_dependencies)?;
     Ok(Package::new(
         root,
         manifest,
