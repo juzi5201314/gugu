@@ -462,6 +462,56 @@ fn underscore_confines_to_digit_boundaries() {
 }
 
 #[test]
+fn numeric_separators_require_digits_in_the_same_run() {
+    for literal in [
+        "1e_2",
+        "1E+_2",
+        "1.2e-_3",
+        "1e__2",
+        "1e2_",
+        "1e2__3",
+        "1_0.2_5e-_3",
+        "1_",
+        "1__2",
+        "0.2_",
+        "0x_FF",
+        "0xF__A",
+        "0o7_8",
+        "0b1_2",
+    ] {
+        let (tokens, diagnostics) = lex_source(&format!("{literal}+4"));
+        assert_eq!(
+            diagnostics,
+            [DiagnosticCode::LexInvalidNumeric],
+            "{literal}"
+        );
+        assert_eq!(
+            tokens,
+            [
+                TokenKind::Error,
+                TokenKind::Plus,
+                TokenKind::Int,
+                TokenKind::Eof
+            ],
+            "{literal}"
+        );
+    }
+    assert_eq!(
+        kinds_without_eof("1e2_3 1_0.2_5E-0_3 1.0e+0_1 0xF_F 0b1_0 0o7_5"),
+        [
+            TokenKind::Float,
+            TokenKind::Float,
+            TokenKind::Float,
+            TokenKind::Int,
+            TokenKind::Int,
+            TokenKind::Int,
+        ]
+    );
+    let (_, diagnostics) = lex_source(r#"f"比值 {1e_2}""#);
+    assert_eq!(diagnostics, [DiagnosticCode::LexInvalidNumeric]);
+}
+
+#[test]
 fn second_decimal_point_is_invalid_number() {
     let (_, codes) = lex_source("1.2.3");
     assert_eq!(codes, [DiagnosticCode::LexInvalidNumeric]);

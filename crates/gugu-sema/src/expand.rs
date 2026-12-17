@@ -20,7 +20,7 @@ use super::ast::{
 };
 use super::cfg::{CfgContext, CfgRoots};
 use super::parse::{FragmentAst, FragmentKind, parse_fragment};
-use super::semantics::comptime::eval::{ConstantValue, ExpandHost};
+use super::semantics::comptime::eval::{ConstantValue, ExpandHost, PARSE_SOURCE_SCHEMA_VERSION};
 use super::{ParsedModule, cfg, names, semantics};
 
 pub(crate) mod derive;
@@ -635,7 +635,8 @@ fn evaluate_macro(
         .then(|| model.eval_source_macro(call.module, call.script, call.slot, host));
     let text = script_text(sources, call);
     let configuration = format!("{cfg:?}");
-    let mut hash = blake3::Hasher::new_derive_key("gugu-expand-macro-input-v1");
+    let mut hash = blake3::Hasher::new_derive_key("gugu-expand-macro-input-v2");
+    hash.update(&PARSE_SOURCE_SCHEMA_VERSION.to_le_bytes());
     hash.update(&[super::semantics::comptime::eval::slot_byte(call.slot)]);
     hash.update(&round.to_le_bytes());
     hash.update(round_input);

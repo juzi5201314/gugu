@@ -230,9 +230,9 @@ impl<'a> Lexer<'a> {
         let start = self.pos;
         if self.bytes[start] == b'0' {
             match self.bytes.get(start + 1).copied() {
-                Some(b'x') => return self.scan_radix_int(start, 16, "十六进制"),
-                Some(b'b') => return self.scan_radix_int(start, 2, "二进制"),
-                Some(b'o') => return self.scan_radix_int(start, 8, "八进制"),
+                Some(b'x') => return self.scan_radix_int(start, 16, "十六进制数字缺失"),
+                Some(b'b') => return self.scan_radix_int(start, 2, "二进制数字缺失"),
+                Some(b'o') => return self.scan_radix_int(start, 8, "八进制数字缺失"),
                 Some(b'0'..=b'9') => {
                     return self.invalid_number(start, start + 2, "禁止前导 0 表示八进制");
                 }
@@ -242,27 +242,15 @@ impl<'a> Lexer<'a> {
         self.scan_decimal(start);
     }
 
-    fn scan_radix_int(&mut self, start: usize, radix: u32, name: &str) {
+    fn scan_radix_int(&mut self, start: usize, radix: u32, missing: &str) {
         self.pos = start + 2;
-        if self.bytes.get(self.pos) == Some(&b'_') {
-            self.invalid_number(start, self.pos + 1, "下划线不能出现在基数前缀之后");
-            return;
+        if self.consume_digits(start, radix, missing) {
+            self.finish_number(start, TokenKind::Int);
         }
-        if !self.consume_digits(radix) {
-            self.invalid_number(start, self.pos.max(start + 2), &format!("{name}数字缺失"));
-            return;
-        }
-        if self.bytes[self.pos - 1] == b'_' {
-            self.invalid_number(start, self.pos, "下划线不能出现在数字记号末尾");
-            return;
-        }
-        self.finish_number(start, TokenKind::Int);
     }
 
     fn scan_decimal(&mut self, start: usize) {
-        self.consume_digits(10);
-        if self.pos > start && self.bytes[self.pos - 1] == b'_' {
-            self.invalid_number(start, self.pos, "下划线不能出现在数字记号末尾");
+        if !self.consume_digits(start, 10, "十进制数字缺失") {
             return;
         }
         let tuple_index = self
@@ -279,9 +267,7 @@ impl<'a> Lexer<'a> {
                 .is_some_and(|byte| byte.is_ascii_digit());
         if float_dot {
             self.pos += 1;
-            self.consume_digits(10);
-            if self.bytes[self.pos - 1] == b'_' {
-                self.invalid_number(start, self.pos, "下划线不能出现在数字记号末尾");
+            if !self.consume_digits(start, 10, "小数部分缺少数字") {
                 return;
             }
             if self.bytes.get(self.pos) == Some(&b'.')
@@ -316,36 +302,48 @@ impl<'a> Lexer<'a> {
         if matches!(self.bytes.get(self.pos), Some(b'+' | b'-')) {
             self.pos += 1;
         }
-        if !self.consume_digits(10) {
-            self.invalid_number(start, self.pos, "指数缺少数字");
-            return false;
+        self.consume_digits(start, 10, "指数缺少数字")
+    }
+
+    /// 每段数字都必须先有一个数位。分隔符与其右侧数位一起消费，
+    /// 不让指数标记、正负号或其他段末尾的数字充当左侧数位。
+    fn consume_digits(&mut self, start: usize, radix: u32, missing: &str) -> bool {
+        let first = self.pos;
+        while let Some(&byte) = self.bytes.get(self.pos) {
+            if digit_value(byte) < radix {
+                self.pos += 1;
+            } else if byte == b'_' {
+                if self.pos == first
+                    || self
+                        .bytes
+                        .get(self.pos + 1)
+                        .is_none_or(|&next| digit_value(next) >= radix)
+                {
+                    let message = if self.pos == first && radix != 10 {
+                        "下划线不能出现在基数前缀之后"
+                    } else {
+                        "下划线只能出现在两个数字之间"
+                    };
+                    self.invalid_number_suffix(start, message);
+                    return false;
+                }
+                self.pos += 2;
+            } else {
+                break;
+            }
         }
-        if self.bytes[self.pos - 1] == b'_' {
-            self.invalid_number(start, self.pos, "下划线不能出现在数字记号末尾");
+        if self.pos == first {
+            self.invalid_number(start, self.pos, missing);
             return false;
         }
         true
     }
 
-    fn consume_digits(&mut self, radix: u32) -> bool {
-        let mut saw = false;
-        loop {
-            match self.bytes.get(self.pos).copied() {
-                Some(b'_') => {
-                    let next = self.bytes.get(self.pos + 1).copied();
-                    if next.is_none_or(|byte| digit_value(byte) >= radix) {
-                        break;
-                    }
-                    self.pos += 1;
-                }
-                Some(byte) if digit_value(byte) < radix => {
-                    saw = true;
-                    self.pos += 1;
-                }
-                _ => break,
-            }
+    fn invalid_number_suffix(&mut self, start: usize, message: &str) {
+        while self.pos < self.bytes.len() && is_ident_continue(self.bytes[self.pos]) {
+            self.pos += 1;
         }
-        saw
+        self.invalid_number(start, self.pos, message);
     }
 
     fn finish_number(&mut self, start: usize, kind: TokenKind) {
@@ -355,10 +353,7 @@ impl<'a> Lexer<'a> {
             .copied()
             .is_some_and(is_ident_continue)
         {
-            while self.pos < self.bytes.len() && is_ident_continue(self.bytes[self.pos]) {
-                self.pos += 1;
-            }
-            self.invalid_number(start, self.pos, "数字记号后不能紧跟字母或数字");
+            self.invalid_number_suffix(start, "数字记号后不能紧跟字母或数字");
             return;
         }
         let symbol = self.buffer.intern.intern_str(&self.source[start..self.pos]);
