@@ -253,6 +253,12 @@ impl Bytes {
     pub fn slice(self: &Self, range: Range) Bytes =
         Bytes { data: self.data[range.start..range.end] }
 
+    /// 仅检查当前字节区间的边界和顺序，无须对齐 UTF-8。
+    pub fn checked_slice(self: &Self, range: Range) Option[Bytes] {
+        if range.start < 0 || range.start > range.end || range.end > self.len() { return None }
+        Some(self.slice(range))
+    }
+
     pub fn iter(self: &Self) BytesIter = BytesIter { data: self.data, offset: 0 }
 
     pub fn split_at(self: &Self, index: int) (Bytes, Bytes) {
@@ -880,6 +886,13 @@ impl string {
     /// 判断字节偏移是否为有效的 UTF-8 切片端点，包括字符串末尾。
     pub fn is_char_boundary(self: &Self, byte_offset: int) bool =
         utf8_boundary(string_data(*self), 0, byte_offset)
+
+    /// 按字节偏移截取完整的 UTF-8 区间，越界、逆序或截断标量时返回 None。
+    pub fn checked_slice(self: &Self, range: Range) Option[string] {
+        let text = *self
+        if !utf8_boundary(string_data(text), range.start, range.end) { return None }
+        Some(text[range.start..range.end])
+    }
 
     pub fn char_at(self: &Self, scalar_index: int) Option[char] {
         if scalar_index < 0 { panic("string scalar index must not be negative") }

@@ -249,6 +249,7 @@ fn replace_range(self: &Self, range: Range, value: string)
 fn byte_at(self: &Self, byte_offset: int) Option[byte]
 fn char_at(self: &Self, scalar_index: int) Option[char]
 fn is_char_boundary(self: &Self, byte_offset: int) bool
+fn checked_slice(self: &Self, range: Range) Option[string]
 fn find(self: &Self, pattern: string) Option[int]
 fn rfind(self: &Self, pattern: string) Option[int]
 fn contains(self: &Self, pattern: string) bool
@@ -287,6 +288,8 @@ fn normalize(self: &Self, form: NormalizationForm) string
 `string.eq_ignore_ascii_case(other)` 和 `Bytes.eq_ignore_ascii_case(other)` 比较两个同类视图。只有 ASCII 的 `A` 到 `Z` 与对应的小写字母可互换，其余字节必须相同。例如 `"茶A"` 与 `"茶a"` 相等，`"É"` 与 `"é"` 不相等，`"ß"` 与 `"SS"` 也不相等。比较不分配转换后的副本，不要求 `Bytes` 是合法 UTF-8。需要 Unicode 大小写折叠时，请对字符串使用 `case_fold()`。
 
 `is_char_boundary(i)` 在常数时间内判断 `i` 能否作为当前字符串的 UTF-8 切片端点。0 和 `len()` 均为合法端点；负数、超过长度的偏移和落在续字节上的位置均返回 `false`，不触发 panic。
+
+`string.checked_slice(start..end)` 和 `Bytes.checked_slice(start..end)` 按当前视图的字节偏移截取左闭右开区间。要求 `0 <= start <= end <= len()`，字符串还要求两个端点都是 UTF-8 标量边界。不满足要求时返回 `None`。合法区间返回同类型的 `Some` 快照，包括长度为零的区间。`Bytes` 不解码 UTF-8，允许单独截取续字节。
 
 `char_indices()` 创建同时实现 `Iter` 和 `IntoIter` 的快照迭代器，依次给出 `(int, char)`，分别是每个 Unicode 标量的起始字节偏移和标量本身。偏移相对于当前字符串的起点，切片中的第一个标量也从 0 开始。空串不产生元素。修改原字符串不会改变已经创建的迭代器。
 
@@ -376,6 +379,7 @@ fn trim_ascii_start(self: &Self) Bytes
 fn trim_ascii_end(self: &Self) Bytes
 fn get(self: &Self, index: int) Option[byte]
 fn slice(self: &Self, range: Range) Bytes
+fn checked_slice(self: &Self, range: Range) Option[Bytes]
 fn split_at(self: &Self, index: int) (Bytes, Bytes)
 fn find(self: &Self, pattern: Bytes) Option[int]
 fn rfind(self: &Self, pattern: Bytes) Option[int]

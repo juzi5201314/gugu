@@ -244,6 +244,12 @@ fn string_pop_removes_only_the_final_scalar_in_the_receiving_view() {
 }
 
 #[test]
+fn checked_slices_use_view_relative_offsets_and_only_text_checks_utf8() {
+    let actual = super::printing::output(include_str!("fixtures/checked_slice.gg"), &[]);
+    assert_eq!(actual, [(1, b"true:true\n".to_vec())]);
+}
+
+#[test]
 fn char_indices_and_boundary_queries_use_the_current_utf8_snapshot() {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",

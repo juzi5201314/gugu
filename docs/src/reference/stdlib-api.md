@@ -196,6 +196,8 @@ Some(7):2
 | 移除副本的末尾标量 | `let copy = s; copy.pop()` | 返回 `Some('🍵')`，`copy` 变为 `"A茶"`，`s` 不变 |
 | 按标量编号（不是字节位置） | `s.chars().enumerate()` | 依次产生 `(0, 'A')`、`(1, '茶')`、`(2, '🍵')` |
 | 判断偏移能否用来切片 | `s.is_char_boundary(2)` | `false`（落在“茶”中间） |
+| 截取完整的标量 | `s.checked_slice(1..4)` | `Some("茶")` |
+| 只截取“茶”的后两个字节 | `s.checked_slice(2..4)` | `None`；改用 `s.bytes_view().checked_slice(2..4)` 可得到这两个原始字节 |
 | 查找首个匹配的字节偏移 | `s.find("🍵")` | `Some(4)` |
 | 查找最右匹配，允许重叠 | `"ababa".rfind("aba")` | `Some(2)` |
 | 判断是否包含子串 | `s.contains("茶🍵")` | `true` |
