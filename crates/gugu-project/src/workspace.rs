@@ -222,13 +222,14 @@ fn wildcard_component(pattern: &str, value: &str) -> bool {
     let mut star = None;
     let mut star_value = 0;
     while value_index < value.len() {
-        if pattern_index < pattern.len() && pattern[pattern_index] == value[value_index] {
-            pattern_index += 1;
-            value_index += 1;
-        } else if pattern_index < pattern.len() && pattern[pattern_index] == b'*' {
+        // 通配符由模式决定。即使目录名的当前位置本身也是星号，也要记录回溯点。
+        if pattern_index < pattern.len() && pattern[pattern_index] == b'*' {
             star = Some(pattern_index);
             pattern_index += 1;
             star_value = value_index;
+        } else if pattern_index < pattern.len() && pattern[pattern_index] == value[value_index] {
+            pattern_index += 1;
+            value_index += 1;
         } else if let Some(star_index) = star {
             pattern_index = star_index + 1;
             star_value += 1;

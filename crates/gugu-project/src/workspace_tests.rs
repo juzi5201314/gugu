@@ -183,6 +183,28 @@ fn virtual_workspace_resolves_members_globs_and_defaults() {
 }
 
 #[test]
+fn component_stars_match_ordinary_text_even_when_it_contains_stars() {
+    for (pattern, name, expected) in [
+        ("*", "*alpha", true),
+        ("a*b", "a*middleb", true),
+        ("a*b", "a**b", true),
+        ("*app*", "*app*", true),
+        ("*app*", "*newapp-extra", true),
+        ("茶*叶", "茶*🍊叶", true),
+        ("a*b", "ab", true),
+        ("a*b", "a*b-extra", false),
+        ("a*b", "A*b", false),
+        ("app", "*app", false),
+    ] {
+        assert_eq!(
+            super::wildcard_component(pattern, name),
+            expected,
+            "{pattern} / {name}"
+        );
+    }
+}
+
+#[test]
 fn member_patterns_share_directory_names_only_during_one_discovery() {
     let root = TempDir::new().unwrap();
     fs::write(
