@@ -76,6 +76,47 @@ impl[T] Deque[T] {
         if index < front { self.state.front.remove(front - index - 1) }
         else { self.state.back.remove(index - front) }
     }
+    /// 按队首起的下标交换两项；同一端的两个位置共享一次页树更新。
+    pub fn swap(self: &Self, a: int, b: int) bool {
+        let length = self.len()
+        if a < 0 || a >= length || b < 0 || b >= length { return false }
+        if a == b { return true }
+        let front = self.state.front.len()
+        if a < front && b < front {
+            return self.state.front.swap(front - a - 1, front - b - 1)
+        }
+        if a >= front && b >= front {
+            return self.state.back.swap(a - front, b - front)
+        }
+        let (i, j) = if a < front { (front - a - 1, b - front) }
+            else { (front - b - 1, a - front) }
+        let Some(left) = self.state.front.get(i) else { return false }
+        let Some(right) = self.state.back.get(j) else { return false }
+        self.state.front.set(i, right) && self.state.back.set(j, left)
+    }
+    /// 用原队首补位后删除该项，其余项不保证保序。
+    pub fn swap_remove_front(self: &Self, index: int) Option[T] {
+        if index < 0 { return None }
+        if index == 0 { return self.pop_front() }
+        let front = self.state.front.len()
+        if index < front { return self.state.front.swap_remove(front - index - 1) }
+        let removed = self.state.back.get(index - front)?
+        let first = self.pop_front()?
+        // 弹出可能重新平分两端，原位置向队首移动了一格。
+        _ = self.set(index - 1, first)
+        Some(removed)
+    }
+    /// 用原队尾补位后删除该项，其余项不保证保序。
+    pub fn swap_remove_back(self: &Self, index: int) Option[T] {
+        if index < 0 { return None }
+        if index == self.len() - 1 { return self.pop_back() }
+        let front = self.state.front.len()
+        if index >= front { return self.state.back.swap_remove(index - front) }
+        let removed = self.state.front.get(front - index - 1)?
+        let last = self.pop_back()?
+        _ = self.set(index, last)
+        Some(removed)
+    }
     pub fn pop_front(self: &Self) Option[T] {
         if self.state.front.is_empty() { return self.rebalance(true) }
         self.state.front.pop()

@@ -602,7 +602,9 @@ Vec、Deque、BinaryHeap、LinkedList、BitSet、SmallVec 和全部 Map/Set 都�
 
 `Vec.resize(n: int, value: T)` 把长度调整为 n。负数立即 panic；缩短时等同于 `truncate(n)`，原有前缀不变。增长时用 `value` 填满新增位置。实参照常求值一次，元素按传值规则复制，不要求 `Clone`，也不调用元素的 `clone`。修改单个位置不影响其它位置，但复制的引用或集合句柄仍指向原对象。所有别名观察到新长度；已有迭代快照不变。
 
-`Deque[T]` 提供 `new`、`from_slice`、`extend_from_slice`、`len`、`is_empty`、`get`、`contains`、`set`、`insert`、`remove`、`front`、`back`、`push_front`、`push_back`、`pop_front`、`pop_back`、`reverse`、`clear` 与 `iter`。下标从队首开始；查询、写入和空队列弹出沿用 Vec 的 Option/bool 契约。迭代从队首到队尾。`DequeIter.next_back()` 从同一快照的队尾取出元素，与 `next()` 共用剩余区间，可以交替调用。两端都不会重复已取出的元素；相遇后两个方法都持续返回 `None`。从一端连续添加再从另一端逐项取出，得到的顺序与添加顺序相同。弹出时不调用元素的 `Clone`，也不影响先前的快照。
+`Deque[T]` 提供 `new`、`from_slice`、`extend_from_slice`、`len`、`is_empty`、`get`、`contains`、`set`、`insert`、`remove`、`swap`、`swap_remove_front`、`swap_remove_back`、`front`、`back`、`push_front`、`push_back`、`pop_front`、`pop_back`、`reverse`、`clear` 与 `iter`。下标从队首开始；查询、写入和空队列弹出沿用 Vec 的 Option/bool 契约。迭代从队首到队尾。`DequeIter.next_back()` 从同一快照的队尾取出元素，与 `next()` 共用剩余区间，可以交替调用。两端都不会重复已取出的元素；相遇后两个方法都持续返回 `None`。从一端连续添加再从另一端逐项取出，得到的顺序与添加顺序相同。弹出时不调用元素的 `Clone`，也不影响先前的快照。
+
+`Deque.swap(a, b)` 与 `Vec.swap` 使用相同的下标和返回值约定。`swap_remove_front(index)`、`swap_remove_back(index)` 返回指定位置的原值，效果分别等同于先与队首或队尾交换再弹出相应的一端。无效下标返回 `None`，不交换也不弹出。有效的 `None` 元素返回 `Some(None)`。这些操作不调用元素的 `clone`，原有别名看到修改，既有快照不变。
 
 用 `Deque[T]::from_slice(values)` 创建队列时，切片的第一项在队首。`extend_from_slice(values)` 把切片依次追加到队尾，相当于按顺序多次 `push_back`。两者按传值规则复制元素，不保留源槽，也不调用元素的 `Clone`。空切片不增加任何元素；追加后长度超过 int 范围时先 panic。原有别名看到追加结果，已有迭代器仍读取原来的快照。
 

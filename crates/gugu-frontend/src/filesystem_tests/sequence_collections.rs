@@ -472,6 +472,15 @@ fn deque_index_edits_keep_order_aliases_and_prior_snapshots() {
 }
 
 #[test]
+fn deque_swap_and_swap_remove_choose_the_requested_end() {
+    check_iterator_cases(
+        include_str!("fixtures/deque_swaps.gg"),
+        &[("exchange", 3412), ("fill", 152), ("nested", 1)],
+        &[],
+    );
+}
+
+#[test]
 fn deque_slice_appends_preserve_both_ends_and_existing_snapshots() {
     check_iterator_cases(
         include_str!("fixtures/deque_slices.gg"),
