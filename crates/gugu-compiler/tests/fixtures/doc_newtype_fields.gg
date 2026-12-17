@@ -1,0 +1,35 @@
+//! newtype 的公开位置字段与具名字段。
+/// 编号。
+pub struct Id(
+    /// 编码号。
+    #[cfg(true)]
+    pub uint
+)
+/// 隐藏内部值。
+pub struct Secret(
+    /// 私有说明。
+    int
+)
+/// 泛型包装。
+pub struct Wrapped[T](
+    /// 包装值。
+    pub (T, int)
+)
+/// 普通记录。
+pub struct Named {
+    /// 长度。
+    pub size: int,
+}
+#[cfg(false)]
+pub struct Absent(pub int)
+struct Hidden(pub uint)
+comptime source {
+    std.syntax.parse_items(raw"""/// 生成的包装。
+pub struct Auto(
+    /// 生成的字节。
+    pub byte
+)
+""")
+}
+
+fn main() { _ = Hidden(9) }

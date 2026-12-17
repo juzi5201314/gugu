@@ -467,16 +467,22 @@ fn field_doc(module: &ParsedModule, source: &DocSource<'_>, field: &Field) -> Op
     if field.visibility != Visibility::Pub {
         return None;
     }
+    let (name, span) = if let Some(name) = field.name {
+        (
+            module.tokens.intern.get_str(name),
+            field.name_span.as_ref().unwrap_or(&field.span),
+        )
+    } else {
+        // 此处无名字段只来自 newtype。链接指向类型，而不是前面的属性。
+        ("0", &module.arena.tys[field.ty.0 as usize].span)
+    };
     Some(DocItem {
-        name: module.tokens.intern.get_str(field.name?).to_owned(),
+        name: name.to_owned(),
         kind: "field",
         signature: source.signature(&field.span),
         docs: doc_text(source.map, field.attributes, &module.arena.attrs).unwrap_or_default(),
         source_path: source.path.to_owned(),
-        line: source
-            .map
-            .outermost_call(field.name_span.as_ref().unwrap_or(&field.span))
-            .line(),
+        line: source.map.outermost_call(span).line(),
         members: Vec::new(),
     })
 }

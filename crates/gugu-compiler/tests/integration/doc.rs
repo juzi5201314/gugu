@@ -315,6 +315,40 @@ fn variant_signatures_retain_explicit_discriminants_without_numbering_implicit_t
 }
 
 #[test]
+fn public_newtype_fields_keep_positional_names_docs_and_type_lines() {
+    let compiler = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS);
+    let output = single_file(&compiler, include_str!("../fixtures/doc_newtype_fields.gg"));
+    assert!(output.is_success(), "{:?}", output.diagnostics().items());
+    let world = output.docs().expect("缺少文档");
+    let module = world.modules.iter().find(|m| m.path == "main").unwrap();
+    let fields: Vec<_> = module
+        .items
+        .iter()
+        .flat_map(|item| {
+            item.members.iter().map(move |field| {
+                assert_eq!(field.kind, "field");
+                (
+                    item.name.as_str(),
+                    field.name.as_str(),
+                    field.signature.as_str(),
+                    field.docs.as_str(),
+                    field.line,
+                )
+            })
+        })
+        .collect();
+    assert_eq!(
+        fields,
+        [
+            ("Id", "0", "#[cfg(true)] pub uint", "编码号。", 6),
+            ("Wrapped", "0", "pub (T, int)", "包装值。", 16),
+            ("Named", "size", "pub size: int", "长度。", 21),
+            ("Auto", "0", "pub byte", "生成的字节。", 26),
+        ]
+    );
+}
+
+#[test]
 fn variant_signatures_and_public_fields_follow_the_configured_payload() {
     let compiler = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS);
     let output = single_file(
