@@ -21,6 +21,7 @@ fn check_duration_values(target: TargetName) {
         "scaling",
         "saturation",
         "checked_units",
+        "checked_parts",
         "distance",
     ] {
         harness.reset_for_next_call(&mut memory);

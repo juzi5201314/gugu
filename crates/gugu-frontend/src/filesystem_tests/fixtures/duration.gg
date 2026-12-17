@@ -31,6 +31,21 @@ fn checked_units() bool {
     Duration::checked_from_nanos(1000000001) == Some(Duration::new(1, 1))
 }
 
+fn checked_parts() bool {
+    let top = ~uint(0)
+    if Duration::checked_new(0, 0) != Some(Duration::from_secs(0)) { return false }
+    if Duration::checked_new(5, 1500000000) != Some(Duration::new(6, 500000000)) { return false }
+    let maximum = Duration::new(top, 999999999)
+    if Duration::checked_new(top, 999999999) != Some(maximum) { return false }
+    if Duration::checked_new(top - 1, 1999999999) != Some(maximum) { return false }
+    if Duration::checked_new(top, 1000000000) != None { return false }
+    if Duration::checked_new(top - 1, 2000000000) != None { return false }
+    let nanos = ~u32(0)
+    if Duration::checked_new(top - 3, nanos) != None { return false }
+    let Some(carried) = Duration::checked_new(top - 4, nanos) else { return false }
+    carried.as_secs() == top && carried.subsec_nanos() == 294967295
+}
+
 fn earlier[T: Ord](a: T, b: T) bool = a < b
 
 fn default_value[T: Default](_seed: T) T = T::default()
@@ -129,5 +144,5 @@ fn interval(start: Instant, delta: uint) bool {
 }
 
 fn main() {
-    println(units(), ":", defaults(), ":", ordered(), ":", arithmetic(), ":", scaling(), ":", saturation(), ":", checked_units(), ":", distance())
+    println(units(), ":", defaults(), ":", ordered(), ":", arithmetic(), ":", scaling(), ":", saturation(), ":", checked_units(), ":", distance(), ":", checked_parts())
 }

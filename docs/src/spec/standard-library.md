@@ -1419,6 +1419,8 @@ fn timeout[T](duration: Duration, operation: fn(&CancelToken) T)
 
 Duration 分开保存秒和不足一秒的纳秒。`new(seconds: uint, nanoseconds: u32)` 将十亿以上的纳秒进位到秒，秒数溢出时 panic。`from_secs`、`from_millis`、`from_micros`、`from_nanos` 分别从 `uint` 个相应单位构造时长。`is_zero()` 判断是否为零。`RuntimeStats.gc_pause_total` 使用同一 Duration 类型。
 
+`Duration::checked_new(seconds: uint, nanoseconds: u32)` 使用和 `new` 相同的进位规则：例如 `Duration::checked_new(5, 1500000000)` 返回 6 秒又 500 毫秒的 `Some`；进位后秒数超出 `uint` 时返回 `None`，不会 panic。
+
 Duration 实现 `Default`：`Duration::default()` 返回零秒零纳秒，与 `Duration::from_secs(0)` 相等。在要求 `Default` 的泛型代码和数组、元组默认值中，同样使用这个零时长；该操作不读取时钟。
 
 `as_secs()` 返回 `uint` 个完整秒，`as_millis()`、`as_micros()`、`as_nanos()` 返回 `u128` 个相应单位的总量。`subsec_millis()`、`subsec_micros()`、`subsec_nanos()` 只换算不足一秒的余量，返回 `uint`。返回整数单位时舍去小于该单位的部分，不四舍五入。
