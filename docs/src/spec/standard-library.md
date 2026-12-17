@@ -610,11 +610,13 @@ Vec、Deque、BinaryHeap、LinkedList、BitSet、SmallVec 和全部 Map/Set 都�
 
 用 `Deque[T]::from_slice(values)` 创建队列时，切片的第一项在队首。`extend_from_slice(values)` 把切片依次追加到队尾，相当于按顺序多次 `push_back`。两者按传值规则复制元素，不保留源槽，也不调用元素的 `Clone`。空切片不增加任何元素；追加后长度超过 int 范围时先 panic。原有别名看到追加结果，已有迭代器仍读取原来的快照。
 
-`BinaryHeap[T: Ord]` 是最大堆，提供 `new`、`from_slice`、`extend_from_slice`、`len`、`is_empty`、`push`、`peek`、`pop`、`clear` 与 `iter`；peek/pop 返回最大元素的 Option，空堆返回 None。重复元素分别保留，push/pop 使用 O(log len) 次比较；iter 捕获快照但不承诺排序。
+`BinaryHeap[T: Ord]` 是最大堆，提供 `new`、`from_slice`、`extend_from_slice`、`len`、`is_empty`、`push`、`peek`、`pop`、`replace_top`、`clear` 与 `iter`；peek/pop 返回最大元素的 Option，空堆返回 None。重复元素分别保留，push/pop 使用 O(log len) 次比较；iter 捕获快照但不承诺排序。
 
 `BinaryHeap[T]::from_slice(values: &[T])` 按传值规则复制切片的全部元素，再用 O(len) 次比较建立最大堆。它不改变源切片的顺序，也不保留源槽；空切片得到空堆。若元素的排序相同，仍保留每个元素，不保证相同排序之间的弹出次序。
 
 `BinaryHeap[T].extend_from_slice(values: &[T])` 保留当前堆的全部元素，再依照相同的排序规则纳入切片内的每一项，重复项不合并。空切片不改变堆；追加后长度超过 int 范围时先 panic，不追加部分元素。追加后，别名读取新的最大值，既有快照仍读取原来的元素。方法按传值规则复制元素，不调用 `Clone`，不保留源槽。已有 n 项、追加 m 项时，比较次数为 O(n + m)；只追加一项时与 `push` 相同。
+
+`BinaryHeap[T].replace_top(value: T) -> Option[T]` 在非空时返回原先的最大元素并纳入 `value`，长度不变。若 `value` 小于其余某项，则新的堆顶是剩余元素中的最大值。空堆返回 `None` 且不插入。非空时只需沿一条堆路径恢复顺序，比较次数为 O(log len)；单元素堆无需比较。等序元素仍分别保留。别名能看到替换结果，既有快照保持原内容。
 
 `BitSet` 保存非负 int，提供 `new`、`len`、`is_empty`、`contains(value)`、`insert(value) -> bool`、`remove(value) -> bool`、`clear` 与 `iter`。len 是元素数；插入新元素、删除已有元素分别返回 true。负数查询/删除返回 false，插入负数 panic；迭代严格升序且保持创建时快照。迭代只需扫描到快照中最大的成员，不受曾插入又删除的更大键影响；空快照立即结束。耗尽后重复调用 `next()` 仍返回 `None`。Deque、BinaryHeap、BitSet 均实现 IntoIter。
 

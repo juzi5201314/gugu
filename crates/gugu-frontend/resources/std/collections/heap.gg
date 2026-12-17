@@ -63,6 +63,14 @@ impl[T: Ord] BinaryHeap[T] {
         }
         first
     }
+    /// 非空时替换堆顶并返回旧值；空堆保持不变。
+    pub fn replace_top(self: &Self, value: T) Option[T] {
+        let previous = self.peek()
+        if previous.is_none() { return None }
+        let slot = self.sift_down(0, value)
+        _ = self.values.set(slot, value)
+        previous
+    }
     // 子树已成堆。只上移更大的孩子，留给调用者一次写回候选值。
     fn sift_down(self: &Self, start: int, candidate: T) int {
         let count = self.len()

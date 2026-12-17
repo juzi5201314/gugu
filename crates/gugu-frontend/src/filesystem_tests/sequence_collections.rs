@@ -443,6 +443,19 @@ fn clear_keeps_sequence_snapshots_and_retires_old_list_cursors() {
 }
 
 #[test]
+fn binary_heap_replaces_the_top_with_one_sift_and_preserves_snapshots() {
+    check_iterator_cases(
+        include_str!("fixtures/heap_replace_top.gg"),
+        &[
+            ("small_heaps", 1),
+            ("aliases_and_snapshots", 1),
+            ("efficient_path", 1),
+        ],
+        &[],
+    );
+}
+
+#[test]
 fn binary_heap_extends_both_small_and_large_batches_without_changing_snapshots() {
     // 逐个弹出 35 个带引用的记录，纯内存测试需为历次持久页保留空间。
     check_iterator_cases_with_capacity(

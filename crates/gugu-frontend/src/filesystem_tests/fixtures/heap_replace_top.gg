@@ -1,0 +1,88 @@
+//! 原地替换最大元素，不改长度、共享身份或已有快照。
+use std.collections.{BinaryHeap}
+use std.io.{println}
+
+fn small_heaps() int {
+    let heap = BinaryHeap[int]::new()
+    let alias = heap
+    if heap.replace_top(9) != None || !alias.is_empty() { return 0 }
+    alias.push(12)
+    if heap.replace_top(-3) != Some(12) || alias.len() != 1 || alias.peek() != Some(-3) { return 0 }
+    if alias.replace_top(-3) != Some(-3) || heap.pop() != Some(-3) { return 0 }
+    if !alias.is_empty() || heap.replace_top(42) != None { return 0 }
+    heap.push(11)
+    alias.push(4)
+    if heap.replace_top(0) != Some(11) || alias.len() != 2 || alias.peek() != Some(4) { return 0 }
+    if heap.pop() == Some(4) && alias.pop() == Some(0) && heap.is_empty() { 1 } else { 0 }
+}
+
+fn aliases_and_snapshots() int {
+    let data = [9, 7, 3, 7, 4, 5]
+    let heap = BinaryHeap[int]::from_slice(&data)
+    let alias = heap
+    let old = heap.iter()
+    if alias.replace_top(-1) != Some(9) || heap.peek() != Some(7) || alias.len() != 6 { return 0 }
+    if heap.replace_top(10) != Some(7) || alias.peek() != Some(10) || heap.len() != 6 { return 0 }
+    if alias.replace_top(7) != Some(10) || heap.len() != 6 { return 0 }
+    for expected in [7, 7, 5, 4, 3, -1] {
+        if heap.peek() != Some(expected) || alias.pop() != Some(expected) { return 0 }
+    }
+    if !heap.is_empty() || data[0] != 9 { return 0 }
+    let count = 0
+    let total = 0
+    let sevens = 0
+    for value in old {
+        count += 1
+        total += value
+        if value == 7 { sevens += 1 }
+    }
+    if count == 6 && total == 35 && sevens == 2 { 1 } else { 0 }
+}
+
+struct Rank { priority: int, identity: int, calls: &int }
+impl Ord for Rank {
+    fn cmp(self: &Self, other: &Self) int {
+        *self.calls += 1
+        Ord::cmp(&other.priority, &self.priority)
+    }
+}
+
+fn comparison_cost(replace: bool) int {
+    let calls = 0
+    let data = [Rank { priority: 0, identity: 0, calls: &calls }; 9]
+    for i in 0..9 {
+        data[i].priority = i + 1
+        data[i].identity = i + 100
+    }
+    let heap = BinaryHeap[Rank]::from_slice(&data)
+    let winner = Rank { priority: 0, identity: 99, calls: &calls }
+    calls = 0
+    let result = if replace { heap.replace_top(winner) } else {
+        let previous = heap.pop()
+        heap.push(winner)
+        previous
+    }
+    let used = calls
+    let Some(previous) = result else { return -1 }
+    if previous.priority != 1 || previous.identity != 100 || heap.len() != 9 { return -2 }
+    let Some(equal) = heap.replace_top(Rank { priority: 0, identity: 98, calls: &calls }) else { return -3 }
+    if equal.priority != 0 || equal.identity != 99 { return -4 }
+    let Some(first) = heap.pop() else { return -3 }
+    if first.priority != 0 || first.identity != 98 { return -4 }
+    for expected in 2..10 {
+        let Some(next) = heap.pop() else { return -5 }
+        if next.priority != expected { return -6 }
+    }
+    if !heap.is_empty() { return -7 }
+    used
+}
+
+fn efficient_path() int {
+    let one_sift = comparison_cost(true)
+    let separate = comparison_cost(false)
+    if one_sift > 0 && one_sift <= 2 && separate > one_sift { 1 } else { 0 }
+}
+
+fn main() {
+    println(small_heaps(), ":", aliases_and_snapshots(), ":", efficient_path(), ":", comparison_cost(true), ":", comparison_cost(false))
+}
