@@ -182,7 +182,7 @@ fn inherited_package(
     else {
         return Ok(None);
     };
-    // 入口和根的归属已经确定。独立加载的路径依赖或其他成员仍按自己的祖先查找。
+    // 已确定继承来源的成员不再读根；独立加载的路径依赖仍按自己的祖先查找。
     let parent = if known_root.is_none() {
         find_workspace_parent(manifest, raw)?
     } else {
@@ -223,9 +223,19 @@ pub(crate) fn find_workspace_parent(
     if local.workspace.is_some() {
         return Ok(None);
     }
-    // 略过清单文件和它所在的目录，后者已经由 local 表示。
+    find_workspace_before(local_manifest, None)
+}
+
+fn find_workspace_before(
+    local_manifest: &Path,
+    boundary: Option<&Path>,
+) -> Result<Option<(PathBuf, RawManifest)>, ProjectError> {
+    // 调用者已检查当前清单，因此从它所在目录的上一级开始。
     for directory in local_manifest.ancestors().skip(2) {
         let candidate = directory.join("gugu.toml");
+        if boundary == Some(candidate.as_path()) {
+            break;
+        }
         if candidate.is_file() {
             let raw = read_manifest(&candidate)?;
             if raw.workspace.is_some() {
@@ -257,6 +267,31 @@ pub(crate) fn build_package(
         workspace_dependencies,
         None,
     )
+}
+
+/// 其它成员仍按自身祖先确定继承来源，但走到已装入的工作区根时复用原清单。
+pub(crate) fn build_workspace_member(
+    manifest: &Path,
+    workspace_manifest: &Path,
+    workspace_raw: &RawManifest,
+    workspace_dependencies: Option<&BTreeMap<String, toml::Value>>,
+) -> Result<Package, ProjectError> {
+    let raw = read_manifest(manifest)?;
+    let below_root = workspace_manifest
+        .parent()
+        .is_some_and(|root| manifest.parent() != Some(root) && manifest.starts_with(root));
+    if !below_root
+        || raw.workspace.is_some()
+        || raw
+            .package
+            .as_ref()
+            .is_none_or(|p| p.pending_fields.is_none())
+    {
+        return build_loaded_package(manifest, &raw, workspace_dependencies, None);
+    }
+    let nearer = find_workspace_before(manifest, Some(workspace_manifest))?;
+    let root = nearer.as_ref().map_or(workspace_raw, |(_, root)| root);
+    build_loaded_package(manifest, &raw, workspace_dependencies, Some(root))
 }
 
 pub(crate) fn build_loaded_package(

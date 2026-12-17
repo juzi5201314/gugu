@@ -181,6 +181,90 @@ fn project_construction_reuses_loaded_manifests_but_discovery_refreshes_them() {
     assert_eq!((current.name(), current.version()), ("new-app", "2.0.0"));
 }
 
+fn write_inheriting_members(dir: &TempDir) {
+    for (path, name) in [
+        ("app", "app"),
+        ("libs/a", "a"),
+        ("libs/a/child", "child"),
+        ("inner/b", "b"),
+    ] {
+        package(
+            dir,
+            path,
+            &format!("[package]\nname = {name:?}\nversion.workspace = true\n"),
+            &[("src/lib.gg", "")],
+        );
+    }
+    package(
+        dir,
+        "inner",
+        "[package]\nname = \"inner\"\nversion.workspace = true\n[workspace]\nmembers = [\"b\"]\n[workspace.package]\nversion = \"9.0.0\"\n",
+        &[("src/lib.gg", "")],
+    );
+}
+
+fn write_workspace_version(root_path: &Path, version: &str) {
+    fs::write(
+        root_path,
+        format!(
+            "[workspace]\nmembers = [\"app\", \"libs/a\", \"libs/a/child\", \"inner\", \"inner/b\"]\n[workspace.package]\nversion = {version:?}\n"
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn sibling_inheritance_reuses_the_root_snapshot_but_respects_nearer_workspaces() {
+    let dir = TempDir::new().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    let root_path = root.join("gugu.toml");
+    write_workspace_version(&root_path, "1.2.3");
+    write_inheriting_members(&dir);
+
+    let app = root.join("app");
+    let local_path = app.join("gugu.toml");
+    let local = read_manifest(&local_path).unwrap();
+    let outer = read_manifest(&root_path).unwrap();
+    write_workspace_version(&root_path, "2.0.0");
+    let saved =
+        Project::from_manifests(&app, local_path, &local, root_path.clone(), &outer).unwrap();
+    let from_root =
+        Project::from_manifests(&root, root_path.clone(), &outer, root_path, &outer).unwrap();
+    let versions = |project: &Project| {
+        project
+            .packages()
+            .iter()
+            .map(|p| format!("{}@{}", p.name(), p.version()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        versions(&saved),
+        [
+            "app@1.2.3",
+            "inner@9.0.0",
+            "b@9.0.0",
+            "a@1.2.3",
+            "child@1.2.3"
+        ]
+    );
+    assert_eq!(versions(&from_root), versions(&saved));
+    let fresh = Project::discover(&root).unwrap();
+    assert_eq!(
+        versions(&fresh),
+        [
+            "app@2.0.0",
+            "inner@9.0.0",
+            "b@9.0.0",
+            "a@2.0.0",
+            "child@2.0.0"
+        ]
+    );
+    assert_eq!(
+        versions(&Project::discover(&app).unwrap()),
+        versions(&fresh)
+    );
+}
+
 #[test]
 fn discovery_uses_the_nearest_member_from_its_source_file_or_directory() {
     let root = TempDir::new().unwrap();

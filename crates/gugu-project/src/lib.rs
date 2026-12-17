@@ -127,7 +127,12 @@ impl Project {
                 } else if path == workspace_manifest {
                     workspace_raw
                 } else {
-                    return manifest::build_package(&path, workspace_dependencies);
+                    return manifest::build_workspace_member(
+                        &path,
+                        &workspace_manifest,
+                        workspace_raw,
+                        workspace_dependencies,
+                    );
                 };
                 manifest::build_loaded_package(
                     &path,
