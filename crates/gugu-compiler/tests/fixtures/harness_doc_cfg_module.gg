@@ -1,0 +1,10 @@
+//! 平台限定的模块。
+//! ```gugu
+//! #[cfg(arch = "x86_64")]
+//! std.test.assert_eq(answer(), 42)
+//! ```
+#![cfg(os = "linux")]
+
+/// 该模块提供的值。
+#[cfg(arch = "x86_64")]
+pub fn answer() int = 42

@@ -251,9 +251,12 @@ fn item_signature(module: &ParsedModule, source: &DocSource<'_>, item: &Item) ->
     signature
 }
 
-fn is_generated(module: &ParsedModule) -> bool {
+fn is_doc_source(module: &ParsedModule) -> bool {
     // `generated.` 是 build task `emit_module` 的保留根。
-    module.builtin || module.path.starts_with("__gugu_") || module.path.starts_with("generated.")
+    module.configured.module_active()
+        && !module.builtin
+        && !module.path.starts_with("__gugu_")
+        && !module.path.starts_with("generated.")
 }
 
 /// 收集一个 package 的公共 API 文档表；内建与生成模块不进入文档。
@@ -269,7 +272,7 @@ pub fn world(modules: &[ParsedModule], source_map: &SourceMap) -> DocWorld {
             .push(expansion.generated_source());
     }
     for module in modules {
-        if is_generated(module)
+        if !is_doc_source(module)
             || module
                 .package
                 .as_ref()
@@ -624,7 +627,7 @@ fn associated_doc(module: &ParsedModule, source: &DocSource<'_>, member: &Item) 
 pub fn missing_docs_lints(modules: &[ParsedModule], source_map: &SourceMap) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     for module in modules {
-        if is_generated(module) {
+        if !is_doc_source(module) {
             continue;
         }
         lint_module_docs(module, source_map, &mut diagnostics);

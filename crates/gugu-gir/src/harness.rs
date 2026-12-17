@@ -67,7 +67,8 @@ pub fn apply(
     let mut doctests = Vec::new();
     let mut diagnostics = Vec::new();
     for (index, module) in modules.iter_mut().enumerate() {
-        if module.builtin
+        if !module.configured.module_active()
+            || module.builtin
             || module
                 .package
                 .as_ref()

@@ -154,6 +154,32 @@ fn doctest_programs_use_their_real_main_and_the_test_result_adapter() {
 }
 
 #[test]
+fn module_cfg_gates_both_documentation_and_inner_doctests() {
+    let compiler = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS);
+    let source = include_str!("../fixtures/harness_doc_cfg_module.gg");
+    for (target, item_count) in [
+        (TargetName::X86_64Linux, Some(1)),
+        (TargetName::X86_64Windows, None),
+        (TargetName::Aarch64Linux, Some(0)),
+    ] {
+        let request = CompileRequest::single_file_test("lib.gg", source, target);
+        let output = compiler.compile_sema_for_test(request);
+        assert!(output.is_success(), "{:?}", output.diagnostics().items());
+        let modules = &output.docs().expect("缺少文档").modules;
+        let names = names_table(&generated(&output, "__gugu_harness"));
+        if let Some(count) = item_count {
+            assert_eq!(modules.len(), 1);
+            assert_eq!(modules[0].path, "lib");
+            assert_eq!(modules[0].items.len(), count);
+            assert_eq!(names, ["doctest:lib:2:0"]);
+        } else {
+            assert!(modules.is_empty(), "{modules:?}");
+            assert!(names.is_empty(), "{names:?}");
+        }
+    }
+}
+
+#[test]
 fn doctests_import_active_reexports_without_shadowing_program_bindings() {
     let request = CompileRequest::single_file_test(
         "main.gg",
