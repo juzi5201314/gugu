@@ -1,0 +1,33 @@
+//! 对相等的键保留原来的先后次序；不要求载荷本身可比较。
+use std.cmp.{min, max, min_max}
+use std.io.{println}
+
+struct Item { rank: int, tag: int, comparisons: &int }
+
+impl Eq for Item {
+    fn eq(self: &Self, other: &Self) bool = self.rank == other.rank
+}
+
+impl Ord for Item {
+    fn cmp(self: &Self, other: &Self) int {
+        *self.comparisons += 1
+        Ord::cmp(&self.rank, &other.rank)
+    }
+}
+
+fn ordered[T: Ord](a: T, b: T) (T, T) = min_max(a, b)
+
+fn main() {
+    let calls = 0
+    let a = Item { rank: 8, tag: 1, comparisons: &calls }
+    let b = Item { rank: 8, tag: 2, comparisons: &calls }
+    let c = Item { rank: 3, tag: 3, comparisons: &calls }
+    let (lo, hi) = ordered(a, b)
+    println(lo.tag, ":", hi.tag, ":", calls)
+    println(min(b, a).tag, ":", max(b, a).tag, ":", calls)
+    let (small, large) = min_max(a, c)
+    println(small.tag, ":", large.tag, ":", calls)
+    let pair = min_max("茶", "apple")
+    println(pair.0, ":", pair.1)
+    println(min(-7, 4), ":", max(4, -7))
+}

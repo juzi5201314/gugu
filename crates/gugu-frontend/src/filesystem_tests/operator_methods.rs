@@ -273,6 +273,14 @@ fn assignment_preserves_place_and_old_value_across_rhs_mutations() {
 }
 
 #[test]
+fn ordered_extrema_preserve_ties_and_compare_only_once() {
+    check_order(
+        include_str!("fixtures/ordered_extrema.gg"),
+        "1:2:1\n2:1:3\n3:1:4\napple:茶\n-7:4\n".as_bytes(),
+    );
+}
+
+#[test]
 fn comparison_operands_share_literal_constraints_before_dispatch() {
     check_order(
         include_str!("fixtures/comparison_literals.gg"),

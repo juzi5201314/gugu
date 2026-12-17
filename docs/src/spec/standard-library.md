@@ -64,6 +64,12 @@ Read Write HashMap HashSet Path Duration
 
 `Seek`、`BufRead`、`File`、socket、进程类型、其它集合和其它标准库项必须显式 `use`。Prelude 是封闭兼容面；标准库新增公开类型不会自动进入 Prelude。预导入名保留给 `std` 自己的定义：只有工具链随 compiler 注入的内建源单元可以声明它们（例如 `std.collections` 声明 `HashMap` 与 `HashSet`），用户源码声明同名项仍是 `E0031`。
 
+## 按全序选择两个值
+
+`std.cmp` 提供 `min[T: Ord](left: T, right: T) T`、`max[T: Ord](left: T, right: T) T` 和 `min_max[T: Ord](left: T, right: T) (T, T)`。三者都只比较一次，不要求 `Clone` 或 `StableOrd`，不加入 Prelude。
+
+`min` 取较小者，`max` 取较大者；比较相等时分别取左侧和右侧。`min_max` 按非降序返回两个输入，相等时保持原顺序。比较依据是 `T` 的 `Ord`，不因其它字段或存放位置而改变相等时的选择。
+
 ## 错误模型
 
 标准库使用具体、可穷举的领域错误。文件和通用 I/O 返回 `std.io.Error`，地址解析返回 `std.net.ParseError`，文本解析返回相应解析错误；不能把所有失败折叠进一个无边界的通用错误结构。
