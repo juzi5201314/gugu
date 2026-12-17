@@ -113,6 +113,8 @@ fn linux_only() {}
 
 未知谓词、未定义 feature 或未由 build.gg 注册的自定义 cfg 是编译错误。`os` 与 `arch` 是本版本仅有的内建平台键；模块级 `#![cfg(...)]` 使整个文件在该 target 上不存在。语言没有 `cfg(debug)`、`cfg(release)`、`cfg(strip)`、`cfg(race)` 或 `cfg(coverage)`。
 
+带括号的组合谓词只有 `not`、`all`、`any`。拼错时，`E0015` 指向名字而不是左括号，且只在这三个名字里查找唯一的近似拼写。例如 `#[cfg(ayn(test, bench))]` 可提示 `any`；`aly` 同时接近 `all` 和 `any`，不会给出猜测。无括号的自定义谓词和键值谓词仍按配置检查。
+
 ### 诊断
 
 诊断分：**错误**（必须修）与 **lint**。lint 四级，从松到紧：

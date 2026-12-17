@@ -281,6 +281,41 @@ fn attribute_error(source: &str, code: DiagnosticCode) -> Diagnostic {
 }
 
 #[test]
+fn unknown_cfg_groups_mark_the_name_and_suggest_only_unique_operators() {
+    for (written, hint) in [
+        ("ont", Some("not")),
+        ("ale", Some("all")),
+        ("ayn", Some("any")),
+        ("nott", Some("not")),
+        ("aly", None),
+        ("ny", None),
+        ("custom", None),
+        ("test", None),
+    ] {
+        let source = format!("/* 茶 */ #[cfg(all(true, {written}(false)))]");
+        let diagnostic = attribute_error(&source, DiagnosticCode::LexInvalidAttributeArg);
+        let span = diagnostic.span().unwrap();
+        assert_eq!(&source[span.start() as usize..span.end() as usize], written);
+        assert_eq!(
+            span.column() as usize,
+            "/* 茶 */ #[cfg(all(true, ".chars().count() + 1
+        );
+        let mut expected = format!("未知 cfg 组合谓词 `{written}`");
+        if let Some(name) = hint {
+            expected.push_str(&format!("；是否想写 `{name}`？"));
+        }
+        assert_eq!(diagnostic.message(), expected);
+    }
+    for source in [
+        r#"#[cfg(ayn)]"#,
+        r#"#[cfg(ont = "yes")]"#,
+        "#[cfg(any(test, bench))]",
+    ] {
+        assert!(lex_source(source).1.is_empty(), "{source}");
+    }
+}
+
+#[test]
 fn unknown_attributes_suggest_only_one_registered_attribute_name() {
     let error = |source: &str| attribute_error(source, DiagnosticCode::LexUnknownAttribute);
     for (source, written, hint) in [

@@ -753,13 +753,21 @@ fn validate_cfg_atom(source: &str, tokens: &[Token], index: usize) -> Result<usi
         );
     }
     let name = token.text(source);
-    if matches!(name, "not" | "all" | "any") {
+    const GROUPS: [&str; 3] = ["not", "all", "any"];
+    if GROUPS.contains(&name) {
         return validate_cfg_group(source, tokens, index);
     }
-    if tokens
-        .get(index + 1)
-        .is_some_and(|next| next.kind == TokenKind::Eq)
-    {
+    let next = tokens.get(index + 1).map(|token| token.kind);
+    if next == Some(TokenKind::LParen) {
+        let mut message = format!("未知 cfg 组合谓词 `{name}`");
+        if token.kind == TokenKind::Ident
+            && let Some(hint) = crate::spelling::unique(name, GROUPS.into_iter())
+        {
+            message.push_str(&format!("；是否想写 `{hint}`？"));
+        }
+        return err(token, DiagnosticCode::LexInvalidAttributeArg, message);
+    }
+    if next == Some(TokenKind::Eq) {
         let Some(value) = tokens.get(index + 2) else {
             return err(
                 &tokens[index + 1],
