@@ -1,4 +1,5 @@
 use super::{DefRef, ItemKind, Model, Namespace, Ty, Visibility};
+use crate::ast::PathSegment;
 use crate::{Diagnostic, DiagnosticCode};
 
 impl Model<'_> {
@@ -59,6 +60,20 @@ impl Model<'_> {
             fallback.get_or_insert(definition);
         }
         fallback
+    }
+
+    // 找不到关联项时，不能把 Tag::CODE 当作同名 static 的 Tag.CODE。
+    pub(in super::super) fn value_path_at(
+        &self,
+        module: usize,
+        path: &[&str],
+        segments: &[PathSegment],
+    ) -> Result<(DefRef, usize), Diagnostic> {
+        debug_assert_eq!(path.len(), segments.len());
+        if PathSegment::local_root(segments).is_none() {
+            return self.resolve(module, path).map(|def| (def, path.len()));
+        }
+        self.value_path_root(module, path)
     }
 
     pub(in super::super) fn value_path_root(

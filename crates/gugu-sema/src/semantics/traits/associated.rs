@@ -80,7 +80,7 @@ impl Model<'_> {
         if let Some(ty) = self.prelude_type(prefix, &args, &node.span)? {
             return Ok(Some(ty));
         }
-        let Ok(def) = self.resolve(module, prefix) else {
+        let Ok(def) = self.resolve_type(module, prefix) else {
             // 没有同名显式导入时，预导入枚举上写错的实参数量不能被调用上下文掩盖。
             if !args.is_empty() && matches!(prefix, ["Option" | "Result"]) {
                 return Err(self.error_at(&node.span, "关联路径的类型实参数量不符"));
@@ -133,7 +133,7 @@ impl Model<'_> {
             return Ok(Some((ty, None)));
         }
         let prefix = &parts[..parts.len() - 1];
-        let definition = self.resolve(module, prefix).ok();
+        let definition = self.resolve_type(module, prefix).ok();
         let Some((id, interface)) =
             self.traits
                 .interfaces

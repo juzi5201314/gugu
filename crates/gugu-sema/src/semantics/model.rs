@@ -621,6 +621,10 @@ impl<'a> Model<'a> {
         self.resolve_in(module, path, None)
     }
 
+    pub(super) fn resolve_type(&self, module: usize, path: &[&str]) -> Result<DefRef, Diagnostic> {
+        self.resolve_in(module, path, Some(Namespace::Type))
+    }
+
     pub(super) fn resolve_in(
         &self,
         module: usize,
@@ -1268,7 +1272,7 @@ impl<'a> Model<'a> {
         }
         let parts = self.path(module, path);
         let (&name, names) = parts.split_last()?;
-        let index = self.nominal_index(self.resolve(module, names).ok()?)?;
+        let index = self.nominal_index(self.resolve_type(module, names).ok()?)?;
         let owner = &self.nominal[index];
         if !owner.is_enum
             || owner.params.is_empty()
@@ -1311,19 +1315,31 @@ impl<'a> Model<'a> {
         parts: &[&str],
         expected: Option<&Ty>,
     ) -> Result<Option<(Ty, Constructor)>, Diagnostic> {
-        if !matches!(parts, ["Self"] | ["Self", _]) {
-            return self.constructor(module, parts, expected);
-        }
         let arena = &self.modules[module].arena;
         let node = &arena.paths[path.0 as usize];
+        let segments = node.segments.as_slice(&arena.segments);
+        // Route::Front.read 的接收者只有前两段，取 Front 的分隔符而非 read 的。
+        let ordinary = || {
+            let prefix = if segments[..parts.len()]
+                .last()
+                .is_some_and(|last| last.colon)
+            {
+                Namespace::Type
+            } else {
+                Namespace::Value
+            };
+            self.constructor_in(module, parts, expected, Some(prefix))
+        };
+        if !matches!(parts, ["Self"] | ["Self", _]) {
+            return ordinary();
+        }
         let Some(ty) = self.parameters_at(module, &node.span).remove("Self") else {
             // 在 impl 之外，Self 仍可能是普通声明的名字。
-            return self.constructor(module, parts, expected);
+            return ordinary();
         };
         let Ty::Named(index, _) = &ty else {
             return Ok(None);
         };
-        let segments = node.segments.as_slice(&arena.segments);
         if segments[0].args.len != 0 {
             return Err(self.error_at(&node.span, "类型参数不能再接收泛型实参"));
         }
@@ -1375,7 +1391,7 @@ impl<'a> Model<'a> {
             {
                 return Ok(None);
             }
-            self.constructor(module, parts, Some(&ty))?
+            self.constructor_at(module, path, parts, Some(&ty))?
         } else {
             // 普通路径还可能是同名的模块常量或静态值，由调用者继续查找。
             self.constructor_at(module, path, parts, None)
@@ -1391,11 +1407,22 @@ impl<'a> Model<'a> {
         path: &[&str],
         expected: Option<&Ty>,
     ) -> Result<Option<(Ty, Constructor)>, Diagnostic> {
+        self.constructor_in(module, path, expected, None)
+    }
+
+    fn constructor_in(
+        &self,
+        module: usize,
+        path: &[&str],
+        expected: Option<&Ty>,
+        prefix: Option<Namespace>,
+    ) -> Result<Option<(Ty, Constructor)>, Diagnostic> {
         let Some(name) = path.last() else {
             return Ok(None);
         };
         let qualified = if path.len() > 1 {
-            self.resolve(module, &path[..path.len() - 1]).ok()
+            self.resolve_in(module, &path[..path.len() - 1], prefix)
+                .ok()
         } else {
             None
         };
@@ -1495,7 +1522,7 @@ impl<'a> Model<'a> {
 }
 
 fn semantic_name_fingerprint(names: &NameResolution, modules: &[ParsedModule]) -> [u8; 32] {
-    let mut hash = blake3::Hasher::new_derive_key("gugu-semantic-names-v2");
+    let mut hash = blake3::Hasher::new_derive_key("gugu-semantic-names-v3");
     for definition in &names.definitions {
         hash.update(&definition.stable_key);
     }

@@ -183,7 +183,9 @@ impl BodyBuilder<'_, '_, '_, '_> {
                 .map(|segment| self.compiler.model.name(self.module, segment.name))
                 .collect();
             let (definition, root_len) =
-                self.compiler.model.value_path_root(self.module, &names)?;
+                self.compiler
+                    .model
+                    .value_path_at(self.module, &names, segments)?;
             let ty = if let Some(expected) = expected
                 && matches!(
                     self.compiler.model.modules[definition.module].arena.items

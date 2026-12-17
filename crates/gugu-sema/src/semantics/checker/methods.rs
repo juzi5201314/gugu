@@ -93,7 +93,7 @@ impl Checker<'_, '_> {
                 } else {
                     let parts = self.model.path(self.module, path);
                     let prefix = &parts[..parts.len() - 1];
-                    let definition = self.model.resolve(self.module, prefix).ok();
+                    let definition = self.model.resolve_type(self.module, prefix).ok();
                     let interface =
                         self.model
                             .traits
@@ -202,7 +202,10 @@ impl Checker<'_, '_> {
             }
             Ok(None) => {}
         }
-        let (definition, root_len) = self.model.value_path_root(self.module, parts).ok()?;
+        let (definition, root_len) = self
+            .model
+            .value_path_at(self.module, parts, segments)
+            .ok()?;
         if !matches!(
             self.model.modules[definition.module].arena.items[definition.item.0 as usize].kind,
             ItemKind::Static { .. } | ItemKind::Const { .. }
@@ -474,8 +477,9 @@ impl Checker<'_, '_> {
                 .model
                 .implicit_variant_owner(self.module, path)
                 .is_some_and(|(owner, v)| owner == *index && !v.fields.is_empty())
-            && let Ok(Some((ty, constructor))) = self.model.constructor(
+            && let Ok(Some((ty, constructor))) = self.model.constructor_at(
                 self.module,
+                path,
                 &self.model.path(self.module, path),
                 Some(target),
             )

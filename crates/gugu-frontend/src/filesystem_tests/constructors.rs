@@ -208,6 +208,21 @@ fn using_one_namespace_does_not_mark_the_other_as_referenced() {
 }
 
 #[test]
+fn qualified_paths_use_types_and_dot_fields_use_module_values() {
+    let source = include_str!("fixtures/qualified_module_root.gg");
+    assert_eq!(stdout(source), b"21:29:42\n21:30:31:41\n8:9:10\n41:5\n");
+}
+
+#[test]
+fn missing_associated_members_do_not_read_same_named_static_fields() {
+    let source = include_str!("fixtures/qualified_module_errors.gg");
+    assert_eq!(
+        errors(source),
+        ["未解析名称 `Route.CODE`", "未解析名称 `Tag.CODE`"]
+    );
+}
+
+#[test]
 fn type_paths_do_not_project_fields_from_a_same_named_local() {
     let source = include_str!("fixtures/qualified_local_root.gg");
     assert_eq!(stdout(source), b"1234\n42:42:9:42\n5:8:7:7\n");

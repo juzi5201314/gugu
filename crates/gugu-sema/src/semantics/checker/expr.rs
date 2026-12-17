@@ -695,7 +695,7 @@ impl Checker<'_, '_> {
             self.check_variant_arguments(path, &ty, &ctor, type_args);
             return ty;
         }
-        match self.model.value_path_root(self.module, &parts) {
+        match self.model.value_path_at(self.module, &parts, segs) {
             Ok((def, root_len)) => {
                 if matches!(
                     self.model.modules[def.module].arena.items[def.item.0 as usize].kind,

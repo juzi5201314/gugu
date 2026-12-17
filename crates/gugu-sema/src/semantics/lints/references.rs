@@ -1,6 +1,7 @@
 use super::*;
 use crate::ast::{
-    ExprId, ExprKind, GenericArg, ItemId, ItemKind, PatKind, PathSegment, StmtId, StmtKind, TyKind,
+    BoundKind, ExprId, ExprKind, GenericArg, ItemId, ItemKind, PatKind, PathSegment, StmtId,
+    StmtKind, TyKind,
 };
 use crate::hir::Location;
 use crate::names::Namespace;
@@ -66,6 +67,11 @@ fn public_imports(model: &Model<'_>, names: &NameResolution, used: &mut Referenc
 fn path_namespaces(module: &ParsedModule) -> Vec<Option<Namespace>> {
     let arena = &module.arena;
     let mut slots = vec![None; arena.paths.len()];
+    for bound in &arena.bounds {
+        if let BoundKind::Path(path) = bound.kind {
+            slots[path.0 as usize] = Some(Namespace::Type);
+        }
+    }
     for ty in &arena.tys {
         if let TyKind::Path(path) = ty.kind {
             slots[path.0 as usize] = Some(Namespace::Type);
@@ -145,7 +151,11 @@ fn module_paths(
             continue;
         }
         used.names[id].insert((*first).to_owned());
-        let preferred = PathSegment::local_root(segments).and(preferred);
+        let preferred = if PathSegment::local_root(segments).is_some() {
+            preferred
+        } else {
+            Some(Namespace::Type)
+        };
         for end in (1..=names.len()).rev() {
             if let Ok(definition) = model.resolve_in(id, &names[..end], preferred) {
                 debug_assert!(

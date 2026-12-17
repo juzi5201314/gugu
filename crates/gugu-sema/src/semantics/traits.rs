@@ -207,7 +207,7 @@ impl Model<'_> {
     fn trait_id(&self, module: usize, path: PathId) -> Result<usize, Diagnostic> {
         let parts = self.path(module, path);
         let span = &self.modules[module].arena.paths[path.0 as usize].span;
-        let resolved = self.resolve(module, &parts).ok();
+        let resolved = self.resolve_type(module, &parts).ok();
         self.traits
             .interfaces
             .iter()

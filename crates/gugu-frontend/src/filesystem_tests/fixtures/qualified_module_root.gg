@@ -1,0 +1,43 @@
+//! 只有 :: 选择类型；点分字段来自同名模块值。
+#![deny(dead_code)]
+#![allow(non_snake_case, non_screaming_case)]
+use std.io.{println}
+
+struct Fields { CODE: int, Front: int }
+static Tag: Fields = Fields { CODE: 29, Front: 30 }
+struct Tag(int)
+impl Tag {
+    const CODE: int = 21
+    fn twice() int = Tag::CODE * 2
+}
+
+enum Route { Front, Back }
+static Route: Fields = Fields { CODE: 40, Front: 41 }
+impl Route {
+    fn read(self) int {
+        match self { Route::Front => 31, Route::Back => 32 }
+    }
+}
+
+const Choice: int = 8
+enum Choice[T] { Empty, Count(T), Pair { x: T, y: T } }
+fn read(item: Choice[int]) int {
+    match item {
+        Choice::Empty => Choice,
+        Choice::Count(n) => n,
+        Choice::Pair { x, y } => x + y,
+    }
+}
+
+const Measure: int = 5
+trait Measure { fn width(self: &Self) int }
+impl Measure for Fields { fn width(self: &Self) int = self.Front }
+
+fn main() {
+    println(Tag::CODE, ":", Tag.CODE, ":", Tag::twice())
+    Tag.CODE += 1
+    println(Tag::CODE, ":", Tag.CODE, ":", Route::Front.read(), ":", Route.Front)
+    println(read(Choice::Empty), ":", read(Choice::Count(9)), ":", read(Choice[int]::Pair { x: 6, y: 4 }))
+    let data = Route
+    println(Measure::width(&data), ":", Measure)
+}

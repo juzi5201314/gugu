@@ -135,7 +135,7 @@ impl Checker<'_, '_> {
                 if prefix.is_empty() {
                     return None;
                 }
-                let index = self.nominal_path(prefix)?;
+                let index = model.nominal_index(model.resolve_type(self.module, prefix).ok()?)?;
                 let owner = &model.nominal[index];
                 (owner.is_enum
                     && owner

@@ -1,0 +1,11 @@
+//! 没有对应关联项时，不能透过 :: 读取静态字段。
+#![allow(dead_code, non_snake_case, non_screaming_case)]
+struct Fields { CODE: int }
+static Tag: Fields = Fields { CODE: 29 }
+struct Tag(int)
+enum Route { Front, Back }
+static Route: Fields = Fields { CODE: 31 }
+fn main() {
+    _ = Tag::CODE
+    _ = Route::CODE
+}
