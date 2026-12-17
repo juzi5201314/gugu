@@ -21,7 +21,41 @@ pub(super) fn parse_arguments(
     let mut matches = command.try_get_matches_from_mut(&normalized)?;
     validate_single_values(&command, &normalized)?;
     validate_global_conflicts(&command, &matches)?;
-    Cli::from_arg_matches_mut(&mut matches).map_err(|error| error.format(&mut command))
+    let mut cli =
+        Cli::from_arg_matches_mut(&mut matches).map_err(|error| error.format(&mut command))?;
+    if !cli.global.config.is_empty() {
+        restore_config_order(&mut command, &normalized, &mut cli)?;
+    }
+    Ok(cli)
+}
+
+// clap 会合并同一层的 Append 参数，但跨层时只留下最深一层的值。
+// 原命令已经通过语法检查；需要补齐时，把所有 --config 原样交回同一个解析器，
+// 避免自行拆解等号形式的非 UTF-8 路径，也不碰 -- 后的程序实参。
+fn restore_config_order(
+    command: &mut clap::Command,
+    arguments: &[OsString],
+    cli: &mut Cli,
+) -> Result<(), clap::Error> {
+    let mut configs = vec![&arguments[0]];
+    let mut count = 0;
+    let mut args = arguments.iter().skip(1).take_while(|arg| *arg != "--");
+    while let Some(arg) = args.next() {
+        if arg == "--config" {
+            configs.push(arg);
+            configs.extend(args.next());
+        } else if arg.as_encoded_bytes().starts_with(b"--config=") {
+            configs.push(arg);
+        } else {
+            continue;
+        }
+        count += 1;
+    }
+    if count > cli.global.config.len() {
+        let mut parsed = command.try_get_matches_from_mut(configs)?;
+        cli.global.config = parsed.remove_many("config").into_iter().flatten().collect();
+    }
+    Ok(())
 }
 
 // clap 合并全局参数时只保留较深层的值，不能靠合并后的 ArgMatches 发现同名覆盖。

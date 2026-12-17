@@ -424,6 +424,64 @@ fn single_value_globals_do_not_overwrite_each_other_across_commands() {
 }
 
 #[test]
+fn explicit_config_paths_accumulate_in_command_line_order_across_levels() {
+    use super::parse_arguments;
+    use std::{ffi::OsString, path::PathBuf};
+    let parse = |args: &[&str]| parse_arguments(args.iter().map(OsString::from)).unwrap();
+    let nested = parse(&[
+        "gugu",
+        "--config",
+        "one",
+        "cache",
+        "--config=二",
+        "dir",
+        "--config",
+        "one",
+        "--config=a=b",
+    ]);
+    assert_eq!(
+        nested.global.config,
+        ["one", "二", "one", "a=b"].map(PathBuf::from)
+    );
+    let run = parse(&[
+        "gugu",
+        "--config=--package=x",
+        "run",
+        "--config",
+        "new",
+        "--",
+        "--config=program",
+        "--config",
+        "argument",
+    ]);
+    assert_eq!(run.global.config, ["--package=x", "new"].map(PathBuf::from));
+    let Some(Command::Run { args, .. }) = run.command else {
+        panic!("expected run")
+    };
+    assert_eq!(args, ["--config=program", "--config", "argument"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn attached_config_paths_preserve_non_utf8_bytes_before_the_subcommand() {
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt, path::PathBuf};
+    let path = OsString::from_vec(b"local-\xff.toml".to_vec());
+    let mut attached = OsString::from("--config=");
+    attached.push(&path);
+    let cli = super::parse_arguments([
+        OsString::from("gugu"),
+        attached,
+        OsString::from("check"),
+        OsString::from("--config=two"),
+    ])
+    .unwrap();
+    assert_eq!(
+        cli.global.config,
+        [PathBuf::from(path), PathBuf::from("two")]
+    );
+}
+
+#[test]
 fn optimization_aliases_and_conflicts() {
     use super::{OptimizationGoal, parse_arguments};
     let parse = |args: &[&str]| parse_arguments(args.iter().map(std::ffi::OsString::from));
