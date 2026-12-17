@@ -1,0 +1,16 @@
+//! 主模块示例。
+//! ```gugu
+//! use std.test.{absent_direct}
+//! fn main() {}
+//! ```
+
+comptime source {
+    std.syntax.parse_items(raw"""use std.test.{absent_generated}
+/// 生成的声明。
+/// ```gugu
+/// use std.test.{absent_nested}
+/// fn main() {}
+/// ```
+pub fn documented() {}
+""")
+}

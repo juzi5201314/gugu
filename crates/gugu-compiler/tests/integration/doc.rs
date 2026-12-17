@@ -1,4 +1,6 @@
-use gugu_compiler::{CompileRequest, Compiler, EMBEDDED_ARTIFACTS, Severity, TargetName};
+use gugu_compiler::{
+    CompileRequest, Compiler, DiagnosticCode, EMBEDDED_ARTIFACTS, Severity, TargetName,
+};
 
 fn compile(compiler: &Compiler, request: CompileRequest) -> gugu_compiler::Compilation {
     compiler.compile_sema_for_test(request)
@@ -44,6 +46,50 @@ fn signatures_ignore_comment_delimiters_and_keep_literal_contents() {
             "pub type CharArray = [byte; if ']' == ']' { 2 } else { 1 }]",
         ]
     );
+}
+
+#[test]
+fn final_resolution_points_to_the_original_fence_or_outermost_macro() {
+    let compiler = Compiler::with_artifacts(&EMBEDDED_ARTIFACTS);
+    let request = CompileRequest::single_file_test(
+        "main.gg",
+        include_str!("../fixtures/doc_import_origins.gg"),
+        TargetName::X86_64Linux,
+    );
+    for output in [
+        compiler.compile_sema_for_test(request.clone()),
+        compiler.compile_frontend_for_test(request),
+    ] {
+        let items = output.diagnostics().items();
+        let errors: Vec<_> = items
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 3, "{items:?}");
+        for (name, line) in [
+            ("absent_direct", 2),
+            ("absent_generated", 7),
+            ("absent_nested", 7),
+        ] {
+            let error = errors
+                .iter()
+                .find(|d| d.message().contains(name))
+                .unwrap_or_else(|| panic!("缺少 {name} 的导入错误：{items:?}"));
+            assert_eq!(error.code(), DiagnosticCode::ImportNotFound);
+            let span = error.span().expect("错误必须带主位置");
+            assert_eq!(span.path(), std::path::Path::new("main.gg"));
+            assert_eq!((span.line(), span.column()), (line, 1));
+        }
+        let notes = |message: &str| {
+            items
+                .iter()
+                .filter(|d| d.severity() == Severity::Note && d.message() == message)
+                .count()
+        };
+        assert_eq!(notes("生成文本位置"), 3);
+        assert_eq!(notes("宏调用位置"), 4);
+        assert_eq!(notes("宏定义位置"), 4);
+    }
 }
 
 #[test]

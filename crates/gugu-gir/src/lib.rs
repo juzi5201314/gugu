@@ -520,7 +520,8 @@ fn check_sources(
     if !derive_gir {
         let sema_prefix = prefix.as_ref().map(prefix::BuiltinPrefix::sema);
         let names =
-            names::analyze_with_prefix(package_identity, external_packages, &modules, sema_prefix)?;
+            names::analyze_with_prefix(package_identity, external_packages, &modules, sema_prefix)
+                .map_err(|errors| expand::reanchor_errors(errors, source_map))?;
         let (layouts, registry_identity, checked, hir, lints) = {
             let sema = semantics::check(
                 &modules,
@@ -695,7 +696,8 @@ fn derive_world(
 ) -> Result<(names::NameResolution, pipeline::DerivedWorld), Vec<Diagnostic>> {
     let sema_prefix = prefix.map(prefix::BuiltinPrefix::sema);
     let names =
-        names::analyze_with_prefix(package_identity, external_packages, modules, sema_prefix)?;
+        names::analyze_with_prefix(package_identity, external_packages, modules, sema_prefix)
+            .map_err(|errors| expand::reanchor_errors(errors, source_map))?;
     let sema = semantics::check(
         modules,
         &names,
