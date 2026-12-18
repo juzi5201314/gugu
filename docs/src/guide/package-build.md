@@ -105,6 +105,36 @@ gugu tree -p core --depth 0      # core
 
 如果没有设置 `default-members`，从根启动时，像 `123-team` 这样只管理成员的工作区默认选全部成员；如果根清单也有 `[package]`，默认只选根包。显式传 `-p` 或 `--workspace` 会覆盖默认选择，后者也会选入根包。
 
+## 添加并运行一个示例 {#package-examples}
+
+`core` 是库包，不必添加 `src/main.gg` 也可以附带单独运行的示例。沿用上面的 `123-team`，在 `core/examples/quick.gg` 写入：
+
+```gugu
+//! 一个可以单独运行的包示例。
+use std.io
+
+fn main() {
+    io.println(2 + 3 + 5)
+}
+```
+
+<!-- docs-example: output -->
+```text
+10
+```
+
+这个文件会自动发现为名为 `quick` 的 example target，不必修改 `gugu.toml`。从工作区根运行：
+
+```text
+gugu check -p core --example quick
+gugu run -q -p core --example quick
+gugu build -p core --example quick
+```
+
+第一条只检查示例，不生成可执行文件。第二条会运行它并打印 `10`，`-q` 隐藏构建过程。第三条只构建不运行，示例产物位于 `target/<目标>/examples/`。
+
+`gugu build -p core` 不会构建示例；要把示例也纳入检查，可用 `gugu check -p core --all-targets`。`gugu run -p core` 仍会找 bin，而 `core` 没有 bin，因此必须显式写 `--example quick` 来运行该示例。
+
 ## 按需启用依赖
 
 沿用上面的 `123-team`，在工作区根给 `app` 加一个可选的库：
