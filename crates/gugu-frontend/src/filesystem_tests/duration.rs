@@ -20,6 +20,7 @@ fn check_duration_values(target: TargetName) {
         "arithmetic",
         "scaling",
         "scaling_carry",
+        "division_remainders",
         "saturation",
         "checked_units",
         "checked_parts",

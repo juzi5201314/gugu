@@ -83,8 +83,19 @@ impl Duration {
         Some(Self { seconds: whole, nanoseconds: low_nanos % scale })
     }
     /// 按总纳秒数整除，舍去不足一纳秒的部分；除数为零返回 None。
-    pub fn checked_div(self: &Self, divisor: uint) Option[Self] =
-        Self::checked_from_nanos(self.as_nanos().checked_div(u128(divisor))?)
+    pub fn checked_div(self: &Self, divisor: uint) Option[Self] {
+        if divisor == 0 { return None }
+        let seconds = self.seconds / divisor
+        let remainder = self.seconds - seconds * divisor
+        // 余秒小于除数，连同纳秒一起整除后一定不到一秒。
+        let fraction = u128(remainder) * 1000000000 + u128(self.nanoseconds)
+        let nanoseconds = if fraction <= u128(~uint(0)) {
+            uint(fraction) / divisor
+        } else {
+            uint(fraction / u128(divisor))
+        }
+        Some(Self { seconds, nanoseconds })
+    }
     fn maximum() Self = Self { seconds: ~uint(0), nanoseconds: 999999999 }
     /// 相加超过可表示范围时返回最大时长。
     pub fn saturating_add(self: &Self, rhs: Duration) Self =
