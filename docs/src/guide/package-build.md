@@ -135,6 +135,53 @@ gugu build -p core --example quick
 
 `gugu build -p core` 不会构建示例；要把示例也纳入检查，可用 `gugu check -p core --all-targets`。`gugu run -p core` 仍会找 bin，而 `core` 没有 bin，因此必须显式写 `--example quick` 来运行该示例。
 
+## 给附带工具设置 feature 开关 {#feature-gated-bin}
+
+如果一个包平时只需要默认程序，但还附带一个偶尔才运行的工具，可以用 `required-features` 让工具按需构建。先在现有工作区之外创建独立的包：
+
+```text
+gugu new --bin preview-demo
+cd preview-demo
+```
+
+给 `src/main.gg` 顶部加上一行 `//! 默认入口。`，保留已有的 `main`。在 `gugu.toml` 的 `[package]` 表中加入 `default-run = "preview-demo"`，再在清单末尾追加：
+
+```toml
+[features]
+preview-tool = []
+
+[[bin]]
+name = "preview"
+path = "tools/preview.gg"
+required-features = ["preview-tool"]
+```
+
+创建 `tools` 目录，把下面的程序保存为 `tools/preview.gg`：
+
+```gugu
+//! 只有预览功能启用时才构建这个工具。
+use std.io
+
+fn main() {
+    io.println("预览: ", 42)
+}
+```
+
+<!-- docs-example: output -->
+```text
+预览: 42
+```
+
+`gugu run -q` 仍运行普通入口。直接执行 `gugu run -q --bin preview` 会报告缺少 `preview-tool`，退出码为 `2`。启用它再运行：
+
+```text
+gugu run -q --bin preview --features preview-tool
+```
+
+这时会打印 `预览: 42`。`--bin preview` 选的是目标，`--features preview-tool` 开的是功能；只加 feature 而不选 bin，`default-run` 仍指向普通入口。
+
+`gugu build --all-targets` 也不会自动启用 feature，仍跳过 `preview`。要让构建包含这个工具，运行 `gugu build --all-targets --features preview-tool`。这里指定所需的单个 feature 就够了，不必用 `--all-features` 打开所有功能。
+
 ## 按需启用依赖
 
 沿用上面的 `123-team`，在工作区根给 `app` 加一个可选的库：

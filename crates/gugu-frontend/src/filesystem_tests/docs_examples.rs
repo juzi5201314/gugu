@@ -310,6 +310,9 @@ doc_example_groups! {
     guide_package_example_target {
         "guide/package-build.md": 1..=1;
     }
+    guide_feature_gated_bin {
+        "guide/package-build.md": 2..=2;
+    }
     guide_values_handles {
         "guide/values-handles.md": 1..=4;
     }
