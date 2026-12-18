@@ -23,6 +23,11 @@ impl Duration {
         Self { seconds: value / 1000000, nanoseconds: value % 1000000 * 1000 }
     pub fn from_nanos(value: uint) Self = Self { seconds: value / 1000000000, nanoseconds: value % 1000000000 }
     pub fn as_secs(self: &Self) uint = self.seconds
+    /// 返回包含秒内余量的近似秒数；精确总量请用 as_nanos。
+    pub fn as_secs_f64(self: &Self) f64 =
+        f64(self.seconds) + f64(self.nanoseconds) / 1000000000.0
+    /// 将 as_secs_f64 的近似秒数转换为单精度。
+    pub fn as_secs_f32(self: &Self) f32 = f32(self.as_secs_f64())
     pub fn subsec_millis(self: &Self) uint = self.nanoseconds / 1000000
     pub fn subsec_micros(self: &Self) uint = self.nanoseconds / 1000
     pub fn subsec_nanos(self: &Self) uint = self.nanoseconds

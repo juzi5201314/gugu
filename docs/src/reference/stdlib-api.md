@@ -253,6 +253,8 @@ Some(7):2
 
 `let d = Duration::new(1, 1234567890)` 表示 2 秒加 234567890 纳秒。`d.as_millis()` 为 2234，`d.subsec_millis()` 为 234；`d.as_micros()` 为 2234567，`d.subsec_micros()` 为 234567。用 `Duration::from_micros(250)` 构造 250 微秒。
 
+显示或估算秒数时，用 `Duration::from_millis(1500).as_secs_f64()` 可得到 `1.5`，而 `as_secs()` 只返回完整的 `1` 秒。需要单精度时用 `as_secs_f32()`。浮点结果可能舍入，精确计算仍使用整数总量。
+
 把总量存为 `u128` 后，直接用 `Duration::checked_from_nanos(d.as_nanos())` 就能得到 `Some(d)`，无需转成较小的 `uint`。相应地，`Duration::checked_from_micros(d.as_micros())` 得到 `Some(Duration::new(2, 234567000))`，`Duration::checked_from_millis(d.as_millis())` 得到 `Some(Duration::from_millis(2234))`。超出时长范围时三个入口都返回 `None`。
 
 比较时长可以直接写 `d > Duration::from_secs(2)`。需要知道结果能否表示时，用 `d.checked_add(other)` 或 `d.checked_sub(other)`，例如 `Duration::from_secs(1).checked_sub(d)` 返回 `None`。

@@ -1433,6 +1433,8 @@ Duration 实现 `Default`：`Duration::default()` 返回零秒零纳秒，与 `D
 
 `as_secs()` 返回 `uint` 个完整秒，`as_millis()`、`as_micros()`、`as_nanos()` 返回 `u128` 个相应单位的总量。`subsec_millis()`、`subsec_micros()`、`subsec_nanos()` 只换算不足一秒的余量，返回 `uint`。返回整数单位时舍去小于该单位的部分，不四舍五入。
 
+`as_secs_f64()` 返回包含秒内余量的近似秒数：用 `f64` 将完整秒数与纳秒换算成的浮点秒数相加。`as_secs_f32()` 将这一结果转换为 `f32`。两者在整个时长值域内都返回非负有限值，不读取时钟；可能因舍入丢失亚秒余量，大数值也可能舍入完整秒数。需要精确总量时用 `as_nanos()`。
+
 `Duration::checked_from_millis(millis: u128)`、`Duration::checked_from_micros(micros: u128)`、`Duration::checked_from_nanos(nanos: u128)` 从相应单位的总量构造 `Option[Duration]`，不先收窄为 `uint`。可表示时返回精确的 `Some`，超过最大时长时返回 `None`。因此 `Duration::checked_from_nanos(d.as_nanos()) == Some(d)` 对所有时长成立；从总微秒数或总毫秒数还原时，先前舍去的余量不会恢复。
 
 Duration 实现 `Eq` 与 `Ord`，按归一化后的时长比较。`checked_add(rhs: Duration)` 和 `checked_sub(rhs: Duration)` 返回 `Option[Duration]`，纳秒进位或借位后能表示即返回 `Some`，秒数溢出或结果为负时返回 `None`。

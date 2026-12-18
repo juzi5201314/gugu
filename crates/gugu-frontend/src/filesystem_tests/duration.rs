@@ -31,6 +31,7 @@ fn check_duration_values(target: TargetName) {
             "{entry}"
         );
     }
+    check_floating_duration_values(&mut harness, &mut memory, target);
     // 使用同一合成时钟的零点作为起点，既不读取宿主时钟，也不依赖执行速度。
     for delta in [
         0,
@@ -47,6 +48,43 @@ fn check_duration_values(target: TargetName) {
             [1],
             "间隔 {delta} 纳秒"
         );
+    }
+}
+
+fn check_floating_duration_values(
+    harness: &mut Harness<'_>,
+    memory: &mut Vec<u8>,
+    target: TargetName,
+) {
+    for (secs, nanos) in [
+        (0, 0_u32),
+        (0, 1),
+        (0, 125_000_000),
+        (0, 999_999_999),
+        (0, 1_000_000_000),
+        (1, 500_000_000),
+        (2, 2_125_000_000),
+        ((1 << 24) - 1, 750_000_000),
+        ((1 << 24) + 1, 125_000_000),
+        ((1 << 53) - 1, 999_999_999),
+        ((1 << 53) + 1, 999_999_999),
+        (u64::MAX - 1, 1_999_999_999),
+        (u64::MAX, 999_999_999),
+    ] {
+        let whole = secs + u64::from(nanos / 1_000_000_000);
+        let fraction = f64::from(nanos % 1_000_000_000) / 1_000_000_000.0;
+        let expected = whole as f64 + fraction;
+        for (entry, bits) in [
+            ("seconds_f64", expected.to_bits()),
+            ("seconds_f32", u64::from((expected as f32).to_bits())),
+        ] {
+            harness.reset_for_next_call(memory);
+            assert_eq!(
+                harness.invoke("main.gg", entry, &[secs, u64::from(nanos)], memory),
+                [bits],
+                "{target}: {entry}({secs}, {nanos})"
+            );
+        }
     }
 }
 

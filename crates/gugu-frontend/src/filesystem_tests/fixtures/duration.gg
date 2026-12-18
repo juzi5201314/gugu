@@ -13,6 +13,14 @@ fn units() bool {
     Duration::from_micros(top).as_nanos() == u128(top) * 1000
 }
 
+#[used]
+fn seconds_f64(seconds: uint, nanoseconds: u32) f64 =
+    Duration::new(seconds, nanoseconds).as_secs_f64()
+
+#[used]
+fn seconds_f32(seconds: uint, nanoseconds: u32) f32 =
+    Duration::new(seconds, nanoseconds).as_secs_f32()
+
 fn checked_units() bool {
     let top = ~uint(0)
     let max = Duration::new(top, 999999999)
