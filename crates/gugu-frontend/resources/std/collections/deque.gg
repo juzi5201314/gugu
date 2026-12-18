@@ -231,6 +231,14 @@ impl[T] IntoIter for DequeIter[T] {
     type Iter = DequeIter[T]
     fn into_iter(self: Self) DequeIter[T] = self
 }
+impl[T: Clone] Clone for Deque[T] {
+    fn clone(self: &Self) Self {
+        // 两半都在首次调用元素的 clone 前封存；仍按队首到队尾克隆。
+        let source = self.iter()
+        let copy = source.map(fn(value: T) T = value.clone()).collect()
+        Self::with_back(copy)
+    }
+}
 impl[T: Eq] Deque[T] {
     /// 从头到尾比较，第一次相等时停止。
     pub fn contains(self: &Self, value: &T) bool =

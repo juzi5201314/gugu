@@ -1,0 +1,64 @@
+//! 克隆双端队列的元素，复制句柄则仍只共享原队列。
+use std.collections.{Deque}
+use std.io.{println}
+
+fn cloned[T: Clone](value: &T) T = Clone::clone(value)
+
+fn independent_queue() int {
+    let tail = [2, 3, 4, 5, 6, 7, 8, 9]
+    let source = Deque[int]::from_slice(&tail)
+    source.push_back(10)
+    source.push_front(1)
+    let alias = source
+    let before = source.iter()
+    let copy = cloned(&source)
+    if alias.pop_back() != Some(10) || source.len() != 9 || copy.len() != 10 { return 0 }
+    if copy.get(9) != Some(10) || copy.get(8) != Some(9) { return 0 }
+    if !copy.set(0, 77) || source.front() != Some(1) || copy.front() != Some(77) { return 0 }
+    if source.pop_front() != Some(1) || copy.front() != Some(77) { return 0 }
+    for expected in 1..11 {
+        if before.next() != Some(expected) { return 0 }
+    }
+    if before.next() == None && copy.len() == 10 && source.len() == 8 { 1 } else { 0 }
+}
+
+struct Logged { value: int, calls: &int }
+impl Clone for Logged {
+    fn clone(self: &Self) Self {
+        *self.calls = *self.calls * 10 + self.value
+        Self { value: self.value + 10, calls: self.calls }
+    }
+}
+
+fn clones_each_item_in_queue_order() int {
+    let calls = 0
+    let source = Deque[Logged]::new()
+    source.push_back(Logged { value: 3, calls: &calls })
+    source.push_front(Logged { value: 2, calls: &calls })
+    source.push_front(Logged { value: 1, calls: &calls })
+    source.push_back(Logged { value: 4, calls: &calls })
+    let copy = source.clone()
+    if calls != 1234 || source.len() != 4 || copy.len() != 4 { return 0 }
+    for expected in 1..5 {
+        let Some(original) = source.pop_front() else { return 0 }
+        let Some(duplicate) = copy.pop_front() else { return 0 }
+        if original.value != expected || duplicate.value != expected + 10 { return 0 }
+    }
+    if source.is_empty() && copy.is_empty() && calls == 1234 { 1 } else { 0 }
+}
+
+fn preserves_empty_and_inner_none() int {
+    let source = Deque[Option[int]]::new()
+    let copy = source.clone()
+    source.push_back(Some(7))
+    source.push_front(None)
+    if !copy.is_empty() { return 0 }
+    let nonempty = source.clone()
+    if nonempty.pop_front() != Some(None) || source.front() != Some(None) { return 0 }
+    if nonempty.pop_back() != Some(Some(7)) || nonempty.pop_front() != None { return 0 }
+    if source.len() == 2 && nonempty.is_empty() && copy.is_empty() { 1 } else { 0 }
+}
+
+fn main() {
+    println(independent_queue(), ":", clones_each_item_in_queue_order(), ":", preserves_empty_and_inner_none())
+}

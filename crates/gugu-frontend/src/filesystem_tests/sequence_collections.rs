@@ -500,6 +500,19 @@ fn deque_index_edits_keep_order_aliases_and_prior_snapshots() {
 }
 
 #[test]
+fn deque_clone_preserves_logical_order_and_has_independent_state() {
+    check_iterator_cases(
+        include_str!("fixtures/deque_clone.gg"),
+        &[
+            ("independent_queue", 1),
+            ("clones_each_item_in_queue_order", 1),
+            ("preserves_empty_and_inner_none", 1),
+        ],
+        &[],
+    );
+}
+
+#[test]
 fn deque_swap_and_swap_remove_choose_the_requested_end() {
     check_iterator_cases(
         include_str!("fixtures/deque_swaps.gg"),
