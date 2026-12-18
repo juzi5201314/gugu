@@ -1,6 +1,6 @@
 # 诊断码
 
-稳定诊断码 `E####` 按签发域分段；`gugu explain E0056` 解释任意码或 lint 名。完整定义散在对应 spec 章节；本表是索引。
+稳定诊断码 `E####` 按签发域分段。例如遇到 `warning[E0056]`，运行 `gugu explain E0056` 查询该编号；知道对应 lint 名时也可以查询名称。不需要进入项目目录。完整规则见各诊断对应的规范章节；本表是索引。
 
 不记得编号时，用 `gugu explain --list` 查看当前编译器的完整目录。编辑器可以一次读取 `gugu explain --list --format json` 的 `entries`，按 `code` 或非空的 `lint` 查找对应的 `description`，无需逐条启动命令。
 

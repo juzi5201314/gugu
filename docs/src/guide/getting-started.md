@@ -98,6 +98,20 @@ total = 14
 
 `gugu check` 检查程序能否编译，`gugu fmt --check` 检查排版。提交前可以两条命令都跑一次。工作区用法见 [CLI 命令](../reference/cli.md#formatting)。
 
+## 读懂诊断
+
+在平方和示例的 `fn main()` 中，在 `let total = 0` 前临时加一行 `let spare = 3`，保持相同缩进。运行 `gugu check`：检查仍成功，但会看到 `warning[E0064]`。诊断下方的文件、行和列会定位到未使用的 `spare`。
+
+把方括号里的诊断码交给 `gugu explain`，可以查看触发条件和修复建议。知道 lint 名时也可以直接用名称；不记得编号时列出目录。
+
+```text
+gugu explain E0064
+gugu explain unused
+gugu explain --list
+```
+
+前两条说明的是同一条 lint。这些查询不需要当前目录里有项目。删掉刚加的 `spare` 行，再运行 `gugu check`，警告就会消失。其它编号见[诊断码参考](../reference/diagnostics.md)。
+
 ## 编译与运行
 
 ```text
