@@ -104,6 +104,14 @@ impl[T: Ord] BinaryHeap[T] {
     }
     pub fn iter(self: &Self) VecIter[T] = self.values.iter()
 }
+impl[T: Ord + Clone] Clone for BinaryHeap[T] {
+    fn clone(self: &Self) Self {
+        let copy = Self { values: self.values.clone() }
+        // 自定义 clone 可以改变元素的比较次序，只恢复副本的堆序。
+        copy.heapify()
+        copy
+    }
+}
 impl[T: Ord] IntoIter for BinaryHeap[T] {
     type Item = T
     type Iter = VecIter[T]

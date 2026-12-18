@@ -170,6 +170,8 @@ trait Ord {
 
 `Option`、`Result`、数组和元组的 `Clone` 逐元素调用对应实现并保留变体或形状，包含用户自定义实现；不能用浅复制替代元素的 `clone`。`Vec[T]` 和 `SmallVec[T, N]` 的 `Clone` 先取得元素快照，再按下标从小到大各调用一次 `T.clone`，创建独立集合。`Deque[T]` 从队首到队尾采用同一规则。即使元素的 `clone` 通过别名修改原集合，仍以克隆开始时的序列为准。`Vec` 的 `Eq` 按长度与元素序列比较。`Vec` 的 `Print` 与 `Debug` 都要求 `T: Debug`，使用 `[元素, ...]` 的结构化表示；嵌套集合遵守同一约束。缺少元素实现时，诊断指出具体元素类型和缺少的 trait。方法调用与 UFCS 接收者在当前引用层没有匹配实现时继续自动解引用；只有匹配的实现缺少约束时才报告该约束错误。
 
+`BinaryHeap[T]` 在 `T: Ord + Clone` 时实现 `Clone`。克隆先保留原堆的元素快照，对每项调用一次元素的 `clone`，再用 O(len) 次比较把结果建成独立的最大堆。即使自定义克隆改变了元素的优先级，副本也按克隆后的值排序；等优先级的元素分别保留，不保证它们的弹出次序。向任一堆添加或弹出元素不改变另一堆，元素内部的共享由其 `Clone` 决定。普通赋值仍共享堆句柄。
+
 `Hash` 把值的语义字段馈送给调用方选择的 hasher；相等值必须产生相同输入。`Hasher` 与 `Formatter` 都是预导入的标准库名义类型，写入方法随 `std.hash` 与 `std.fmt` 提供。`Hasher::with_seed(uint)` 创建确定性 FoldHash-fast 状态；`write_int`、`write_uint`、`write_bool`、`write_char`、`write_str`、`write_bytes` 追加规范字节流，`finish() uint` 可重复读取且不封闭后续写入。具体编码见[标准库](standard-library.md#collections-and-hash)。用户 `impl Hash` 可调用这些方法，也可通过 `self.field.hash(hasher)` 递归馈送。
 
 ```text

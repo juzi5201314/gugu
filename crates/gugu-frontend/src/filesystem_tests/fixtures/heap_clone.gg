@@ -1,0 +1,73 @@
+//! 克隆前先保留元素，克隆后按新值维持最大堆序。
+use std.collections.{BinaryHeap}
+use std.io.{println}
+
+fn clone_via_trait[T: Clone](value: &T) T = value.clone()
+
+fn empty_and_singleton() int {
+    let initial = BinaryHeap[int]::new()
+    let empty = initial.clone()
+    initial.push(7)
+    let single = clone_via_trait(&initial)
+    if !empty.is_empty() || single.pop() != Some(7) || !single.is_empty() { return 0 }
+    if initial.peek() != Some(7) { return 0 }
+    1
+}
+
+fn independent_heaps_keep_every_duplicate() int {
+    let input = [8, 3, 8, -1, 5]
+    let source = BinaryHeap[int]::from_slice(&input)
+    let alias = source
+    let copy = source.clone()
+    copy.push(12)
+    if alias.peek() != Some(8) || source.len() != 5 { return 0 }
+    alias.push(9)
+    if copy.peek() != Some(12) || copy.len() != 6 { return 0 }
+    for expected in [12, 8, 8, 5, 3, -1] {
+        if copy.pop() != Some(expected) { return 0 }
+    }
+    if !copy.is_empty() || source.peek() != Some(9) || source.len() != 6 { return 0 }
+    1
+}
+
+struct Rank { priority: int, identity: int, calls: &int }
+impl Ord for Rank {
+    fn cmp(self: &Self, other: &Self) int {
+        if self.priority > other.priority { return 1 }
+        if self.priority < other.priority { return -1 }
+        0
+    }
+}
+impl Clone for Rank {
+    fn clone(self: &Self) Self {
+        *self.calls += 1
+        Rank { priority: -self.priority, identity: self.identity + 100, calls: self.calls }
+    }
+}
+
+fn copies_each_item_once_and_rebuilds_order() int {
+    let calls = 0
+    let input = [
+        Rank { priority: 7, identity: 1, calls: &calls },
+        Rank { priority: 1, identity: 2, calls: &calls },
+        Rank { priority: 7, identity: 3, calls: &calls },
+        Rank { priority: 3, identity: 4, calls: &calls }
+    ]
+    let source = BinaryHeap[Rank]::from_slice(&input)
+    let copy = source.clone()
+    if calls != 4 || copy.len() != 4 || source.len() != 4 { return 0 }
+    let Some(original) = source.peek() else { return 0 }
+    if original.priority != 7 { return 0 }
+    let identities = 0
+    for expected in [-1, -3, -7, -7] {
+        let Some(item) = copy.pop() else { return 0 }
+        if item.priority != expected { return 0 }
+        identities += item.identity
+    }
+    if identities != 410 || calls != 4 || !copy.is_empty() || source.len() != 4 { return 0 }
+    1
+}
+
+fn main() {
+    println(empty_and_singleton(), ":", independent_heaps_keep_every_duplicate(), ":", copies_each_item_once_and_rebuilds_order())
+}

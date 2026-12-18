@@ -456,6 +456,19 @@ fn clear_keeps_sequence_snapshots_and_retires_old_list_cursors() {
 }
 
 #[test]
+fn binary_heap_clone_copies_each_element_and_restores_independent_order() {
+    check_iterator_cases(
+        include_str!("fixtures/heap_clone.gg"),
+        &[
+            ("empty_and_singleton", 1),
+            ("independent_heaps_keep_every_duplicate", 1),
+            ("copies_each_item_once_and_rebuilds_order", 1),
+        ],
+        &[],
+    );
+}
+
+#[test]
 fn binary_heap_replaces_the_top_with_one_sift_and_preserves_snapshots() {
     check_iterator_cases(
         include_str!("fixtures/heap_replace_top.gg"),
