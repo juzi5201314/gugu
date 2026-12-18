@@ -28,7 +28,7 @@ impl<'a> RootResolution<'a> {
             .strip_prefix(root)
             .expect("workspace package 必须位于项目根内");
         let locked = lock.packages.iter().find(|record| {
-            record.id.name() == package.package_name()
+            package.has_package_name(record.id.name())
                 && record.id.version().to_string() == package.version()
                 && matches!(
                     record.id.source(),
@@ -112,8 +112,60 @@ impl<'a> RootResolution<'a> {
 mod tests {
     use super::*;
     use crate::lock_scope;
-    use gugu_compiler::{Project, ResolveOptions};
+    use gugu_compiler::{PackageId, Project, ResolveOptions, Version};
     use std::fs;
+
+    #[test]
+    fn locked_features_require_the_full_root_package_identity() {
+        let workspace = Path::new("workspace");
+        let version = "1.2.3-rc.1+ci";
+        let record = |name: &str, version: &str, path: &str, feature: &str| LockedPackage {
+            id: PackageId::new(
+                name,
+                Version::parse(version).unwrap(),
+                PackageSource::Path {
+                    path: path.to_owned(),
+                },
+            ),
+            checksum: None,
+            dependencies: Vec::new(),
+            features: [(DependencyDomain::Normal, vec![feature.to_owned()])].into(),
+        };
+        for source in [".", "apps/app"] {
+            let root = if source == "." {
+                workspace.to_path_buf()
+            } else {
+                workspace.join(source)
+            };
+            let package = Package::new(
+                root.clone(),
+                root.join("gugu.toml"),
+                Some("acme".to_owned()),
+                "app".to_owned(),
+                version.to_owned(),
+                vec!["default".to_owned(), "picked".to_owned()],
+                Vec::new(),
+            );
+            let mut lock = LockGraph {
+                version: 1,
+                packages: vec![
+                    record("app", version, source, "wrong-short-name"),
+                    record("acme-tools/app", version, source, "wrong-owner"),
+                    record("acme/app", "1.2.3-rc.1+other", source, "wrong-version"),
+                    record("acme/app", version, "tools/app", "wrong-path"),
+                    record("acme/app", version, source, "picked"),
+                ],
+            };
+            let options = GlobalArgs::default();
+            let view =
+                RootResolution::new(&lock, workspace, &package, &options, RunDomain::Default);
+            assert_eq!(view.features(TargetKind::Lib), ["picked"]);
+            assert!(lock.packages.pop().is_some());
+            let view =
+                RootResolution::new(&lock, workspace, &package, &options, RunDomain::Default);
+            assert_eq!(view.features(TargetKind::Lib), ["default"]);
+        }
+    }
 
     #[test]
     fn indirect_root_features_match_lock_for_named_and_default_targets() {

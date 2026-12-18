@@ -209,22 +209,20 @@ impl Project {
         whole_workspace: bool,
     ) -> Result<Vec<&Package>, ProjectError> {
         if let Some(requested) = requested {
-            let matches = self
-                .packages
-                .iter()
-                .filter(|package| {
-                    package.package_name() == requested || package.name() == requested
-                })
-                .collect::<Vec<_>>();
-            return match matches.as_slice() {
-                [package] => Ok(vec![*package]),
-                [] => Err(ProjectError::PackageSelection {
+            let mut matches = self.packages.iter().filter(|package| {
+                package.name() == requested || package.has_package_name(requested)
+            });
+            let package = matches
+                .next()
+                .ok_or_else(|| ProjectError::PackageSelection {
                     requested: requested.to_owned(),
-                }),
-                _ => Err(ProjectError::AmbiguousPackage {
+                })?;
+            if matches.next().is_some() {
+                return Err(ProjectError::AmbiguousPackage {
                     requested: requested.to_owned(),
-                }),
-            };
+                });
+            }
+            return Ok(vec![package]);
         }
         if whole_workspace {
             return Ok(self.packages.iter().collect());

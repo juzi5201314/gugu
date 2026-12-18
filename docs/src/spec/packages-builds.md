@@ -131,7 +131,7 @@ unused = "warn"
 
 `[package]` 可显式继承 `owner`、`version`、`description`、`license`、`repository`、`homepage`、`documentation`、`readme`、`authors`、`keywords` 和 `categories`。只有写了 `{ workspace = true }` 的字段取自 `[workspace.package]`，不自动填充未写的字段。继承标记不能与本地值混用；缺少对应根字段、标记不为 `true` 或根值类型不符都会报清单错误。包名和发布开关不能继承。工作区根同时也是包时同样适用。
 
-workspace 共享根目录的 `gugu.lock` 和 `target/`。在根执行命令时，若有 `default-members` 就选择它；没有该字段且根清单同时是 package，就只选择根 package；虚拟 workspace 默认选择全部成员。在成员目录执行命令时，默认只选择当前成员 package。`-p <owner/name>` 或 `--workspace` 覆盖默认选择；`--workspace` 会选择包括根 package 在内的全部成员。package 名称或 target 名称产生歧义时必须要求更完整的选择参数。
+workspace 共享根目录的 `gugu.lock` 和 `target/`。在根执行命令时，若有 `default-members` 就选择它；没有该字段且根清单同时是 package，就只选择根 package；虚拟 workspace 默认选择全部成员。在成员目录执行命令时，默认只选择当前成员 package。`-p <owner/name>` 或 `--workspace` 覆盖默认选择；`--workspace` 会选择包括根 package 在内的全部成员。`-p` 按包名而不是成员目录名选择：短名仅在唯一匹配时可用，`owner/name` 按完整名称精确匹配。package 名称或 target 名称产生歧义时必须要求更完整的选择参数。
 
 根级 `[patch.<registry>]`、workspace 依赖和 lint 只在 workspace 根生效；成员中的对应根级表是错误。语言没有 profile 表。
 
@@ -267,7 +267,7 @@ Feature 必须 additive：启用 feature 不能删除 API、禁用依赖或改�
 
 同一 package ID 分三域统一 feature：目标普通依赖域、目标 test/bench/example 域、宿主 build.gg 域。每个域内对所有选择 target 取并集；三域之间不泄漏，不同目标名之间也不统一。feature 集与目标名进入编译缓存 key。
 
-根包也使用解析得到的 feature 闭包。若 `default = ["bundle"]` 且 `bundle = ["cli"]`，则默认构建会选择要求 `cli` 的 target，源码中的 `cfg(feature = "cli")` 也生效。关闭自动默认 feature 后仍可用 `--features bundle` 或显式 `--features default` 启用它。混合选择 target 时，各 target 只读取本域结果。
+根包也使用解析得到的 feature 闭包。读取根包的锁图记录时，按规范包名、精确版本和本地 source 匹配，不会把其它归属者或其它目录的同名包当作根包。若 `default = ["bundle"]` 且 `bundle = ["cli"]`，则默认构建会选择要求 `cli` 的 target，源码中的 `cfg(feature = "cli")` 也生效。关闭自动默认 feature 后仍可用 `--features bundle` 或显式 `--features default` 启用它。混合选择 target 时，各 target 只读取本域结果。
 
 ## 锁文件
 

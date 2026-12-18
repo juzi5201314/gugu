@@ -5,6 +5,55 @@ use tempfile::TempDir;
 use super::super::{Project, support::package};
 
 #[test]
+fn explicit_package_names_preserve_qualified_selection_and_ambiguity() {
+    let workspace = TempDir::new().unwrap();
+    fs::write(
+        workspace.path().join("gugu.toml"),
+        "[workspace]\nmembers = [\"front\", \"back\", \"plain\", \"tools\"]\n",
+    )
+    .unwrap();
+    for (dir, name, owner_line) in [
+        ("front", "app", "owner = \"acme\"\n"),
+        ("back", "app", "owner = \"acme-tools\"\n"),
+        ("plain", "helper", ""),
+        ("tools", "kit", "owner = \"acme\"\n"),
+    ] {
+        package(
+            &workspace,
+            dir,
+            &format!("[package]\nname = \"{name}\"\n{owner_line}"),
+            &[("src/lib.gg", "")],
+        );
+    }
+    let project = Project::discover(workspace.path()).unwrap();
+    for (requested, selected) in [
+        ("acme/app", "acme/app"),
+        ("acme-tools/app", "acme-tools/app"),
+        ("helper", "helper"),
+        ("kit", "acme/kit"),
+    ] {
+        let packages = project.select_packages(Some(requested), false).unwrap();
+        assert_eq!(packages.len(), 1);
+        assert_eq!(packages[0].package_name(), selected);
+        assert!(packages[0].has_package_name(selected));
+    }
+    assert_eq!(
+        project.select_packages(Some("app"), false).unwrap_err(),
+        crate::ProjectError::AmbiguousPackage {
+            requested: "app".to_owned(),
+        },
+    );
+    for missing in ["front", "acme/helper", "acme-tools/kit"] {
+        assert_eq!(
+            project.select_packages(Some(missing), false).unwrap_err(),
+            crate::ProjectError::PackageSelection {
+                requested: missing.to_owned()
+            },
+        );
+    }
+}
+
+#[test]
 fn workspace_package_fields_are_explicit_and_archives_keep_the_resolved_values() {
     let root = TempDir::new().unwrap();
     fs::write(

@@ -226,6 +226,19 @@ impl Package {
         }
     }
 
+    /// 比较规范 package 名，不拼接临时字符串。有 owner 的包不匹配裸短名。
+    #[inline]
+    pub fn has_package_name(&self, name: &str) -> bool {
+        match self.owner() {
+            Some(owner) => {
+                name.strip_prefix(owner)
+                    .and_then(|suffix| suffix.strip_prefix('/'))
+                    == Some(self.name())
+            }
+            None => name == self.name(),
+        }
+    }
+
     /// 返回 package 的全部已发现 target。
     pub fn targets(&self) -> &[Target] {
         &self.targets
