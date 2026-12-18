@@ -759,17 +759,20 @@ impl DocOutput {
 
 /// 包路径相对于文档根目录，与 --target-dir 的取值无关。
 fn overview_html(packages: &[(String, PathBuf)]) -> String {
-    let mut body = String::from("<h1>Gugu API 文档</h1><table>");
-    for (name, dir) in packages {
-        let relative = dir.join("index.html");
-        body.push_str(&format!(
-            "<tr><td><a href=\"{}\"><code>{}</code></a></td></tr>",
-            esc(&relative.display().to_string().replace('\\', "/")),
-            esc(name),
-        ));
-    }
-    body.push_str("</table>");
-    page("Gugu API 文档", |html| html.push_str(&body))
+    page("Gugu API 文档", |html| {
+        html.push_str("<h1>Gugu API 文档</h1><table>");
+        for (name, dir) in packages {
+            let relative = dir.join("index.html");
+            write!(
+                html,
+                "<tr><td><a href=\"{}\"><code>{}</code></a></td></tr>",
+                esc(&relative.display().to_string().replace('\\', "/")),
+                esc(name),
+            )
+            .expect("写入 String 不会失败");
+        }
+        html.push_str("</table>");
+    })
 }
 
 #[cfg(target_os = "macos")]
@@ -1378,6 +1381,34 @@ required-features = ["extra"]
         for line in 1..=3 {
             assert!(source.contains(&format!("href=\"#L{line}\">{line}</a>")));
         }
+    }
+
+    #[test]
+    fn overview_links_only_the_supplied_package_indexes_in_order() {
+        let empty = overview_html(&[]);
+        assert_eq!(
+            empty.split_once("<body>").unwrap().1,
+            "<h1>Gugu API 文档</h1><table></table></body></html>",
+        );
+        let packages = [
+            ("work/zebra".into(), PathBuf::from("work_zebra")),
+            ("atlas".into(), PathBuf::from("atlas")),
+            (
+                "acme/extra@1.2.0 (path+support/extra)".into(),
+                PathBuf::from("deps").join("acme_extra_1.2.0"),
+            ),
+        ];
+        let overview = overview_html(&packages);
+        assert_eq!(
+            overview.split_once("<body>").unwrap().1,
+            concat!(
+                "<h1>Gugu API 文档</h1><table>",
+                "<tr><td><a href=\"work_zebra/index.html\"><code>work/zebra</code></a></td></tr>",
+                "<tr><td><a href=\"atlas/index.html\"><code>atlas</code></a></td></tr>",
+                "<tr><td><a href=\"deps/acme_extra_1.2.0/index.html\"><code>acme/extra@1.2.0 (path+support/extra)</code></a></td></tr>",
+                "</table></body></html>",
+            ),
+        );
     }
 
     #[test]
