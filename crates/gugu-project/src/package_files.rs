@@ -175,7 +175,12 @@ fn collect_directory_files(
     {
         return Ok(());
     }
-    entries.sort_by_key(|entry| entry.file_name());
+    // 较宽目录只取一次排序键，避免比较时反复分配文件名。小目录不另建键表。
+    if entries.len() <= 4 {
+        entries.sort_by_key(fs::DirEntry::file_name);
+    } else {
+        entries.sort_by_cached_key(fs::DirEntry::file_name);
+    }
     for entry in entries {
         let path = entry.path();
         let name = entry.file_name();
@@ -233,4 +238,51 @@ pub(super) fn validate_file_path(path: &str) -> Result<(), CacheError> {
         return Err(invalid_error(path, "路径包含非法分量"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use super::*;
+
+    #[test]
+    fn directory_order_is_independent_of_creation_order_and_filtering() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("b")).unwrap();
+        for name in [
+            "资料.md",
+            "z.md",
+            "b/02.md",
+            "b-post.md",
+            "f.md",
+            "a.md",
+            "b/01.md",
+        ] {
+            fs::write(root.path().join(name), name).unwrap();
+        }
+        let visited = RefCell::new(Vec::new());
+        let files = PackageFiles::from_directory_filtered(root.path(), |path| {
+            visited.borrow_mut().push(path.to_owned());
+            path != "b/02.md"
+        })
+        .unwrap();
+        assert_eq!(
+            visited.into_inner(),
+            [
+                "a.md",
+                "b/01.md",
+                "b/02.md",
+                "b-post.md",
+                "f.md",
+                "z.md",
+                "资料.md"
+            ]
+        );
+        assert_eq!(
+            files.files().keys().map(String::as_str).collect::<Vec<_>>(),
+            ["a.md", "b-post.md", "b/01.md", "f.md", "z.md", "资料.md"]
+        );
+        assert_eq!(files.files()["资料.md"], "资料.md".as_bytes());
+    }
 }
