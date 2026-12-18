@@ -441,12 +441,33 @@ fn write_inline_html(out: &mut String, text: &str) {
         return;
     }
     let mut runs = backtick_runs(text);
+    let mut cursor = 0;
+    while let Some(open @ (start, width)) = runs.next() {
+        let Some(close @ (end, end_width)) = runs.next() else {
+            break;
+        };
+        // 相邻同宽的标记已经是最近配对，不需要为后续标记建立索引。
+        if width != end_width {
+            write_mixed_inline_html(out, text, cursor, [open, close].into_iter().chain(runs));
+            return;
+        }
+        write_inline_code(out, &text[cursor..start], &text[start + width..end]);
+        cursor = end + width;
+    }
+    out.push_str(&esc(&text[cursor..]));
+}
+
+fn write_mixed_inline_html(
+    out: &mut String,
+    text: &str,
+    mut cursor: usize,
+    mut runs: impl Iterator<Item = (usize, usize)> + Clone,
+) {
     // 先标记每种长度的末次位置。孤立标记保留为正文，不吞掉后面其它长度的代码段。
     let mut last = BTreeMap::new();
     for (start, width) in runs.clone() {
         last.insert(width, start);
     }
-    let mut cursor = 0;
     while let Some((start, width)) = runs.next() {
         if last[&width] == start {
             continue;
@@ -454,13 +475,17 @@ fn write_inline_html(out: &mut String, text: &str) {
         let Some((end, _)) = runs.find(|&(_, size)| size == width) else {
             break;
         };
-        out.push_str(&esc(&text[cursor..start]));
-        out.push_str("<code>");
-        out.push_str(&esc(&text[start + width..end]));
-        out.push_str("</code>");
+        write_inline_code(out, &text[cursor..start], &text[start + width..end]);
         cursor = end + width;
     }
     out.push_str(&esc(&text[cursor..]));
+}
+
+fn write_inline_code(out: &mut String, prefix: &str, code: &str) {
+    out.push_str(&esc(prefix));
+    out.push_str("<code>");
+    out.push_str(&esc(code));
+    out.push_str("</code>");
 }
 
 enum DocView {
@@ -1065,6 +1090,18 @@ required-features = ["extra"]
         assert_eq!(
             docs_html("```gugu\n`x`\n```"),
             "<pre><code>`x`\n</code></pre>"
+        );
+    }
+
+    #[test]
+    fn inline_code_keeps_suffix_rules_after_direct_pairs() {
+        assert_eq!(
+            inline_html("`a` ``b`` 孤立 `，之后 ``茶🍊 & x``，末尾 ```"),
+            "<code>a</code> <code>b</code> 孤立 `，之后 <code>茶🍊 &amp; x</code>，末尾 ```"
+        );
+        assert_eq!(
+            inline_html("`a` 段 ``x`y`` 末尾 `"),
+            "<code>a</code> 段 <code>x`y</code> 末尾 `"
         );
     }
 
