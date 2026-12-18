@@ -117,6 +117,57 @@ fn discovers_single_package_targets() {
 }
 
 #[test]
+fn shared_target_source_roots_keep_path_order_for_module_checks() {
+    let temp = TempDir::new().unwrap();
+    let root = package(
+        &temp,
+        "demo",
+        "[package]\nname = \"demo\"\n[[bin]]\nname = \"first\"\npath = \"zeta/first.gg\"\n[[bin]]\nname = \"second\"\npath = \"alpha/second.gg\"\n[[bin]]\nname = \"third\"\npath = \"alpha/third.gg\"\n",
+        &[
+            ("zeta/first.gg", "fn main() {}\n"),
+            ("alpha/second.gg", "fn main() {}\n"),
+            ("alpha/third.gg", "fn main() {}\n"),
+            ("alpha/shared.gg", ""),
+            ("zeta/shared.gg", ""),
+        ],
+    );
+    let alpha = root.join("alpha");
+    let zeta = root.join("zeta");
+    let project = Project::discover(&root).unwrap();
+    let package = project.current_package().unwrap();
+    assert_eq!(
+        package
+            .targets()
+            .iter()
+            .map(Target::source_root)
+            .collect::<Vec<_>>(),
+        [zeta.as_path(), alpha.as_path(), alpha.as_path()]
+    );
+
+    for directory in [&zeta, &alpha] {
+        fs::create_dir(directory.join("shared")).unwrap();
+        fs::write(directory.join("shared/mod.gg"), "").unwrap();
+    }
+    for directory in [&alpha, &zeta] {
+        let file = directory.join("shared.gg");
+        let directory_form = directory.join("shared/mod.gg");
+        assert_eq!(
+            Project::discover(&root).unwrap_err(),
+            ProjectError::TargetDiscovery {
+                package: root.join("gugu.toml"),
+                message: format!(
+                    "模块 `{}` 与 `{}` 同时存在",
+                    file.display(),
+                    directory_form.display()
+                ),
+            }
+        );
+        fs::remove_file(directory_form).unwrap();
+    }
+    assert!(Project::discover(&root).is_ok());
+}
+
+#[test]
 fn rejects_module_file_and_directory_conflict() {
     let root = TempDir::new().expect("tempdir");
     let conflict = package(

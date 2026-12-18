@@ -146,12 +146,13 @@ pub(crate) fn discover_targets(
         (left.kind(), left.name(), left.entry()).cmp(&(right.kind(), right.name(), right.entry()))
     });
     check_target_duplicates(&targets, manifest)?;
+    // 源码根由 target 持有；保留有序去重，不为每个 target 重建路径。
     let mut source_roots = BTreeSet::new();
     for target in &targets {
-        source_roots.insert(target.source_root().to_path_buf());
+        source_roots.insert(target.source_root());
     }
     for source_root in source_roots {
-        check_module_conflicts(&source_root, manifest)?;
+        check_module_conflicts(source_root, manifest)?;
     }
     Ok(targets)
 }
