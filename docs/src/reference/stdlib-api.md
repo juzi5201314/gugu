@@ -56,13 +56,15 @@
 
 `BTreeMap` 按键排序，与插入顺序无关。只看下一项用 `first_key_value()`，要把它取出就用 `pop_first()`；另一端对应 `last_key_value()` 和 `pop_last()`。这四个方法在空表上都返回 `None`。
 
+有序的 Map 和 Set 都可以通过 `Default::default()` 新建空集合，效果和各自的 `new()` 相同。可以像下面这样用左侧的类型标注选择需要的集合类型，不必给键或值提供默认值。
+
 ```gugu
 //! 任务编号越小，处理顺序越靠前。
 use std.collections.{BTreeMap}
 use std.io.{println}
 
 fn main() {
-    let tasks = BTreeMap[int, string]::new()
+    let tasks: BTreeMap[int, string] = Default::default()
     _ = tasks.insert(3, "归档")
     _ = tasks.insert(1, "签收")
     _ = tasks.insert(2, "核对")

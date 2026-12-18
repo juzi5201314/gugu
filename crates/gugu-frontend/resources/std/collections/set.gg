@@ -176,6 +176,9 @@ impl[T: Ord + StableOrd] BTreeSet[T] {
         self.map.for_each_ref(fn(key: &T, value: &()) { f(key) })
     }
 }
+impl[T: Ord + StableOrd] Default for BTreeSet[T] {
+    fn default() Self = Self::new()
+}
 impl[T] Iter for BTreeSetIter[T] {
     type Item = T
     fn next(self: &Self) Option[T] {

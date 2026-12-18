@@ -756,6 +756,8 @@ impl[T: Ord + StableOrd] BTreeSet[T] {
 
 Set 的 `insert` 只在新增元素时返回 true，`remove` 只在实际删除时返回 true。`for_each_ref` 恰好访问每个现存元素一次，空 Set 不调用 callback；view 内通过任一别名写同一 Set 必须 panic。BTreeSet 的遍历为升序。三种 Map 与三种 Set 均实现 `IntoIter`；其关联迭代器实现 Iter，Map 的 Item 为 `(K, V)`，Set 为 T，耗尽后继续返回 None。
 
+`BTreeMap[K, V]` 与 `BTreeSet[T]` 实现 `Default`。每次调用和各自的 `new()` 一样创建独立的空集合；普通赋值仍共享同一集合。键或元素仍须满足 `Ord + StableOrd`，但键、元素和映射值都不需要实现 `Default`。
+
 `HashSet`、`SecureHashSet` 和 `BTreeSet` 的 `take(&key)` 删除与查询键等价的元素并返回 `Some(原元素)`。未命中时返回 `None`，不改变集合。所有别名都能看到删除，已有的迭代快照保持不变。即使查询键不存在，`take` 仍是写操作，不能在同一集合的只读 view 中调用。
 
 `get_key_value(&key)` 查到条目时返回 `Some((原键, 当前值))`。Set 的 `get(&key)` 返回 `Some(原元素)`。两者都返回保存内容的语义副本，未命中返回 `None`，可在只读 view 中调用。比如只按编号比较成员时，先插入编号 1、名称为“甲”的键，再用编号 1、名称为“乙”的键更新值，取回的键名仍是“甲”。这同样适用于使用带随机种子的哈希集合。

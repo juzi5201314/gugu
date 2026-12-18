@@ -250,6 +250,9 @@ impl[K: Ord + StableOrd, V] BTreeMap[K, V] {
     pub fn entry(self: &Self, key: K) BTreeEntry[K, V] = BTreeEntry { map: *self, key: key }
     pub fn iter(self: &Self) BTreeMapIter[K, V] = BTreeMapIter { pending: self.state.root, stack: None }
 }
+impl[K: Ord + StableOrd, V] Default for BTreeMap[K, V] {
+    fn default() Self = Self::new()
+}
 impl[K: Ord + StableOrd, V] BTreeEntry[K, V] {
     pub fn and_modify[F: Fn(V) V](self: &Self, f: F) Self {
         _ = self.map.update(&self.key, f)

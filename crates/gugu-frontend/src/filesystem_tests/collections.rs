@@ -419,6 +419,14 @@ fn ordered_nearest_queries_include_the_key_and_keep_the_original_entry() {
 }
 
 #[test]
+fn ordered_collections_default_to_separate_empty_instances() {
+    assert_eq!(
+        printed(include_str!("fixtures/ordered_defaults.gg")),
+        "1:1:1\n"
+    );
+}
+
+#[test]
 fn set_relations_use_current_membership_and_allow_nested_read_only_queries() {
     assert_eq!(printed(include_str!("fixtures/set_relations.gg")), "2:12\n");
 }

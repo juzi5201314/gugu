@@ -1,0 +1,50 @@
+//! 有序集合从空状态开始，不要求键和值自行提供默认值。
+use std.collections.{BTreeMap, BTreeSet}
+use std.io.{println}
+
+#[derive(Eq, Ord, StableOrd)]
+struct Key { rank: int }
+
+struct Payload { value: int }
+
+fn fresh[T: Default]() T = T::default()
+
+fn map_defaults_are_independent() int {
+    let left = BTreeMap[Key, Payload]::default()
+    let right: BTreeMap[Key, Payload] = Default::default()
+    let alias = left
+    let k = Key { rank: 2 }
+    if !left.is_empty() || !right.is_empty() { return 0 }
+    if alias.insert(k, Payload { value: 8 }).is_some() || !right.is_empty() { return 0 }
+    if right.insert(k, Payload { value: 9 }).is_some() { return 0 }
+    let Some(a) = left.get(&k) else { return 0 }
+    let Some(b) = right.get(&k) else { return 0 }
+    if a.value == 8 && b.value == 9 && left.len() == 1 && alias.len() == 1 && right.len() == 1 { 1 } else { 0 }
+}
+
+fn set_defaults_are_independent() int {
+    let first = BTreeSet[Key]::default()
+    let second: BTreeSet[Key] = fresh()
+    let alias = first
+    let a = Key { rank: 1 }
+    let b = Key { rank: 3 }
+    if !first.is_empty() || !second.is_empty() { return 0 }
+    if !alias.insert(a) || !second.is_empty() { return 0 }
+    if !second.insert(b) || !first.contains(&a) { return 0 }
+    if !first.contains(&b) && !second.contains(&a) && second.contains(&b) && alias.len() == 1 { 1 } else { 0 }
+}
+
+fn nested_defaults_are_independent() int {
+    let items: (BTreeMap[Key, Payload], [BTreeSet[Key]; 2]) = Default::default()
+    let a = items.1[0]
+    let b = items.1[1]
+    let k = Key { rank: 4 }
+    if !items.0.is_empty() || !a.is_empty() || !b.is_empty() { return 0 }
+    if !a.insert(k) || !b.is_empty() { return 0 }
+    if items.0.insert(k, Payload { value: 10 }).is_some() { return 0 }
+    if items.0.len() == 1 && items.1[0].contains(&k) && items.1[1].is_empty() { 1 } else { 0 }
+}
+
+fn main() {
+    println(map_defaults_are_independent(), ":", set_defaults_are_independent(), ":", nested_defaults_are_independent())
+}
