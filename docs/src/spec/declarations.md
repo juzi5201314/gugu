@@ -11,6 +11,7 @@
 一个由 `gugu.toml` 描述的目录是 **package 根**；package 可以有多个 target，每个 target 有独立入口和源码根，见[包、依赖与构建模型](packages-builds.md)。`pub` 跨当前 target 的模块可见，并可作为 lib 的 package API；不另设 `pub(package)`。
 
 项目工具从清单选择 target 入口，再由底层编译器从该入口收集闭世界。外部 package 只通过清单中的直接依赖别名进入 `use` 路径；传递依赖不可见。`std` 是编译器提供的保留 package，用户清单、依赖别名和源树都不能定义 `std`。测试 target 不调用用户 main，见[测试](testing.md)。
+不同锁定 package 中的同名模块仍属于各自包的作用域；使用依赖别名导入时不会把它们合并。
 
 模块顶层只允许：`use`、`fn`、`struct`、`enum`、`union`、`trait`、`impl`、`const`、`type`、`static`、`extern`、`global_asm` 声明。禁止模块级 `let`。具名 `fn` 不能写在函数体里（嵌套可调用物用闭包）。
 

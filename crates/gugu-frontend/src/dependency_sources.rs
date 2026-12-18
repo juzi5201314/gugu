@@ -20,10 +20,16 @@ fn invalid(identity: &str, message: impl Into<String>) -> LoadInputError {
 }
 
 fn namespace(identity: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     let digest = hash::hash_domain("gugu-package-module-v1", identity.as_bytes());
-    let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
     // `@` 不是源码模块名字符，内部 package 根不能被源码伪造或直接导入。
-    format!("@{hex}")
+    let mut namespace = String::with_capacity(1 + digest.len() * 2);
+    namespace.push('@');
+    for byte in digest {
+        namespace.push(char::from(HEX[usize::from(byte >> 4)]));
+        namespace.push(char::from(HEX[usize::from(byte & 0x0f)]));
+    }
+    namespace
 }
 
 fn logical(path: &Path) -> String {
@@ -245,4 +251,23 @@ pub(super) fn load(
         }),
     });
     Ok(sources)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn namespace_keeps_the_domain_and_lowercase_digest_spelling() {
+        for identity in [
+            "left@1.0.0 (path+left)",
+            "right@1.0.0 (path+right)",
+            "common@2.1.0 (path+libs/common)",
+            "common@2.1.0 (path+libs/共享)",
+        ] {
+            let digest = hash::hash_domain("gugu-package-module-v1", identity.as_bytes());
+            let reference: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+            assert_eq!(namespace(identity), format!("@{reference}"));
+        }
+    }
 }
