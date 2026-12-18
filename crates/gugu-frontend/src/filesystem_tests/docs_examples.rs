@@ -304,6 +304,9 @@ doc_example_groups! {
     guide_getting_started {
         "guide/getting-started.md": 1..=3;
     }
+    guide_program_arguments {
+        "guide/getting-started.md": 4..=4;
+    }
     guide_package_example_target {
         "guide/package-build.md": 1..=1;
     }

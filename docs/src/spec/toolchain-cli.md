@@ -134,6 +134,8 @@ runtime 契约签名的记录目录不计入 executable mono/GIR/LIR body 数量
 
 编译并运行 bin target；`--example <name>` 改为编译并运行指定 example target。无 target 时按 `default-run` 或唯一 bin 选择；多个 bin 且无 `default-run` 是错误。位置 target 与 `--example` 不能同时使用。程序实参必须放在 `--` 后：`gugu run -- a1 a2` 向默认 target 传递两个实参，`gugu run app -- a1 a2` 显式选择 `app`。分隔符之后的值全部原样传给程序，包括形如工具链选项的值与非 UTF-8 OS 字符串，不再用于 target 选择或工具链选项解析。可执行镜像只能在宿主目标上运行：`--target` 不是宿主目标时按用法错误拒绝，退出码 `2`。进程透传子镜像的退出码。
 
+在 `gugu run` 启动的程序里，`std.env.args()` 返回的第 0 项是启动时给出的程序名，`--` 后的实参从索引 1 起按原顺序排列。没有实参和传入一个空实参是两种不同情况：前者没有索引 1 的项，后者在该处保留空 `OsString`。
+
 `default-run` 与候选 bin 列表来自同一次项目发现。指定的默认名称不存在时，命令报错，不回退到其它 bin。显式给出位置目标或 `--bin <name>` 时，不使用 `default-run`。
 
 `gugu run app --bin other` 指定了两个不同的 bin，命令在读取项目和写锁前以退出码 `2` 拒绝。两处名称相同、`--bin` 没有附带名称，或 `--bin` 位于程序实参分隔符 `--` 之后时，不构成冲突。

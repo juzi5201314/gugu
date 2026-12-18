@@ -123,6 +123,8 @@ gugu check          # 只检查，不物化镜像
 
 `--target x86_64-windows` 交叉出 Windows 镜像；目标名见[平台与 ABI 参考](../spec/platform-abi.md)。
 
+要在代码里使用 `--` 后的值，见[读取命令行实参](#program-arguments)。
+
 ## 跑测试
 
 在 `hello` 下新建 `tests/range.gg`，验证 `1..4` 最后一次取到的是 3。`gugu test` 默认收集库和 `tests/` 下的测试，不收集 `src/main.gg` 里的测试。
@@ -149,6 +151,38 @@ fn range_stops_before_end() {
 ## 单文件模式
 
 不建包也能编译单个 `.gg` 文件：`gugu build path/to/main.gg`，产物写到当前目录。清单与 package 模型见[包、依赖与构建模型](../spec/packages-builds.md)。
+
+## 读取命令行实参 {#program-arguments}
+
+回到有 `gugu.toml` 的 `hello` 包，把 `src/main.gg` 改成下面的程序。它读取第一个用户实参，没有实参时用“世界”打招呼。
+
+```gugu
+//! 用传入的名字打招呼。
+use std.env
+use std.io
+
+fn main() {
+    let args = env.args()
+    let Some(argument) = args.get(1) else {
+        io.println("你好，世界")
+        return
+    }
+    match argument.to_string() {
+        Ok(name) => io.println("你好，", name),
+        Err(_) => io.println("名字无法转换为文本"),
+    }
+}
+```
+
+```text
+gugu run -q
+gugu run -q -- "橘子 汽水"
+gugu run -q -- --format
+```
+
+这三条依次打印 `你好，世界`、`你好，橘子 汽水` 和 `你好，--format`。引号让带空格的名字成为一个实参；`--` 之前的 `-q` 由工具链处理，`--` 之后即使看起来像选项，也只是传给程序的值。
+
+`env.args()` 返回原生系统字符串 `OsString` 的列表。第 0 项是启动时给出的程序名，第一个用户实参在索引 1，所以用 `get(1)` 读取。没有那一项时得到 `None`；传入 `""` 则得到一个确实存在的空实参。`OsString` 不一定能转换为 Gugu 的 `string`，因此示例也处理了 `to_string()` 失败的情况。完整传参规则见[工具链与命令行](../spec/toolchain-cli.md)。
 
 ## 下一步
 
