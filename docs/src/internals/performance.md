@@ -137,7 +137,9 @@ Heaptrack 采集使用 `--record-only`，离线分析显式调用 `heaptrack_pri
   - `gugu-base`：`canonical` 为已知长度序列/结构体提供直接写入与零偏移回写，`MapEncoder` 改为
     连续字节缓冲加区间排序；`SharedTable` 支持前缀共享判定与切片复用；`Span::rebind_table` 原地
     重建表身份，内建源码前缀合并改用有序二分替代 `BTreeSet`。
-  - `gugu-sema`：`SymbolInterner` 改为 `Arc` 写时复制；`ast::validation` 为 `rebind_table` /
+  - `gugu-sema`：`SymbolInterner` 改为 `Arc` 写时复制；单索引桶不分配列表，多索引桶仍逐项按完整字节查找。
+    已经是 `str` 的输入不重复验证 UTF-8；持久表示继续保存按插入序的文本和区间，不保存桶。
+    `ast::validation` 为 `rebind_table` /
     `rebind_spans` 提供无错专走路径；`DecodedParsedPrefix` 与 `DecodedSemaPrefix` 缓存一次性结构
     验证、单遍 `compute_prebuilt_digests`、前缀布局缓存与前缀 `identity::collect_with_prefix`；
     `hir::Validated::freeze_with_prefix` 对未改共享前缀直接拼接原始规范字节并仅校验新增尾部；

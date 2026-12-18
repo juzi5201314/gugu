@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, hash_map::Entry};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
@@ -25,7 +25,41 @@ impl Symbol {
 struct SymbolInternerInner {
     text: String,
     spans: Vec<(u32, u32)>,
-    by_hash: HashMap<u64, Vec<u32>>,
+    by_hash: HashMap<u64, SymbolBucket>,
+}
+
+/// 单条记录保存在桶内；一个桶有多个索引时才分配列表。
+#[derive(Clone, Debug)]
+enum SymbolBucket {
+    One(u32),
+    Many(Vec<u32>),
+}
+
+impl SymbolBucket {
+    fn indices(&self) -> &[u32] {
+        match self {
+            Self::One(index) => std::slice::from_ref(index),
+            Self::Many(indices) => indices,
+        }
+    }
+
+    fn push(&mut self, index: u32) {
+        match self {
+            Self::One(previous) => *self = Self::Many(vec![*previous, index]),
+            Self::Many(indices) => indices.push(index),
+        }
+    }
+}
+
+impl SymbolInternerInner {
+    fn record_index(&mut self, hash: u64, index: u32) {
+        match self.by_hash.entry(hash) {
+            Entry::Vacant(entry) => {
+                entry.insert(SymbolBucket::One(index));
+            }
+            Entry::Occupied(mut entry) => entry.get_mut().push(index),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -43,7 +77,11 @@ impl SymbolInterner {
     }
 
     pub fn intern(&mut self, bytes: &[u8]) -> Symbol {
-        let text = std::str::from_utf8(bytes).expect("intern 只保存 UTF-8");
+        self.intern_str(std::str::from_utf8(bytes).expect("intern 只保存 UTF-8"))
+    }
+
+    pub fn intern_str(&mut self, text: &str) -> Symbol {
+        let bytes = text.as_bytes();
         let hash = hash_bytes(bytes);
         if let Some(symbol) = self.lookup_hashed(bytes, hash) {
             return symbol;
@@ -65,12 +103,8 @@ impl SymbolInterner {
         let start = inner.text.len() as u32;
         inner.text.push_str(text);
         inner.spans.push((start, bytes.len() as u32));
-        inner.by_hash.entry(hash).or_default().push(index);
+        inner.record_index(hash, index);
         Symbol(index)
-    }
-
-    pub fn intern_str(&mut self, text: &str) -> Symbol {
-        self.intern(text.as_bytes())
     }
 
     pub fn get_str(&self, symbol: Symbol) -> &str {
@@ -82,13 +116,14 @@ impl SymbolInterner {
     }
 
     fn lookup_hashed(&self, bytes: &[u8], hash: u64) -> Option<Symbol> {
-        self.inner
-            .by_hash
-            .get(&hash)?
-            .iter()
-            .copied()
-            .find(|&index| self.bytes_at(index) == bytes)
-            .map(Symbol)
+        match self.inner.by_hash.get(&hash)? {
+            SymbolBucket::One(index) => (self.bytes_at(*index) == bytes).then_some(Symbol(*index)),
+            SymbolBucket::Many(indices) => indices
+                .iter()
+                .copied()
+                .find(|&index| self.bytes_at(index) == bytes)
+                .map(Symbol),
+        }
     }
 
     fn text_at(&self, index: u32) -> &str {
@@ -98,7 +133,10 @@ impl SymbolInterner {
     }
 
     fn bytes_at(&self, index: u32) -> &[u8] {
-        self.text_at(index).as_bytes()
+        let (start, len) = self.inner.spans[index as usize];
+        let start = start as usize;
+        // 区间在插入或解码时已经校验；点查只比较完整字节，不需要字符串切片。
+        &self.inner.text.as_bytes()[start..start + len as usize]
     }
 }
 
@@ -132,7 +170,7 @@ impl<'de> serde::Deserialize<'de> for SymbolInterner {
                 .ok_or_else(|| serde::de::Error::custom("符号区间不是连续 UTF-8 文本"))?;
             let hash = hash_bytes(value.as_bytes());
             let duplicate = inner.by_hash.get(&hash).is_some_and(|bucket| {
-                bucket.iter().any(|&other| {
+                bucket.indices().iter().any(|&other| {
                     let (s, l) = inner.spans[other as usize];
                     &inner.text.as_bytes()[s as usize..s as usize + l as usize] == value.as_bytes()
                 })
@@ -141,7 +179,7 @@ impl<'de> serde::Deserialize<'de> for SymbolInterner {
                 return Err(serde::de::Error::custom("符号表含重复文本"));
             }
             let index = u32::try_from(index).map_err(serde::de::Error::custom)?;
-            inner.by_hash.entry(hash).or_default().push(index);
+            inner.record_index(hash, index);
             expected = end;
         }
         if expected as usize != inner.text.len() {
@@ -157,4 +195,42 @@ fn hash_bytes(bytes: &[u8]) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     bytes.hash(&mut hasher);
     hasher.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn symbol_bucket_keeps_indices_in_insertion_order() {
+        let mut bucket = SymbolBucket::One(2);
+        assert_eq!(bucket.indices(), &[2]);
+        bucket.push(6);
+        bucket.push(9);
+        assert_eq!(bucket.indices(), &[2, 6, 9]);
+    }
+
+    #[test]
+    fn symbol_interner_preserves_shared_hits_and_cached_text_and_spans() {
+        let mut interner = SymbolInterner::default();
+        assert_eq!(interner.intern_str("name"), Symbol(0));
+        assert_eq!(interner.intern_str(""), Symbol(1));
+        assert_eq!(interner.intern_str("茶🍊"), Symbol(2));
+        assert_eq!(interner.intern_str("Name"), Symbol(3));
+        let snapshot = interner.clone();
+        assert_eq!(interner.intern(b"name"), Symbol(0));
+        assert_eq!(interner.intern_str("name"), Symbol(0));
+        assert!(Arc::ptr_eq(&snapshot.inner, &interner.inner));
+
+        assert_eq!(interner.intern_str("local"), Symbol(4));
+        assert_eq!(snapshot.lookup_str("local"), None);
+        let archived = r#"["name茶🍊Name",[[0,4],[4,0],[4,7],[11,4]]]"#;
+        assert_eq!(serde_json::to_string(&snapshot).unwrap(), archived);
+        let restored: SymbolInterner = serde_json::from_str(archived).unwrap();
+        for (index, text) in ["name", "", "茶🍊", "Name"].into_iter().enumerate() {
+            let symbol = Symbol(index as u32);
+            assert_eq!(restored.lookup_str(text), Some(symbol));
+            assert_eq!(restored.get_str(symbol), text);
+        }
+    }
 }
