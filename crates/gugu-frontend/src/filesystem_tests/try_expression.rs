@@ -60,6 +60,13 @@ fn inspecting_variants_visits_only_the_selected_payload_and_returns_the_original
 }
 
 #[test]
+fn option_none_or_only_inspects_present_payloads_once() {
+    let actual = super::printing::output(include_str!("fixtures/option_none_or.gg"), &[]);
+    let text: Vec<_> = actual.into_iter().flat_map(|(_, bytes)| bytes).collect();
+    assert_eq!(text, include_bytes!("fixtures/option_none_or.stdout"));
+}
+
+#[test]
 fn variant_conditions_only_test_matching_payloads_and_filter_retains_original_values() {
     let actual = super::printing::output(include_str!("fixtures/variant_conditions.gg"), &[]);
     assert_eq!(actual, [(1, b"4:11:1\n".to_vec())]);

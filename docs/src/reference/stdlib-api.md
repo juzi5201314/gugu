@@ -163,6 +163,8 @@ Some(42)
 
 ## Option 和 Result：选用备选值
 
+检查可选设置时，如果缺省也有效，用 `limit.is_none_or(fn(n: int) bool = n > 0)`。`None` 直接通过，不调用谓词；`Some(8)` 也通过，`Some(0)` 不通过。如果必须提供设置且满足条件，改用 `is_some_and`。
+
 要在缓存没命中时再查询后备数据，用 `or_else`。`or` 适合备选值已经在手的情况，写成 `or(backup())` 时，即使命中缓存，也会先调用 `backup()`。
 
 ```gugu

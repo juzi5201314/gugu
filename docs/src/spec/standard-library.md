@@ -100,6 +100,7 @@ trait Error {
 | 接收者 | 方法 | 匹配的变体 | 不匹配时 |
 | --- | --- | --- | --- |
 | `Option[T]` | `is_some_and(f: fn(T) bool)` | `Some(v)` 返回 `f(v)` | `false` |
+| `Option[T]` | `is_none_or(f: fn(T) bool)` | `Some(v)` 返回 `f(v)` | `true` |
 | `Result[T, E]` | `is_ok_and(f: fn(T) bool)` | `Ok(v)` 返回 `f(v)` | `false` |
 | `Result[T, E]` | `is_err_and(f: fn(E) bool)` | `Err(e)` 返回 `f(e)` | `false` |
 | `Option[T]` | `filter(f: fn(T) bool)` | `Some(v)` 在 `f(v)` 为真时保留原值，否则返回 `None` | `None` |

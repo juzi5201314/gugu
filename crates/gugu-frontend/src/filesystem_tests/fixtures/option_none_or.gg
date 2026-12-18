@@ -1,0 +1,41 @@
+//! 可选配置允许缺省，有值时验证一次且不剥开内层容器。
+use std.io.{println}
+
+struct Rule { enabled: bool }
+fn enabled(rule: Rule) bool = rule.enabled
+
+fn bounds() {
+    let calls = 0
+    let permit = fn(value: int) bool {
+        calls += 1
+        value >= 10 && value <= 20
+    }
+    let none: Option[int] = None
+    println(none.is_none_or(permit), ":", calls)
+    println(Some(9).is_none_or(permit), ":", calls)
+    println(Some(10).is_none_or(permit), ":", calls)
+    println(Some(20).is_none_or(permit), ":", calls)
+    println(Some(21).is_none_or(permit), ":", calls)
+}
+
+fn nested() {
+    let calls = 0
+    let configured = fn(value: Option[int]) bool {
+        calls += 1
+        value.is_some()
+    }
+    let absent: Option[Option[int]] = None
+    let blank: Option[Option[int]] = Some(None)
+    let present: Option[Option[int]] = Some(Some(0))
+    println(absent.is_none_or(configured), ":", calls)
+    println(blank.is_none_or(configured), ":", calls)
+    println(present.is_none_or(configured), ":", calls)
+}
+
+fn main() {
+    bounds()
+    nested()
+    let active = Some(Rule { enabled: true })
+    let inactive = Some(Rule { enabled: false })
+    println(active.is_none_or(enabled), ":", inactive.is_none_or(enabled))
+}

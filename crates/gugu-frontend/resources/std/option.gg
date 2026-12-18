@@ -66,6 +66,11 @@ impl[T] Option[T] {
         match self { Some(value) => predicate(value), None => false }
     }
 
+    /// None 直接返回 true；只有 Some 才调用一次谓词并返回其结果。
+    pub fn is_none_or[F: Fn(T) bool](self: Self, predicate: F) bool {
+        match self { Some(value) => predicate(value), None => true }
+    }
+
     /// 保留满足谓词的 Some，不改变值本身；None 不调用谓词。
     pub fn filter[F: Fn(T) bool](self: Self, predicate: F) Self {
         if let Some(value) = self && predicate(value) { return self }
