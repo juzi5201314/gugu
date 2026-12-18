@@ -373,6 +373,50 @@ path = "src/example.gg"
 }
 
 #[test]
+fn complete_feature_lists_keep_membership_and_first_unknown_rules() {
+    use super::super::Package;
+
+    let directory = TempDir::new().unwrap();
+    let project = feature_gated_package(&directory);
+    let base = project.current_package().unwrap();
+    let mut declared = base.declared_features().to_vec();
+    declared.extend((0..32).rev().map(|index| format!("extra_{index:02}")));
+    let package = Package::new(
+        base.root().to_owned(),
+        base.manifest().to_owned(),
+        base.owner().map(str::to_owned),
+        base.name().to_owned(),
+        base.version().to_owned(),
+        declared.clone(),
+        base.targets().to_vec(),
+    );
+    let selection = TargetSelection::Bin(Some("tool".into()));
+    let matches_tool = |enabled: &[String]| {
+        let targets = package.select_targets_in(&selection, enabled).unwrap();
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0].name(), "tool");
+    };
+
+    matches_tool(&declared);
+    declared.reverse();
+    matches_tool(&declared);
+    declared[0] = "cli".into();
+    matches_tool(&declared);
+    declared[1] = "z_unknown".into();
+    let last = declared.len() - 1;
+    declared[last] = "a_unknown".into();
+    assert_eq!(
+        package
+            .select_targets_in(&selection, &declared)
+            .unwrap_err(),
+        ProjectError::UnknownFeature {
+            package: "acme/featured".into(),
+            feature: "z_unknown".into(),
+        },
+    );
+}
+
+#[test]
 fn named_target_reports_only_missing_features() {
     let directory = TempDir::new().unwrap();
     let project = feature_gated_package(&directory);

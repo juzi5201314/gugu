@@ -263,17 +263,16 @@ impl Package {
         selection: &TargetSelection,
         enabled_features: &[String],
     ) -> Result<Vec<&Target>, ProjectError> {
-        for feature in enabled_features {
-            if !self
-                .declared_features
+        // 例如 --all-features，启用列表可能正好是完整声明列表。
+        if enabled_features != self.declared_features.as_slice()
+            && let Some(feature) = enabled_features
                 .iter()
-                .any(|declared| declared == feature)
-            {
-                return Err(ProjectError::UnknownFeature {
-                    package: self.package_name(),
-                    feature: feature.clone(),
-                });
-            }
+                .find(|feature| !self.declared_features.contains(*feature))
+        {
+            return Err(ProjectError::UnknownFeature {
+                package: self.package_name(),
+                feature: feature.clone(),
+            });
         }
         let targets = match selection {
             TargetSelection::DefaultBuild => self
