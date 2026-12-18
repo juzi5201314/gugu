@@ -456,6 +456,19 @@ fn clear_keeps_sequence_snapshots_and_retires_old_list_cursors() {
 }
 
 #[test]
+fn binary_heap_defaults_are_independent_and_need_only_ord() {
+    check_iterator_cases(
+        include_str!("fixtures/heap_default.gg"),
+        &[
+            ("separate_empty_heaps", 1),
+            ("generic_empty_heap_needs_only_ord", 1),
+            ("nested_heaps_keep_reverse_order_and_independence", 1),
+        ],
+        &[],
+    );
+}
+
+#[test]
 fn binary_heap_clone_copies_each_element_and_restores_independent_order() {
     check_iterator_cases(
         include_str!("fixtures/heap_clone.gg"),

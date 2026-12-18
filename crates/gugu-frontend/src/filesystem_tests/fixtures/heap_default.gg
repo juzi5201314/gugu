@@ -1,0 +1,56 @@
+//! 二叉堆默认构造使用空状态，而不是构造默认元素。
+use std.cmp.{Reverse}
+use std.collections.{BinaryHeap}
+use std.io.{println}
+
+fn fresh[T: Default]() T = T::default()
+
+fn separate_empty_heaps() int {
+    let left = BinaryHeap[int]::default()
+    let right = BinaryHeap[int]::default()
+    let alias = left
+    if !left.is_empty() || left.len() != 0 || left.peek().is_some() || left.pop().is_some() { return 0 }
+    if right.iter().next().is_some() { return 0 }
+    alias.push(4)
+    if left.peek() != Some(4) || !right.is_empty() { return 0 }
+    right.push(9)
+    if right.pop() == Some(9) && alias.pop() == Some(4) && left.is_empty() && right.is_empty() { 1 } else { 0 }
+}
+
+struct Job { priority: int, number: int }
+impl Ord for Job {
+    fn cmp(self: &Self, other: &Self) int = Ord::cmp(&self.priority, &other.priority)
+}
+
+fn generic_empty_heap_needs_only_ord() int {
+    let explicit: BinaryHeap[Job] = Default::default()
+    let inferred: BinaryHeap[Job] = fresh()
+    if !explicit.is_empty() || !inferred.is_empty() { return 0 }
+    for job in [Job { priority: 7, number: 1 }, Job { priority: 2, number: 2 }, Job { priority: 9, number: 3 }] {
+        inferred.push(job)
+    }
+    if !explicit.is_empty() { return 0 }
+    for expected in [3, 1, 2] {
+        let Some(job) = inferred.pop() else { return 0 }
+        if job.number != expected { return 0 }
+    }
+    if inferred.is_empty() { 1 } else { 0 }
+}
+
+fn nested_heaps_keep_reverse_order_and_independence() int {
+    let heaps: [BinaryHeap[Reverse[int]]; 2] = Default::default()
+    let first = heaps[0]
+    let second = heaps[1]
+    if !first.is_empty() || !second.is_empty() { return 0 }
+    for value in [5, 3, 8] { first.push(Reverse[int]::new(value)) }
+    if !second.is_empty() || heaps[0].len() != 3 { return 0 }
+    for expected in [3, 5, 8] {
+        let Some(actual) = first.pop() else { return 0 }
+        if actual.value != expected { return 0 }
+    }
+    if heaps[0].is_empty() && heaps[1].is_empty() { 1 } else { 0 }
+}
+
+fn main() {
+    println(separate_empty_heaps(), ":", generic_empty_heap_needs_only_ord(), ":", nested_heaps_keep_reverse_order_and_independence())
+}

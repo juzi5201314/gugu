@@ -104,6 +104,9 @@ impl[T: Ord] BinaryHeap[T] {
     }
     pub fn iter(self: &Self) VecIter[T] = self.values.iter()
 }
+impl[T: Ord] Default for BinaryHeap[T] {
+    fn default() Self = Self::new()
+}
 impl[T: Ord + Clone] Clone for BinaryHeap[T] {
     fn clone(self: &Self) Self {
         let copy = Self { values: self.values.clone() }
