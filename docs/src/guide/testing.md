@@ -104,6 +104,29 @@ gugu bench --test basic   # 只运行 tests/basic.gg 里的基准，不运行其
 
 `test` 和 `bench` 只能在宿主目标上执行。包与目标的选择规则见[包、依赖与构建模型](../spec/packages-builds.md)。
 
+## 让辅助库只用于测试 {#test-only-dependency}
+
+如果只有测试需要一个生成预期值或样本数据的辅助库，可以用 `--dev` 添加它，不必让普通程序也依赖这个库。先在一个空目录中创建两个相邻的包：
+
+```text
+gugu new --lib expectations
+gugu new --bin pager
+cd pager
+gugu add expectations --dev --path ../expectations
+gugu update --offline
+```
+
+`expectations` 的库模板已经公开了返回 `42` 的 `answer()`。`--path` 从 `pager` 的清单目录算起，`--dev` 把依赖写进 `[test-dependencies]` 而不是 `[dependencies]`。`add` 只改清单，最后一条命令才刷新锁文件；这里两个包都在本地，不需要联网。
+
+把本章开头的示例保存到 `pager/tests/basic.gg`，在 `use std.test` 后加一行 `use expectations`，再把 `advances` 函数内的断言改成 `test.assert_eq(next_page(41), expectations.answer())`。仍在 `pager` 目录运行：
+
+```text
+gugu check --bin pager --frozen
+gugu test -q --test basic --frozen -- --exact basic.advances
+```
+
+普通 bin 检查成功；第二条命令只运行 `basic.advances`，摘要是 `1 passed; 0 failed; 0 ignored`。`--frozen` 要求沿用刚更新的锁文件并保持离线。锁文件可以记录测试依赖，但 `pager/src/main.gg` 不能因此导入 `expectations`。如果普通程序也需要它，应把它声明为普通依赖。
+
 ## 文档测试
 
 把公开函数的用法写进 `///` 注释，就能让 `gugu test` 验证这个例子。比如在 `src/lib.gg` 里写：
