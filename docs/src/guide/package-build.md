@@ -83,6 +83,28 @@ license = "MIT"
 
 如果包的说明文件不在默认位置，在 `[package]` 中设置 `readme = "docs/说明.md"`。即使只用 `include = ["src/**"]`，`gugu package --list` 仍应列出这份说明，但不会因此把 `docs/` 下的草稿一起收进来。
 
+### 从工作区根默认选择哪些包 {#workspace-defaults}
+
+如果平时从 `123-team` 根目录只想选 `app`，在根 `gugu.toml` 已有的 `[workspace]` 表中加一行：
+
+```toml
+default-members = ["app"]
+```
+
+这里写成员目录名，不是 `-p` 所用的包名。这个设置不会把 `core` 移出工作区，也不会阻止 `app` 使用它。
+
+在工作区根用下面的命令核对选择范围，不需要编译项目：
+
+```text
+gugu tree --depth 0              # app
+gugu tree --workspace --depth 0  # app、core
+gugu tree -p core --depth 0      # core
+```
+
+`--depth 0` 只显示顶层包。在根运行 `gugu tree --depth 1`，仍会在 `app` 下看到直接依赖 `core`。在 `core/` 里执行 `gugu tree --depth 0` 则只显示 `core`：从成员目录启动时，默认选当前成员，不使用根的 `default-members`。
+
+如果没有设置 `default-members`，从根启动时，像 `123-team` 这样只管理成员的工作区默认选全部成员；如果根清单也有 `[package]`，默认只选根包。显式传 `-p` 或 `--workspace` 会覆盖默认选择，后者也会选入根包。
+
 ## 按需启用依赖
 
 沿用上面的 `123-team`，在工作区根给 `app` 加一个可选的库：
