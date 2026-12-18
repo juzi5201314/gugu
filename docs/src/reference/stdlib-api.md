@@ -30,6 +30,8 @@
 
 如果两条记录只按优先级比较且优先级相同，`min(a, b)` 返回 `a`，`max(a, b)` 返回 `b`，`min_max(a, b)` 返回 `(a, b)`。这也适用于实现了 `Ord` 但没有实现 `Clone` 的记录。
 
+用 `std.cmp.Reverse[T]` 包装值可以反转比较顺序，同时用 `.value` 读取原值。若 `T` 实现了 `Clone`，`wrapped.clone()` 会调用一次载荷自己的 `clone`，返回装有克隆值的 `Reverse[T]`；直接赋值不会调用它。
+
 ## 集合：从切片构造、追加与缩短
 
 从 `std.collections` 导入 `SmallVec`。若 `data` 是 `[2, 3, 4]`，`let values = SmallVec[int, 2]::from_slice(data[..2])` 先放入 2、3，再用 `values.extend_from_slice(data[2..])` 追加 4。超过内联容量 2 时不必手动换容器。

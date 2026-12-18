@@ -8,6 +8,31 @@ fn aggregate_traits_preserve_element_implementations() {
 }
 
 #[test]
+fn reverse_clone_delegates_to_the_payload_once_without_ordering_bounds() {
+    let actual = printing::output(include_str!("fixtures/reverse_clone.gg"), &[]);
+    let text: Vec<_> = actual.into_iter().flat_map(|(_, bytes)| bytes).collect();
+    assert_eq!(text, include_bytes!("fixtures/reverse_clone.stdout"));
+}
+
+#[test]
+fn reverse_clone_requires_the_payload_to_implement_clone() {
+    let source = "use std.cmp.{Reverse}\nstruct Missing {}\nfn main() {\n    let wrapped = Reverse[Missing]::new(Missing {})\n    _ = wrapped.clone()\n}\n";
+    let compiled = Compiler::shared().compile_sema_for_test(CompileRequest::single_file(
+        "main.gg",
+        source,
+        TargetName::X86_64Linux,
+    ));
+    assert!(!compiled.is_success());
+    let errors = compiled.diagnostics().items();
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message().contains("Missing 不满足 trait Clone")),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn inferred_method_bounds_discard_only_impossible_receiver_heads() {
     let actual = printing::output(include_str!("fixtures/method_bound_heads.gg"), &[]);
     assert_eq!(actual, [(1, b"42:41:43:20\n".to_vec())]);

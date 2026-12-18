@@ -172,6 +172,8 @@ trait Ord {
 
 `BinaryHeap[T]` 在 `T: Ord + Clone` 时实现 `Clone`。克隆先保留原堆的元素快照，对每项调用一次元素的 `clone`，再用 O(len) 次比较把结果建成独立的最大堆。即使自定义克隆改变了元素的优先级，副本也按克隆后的值排序；等优先级的元素分别保留，不保证它们的弹出次序。向任一堆添加或弹出元素不改变另一堆，元素内部的共享由其 `Clone` 决定。普通赋值仍共享堆句柄。
 
+`std.cmp.Reverse[T]` 在 `T: Clone` 时实现 `Clone`。克隆恰好调用一次载荷的 `Clone`，用它返回的值构造新的反序包装，不比较载荷，也不要求 `Eq` 或 `Ord`。普通赋值仍按传值规则复制，不调用载荷的 `Clone`。
+
 `Hash` 把值的语义字段馈送给调用方选择的 hasher；相等值必须产生相同输入。`Hasher` 与 `Formatter` 都是预导入的标准库名义类型，写入方法随 `std.hash` 与 `std.fmt` 提供。`Hasher::with_seed(uint)` 创建确定性 FoldHash-fast 状态；`write_int`、`write_uint`、`write_bool`、`write_char`、`write_str`、`write_bytes` 追加规范字节流，`finish() uint` 可重复读取且不封闭后续写入。具体编码见[标准库](standard-library.md#collections-and-hash)。用户 `impl Hash` 可调用这些方法，也可通过 `self.field.hash(hasher)` 递归馈送。
 
 ```text

@@ -1,0 +1,33 @@
+//! 反序包装克隆载荷，而普通复制不执行载荷的 Clone。
+use std.cmp.{Reverse}
+use std.io.{println}
+
+struct Tracked { stamp: int, calls: &int }
+impl Clone for Tracked {
+    fn clone(self: &Self) Self {
+        *self.calls += 1
+        Tracked { stamp: self.stamp + 10, calls: self.calls }
+    }
+}
+
+fn duplicate[T: Clone](value: &T) T = Clone::clone(value)
+
+fn main() {
+    let calls = 0
+    let original = Reverse[Tracked]::new(Tracked { stamp: 7, calls: &calls })
+    let assigned = original
+    println(original.value.stamp, ":", assigned.value.stamp, ":", calls)
+
+    let cloned = original.clone()
+    println(original.value.stamp, ":", cloned.value.stamp, ":", calls)
+    cloned.value.stamp += 1
+    println(original.value.stamp, ":", cloned.value.stamp, ":", calls)
+
+    let nested = Reverse[Reverse[Tracked]]::new(original)
+    let copied = duplicate(&nested)
+    println(nested.value.value.stamp, ":", copied.value.value.stamp, ":", calls)
+
+    let low = Reverse[int]::new(3).clone()
+    let high = Reverse[int]::new(8)
+    println(low.value, ":", low > high, ":", low == Reverse[int]::new(3))
+}
