@@ -174,7 +174,14 @@ pub enum DiagnosticCode {
 
 impl fmt::Display for DiagnosticCode {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let code = match self {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl DiagnosticCode {
+    /// 返回规范的诊断编号，例如 `E0001`。
+    pub const fn as_str(self) -> &'static str {
+        match self {
             Self::SourceRead => "E0001",
             Self::MissingMain => "E0002",
             Self::MalformedSource => "E0003",
@@ -243,13 +250,10 @@ impl fmt::Display for DiagnosticCode {
             Self::NonSnakeCase => "E0066",
             Self::NonUpperCamelCase => "E0067",
             Self::NonScreamingCase => "E0068",
-        };
-        formatter.write_str(code)
+        }
     }
-}
 
-impl DiagnosticCode {
-    /// 全部诊断代码，顺序与枚举声明一致（当前即 `code()` 的稳定升序）。
+    /// 全部诊断代码，顺序与枚举声明一致（当前即 [`Self::as_str`] 的稳定升序）。
     ///
     /// 新增 variant 必须同时补本表与 [`Self::index`]；`index` 是不带通配分支的穷尽匹配，
     /// 漏项会让测试构建直接编译失败，这是覆盖闸门的编译期半边。

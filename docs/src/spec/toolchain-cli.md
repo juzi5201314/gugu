@@ -361,7 +361,7 @@ API 页面只列出当前配置启用的结构体和 union 公共字段、枚举
 
 ### `gugu explain <code>`
 
-解释诊断码或 lint 名。每个已登记诊断码和 lint 都必须提供非空的触发条件与修复建议；编译器内部不变量错误应指引用户报告最小复现。查询不区分大小写。`gugu help explain` 和 `gugu explain --help` 都列出支持的 lint 名及其对应诊断码：
+解释诊断码或 lint 名。每个已登记诊断码和 lint 都必须提供非空的触发条件与修复建议；编译器内部不变量错误应指引用户报告最小复现。查询忽略首尾空白和 ASCII 大小写差异，例如 `gugu explain ' e0066 '`；结果仍按目录中的登记拼写显示。`gugu help explain` 和 `gugu explain --help` 都列出支持的 lint 名及其对应诊断码：
 
 | 诊断码 | lint 名 |
 | --- | --- |

@@ -47,7 +47,7 @@ pub(crate) fn lint_help() -> String {
 
 #[derive(serde::Serialize)]
 struct Explanation {
-    code: String,
+    code: &'static str,
     name: String,
     lint: Option<&'static str>,
     description: &'static str,
@@ -56,7 +56,7 @@ struct Explanation {
 impl Explanation {
     fn registered(code: DiagnosticCode) -> Self {
         Self {
-            code: code.to_string(),
+            code: code.as_str(),
             name: format!("{code:?}"),
             lint: CODED_LINTS
                 .into_iter()
@@ -67,7 +67,7 @@ impl Explanation {
 
     fn named((name, description): (&'static str, &'static str)) -> Self {
         Self {
-            code: name.into(),
+            code: name,
             name: name.into(),
             lint: Some(name),
             description,
@@ -76,7 +76,7 @@ impl Explanation {
 
     fn title(&self) -> String {
         if self.code == self.name {
-            self.code.clone()
+            self.code.to_owned()
         } else {
             format!("{} {}", self.code, self.name)
         }
@@ -91,7 +91,7 @@ fn explain_code(query: &str) -> Option<DiagnosticCode> {
         .or_else(|| {
             DiagnosticCode::ALL
                 .into_iter()
-                .find(|code| code.to_string().eq_ignore_ascii_case(query))
+                .find(|code| code.as_str().eq_ignore_ascii_case(query))
         })
 }
 
@@ -214,6 +214,8 @@ mod tests {
     fn explain_covers_registered_codes_and_lint_aliases() {
         for code in DiagnosticCode::ALL {
             assert_eq!(explain_code(&code.to_string()), Some(code));
+            let padded = format!("\u{2003}{} \t", code.as_str().to_ascii_lowercase());
+            assert_eq!(explain_code(&padded), Some(code));
             assert!(!code.description().is_empty(), "{code} 缺少解释");
         }
         let mut root = crate::help_tree();
