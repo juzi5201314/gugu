@@ -1,0 +1,61 @@
+//! 克隆内联和迁移后的 SmallVec，不改变原句柄及其快照。
+use std.collections.{SmallVec}
+use std.io.{println}
+
+struct Item { value: int, calls: &int }
+impl Clone for Item {
+    fn clone(self: &Self) Self {
+        *self.calls = *self.calls * 10 + self.value
+        Self { value: self.value + 10, calls: self.calls }
+    }
+}
+
+fn inline_copy() int {
+    let calls = 0
+    let source = SmallVec[Item, 4]::new()
+    for n in 1..4 { source.push(Item { value: n, calls: &calls }) }
+    let alias = source
+    let original = source.iter()
+    let copy = source.clone()
+    if calls != 123 || copy.len() != 3 { return 0 }
+    let Some(tail) = alias.pop() else { return 0 }
+    if tail.value != 3 || source.len() != 2 || copy.len() != 3 { return 0 }
+    for n in 1..4 {
+        let Some(old) = original.next() else { return 0 }
+        let Some(new) = copy.get(n - 1) else { return 0 }
+        if old.value != n || new.value != 10 + n { return 0 }
+    }
+    if !copy.set(0, Item { value: 90, calls: &calls }) { return 0 }
+    let Some(first) = source.first() else { return 0 }
+    if first.value == 1 && calls == 123 { 1 } else { 0 }
+}
+
+fn spilled_copy() int {
+    let calls = 0
+    let source = SmallVec[Item, 2]::new()
+    for n in 1..5 { source.push(Item { value: n, calls: &calls }) }
+    source.truncate(2)
+    let before = source.iter()
+    let copy = source.clone()
+    if calls != 12 || copy.len() != 2 || source.len() != 2 { return 0 }
+    let Some(last) = copy.pop() else { return 0 }
+    let Some(original_last) = source.last() else { return 0 }
+    let Some(first) = copy.first() else { return 0 }
+    let Some(old_first) = before.next() else { return 0 }
+    let Some(old_last) = before.next() else { return 0 }
+    if last.value == 12 && original_last.value == 2 && first.value == 11 && old_first.value == 1 && old_last.value == 2 && calls == 12 { 1 } else { 0 }
+}
+
+fn zero_capacity_and_none() int {
+    let source = SmallVec[Option[int], 0]::new()
+    let empty = source.clone()
+    source.push(None)
+    source.push(Some(8))
+    let copy = source.clone()
+    if !empty.is_empty() || copy.pop() != Some(Some(8)) || copy.pop() != Some(None) { return 0 }
+    if copy.is_empty() && source.len() == 2 && source.get(0) == Some(None) && source.get(1) == Some(Some(8)) { 1 } else { 0 }
+}
+
+fn main() {
+    println(inline_copy(), ":", spilled_copy(), ":", zero_capacity_and_none())
+}

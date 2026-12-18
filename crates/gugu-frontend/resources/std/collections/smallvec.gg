@@ -195,6 +195,26 @@ impl[T, comptime N: int] SmallVec[T, N] {
         }
     }
 }
+impl[T: Clone, comptime N: int] Clone for SmallVec[T, N] {
+    fn clone(self: &Self) Self {
+        let length = self.len()
+        let heap = self.state.heap
+        let copy = Self::new()
+        if let Some(values) = heap {
+            copy.state.heap = Some(values.clone())
+        } else {
+            // 在调用用户的 clone 前保存所有活动内联槽，不借用原槽读取后续元素。
+            for i in 0..length { copy.state.slots[i] = self.state.slots[i] }
+            for i in 0..length {
+                if let Some(value) = copy.state.slots[i] {
+                    copy.state.slots[i] = Some(value.clone())
+                }
+            }
+        }
+        copy.state.length = length
+        copy
+    }
+}
 impl[T: Eq, comptime N: int] SmallVec[T, N] {
     /// 从头到尾比较，第一次相等时停止。
     pub fn contains(self: &Self, value: &T) bool =

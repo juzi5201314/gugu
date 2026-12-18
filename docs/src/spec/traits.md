@@ -168,7 +168,7 @@ trait Ord {
 
 内建元组和数组比较递归比较元素：Eq 要求所有元素相等，Ord 按元素顺序作词典序比较，以第一个不等元素决定结果；空元组和空数组相等。Option、Result 先按变体声明顺序比较变体，同变体再按载荷字段顺序比较。嵌套 string 比较文本内容，而非 backing 地址。上述规则同样适用于泛型 trait 调用和集合键，不依赖聚合的大小、ABI 车道或存储地址。
 
-`Option`、`Result`、数组和元组的 `Clone` 逐元素调用对应实现并保留变体或形状，包含用户自定义实现；不能用浅复制替代元素的 `clone`。`Vec[T]` 的 `Clone` 先取得元素快照，再按下标从小到大各调用一次 `T.clone`，创建独立集合。`Deque[T]` 从队首到队尾采用同一规则。即使元素的 `clone` 通过别名修改原集合，仍以克隆开始时的序列为准。`Vec` 的 `Eq` 按长度与元素序列比较。`Vec` 的 `Print` 与 `Debug` 都要求 `T: Debug`，使用 `[元素, ...]` 的结构化表示；嵌套集合遵守同一约束。缺少元素实现时，诊断指出具体元素类型和缺少的 trait。方法调用与 UFCS 接收者在当前引用层没有匹配实现时继续自动解引用；只有匹配的实现缺少约束时才报告该约束错误。
+`Option`、`Result`、数组和元组的 `Clone` 逐元素调用对应实现并保留变体或形状，包含用户自定义实现；不能用浅复制替代元素的 `clone`。`Vec[T]` 和 `SmallVec[T, N]` 的 `Clone` 先取得元素快照，再按下标从小到大各调用一次 `T.clone`，创建独立集合。`Deque[T]` 从队首到队尾采用同一规则。即使元素的 `clone` 通过别名修改原集合，仍以克隆开始时的序列为准。`Vec` 的 `Eq` 按长度与元素序列比较。`Vec` 的 `Print` 与 `Debug` 都要求 `T: Debug`，使用 `[元素, ...]` 的结构化表示；嵌套集合遵守同一约束。缺少元素实现时，诊断指出具体元素类型和缺少的 trait。方法调用与 UFCS 接收者在当前引用层没有匹配实现时继续自动解引用；只有匹配的实现缺少约束时才报告该约束错误。
 
 `Hash` 把值的语义字段馈送给调用方选择的 hasher；相等值必须产生相同输入。`Hasher` 与 `Formatter` 都是预导入的标准库名义类型，写入方法随 `std.hash` 与 `std.fmt` 提供。`Hasher::with_seed(uint)` 创建确定性 FoldHash-fast 状态；`write_int`、`write_uint`、`write_bool`、`write_char`、`write_str`、`write_bytes` 追加规范字节流，`finish() uint` 可重复读取且不封闭后续写入。具体编码见[标准库](standard-library.md#collections-and-hash)。用户 `impl Hash` 可调用这些方法，也可通过 `self.field.hash(hasher)` 递归馈送。
 

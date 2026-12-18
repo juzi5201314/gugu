@@ -636,6 +636,8 @@ Vec、Deque、BinaryHeap、LinkedList、BitSet、SmallVec 和全部 Map/Set 都�
 
 `SmallVec.resize(n, value)` 与 `Vec.resize` 一样，缩短时只保留前缀，增长时按传值规则填充新位置；负长度会 panic。填充值实参只求值一次，不要求元素实现 `Clone`。增长到恰好 N 时仍能使用内联槽；已迁移的集合即使缩回 N 以内，也不再迁回内联存储。
 
+当 `T: Clone` 时，`SmallVec[T, N].clone()` 先保存调用时的活动元素，再按下标顺序各调用一次元素的 `clone`，返回独立的集合。内联的源集合产生内联副本，已经迁移到堆上的源集合产生带独立堆存储的副本，即使此时的长度已不超过 N。普通赋值仍只复制共享句柄。
+
 `SmallVec[T, N]::from_slice(values)` 依次复制切片元素，`extend_from_slice(values)` 追加到当前集合。两者与 Vec 遵循相同的传值规则，不保存源槽；元素本身是引用或共享句柄时仍保留它们的指向。空切片不引起迁移。一次追加超过 N 时保留原有前缀；迁移后即使截短到 N 以下，后续追加也继续使用堆存储。
 
 Map 的普通读取返回 value 的语义副本，不公开会因 rehash、树旋转或紧凑化而失效的普通 `&K` / `&V`：

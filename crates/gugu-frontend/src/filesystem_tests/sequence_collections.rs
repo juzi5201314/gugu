@@ -362,6 +362,19 @@ fn vec_and_smallvec_truncate_shared_contents_but_not_existing_snapshots() {
 }
 
 #[test]
+fn smallvec_clone_copies_active_items_in_inline_and_spilled_states() {
+    check_iterator_cases(
+        include_str!("fixtures/smallvec_clone.gg"),
+        &[
+            ("inline_copy", 1),
+            ("spilled_copy", 1),
+            ("zero_capacity_and_none", 1),
+        ],
+        &[],
+    );
+}
+
+#[test]
 fn smallvec_slice_appends_preserve_partial_inline_prefixes_and_snapshots() {
     check_iterator_cases(
         include_str!("fixtures/smallvec_slices.gg"),
