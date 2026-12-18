@@ -104,6 +104,28 @@ gugu bench --test basic   # 只运行 tests/basic.gg 里的基准，不运行其
 
 ## 文档测试
 
-`///` 与 `//!` 里的 ```` ```gugu ```` 围栏块在测试构建中编译为测试并运行；标为 `ignore` 的块不跑。文档测试失败时，报告会指向源文件中的文档块。
+把公开函数的用法写进 `///` 注释，就能让 `gugu test` 验证这个例子。比如在 `src/lib.gg` 里写：
+
+```gugu-test
+//! 页码工具。
+
+/// 返回下一页的页码。
+/// ```gugu
+/// std.test.assert_eq(next_page(1), 2)
+/// std.test.assert_eq(next_page(5), 6)
+/// ```
+pub fn next_page(page: int) int = page + 1
+```
+
+在包根目录执行：
+
+```text
+gugu test --lib -- --list doctest:
+gugu test --lib -- doctest:
+```
+
+第一条只列出库里名称包含 `doctest:` 的用例；第二条运行它们。这里两个断言写在同一个围栏里，所以摘要是 `1 passed`。只想运行其中一段时，从当前 `--list` 输出复制完整名称，传给 `--exact`；移动注释后，名称里的行号可能变化。
+
+`//!` 模块文档也能写同样的围栏。开栏可以不带语言名，或写 `gugu`。写 `ignore` 则只展示、不编译，因此和仍须编译的 `#[ignore]` 测试不同。文档测试失败时，报告会指向源码中的文档围栏。
 
 本仓库自身用 `cargo nextest run --workspace` 跑 Rust 侧回归；bench 均为 `harness = false` 的手工验收，不进默认套件，见[性能与延迟门禁](../internals/performance.md)。

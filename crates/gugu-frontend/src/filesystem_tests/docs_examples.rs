@@ -272,6 +272,9 @@ doc_example_groups! {
         "guide/ffi-unsafe.md": 1..=2;
         "guide/testing.md": 1..=1;
     }
+    guide_doctest {
+        "guide/testing.md": 2..=2;
+    }
     guide_getting_started {
         "guide/getting-started.md": 1..=3;
     }
