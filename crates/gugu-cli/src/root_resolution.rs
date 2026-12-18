@@ -238,9 +238,15 @@ required-features = ["testing"]
         assert_eq!(view.features(TargetKind::Lib), ["default"]);
         assert_eq!(view.features(TargetKind::Test), ["default", "testing"]);
         assert_eq!(view.features(TargetKind::Build), ["default", "host"]);
-        assert!(
+        assert_eq!(
             view.targets(&TargetSelection::Bin(Some("tool".into())))
-                .is_err()
+                .unwrap_err(),
+            ProjectError::TargetRequiresFeatures {
+                package: "core".to_owned(),
+                kind: TargetKind::Bin,
+                name: "tool".to_owned(),
+                missing: vec!["testing".to_owned()],
+            }
         );
         let all = view.targets(&TargetSelection::All).unwrap();
         assert!(all.iter().any(|target| target.name() == "suite"));

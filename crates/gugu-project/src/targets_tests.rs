@@ -340,6 +340,115 @@ fn required_features_gate_default_build_and_all_selections() {
     ));
 }
 
+fn feature_gated_package(directory: &TempDir) -> Project {
+    let root = package(
+        directory,
+        "featured",
+        r#"
+[package]
+name = "featured"
+owner = "acme"
+auto-bins = false
+
+[features]
+cli = []
+trace = []
+unrelated = []
+
+[[bin]]
+name = "tool"
+path = "src/tool.gg"
+required-features = ["trace", "cli", "trace"]
+
+[[example]]
+name = "tool"
+path = "src/example.gg"
+"#,
+        &[
+            ("src/tool.gg", "fn main() {}"),
+            ("src/example.gg", "fn main() {}"),
+        ],
+    );
+    Project::discover(&root).unwrap()
+}
+
+#[test]
+fn named_target_reports_only_missing_features() {
+    let directory = TempDir::new().unwrap();
+    let project = feature_gated_package(&directory);
+    let package = project.current_package().unwrap();
+    let selected = TargetSelection::Bin(Some("tool".to_owned()));
+    for (enabled, missing) in [
+        (&[][..], &["cli", "trace"][..]),
+        (&["trace", "unrelated"][..], &["cli"][..]),
+        (&["cli"][..], &["trace"][..]),
+    ] {
+        let enabled = enabled
+            .iter()
+            .copied()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let error = package.select_targets_in(&selected, &enabled).unwrap_err();
+        assert_eq!(
+            error,
+            ProjectError::TargetRequiresFeatures {
+                package: "acme/featured".to_owned(),
+                kind: TargetKind::Bin,
+                name: "tool".to_owned(),
+                missing: missing.iter().copied().map(str::to_owned).collect(),
+            }
+        );
+    }
+    let error = package.select_targets(&selected).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "package `acme/featured` 的 bin target `tool` 缺少所需 feature：`cli`, `trace`"
+    );
+    let both = ["trace".to_owned(), "cli".to_owned()];
+    assert_eq!(
+        package.select_targets_in(&selected, &both).unwrap()[0].name(),
+        "tool"
+    );
+}
+
+#[test]
+fn absent_and_collective_targets_keep_their_selection_behavior() {
+    let directory = TempDir::new().unwrap();
+    let project = feature_gated_package(&directory);
+    let package = project.current_package().unwrap();
+    for (selection, kind, name) in [
+        (
+            TargetSelection::Bin(Some("absent".to_owned())),
+            TargetKind::Bin,
+            Some("absent"),
+        ),
+        (TargetSelection::Bin(None), TargetKind::Bin, None),
+        (
+            TargetSelection::Test(Some("tool".to_owned())),
+            TargetKind::Test,
+            Some("tool"),
+        ),
+    ] {
+        assert_eq!(
+            package.select_targets(&selection).unwrap_err(),
+            ProjectError::TargetSelection {
+                package: "acme/featured".to_owned(),
+                kind,
+                name: name.map(str::to_owned),
+            }
+        );
+    }
+    assert_eq!(
+        package
+            .select_targets(&TargetSelection::All)
+            .unwrap()
+            .into_iter()
+            .map(|target| target.kind())
+            .collect::<Vec<_>>(),
+        [TargetKind::Example]
+    );
+}
+
 #[test]
 fn autodiscovery_ignores_hidden_and_output_directories_but_keeps_target_files() {
     let root = TempDir::new().expect("tempdir");

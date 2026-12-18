@@ -48,7 +48,7 @@ pub enum ProjectError {
         /// 请求的 package 名称。
         requested: String,
     },
-    /// target 选择不存在。
+    /// 没有符合选择条件的 target。
     TargetSelection {
         /// 所属 package。
         package: String,
@@ -56,6 +56,17 @@ pub enum ProjectError {
         kind: TargetKind,
         /// 请求的 target 名称。
         name: Option<String>,
+    },
+    /// 显式点名的 target 存在，但未启用它要求的 feature。
+    TargetRequiresFeatures {
+        /// 所属 package。
+        package: String,
+        /// 请求的 target 种类。
+        kind: TargetKind,
+        /// 请求的 target 名称。
+        name: String,
+        /// 尚未启用的 feature。
+        missing: Vec<String>,
     },
     /// 启用了 package 未声明的 feature。
     UnknownFeature {
@@ -133,6 +144,24 @@ impl fmt::Display for ProjectError {
                 ),
                 None => write!(formatter, "package `{package}` 没有 {kind} target"),
             },
+            Self::TargetRequiresFeatures {
+                package,
+                kind,
+                name,
+                missing,
+            } => {
+                write!(
+                    formatter,
+                    "package `{package}` 的 {kind} target `{name}` 缺少所需 feature："
+                )?;
+                for (index, feature) in missing.iter().enumerate() {
+                    if index > 0 {
+                        formatter.write_str(", ")?;
+                    }
+                    write!(formatter, "`{feature}`")?;
+                }
+                Ok(())
+            }
             Self::UnknownFeature { package, feature } => {
                 write!(formatter, "package `{package}` 未声明 feature `{feature}`")
             }

@@ -115,9 +115,16 @@ impl Target {
 
     /// 判断该 target 的 required-features 是否全部被启用。
     pub fn features_enabled(&self, enabled_features: &[String]) -> bool {
+        self.missing_features(enabled_features).next().is_none()
+    }
+
+    fn missing_features<'a>(
+        &'a self,
+        enabled_features: &'a [String],
+    ) -> impl Iterator<Item = &'a String> {
         self.required_features
             .iter()
-            .all(|feature| enabled_features.iter().any(|enabled| enabled == feature))
+            .filter(move |feature| !enabled_features.contains(feature))
     }
 
     /// 判断该 target 是否只属于 host graph。
@@ -301,13 +308,25 @@ impl Package {
         name: Option<&str>,
         enabled_features: &[String],
     ) -> Result<Vec<&Target>, ProjectError> {
-        let targets = self
+        let mut matching = self
             .targets
             .iter()
-            .filter(|target| target.kind == kind && name.is_none_or(|name| target.name == name))
+            .filter(|target| target.kind == kind && name.is_none_or(|name| target.name == name));
+        let targets = matching
+            .clone()
             .filter(|target| target.features_enabled(enabled_features))
             .collect::<Vec<_>>();
         if targets.is_empty() {
+            if let Some(name) = name
+                && let Some(target) = matching.next()
+            {
+                return Err(ProjectError::TargetRequiresFeatures {
+                    package: self.package_name(),
+                    kind,
+                    name: name.to_owned(),
+                    missing: target.missing_features(enabled_features).cloned().collect(),
+                });
+            }
             return Err(ProjectError::TargetSelection {
                 package: self.package_name(),
                 kind,
