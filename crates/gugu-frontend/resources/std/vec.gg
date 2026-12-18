@@ -592,6 +592,10 @@ impl[T] IntoIter for Vec[T] {
     fn into_iter(self: Self) VecIter[T] = self.iter()
 }
 
+impl[T] Default for Vec[T] {
+    fn default() Self = Self::new()
+}
+
 impl[T: Clone] Clone for Vec[T] {
     fn clone(self: &Self) Self {
         // 元素的 clone 可能通过别名修改原集合，在首次调用前保留整个快照。

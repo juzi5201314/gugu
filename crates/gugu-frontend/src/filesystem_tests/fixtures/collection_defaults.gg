@@ -1,0 +1,52 @@
+//! 独立的空集合不需要元素自己构造默认值。
+use std.collections.{Deque, SmallVec}
+use std.io.{println}
+
+struct Entry { value: int }
+fn fresh[T: Default]() T = T::default()
+
+fn vector_defaults_are_independent() int {
+    let left = Vec[Entry]::default()
+    let right: Vec[Entry] = fresh()
+    let alias = left
+    if !left.is_empty() || !right.is_empty() { return 0 }
+    alias.push(Entry { value: 8 })
+    if left.len() != 1 || !right.is_empty() { return 0 }
+    let Some(only) = left.first() else { return 0 }
+    right.push(Entry { value: 9 })
+    let Some(independent) = right.pop() else { return 0 }
+    if only.value == 8 && independent.value == 9 && alias.len() == 1 && right.is_empty() { 1 } else { 0 }
+}
+
+fn deque_defaults_are_independent() int {
+    let front: Deque[Entry] = Default::default()
+    let back = Deque[Entry]::default()
+    if !front.is_empty() || !back.is_empty() { return 0 }
+    front.push_front(Entry { value: 3 })
+    front.push_back(Entry { value: 4 })
+    if !back.is_empty() || front.len() != 2 { return 0 }
+    back.push_back(Entry { value: 7 })
+    let Some(first) = front.pop_front() else { return 0 }
+    let Some(other) = back.pop_back() else { return 0 }
+    let Some(last) = front.pop_back() else { return 0 }
+    if first.value == 3 && last.value == 4 && other.value == 7 && front.is_empty() && back.is_empty() { 1 } else { 0 }
+}
+
+fn smallvec_defaults_keep_their_capacity_type() int {
+    let inline = SmallVec[Entry, 2]::default()
+    let second: SmallVec[Entry, 2] = fresh()
+    let zero = SmallVec[Entry, 0]::default()
+    if !inline.is_empty() || !second.is_empty() || !zero.is_empty() { return 0 }
+    inline.push(Entry { value: 6 })
+    inline.push(Entry { value: 7 })
+    zero.push(Entry { value: 9 })
+    if inline.len() != 2 || !second.is_empty() || zero.len() != 1 { return 0 }
+    let Some(first) = inline.first() else { return 0 }
+    let Some(last) = inline.last() else { return 0 }
+    let Some(spilled) = zero.pop() else { return 0 }
+    if first.value == 6 && last.value == 7 && spilled.value == 9 && zero.is_empty() { 1 } else { 0 }
+}
+
+fn main() {
+    println(vector_defaults_are_independent(), ":", deque_defaults_are_independent(), ":", smallvec_defaults_keep_their_capacity_type())
+}

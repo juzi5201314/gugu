@@ -231,6 +231,9 @@ impl[T] IntoIter for DequeIter[T] {
     type Iter = DequeIter[T]
     fn into_iter(self: Self) DequeIter[T] = self
 }
+impl[T] Default for Deque[T] {
+    fn default() Self = Self::new()
+}
 impl[T: Clone] Clone for Deque[T] {
     fn clone(self: &Self) Self {
         // 两半都在首次调用元素的 clone 前封存；仍按队首到队尾克隆。

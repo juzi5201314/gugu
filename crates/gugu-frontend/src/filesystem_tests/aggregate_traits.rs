@@ -74,6 +74,12 @@ fn tuple_defaults_call_nested_element_implementations_in_order() {
 }
 
 #[test]
+fn default_sequence_collections_are_empty_and_independent_without_default_items() {
+    let actual = printing::output(include_str!("fixtures/collection_defaults.gg"), &[]);
+    assert_eq!(actual, [(1, b"1:1:1\n".to_vec())]);
+}
+
+#[test]
 fn default_requires_element_evidence_and_rejects_user_overrides() {
     for (source, code, message) in [
         (
