@@ -23,6 +23,11 @@ fn seconds_f32(seconds: uint, nanoseconds: u32) f32 =
 
 fn checked_units() bool {
     let top = ~uint(0)
+    if Duration::checked_from_nanos(u128(top) - 1) != Some(Duration::from_nanos(top - 1)) { return false }
+    if Duration::checked_from_nanos(u128(top)) != Some(Duration::from_nanos(top)) { return false }
+    if Duration::checked_from_nanos(u128(top) + 1) != Some(Duration::new(18446744073, 709551616)) { return false }
+    let before_last_second = Duration::new(top - 1, 999999999)
+    if Duration::checked_from_nanos(before_last_second.as_nanos() + 1) != Some(Duration::from_secs(top)) { return false }
     let max = Duration::new(top, 999999999)
     if Duration::checked_from_nanos(max.as_nanos()) != Some(max) { return false }
     if Duration::checked_from_micros(max.as_micros()) != Some(Duration::new(top, 999999000)) { return false }

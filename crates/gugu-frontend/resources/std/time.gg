@@ -66,11 +66,15 @@ impl Duration {
     /// 从总微秒数构造，超过最大可表示时长返回 None。
     pub fn checked_from_micros(micros: u128) Option[Self] =
         Self::checked_from_nanos(micros.checked_mul(1000)?)
-    /// 从总纳秒数构造；完整覆盖 as_nanos 的值域，不先收窄到 uint。
+    /// 从总纳秒数构造；完整覆盖 as_nanos 的值域，不截断输入。
     pub fn checked_from_nanos(nanos: u128) Option[Self] {
-        let seconds = nanos / 1000000000
-        if seconds > u128(~uint(0)) { return None }
-        Some(Self { seconds: uint(seconds), nanoseconds: uint(nanos % 1000000000) })
+        let max_seconds = u128(~uint(0))
+        if nanos <= max_seconds { return Some(Self::from_nanos(uint(nanos))) }
+        let scale = u128(1000000000)
+        if nanos > max_seconds * scale + (scale - 1) { return None }
+        let seconds = nanos / scale
+        // 乘积不超过原纳秒数，直接从商求出秒内余量，无需再做一次宽除法。
+        Some(Self { seconds: uint(seconds), nanoseconds: uint(nanos - seconds * scale) })
     }
     /// 按非负整数倍缩放，超过最大可表示时长返回 None。
     pub fn checked_mul(self: &Self, factor: uint) Option[Self] {
