@@ -5,6 +5,8 @@
 pub(super) enum Mode {
     /// 完整编译；无 `fn main` 的声明片段补空入口。
     Compile,
+    /// 为单文件示例生成 bench harness，只编译，不运行测量。
+    Bench,
     /// 只要求语法合法：语言/标准库自身声明的展示或刻意不完整的骨架。
     Parse,
     /// 已知实现缺口：必须带该诊断片段失败，修好后标注必须同步删掉。
@@ -118,6 +120,7 @@ fn context<'a>(before: &[&'a str]) -> (Option<&'a str>, Option<String>) {
 fn mode(marker: Option<&str>, index: usize) -> Mode {
     match marker {
         None => Mode::Compile,
+        Some("bench") => Mode::Bench,
         Some("parse") => Mode::Parse,
         Some(text) => match text.strip_prefix("gap ") {
             Some(message) => Mode::Gap(message.trim().to_owned()),

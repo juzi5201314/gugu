@@ -1,6 +1,6 @@
 # 测试
 
-本章用一个翻页函数演示如何验证返回值、检查预期的 panic，以及只运行某个测试。完整规则见[测试规范](../spec/testing.md)。
+本章用一个翻页函数演示如何验证返回值、检查预期的 panic，以及只运行某个测试。最后用两个数组操作演示如何测量性能。完整规则见[测试规范](../spec/testing.md)。
 
 ## 写测试
 
@@ -130,4 +130,54 @@ gugu test --lib -- doctest:
 
 `//!` 模块文档也能写同样的围栏。开栏可以不带语言名，或写 `gugu`。写 `ignore` 则只展示、不编译，因此和仍须编译的 `#[ignore]` 测试不同。文档测试失败时，报告会指向源码中的文档围栏。
 
-本仓库自身用 `cargo nextest run --workspace` 跑 Rust 侧回归；bench 均为 `harness = false` 的手工验收，不进默认套件，见[性能与延迟门禁](../internals/performance.md)。
+## 写并运行基准 {#write-benchmark}
+
+在包根目录添加 `benches/array_ops.gg`。文件名是 bench 目标名 `array_ops`；`#[bench]` 标记要测量的函数，内建运行器提供入口，不用写 `main`。
+
+<!-- docs-example: bench -->
+```gugu
+//! 两个固定输入的数组操作。
+use std.test.{Bencher, black_box}
+
+fn sum(values: &[int]) int {
+    let total = 0
+    for value in values { total += value }
+    total
+}
+
+#[bench]
+fn sum_four(b: &Bencher) {
+    let values = [1, 2, 3, 4]
+    b.iter(fn() {
+        let input = black_box(values)
+        _ = black_box(sum(&input))
+    })
+}
+
+fn prepare() [int; 4] = [1, 2, 3, 4]
+
+fn swap_ends(input: [int; 4]) {
+    let values = black_box(input)
+    let first = values[0]
+    values[0] = values[3]
+    values[3] = first
+    _ = black_box(values)
+}
+
+#[bench]
+fn swap_four(b: &Bencher) {
+    b.iter_batched(prepare, swap_ends)
+}
+```
+
+```text
+gugu bench -q --bench array_ops -- --list
+gugu bench -q --bench array_ops -- --exact array_ops.sum_four
+gugu bench -q --bench array_ops -- --exact array_ops.swap_four
+```
+
+第一条编译并列出 `array_ops.sum_four` 和 `array_ops.swap_four`，不会预热或计时。后两条每次只测一项：`--bench array_ops` 选择文件，`--` 后的 `--exact` 匹配运行器列出的完整函数名。去掉筛选可以测量该目标里的两项。成功测量会显示样本数、迭代数和每次迭代的中位纳秒数；不要把某次的耗时写进测试断言。
+
+`iter` 只计回调的时间，适合反复读同一份输入。`iter_batched` 在计时外为每次迭代调用 `prepare`，只计 `swap_ends`；这样每次交换都从同一组值开始，不会沿用上次修改后的输入。每个基准只调用一次 `iter` 或 `iter_batched`。用 `black_box` 隔开输入和结果，避免这个短示例被计算成常量。对比前后版本时保持输入和编译选项一致。更多细节见[基准规范](../spec/testing.md#benchmark-harness)。
+
+本仓库自身用 `cargo nextest run --workspace` 跑 Rust 侧回归。Rust 侧的性能基准是 `harness = false` 的 Cargo bench，需手工运行，不进默认套件，见[性能与延迟门禁](../internals/performance.md)。

@@ -158,7 +158,7 @@ fn inc(i: int) int = i + 1
 
 失败报告至少包含测试身份、失败类别、主源位置和可用的 `Panic`/`Print` 内容。测试进程最终退出码：所有实际执行的测试成功为 0，只要一个失败或运行器自身初始化失败即非 0；忽略和零匹配不算失败。
 
-## Benchmark Harness
+## Benchmark Harness {#benchmark-harness}
 
 benchmark 构建在 `cfg(bench)` 为真时收集所选 target 的 `#[bench]` 函数；普通构建与 test 域中这些项不存在。显式选择 `--bench <name>` 与默认发现 `benches/` 使用相同的 benchmark 域；生成入口只运行 benchmark runner，不输出 test runner 的零用例摘要。函数签名必须恰好为：
 
@@ -183,6 +183,8 @@ fn black_box[T](value: T) T
 ```
 
 `iter` 在预热后自适应选择每个样本的迭代次数；只统计 `f` 的执行。`iter_batched` 在每次测量外调用 setup，并只统计使用新值的 `f`，避免准备过程污染结果。`bytes(n)` 设置每次迭代处理的非负字节数，用于报告吞吐；重复设置覆盖前值。`black_box` 阻止编译器基于值内容删除或常量折叠穿过该点，但不是内存 fence 或同步原语。
+
+`iter_batched` 每次把本轮 `setup` 的返回值交给 `f`，不会替它复制或重置可变句柄。若操作会修改共享对象且每轮需要相同初态，须在 `setup` 中准备独立对象。参见[编写并运行基准](../guide/testing.md#write-benchmark)。
 
 运行器至少报告 benchmark 身份、样本数、每样本迭代数、中位数纳秒/迭代以及最小/最大样本。预热时长、样本数和统计扩展可以由工具选择并通过命令行覆盖；这些测量值不是语言确定性的一部分。Benchmark 默认串行执行，只有显式并行选项才能并发，以避免普通命令引入竞争噪声。
 

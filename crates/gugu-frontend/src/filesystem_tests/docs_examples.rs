@@ -5,6 +5,8 @@
 //!
 //! - 无标注：编译至已验证 LIR。无 `fn main` 的声明片段补空入口。`gugu-test` 在普通域
 //!   编译同一源码（`#[test]` 项在 bin 域是普通函数），域语义由 spec/testing.md 负责。
+//! - `<!-- docs-example: bench -->`：在 bench 域编译单文件示例，要求收集至少一个
+//!   基准，不补 `main`，也不运行测量或对照计时输出。
 //! - `<!-- docs-example: parse -->`：只要求语法合法，用于语言/标准库自身声明的
 //!   展示（预导入 trait、lang item）与刻意省略上下文的骨架。
 //! - `<!-- docs-example: gap 诊断片段 -->`：已知实现缺口，必须仍以该诊断失败；
@@ -102,6 +104,7 @@ fn check(relative: &str, range: RangeInclusive<usize>) {
             block.ordinal, block.line
         );
         match &block.mode {
+            Mode::Bench => check_bench(&at, block),
             Mode::Parse => {
                 if let Err(error) = format_source("docs_example.gg", &block.code) {
                     panic!("{at} 语法错误: {error:?}");
@@ -134,6 +137,26 @@ fn check(relative: &str, range: RangeInclusive<usize>) {
             },
         }
     }
+}
+
+fn check_bench(at: &str, block: &Block) {
+    assert!(
+        block.file.is_none() && block.output.is_none(),
+        "{at} 的 bench 标注只用于无预期输出的单文件示例"
+    );
+    let output = Compiler::shared().compile_to_lir(CompileRequest::single_file_bench(
+        "bench.gg",
+        &block.code,
+        TargetName::X86_64Linux,
+    ));
+    run(at, block, &output);
+    let harness = Harness::new(&output);
+    assert!(
+        harness.names.values().any(|&(path, name)| {
+            path == "__gugu_harness.gg" && name.starts_with("__gugu_bwrap_")
+        }),
+        "{at} 没有收集到 #[bench]"
+    );
 }
 
 fn compile_single(block: &Block) -> Compilation {
@@ -274,6 +297,9 @@ doc_example_groups! {
     }
     guide_doctest {
         "guide/testing.md": 2..=2;
+    }
+    guide_benchmarks {
+        "guide/testing.md": 3..=3;
     }
     guide_getting_started {
         "guide/getting-started.md": 1..=3;
