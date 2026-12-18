@@ -1,4 +1,5 @@
 use gugu_base::hash::hash_domain;
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// 影响编译 action 身份的完整输入集合。
@@ -261,12 +262,14 @@ fn input_digest(bytes: &[u8]) -> [u8; 32] {
 }
 
 fn encode_bytes(output: &mut Vec<u8>, bytes: &[u8]) {
-    output.extend_from_slice(
-        &u64::try_from(bytes.len())
-            .expect("input length fits u64")
-            .to_le_bytes(),
-    );
+    output.extend_from_slice(&input_length_prefix(bytes.len()));
     output.extend_from_slice(bytes);
+}
+
+fn input_length_prefix(len: usize) -> [u8; 8] {
+    u64::try_from(len)
+        .expect("input length fits u64")
+        .to_le_bytes()
 }
 
 fn encode_string(output: &mut Vec<u8>, value: &str) {
@@ -280,7 +283,7 @@ fn encode_strings(output: &mut Vec<u8>, values: &BTreeSet<String>) {
             .to_le_bytes(),
     );
     let mut keys = values.iter().collect::<Vec<_>>();
-    keys.sort_by_key(|value| encoded_key(value));
+    keys.sort_by(|left, right| compare_encoded_keys(left, right));
     for value in keys {
         encode_string(output, value);
     }
@@ -292,11 +295,11 @@ fn encode_digest_map(output: &mut Vec<u8>, values: &BTreeMap<String, [u8; 32]>) 
             .expect("map length fits u64")
             .to_le_bytes(),
     );
-    let mut keys = values.keys().collect::<Vec<_>>();
-    keys.sort_by_key(|key| encoded_key(key));
-    for key in keys {
+    let mut entries = values.iter().collect::<Vec<_>>();
+    entries.sort_by(|(left, _), (right, _)| compare_encoded_keys(left, right));
+    for (key, value) in entries {
         encode_string(output, key);
-        output.extend_from_slice(&values[key]);
+        output.extend_from_slice(value);
     }
 }
 
@@ -306,18 +309,22 @@ fn encode_string_map(output: &mut Vec<u8>, values: &BTreeMap<String, String>) {
             .expect("map length fits u64")
             .to_le_bytes(),
     );
-    let mut keys = values.keys().collect::<Vec<_>>();
-    keys.sort_by_key(|key| encoded_key(key));
-    for key in keys {
+    let mut entries = values.iter().collect::<Vec<_>>();
+    entries.sort_by(|(left, _), (right, _)| compare_encoded_keys(left, right));
+    for (key, value) in entries {
         encode_string(output, key);
-        encode_string(output, &values[key]);
+        encode_string(output, value);
     }
 }
 
-fn encoded_key(value: &str) -> Vec<u8> {
-    let mut encoded = Vec::new();
-    encode_string(&mut encoded, value);
-    encoded
+fn compare_encoded_keys(left: &str, right: &str) -> Ordering {
+    // 把已编码的小端长度前缀读成大端整数，数值顺序就是原字节的词典序。
+    // 例如 256 的前缀以 00 开头，必须排在以 01 开头的 1 之前。
+    let left_prefix = u64::from_be_bytes(input_length_prefix(left.len()));
+    let right_prefix = u64::from_be_bytes(input_length_prefix(right.len()));
+    left_prefix
+        .cmp(&right_prefix)
+        .then_with(|| left.as_bytes().cmp(right.as_bytes()))
 }
 
 fn hex_encode(bytes: &[u8]) -> String {
@@ -328,4 +335,65 @@ fn hex_encode(bytes: &[u8]) -> String {
         output.push(char::from(HEX[usize::from(byte & 0x0f)]));
     }
     output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn action_collections_keep_length_prefixed_key_byte_order() {
+        let keys: BTreeSet<_> = [
+            "a".to_owned(),
+            "ab".to_owned(),
+            "é".to_owned(),
+            "中".to_owned(),
+            "🍊".to_owned(),
+            "a".repeat(255),
+            "b".repeat(256),
+            "c".repeat(257),
+            "d".repeat(512),
+        ]
+        .into_iter()
+        .collect();
+        let digests: BTreeMap<_, _> = keys
+            .iter()
+            .enumerate()
+            .map(|(index, key)| (key.clone(), [index as u8; 32]))
+            .collect();
+        let strings: BTreeMap<_, _> = keys
+            .iter()
+            .enumerate()
+            .map(|(index, key)| (key.clone(), format!("value-{index}")))
+            .collect();
+        let mut ordered: Vec<_> = keys
+            .iter()
+            .map(|key| {
+                let mut bytes = Vec::new();
+                encode_string(&mut bytes, key);
+                (bytes, key)
+            })
+            .collect();
+        ordered.sort_by(|(left, _), (right, _)| left.cmp(right));
+        assert_eq!(ordered[0].1.len(), 256);
+        assert_eq!(ordered[1].1.len(), 512);
+
+        let header = (keys.len() as u64).to_le_bytes();
+        let [mut names, mut digest_map, mut string_map] = [header; 3].map(Vec::from);
+        for (encoded, key) in ordered {
+            names.extend_from_slice(&encoded);
+            digest_map.extend_from_slice(&encoded);
+            digest_map.extend_from_slice(&digests[key]);
+            string_map.extend_from_slice(&encoded);
+            encode_string(&mut string_map, &strings[key]);
+        }
+        let [mut actual_names, mut actual_digests, mut actual_strings] =
+            std::array::from_fn(|_| Vec::new());
+        encode_strings(&mut actual_names, &keys);
+        encode_digest_map(&mut actual_digests, &digests);
+        encode_string_map(&mut actual_strings, &strings);
+        assert_eq!(actual_names, names);
+        assert_eq!(actual_digests, digest_map);
+        assert_eq!(actual_strings, string_map);
+    }
 }
