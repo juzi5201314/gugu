@@ -24,8 +24,12 @@ use std::{collections::BTreeSet, fs, ops::RangeInclusive, path::PathBuf};
 use self::extract::{Block, Mode, blocks};
 use super::{harness::Harness, printing::capture};
 use crate::{
-    Compilation, CompileRequest, Compiler, Project, TargetKind, TargetName, format_source,
+    Compilation, CompileRequest, Compiler, DependencyDomain, Project, ResolveOptions, TargetKind,
+    TargetName, format_source,
 };
+
+// 这个示例需要清单中的 feature 声明，使用项目请求而非单文件请求。
+const DEFAULT_FEATURE_GUIDE: (&str, usize, usize) = ("guide/package-build.md", 3, 3);
 
 fn docs_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -261,6 +265,85 @@ fn run(at: &str, block: &Block, output: &Compilation) {
     );
 }
 
+fn compile_feature_guide(project: &Project, options: ResolveOptions) -> Compilation {
+    let package = project.current_package().expect("feature 示例 package");
+    let target = package
+        .targets()
+        .iter()
+        .find(|target| target.kind() == TargetKind::Bin)
+        .expect("feature 示例 bin");
+    let graph = project
+        .resolve_dependencies(options)
+        .expect("解析示例 feature");
+    let [root] = graph.packages.as_slice() else {
+        panic!("feature 示例不含依赖");
+    };
+    let enabled = root
+        .features
+        .get(&DependencyDomain::Normal)
+        .cloned()
+        .unwrap_or_default();
+    Compiler::shared().compile_to_lir(CompileRequest::project_target(
+        package,
+        target,
+        root.id.to_string(),
+        TargetName::X86_64Linux,
+        enabled,
+        BTreeSet::new(),
+    ))
+}
+
+#[test]
+fn guide_default_source_feature() {
+    let page = fs::read_to_string(docs_root().join(DEFAULT_FEATURE_GUIDE.0)).unwrap();
+    let section = page.split_once("{#default-source-feature}").unwrap().1;
+    let section = section.split("\n## ").next().unwrap();
+    let fenced = |open: &str| {
+        section
+            .rsplit_once(open)
+            .and_then(|(_, rest)| rest.split_once("```"))
+            .map(|(body, _)| body)
+            .expect("feature 指南缺少围栏")
+    };
+    let manifest = fenced("```toml\n");
+    let detailed = fenced("```text\n");
+    let programs = blocks(section);
+    let [example] = programs.as_slice() else {
+        panic!("必须有一个 feature 示例");
+    };
+    let plain = example.output.as_deref().unwrap();
+    assert_ne!(plain, detailed);
+
+    let root = tempfile::tempdir().unwrap();
+    fs::create_dir(root.path().join("src")).unwrap();
+    fs::write(root.path().join("src/main.gg"), &example.code).unwrap();
+    fs::write(
+        root.path().join("gugu.toml"),
+        format!("[package]\nname = \"feature-report\"\n{manifest}"),
+    )
+    .unwrap();
+    let project = Project::discover(root.path()).unwrap();
+    let no_defaults = ResolveOptions {
+        root_default_features: [("feature-report".to_owned(), false)].into(),
+        ..ResolveOptions::default()
+    };
+    let explicit = ResolveOptions {
+        root_features: [("feature-report".to_owned(), vec!["details".to_owned()])].into(),
+        ..no_defaults.clone()
+    };
+    for (label, options, stdout) in [
+        ("默认 feature", ResolveOptions::default(), detailed),
+        ("关闭默认 feature", no_defaults, plain),
+        ("显式启用 details", explicit, detailed),
+    ] {
+        let example = Block {
+            output: Some(stdout.to_owned()),
+            ..example.clone()
+        };
+        run(label, &example, &compile_feature_guide(&project, options));
+    }
+}
+
 macro_rules! doc_example_groups {
     ($(
         $group:ident {
@@ -269,6 +352,7 @@ macro_rules! doc_example_groups {
     )*) => {
         const REGISTERED: &[(&str, usize, usize)] = &[
             $($(($file, $start, $end),)*)*
+            DEFAULT_FEATURE_GUIDE,
         ];
         $(
             #[test]

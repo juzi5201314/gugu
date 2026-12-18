@@ -184,6 +184,65 @@ gugu run -q --bin preview --features preview-tool
 
 `gugu build --all-targets` 也不会自动启用 feature，仍跳过 `preview`。要让构建包含这个工具，运行 `gugu build --all-targets --features preview-tool`。这里指定所需的单个 feature 就够了，不必用 `--all-features` 打开所有功能。
 
+## 让默认 feature 控制一段代码 {#default-source-feature}
+
+如果只想控制同一个程序中的明细输出，不必新建另一个 bin。先在工作区之外创建独立的包：
+
+```text
+gugu new --bin feature-report
+cd feature-report
+```
+
+在 `gugu.toml` 末尾加入下面的表。`default` 默认启用 `details`，而 `details = []` 表示它不再启用其它 feature。
+
+```toml
+[features]
+default = ["details"]
+details = []
+```
+
+用下面的代码替换 `src/main.gg`：
+
+```gugu
+//! 生成合计，并在启用明细时报告条目数。
+use std.io
+
+fn main() {
+    let values = [7, 14, 21]
+    let total = 0
+    for value in values {
+        total += value
+    }
+    #[cfg(feature = "details")]
+    io.println("明细项数: ", values.len())
+    io.println("合计: ", total)
+}
+```
+
+没有启用 `details` 时，只打印合计：
+
+<!-- docs-example: output -->
+```text
+合计: 42
+```
+
+在包目录依次运行：
+
+```text
+gugu run -q --offline
+gugu run -q --offline --no-default-features
+gugu run -q --offline --no-default-features --features details
+```
+
+第二条命令关闭自动启用的默认 feature，只打印上面的合计。第一条按默认配置运行，第三条只显式启用 `details`，两条都打印：
+
+```text
+明细项数: 3
+合计: 42
+```
+
+三条命令都运行同一个 bin。`#[cfg(feature = "details")]` 在编译时决定是否保留它标记的语句，不是运行时开关。若要让程序每次启动时自行决定是否展示明细，用[程序实参](getting-started.md#program-arguments)。
+
 ## 按需启用依赖
 
 沿用上面的 `123-team`，在工作区根给 `app` 加一个可选的库：
