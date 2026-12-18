@@ -5,6 +5,32 @@ pub struct UnicodeVersion { pub major: int, pub minor: int, pub patch: int }
 
 pub fn unicode_version() UnicodeVersion = UnicodeVersion { major: 17, minor: 0, patch: 0 }
 
+/// 按切片顺序连接字符串，在每对相邻项之间插入分隔符。
+pub fn join(parts: &[string], separator: string) string {
+    let count = parts.len()
+    if count == 0 { return "" }
+    if count == 1 { return parts[0] }
+    let gaps = count - 1
+    let between = separator.bytes_view()
+    if between.len() > 9223372036854775807 / gaps { panic("join length overflow") }
+    let length = between.len() * gaps
+    for part in parts {
+        if part.len() > 9223372036854775807 - length { panic("join length overflow") }
+        length += part.len()
+    }
+    if length == 0 { return "" }
+    let out = ByteBuffer::with_capacity(length)
+    out.extend(parts[0].bytes_view())
+    for index in 1..count {
+        out.extend(between)
+        out.extend(parts[index].bytes_view())
+    }
+    match out.freeze().to_string() {
+        Ok(joined) => joined,
+        Err(_) => panic("invalid joined text"),
+    }
+}
+
 // 只读快照持有受管切片；切片的 interior root 保持整个 backing 可达。
 pub struct Bytes {
     data: &[byte],

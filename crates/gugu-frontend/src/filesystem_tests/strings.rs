@@ -463,6 +463,30 @@ fn repeat_keeps_exact_view_contents_and_rejects_negative_counts() {
 }
 
 #[test]
+fn join_uses_current_views_and_preserves_empty_fields() {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/text_join.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    assert_eq!(
+        run_case(&compiled, "main"),
+        concat!(
+            "[]:[原文]\n",
+            "/a//b/:ab\n",
+            "[茶茶]:[]\n",
+            "茶·🍊:9:改?🍊\n",
+            "true:7:true\n",
+        )
+    );
+}
+
+#[test]
 fn replace_matches_split_rules_without_reprocessing_insertions() {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",

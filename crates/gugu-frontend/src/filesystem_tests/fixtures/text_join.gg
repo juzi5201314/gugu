@@ -1,0 +1,24 @@
+//! 按当前切片连接文本，保留所有空字段及原始 UTF-8。
+use std.io.{println}
+use std.text.{join}
+
+fn main() {
+    let single = ["原文"]
+    println("[", join(single[0..0], "忽略"), "]:[", join(&single, "忽略"), "]")
+
+    let fields = ["", "a", "", "b", ""]
+    println(join(&fields, "/"), ":", join(&fields, ""))
+    let empty = ["", "", ""]
+    println("[", join(&empty, "茶"), "]:[", join(&empty, ""), "]")
+
+    let pieces = ["首", "<茶>"[1..4], "🍊", "尾"]
+    let separator = "<·>"[1..3]
+    let saved = join(pieces[1..3], separator)
+    pieces[1] = "改"
+    separator = "?"
+    println(saved, ":", saved.len(), ":", join(pieces[1..3], separator))
+
+    let decomposed = ["e", "\u{301}", "🍵"]
+    let text = join(&decomposed, "")
+    println(text == "e\u{301}🍵", ":", text.len(), ":", text != "é🍵")
+}

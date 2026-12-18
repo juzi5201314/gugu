@@ -329,6 +329,8 @@ fn normalize(self: &Self, form: NormalizationForm) string
 
 `repeat(count)` 将整个字符串按原顺序连接 `count` 次，保留原始 UTF-8 字节。0 次得到空串，1 次保留原值。负数次数或结果字节数超出 `int` 范围时 panic。
 
+`std.text.join(parts: &[string], separator: string) -> string` 按当前切片的顺序连接各项，只在相邻两项之间插入分隔符。空切片返回空串，只有一项时返回该项的快照。空项也占一个位置，例如把 `["甲", "", "乙"]` 用 `"/"` 连接会得到 `"甲//乙"`；空分隔符直接拼接各项。它不修改输入，也不做 Unicode 规范化。结果长度超过 `int` 范围时在分配前 panic，否则按结果的字节数一次准备容量，耗时与项数加结果字节数成线性关系。
+
 `std.text.Split[T]` 和 `std.text.RSplit[T]` 在 T 为 `string` 或 `Bytes` 时同时实现 `Iter` 和 `IntoIter`，每项为 T。迭代器保留源值和分隔符的快照；复制后各自从复制时的位置继续。耗尽后重复调用 `next()` 返回 `None`。
 
 `find` 按 UTF-8 字节精确查找，返回首个匹配起点的**字节偏移** `Some(offset)`，未匹配返回 `None`；`contains` 只判断是否有匹配。空模式总是匹配偏移 0，包括接收者为空时。非空 string 模式的匹配起止点必然是 UTF-8 标量边界；查找不折叠大小写，也不做 Unicode 规范化。
