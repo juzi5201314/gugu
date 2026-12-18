@@ -73,8 +73,15 @@ impl Duration {
         Some(Self { seconds: uint(seconds), nanoseconds: uint(nanos % 1000000000) })
     }
     /// 按非负整数倍缩放，超过最大可表示时长返回 None。
-    pub fn checked_mul(self: &Self, factor: uint) Option[Self] =
-        Self::checked_from_nanos(self.as_nanos().checked_mul(u128(factor))?)
+    pub fn checked_mul(self: &Self, factor: uint) Option[Self] {
+        let seconds = self.seconds.checked_mul(factor)?
+        let scale = uint(1000000000)
+        // 秒内余量小于十亿；低位乘积小于十亿的平方，非零倍数产生的进位小于倍数。
+        let low_nanos = self.nanoseconds * (factor % scale)
+        let carry = self.nanoseconds * (factor / scale) + low_nanos / scale
+        let whole = seconds.checked_add(carry)?
+        Some(Self { seconds: whole, nanoseconds: low_nanos % scale })
+    }
     /// 按总纳秒数整除，舍去不足一纳秒的部分；除数为零返回 None。
     pub fn checked_div(self: &Self, divisor: uint) Option[Self] =
         Self::checked_from_nanos(self.as_nanos().checked_div(u128(divisor))?)

@@ -1441,6 +1441,8 @@ Duration 实现 `Eq` 与 `Ord`，按归一化后的时长比较。`checked_add(r
 
 `checked_mul(factor: uint)` 与 `checked_div(divisor: uint)` 同样返回 `Option[Duration]`。乘法对整个时长缩放，结果超过最大时长时返回 `None`，任何时长乘零都得到零。除数为零时返回 `None`，否则按总纳秒数整除，舍去不足一纳秒的部分，不分别对两个字段取整。
 
+乘法的溢出判定包括纳秒部分产生的进位：完整秒的乘积可由 `uint` 表示，但加上进位后越界，仍返回 `None`。反之，只要归一化的结果能表示，总纳秒数超过 `uint` 也不影响结果。例如 999999999 纳秒乘 `~uint(0)` 仍返回 `Some`，且保留纳秒精度。
+
 `saturating_add(rhs: Duration)`、`saturating_sub(rhs: Duration)` 和 `saturating_mul(factor: uint)` 直接返回 `Duration`。结果能表示时，与相应的 `checked_*` 返回的 `Some` 值相同。减法结果为负时返回零；加法和乘法超过上限时返回 `Duration::new(~uint(0), 999999999)`，包括纳秒进位导致的溢出。
 
 `abs_diff(rhs: Duration)` 返回两个时长的绝对差，保留纳秒精度。交换两个参数结果不变，相等时返回零；即使输入为零和最大时长，差值也总能由 `Duration` 表示。该操作不读取时钟，不返回负值或 `Option`。

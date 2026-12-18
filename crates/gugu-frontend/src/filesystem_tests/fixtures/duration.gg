@@ -106,6 +106,20 @@ fn scaling() bool {
     Duration::new(1, 1).checked_div(3) == Some(Duration::from_nanos(333333333))
 }
 
+fn scaling_carry() bool {
+    let part = Duration::from_nanos(999999999)
+    if part.checked_mul(999999999) != Some(Duration::new(999999998, 1)) { return false }
+    if part.checked_mul(1000000000) != Some(Duration::from_secs(999999999)) { return false }
+    if part.checked_mul(1000000001) != Some(Duration::new(999999999, 999999999)) { return false }
+    let top = ~uint(0)
+    if part.checked_mul(top) != Some(Duration::new(18446744055262807541, 290448385)) { return false }
+    let max = Duration::new(top, 999999999)
+    let exact = Duration::new(top / 3, 333333333)
+    let exceeds = Duration::new(top / 3, 333333334)
+    if exact.checked_mul(3) != Some(max) { return false }
+    exceeds.checked_mul(3) == None && exceeds.saturating_mul(3) == max
+}
+
 fn distance() bool {
     let zero = Duration::from_secs(0)
     let one = Duration::from_nanos(1)
@@ -152,5 +166,5 @@ fn interval(start: Instant, delta: uint) bool {
 }
 
 fn main() {
-    println(units(), ":", defaults(), ":", ordered(), ":", arithmetic(), ":", scaling(), ":", saturation(), ":", checked_units(), ":", distance(), ":", checked_parts())
+    println(units(), ":", defaults(), ":", ordered(), ":", arithmetic(), ":", scaling(), ":", scaling_carry(), ":", saturation(), ":", checked_units(), ":", distance(), ":", checked_parts())
 }

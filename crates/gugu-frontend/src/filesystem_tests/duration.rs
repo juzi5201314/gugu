@@ -19,6 +19,7 @@ fn check_duration_values(target: TargetName) {
         "ordered",
         "arithmetic",
         "scaling",
+        "scaling_carry",
         "saturation",
         "checked_units",
         "checked_parts",
