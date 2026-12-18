@@ -396,6 +396,47 @@ default-members = ["packages/**/app", "packages/*pp"]
 }
 
 #[test]
+fn workspace_packages_sort_by_complete_relative_paths_from_root_and_member() {
+    let root = TempDir::new().unwrap();
+    package(
+        &root,
+        ".",
+        "[package]\nname = \"root\"\n\n[workspace]\nmembers = [\"tools/*\", \"a/*\", \"a_tail\", \"a.b\", \"a-b\", \"a/b\"]\n",
+        &[("src/lib.gg", "")],
+    );
+    for (dir, name) in [
+        ("a/b", "nested"),
+        ("tools/橘子", "orange"),
+        ("a.b", "dotted"),
+        ("a_tail", "tail"),
+        ("a-b", "flat"),
+        ("tools/核对", "checkup"),
+    ] {
+        package(
+            &root,
+            dir,
+            &format!("[package]\nname = \"{name}\"\n"),
+            &[("src/lib.gg", "")],
+        );
+    }
+    let expected = [
+        "root", "flat", "dotted", "nested", "tail", "checkup", "orange",
+    ];
+    for start in [root.path().to_path_buf(), root.path().join("a/b")] {
+        let project = Project::discover(start).unwrap();
+        let packages: Vec<_> = project
+            .packages()
+            .iter()
+            .map(|package| package.name())
+            .collect();
+        assert_eq!(packages, expected);
+        let selected = project.select_packages(None, true).unwrap();
+        let names: Vec<_> = selected.iter().map(|package| package.name()).collect();
+        assert_eq!(names, expected);
+    }
+}
+
+#[test]
 fn default_members_preserve_workspace_path_order_across_nested_directories() {
     let root = TempDir::new().unwrap();
     let write_manifest = |patterns: &str| {

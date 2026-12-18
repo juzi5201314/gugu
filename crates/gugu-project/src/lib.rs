@@ -142,10 +142,19 @@ impl Project {
                 )
             })
             .collect::<Result<Vec<_>, _>>()?;
-        packages.sort_by(|left, right| {
-            workspace::relative_path(&workspace_root, left.root())
-                .cmp(&workspace::relative_path(&workspace_root, right.root()))
-        });
+        let sort_key =
+            |package: &Package| workspace::relative_path(&workspace_root, package.root());
+        match packages.as_mut_slice() {
+            [] | [_] => {}
+            [left, right] => {
+                // 一次比较不需要为排序键分配单独的存储。
+                if sort_key(left) > sort_key(right) {
+                    std::mem::swap(left, right);
+                }
+            }
+            // 比较完整相对路径；每个包只构造一次键。
+            many => many.sort_by_cached_key(sort_key),
+        }
         let default_members =
             workspace::resolve_default_members(&mut directories, workspace_raw, &packages)?;
         let current_package = packages
