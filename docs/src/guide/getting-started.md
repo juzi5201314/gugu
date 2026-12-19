@@ -284,6 +284,55 @@ fn main() {
 
 `Some(value)` 把已有的整数绑定到 `value`，`None` 则没有可读取的整数。删除 `None` 分支又不提供兜底分支时，`gugu check` 会报 `E0042`，指出还有没处理的情况。完整的匹配规则见[模式](../spec/patterns.md)。
 
+## 在当前函数内处理 `?` 的失败 {#local-try-result}
+
+前面的读取文本示例用 `?` 从函数返回错误。如果还要在当前函数里处理错误，可以把可能失败的几步放进同一个 `try { ... }` 块。这里用两步检查计算阅读计划的末页：起始页和页数都必须大于零。
+
+用 `gugu new --bin page-window` 新建包，进入 `page-window`，把以下代码保存到 `src/main.gg`：
+
+```gugu
+//! 验证阅读计划，处理失败后仍可继续。
+use std.io
+
+fn positive(value: int, message: string) Result[int, string] {
+    if value <= 0 { return Err(message) }
+    Ok(value)
+}
+
+fn show_window(first: int, count: int) {
+    let end: Result[int, string] = try {
+        let start = positive(first, "起始页必须大于零")?
+        let pages = positive(count, "页数必须大于零")?
+        start + pages - 1
+    }
+    match end {
+        Ok(page) => io.println("末页: ", page),
+        Err(reason) => io.println("计划无效: ", reason),
+    }
+    io.println("本次处理结束")
+}
+
+fn main() {
+    show_window(4, 3)
+    show_window(0, 0)
+    show_window(4, 0)
+}
+```
+
+运行 `gugu run -q --offline`：
+
+<!-- docs-example: output -->
+```text
+末页: 6
+本次处理结束
+计划无效: 起始页必须大于零
+本次处理结束
+计划无效: 页数必须大于零
+本次处理结束
+```
+
+两次检查都成功时，块尾的整数变成 `Ok(6)`，不需要在块内再写一层 `Ok`。起始页和页数都无效时，第一个 `?` 已结束当前块，因此只报告起始页错误。任一步失败时，`end` 得到相应的 `Err`，随后仍会执行块外的 `match` 和打印。`show_window` 不必返回 `Result`；是这个有类型标注的 `try` 表达式接收了错误，两步的错误类型都与它的 `string` 一致。完整规则见[表达式与语句](../spec/expressions.md#try-block)。
+
 ## 下一步
 
 - 值、句柄与所有权：[值、句柄与资源](values-handles.md)

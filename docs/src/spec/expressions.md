@@ -85,7 +85,7 @@ fn demo(
 - `if let Ok(v) = r { }` 就是一段式 let 链。`while` / `while let` 同样走 let 链；链失败则结束循环。
 - `else if` 后面可以是新的 let 链。
 
-## `try`
+## `try` {#try-block}
 
 `try { ... }` 是表达式。块里的 `?` 把失败交给这个块，而不是 `return` 出函数。
 
@@ -106,6 +106,8 @@ fn demo() {
 - `return` / `break` / `continue` 仍穿过 `try`，不把 `try` 当函数。
 - 嵌套 `try`：`?` 只交给最内层。
 - 没有 `try fn`。不要用 `try` 当标识符（它是关键字）。
+
+当 `?` 的失败出口是 `try` 块时，错误类型由该块决定；包围它的函数不必返回实现 `Try` 的类型，例如可以返回 `()`。
 
 ## 循环
 

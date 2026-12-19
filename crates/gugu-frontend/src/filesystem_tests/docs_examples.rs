@@ -465,6 +465,9 @@ doc_example_groups! {
     guide_option_match {
         "guide/getting-started.md": 6..=6;
     }
+    guide_local_try_result {
+        "guide/getting-started.md": 7..=7;
+    }
     guide_target_api_docs {
         "guide/deployment.md": 1..=1;
     }
