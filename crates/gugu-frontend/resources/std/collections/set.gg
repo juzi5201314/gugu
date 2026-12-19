@@ -133,6 +133,16 @@ impl[T: Ord + StableOrd] BTreeSet[T] {
         let (stored, _) = self.map.ceiling_key_value(key)?
         Some(stored)
     }
+    /// 读取严格小于查询值的最大元素。
+    pub fn lower(self: &Self, key: &T) Option[T] {
+        let (stored, _) = self.map.lower_key_value(key)?
+        Some(stored)
+    }
+    /// 读取严格大于查询值的最小元素。
+    pub fn higher(self: &Self, key: &T) Option[T] {
+        let (stored, _) = self.map.higher_key_value(key)?
+        Some(stored)
+    }
     /// 弹出最小元素。
     pub fn pop_first(self: &Self) Option[T] {
         let (key, _) = self.map.pop_first()?

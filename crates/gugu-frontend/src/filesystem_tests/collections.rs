@@ -427,6 +427,14 @@ fn ordered_nearest_queries_include_the_key_and_keep_the_original_entry() {
 }
 
 #[test]
+fn ordered_strict_neighbor_queries_skip_order_equivalent_keys() {
+    assert_eq!(
+        printed(include_str!("fixtures/btree_strict_neighbors.gg")),
+        "1:1:2:2\n"
+    );
+}
+
+#[test]
 fn ordered_collections_default_to_separate_empty_instances() {
     assert_eq!(
         printed(include_str!("fixtures/ordered_defaults.gg")),

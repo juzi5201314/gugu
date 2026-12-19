@@ -674,6 +674,8 @@ impl[K: Ord + StableOrd, V] BTreeMap[K, V] {
     fn last_key_value(self: &Self) Option[(K, V)]
     fn floor_key_value(self: &Self, key: &K) Option[(K, V)]
     fn ceiling_key_value(self: &Self, key: &K) Option[(K, V)]
+    fn lower_key_value(self: &Self, key: &K) Option[(K, V)]
+    fn higher_key_value(self: &Self, key: &K) Option[(K, V)]
     fn pop_first(self: &Self) Option[(K, V)]
     fn pop_last(self: &Self) Option[(K, V)]
     fn clear(self: &Self)
@@ -743,6 +745,8 @@ impl[T: Ord + StableOrd] BTreeSet[T] {
     fn last(self: &Self) Option[T]
     fn floor(self: &Self, key: &T) Option[T]
     fn ceiling(self: &Self, key: &T) Option[T]
+    fn lower(self: &Self, key: &T) Option[T]
+    fn higher(self: &Self, key: &T) Option[T]
     fn pop_first(self: &Self) Option[T]
     fn pop_last(self: &Self) Option[T]
     fn clear(self: &Self)
@@ -774,6 +778,8 @@ Set 的 `insert` 只在新增元素时返回 true，`remove` 只在实际删除�
 `BTreeMap.first_key_value()` 和 `last_key_value()` 分别返回最小键、最大键与其当前值组成的 `Some((key, value))`；`BTreeSet.first()` 和 `last()` 返回相应的 `Some(key)`。两端按键的 `Ord` 顺序确定，与插入次序无关。空集合返回 `None`。这些查询不删除元素，也不重新比较键；允许在 `for_each_ref` 回调中调用。
 
 `BTreeMap.floor_key_value(&key)` 返回不大于查询键的最大键及其当前值，`ceiling_key_value(&key)` 返回不小于查询键的最小键及其当前值；`BTreeSet.floor(&key)`、`ceiling(&key)` 只返回相应的元素。两边都包含等价键，返回实际保存的键而非查询键。按 `Ord` 的顺序判断；例如键为 `2`、`5`、`9` 时，查询 `6` 的两侧分别为 `5` 和 `9`。一侧没有候选或集合为空时，那一侧返回 `None`，值本身为 `None` 的条目仍算命中。查询沿一条路径，每遇到一个节点只比较键一次，使用 O(log len) 次比较，不改变集合或先前创建的快照。
+
+`BTreeMap.lower_key_value(&key)`、`higher_key_value(&key)` 及 `BTreeSet.lower(&key)`、`higher(&key)` 分别查找严格较小的最大键、严格较大的最小键。比较结果为零的键不会返回。以同一组键为例，查询 `5` 的严格两侧为 `2` 与 `9`，而 `floor` 和 `ceiling` 都会取 `5`。没有等价键时，严格与包含等价键的查询结果一致。这些方法沿用相同的返回值、路径开销和只读语义。
 
 `pop_first()` 和 `pop_last()` 分别移除当前最小、最大的条目并返回它。`BTreeMap` 返回 `Some((key, value))`，`BTreeSet` 返回 `Some(key)`，空集合均返回 `None`。弹出后所有别名立即观察到新长度，已创建的迭代器仍遍历原快照。弹出是写操作，不能在同一集合的 scoped view 中调用。
 

@@ -1,0 +1,77 @@
+//! 严格近邻不返回等价键，即使检查值与实际键并非同一值。
+use std.collections.{BTreeMap, BTreeSet}
+use std.io.{println}
+
+fn payload(key: int) Option[int] = if key == 5 { None } else { Some(key * 10) }
+
+fn pair(key: Option[int]) Option[(int, Option[int])] {
+    let n = key?
+    Some((n, payload(n)))
+}
+
+fn ascending() int {
+    let map = BTreeMap[int, Option[int]]::new()
+    let set = BTreeSet[int]::new()
+    let middle = 5
+    if map.lower_key_value(&middle).is_some() || map.higher_key_value(&middle).is_some() { return 0 }
+    if set.lower(&middle).is_some() || set.higher(&middle).is_some() { return 0 }
+    for key in [5, 9, 2] {
+        _ = map.insert(key, payload(key))
+        _ = set.insert(key)
+    }
+    let queries = [1, 2, 3, 5, 6, 9, 10]
+    let lower: [Option[int]; 7] = [None, None, Some(2), Some(2), Some(5), Some(5), Some(9)]
+    let higher: [Option[int]; 7] = [Some(2), Some(5), Some(5), Some(9), Some(9), None, None]
+    for i in 0..queries.len() {
+        let query = queries[i]
+        if map.lower_key_value(&query) != pair(lower[i]) || map.higher_key_value(&query) != pair(higher[i]) { return 0 }
+        if set.lower(&query) != lower[i] || set.higher(&query) != higher[i] { return 0 }
+    }
+    if map.floor_key_value(&middle) != Some((5, None)) || map.ceiling_key_value(&middle) != Some((5, None)) { return 0 }
+    if set.floor(&middle) != Some(5) || set.ceiling(&middle) != Some(5) { return 0 }
+    if map.len() == 3 && set.len() == 3 { 1 } else { 0 }
+}
+
+struct Key { id: int, stamp: int, comparisons: &int }
+impl Eq for Key {
+    fn eq(self: &Self, other: &Self) bool = self.id == other.id
+}
+impl Ord for Key {
+    fn cmp(self: &Self, other: &Self) int {
+        *self.comparisons += 1
+        Ord::cmp(&other.id, &self.id)
+    }
+}
+// 排序只取决于不可变的 id；stamp 和调用计数与排序无关。
+unsafe impl StableOrd for Key {}
+
+fn reverse() (int, int, int) {
+    let comparisons = 0
+    let map = BTreeMap[Key, int]::new()
+    let set = BTreeSet[Key]::new()
+    for key in [20, 10, 30] {
+        let stored = Key { id: key, stamp: key * 10, comparisons: &comparisons }
+        _ = map.insert(stored, key)
+        _ = set.insert(stored)
+    }
+    let equal = Key { id: 20, stamp: 999, comparisons: &comparisons }
+    comparisons = 0
+    let Some((before, before_value)) = map.lower_key_value(&equal) else { return (0, 0, 0) }
+    let lower_checks = comparisons
+    comparisons = 0
+    let Some((after, after_value)) = map.higher_key_value(&equal) else { return (0, 0, 0) }
+    let higher_checks = comparisons
+    let Some(set_before) = set.lower(&equal) else { return (0, 0, 0) }
+    let Some(set_after) = set.higher(&equal) else { return (0, 0, 0) }
+    if before.stamp != 300 || before_value != 30 || after.stamp != 100 || after_value != 10 { return (0, 0, 0) }
+    if set_before.stamp != 300 || set_after.stamp != 100 { return (0, 0, 0) }
+    let absent = Key { id: 25, stamp: 0, comparisons: &comparisons }
+    let Some((missing_high, current)) = map.higher_key_value(&absent) else { return (0, 0, 0) }
+    if missing_high.stamp != 200 || current != 20 { return (0, 0, 0) }
+    (1, lower_checks, higher_checks)
+}
+
+fn main() {
+    let (success, lower_checks, higher_checks) = reverse()
+    println(ascending(), ":", success, ":", lower_checks, ":", higher_checks)
+}

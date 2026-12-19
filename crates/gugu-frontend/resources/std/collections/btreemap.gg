@@ -68,12 +68,17 @@ fn find[K: Ord, V](root: Option[&Node[K, V]], key: &K) Option[&Node[K, V]] {
     }
     None
 }
-fn inclusive_bound[K: Ord, V](root: Option[&Node[K, V]], key: &K, floor: bool) Option[&Node[K, V]] {
+fn neighbor_bound[K: Ord, V](root: Option[&Node[K, V]], key: &K, floor: bool, inclusive: bool) Option[&Node[K, V]] {
     let cursor = root
     let candidate: Option[&Node[K, V]] = None
     while let Some(node) = cursor {
         let order = Ord::cmp(key, &node.key)
-        if order == 0 { return Some(node) }
+        if order == 0 {
+            if inclusive { return Some(node) }
+            // 严格查询排除等价节点，只有所求一侧的子树仍可能更近。
+            cursor = if floor { node.left } else { node.right }
+            continue
+        }
         let go_left = order < 0
         // 向左走时当前节点可作上界，向右走时可作下界。
         if go_left != floor { candidate = Some(node) }
@@ -174,12 +179,22 @@ impl[K: Ord + StableOrd, V] BTreeMap[K, V] {
     }
     /// 读取不大于查询键的最大键及其值。
     pub fn floor_key_value(self: &Self, key: &K) Option[(K, V)] {
-        let node = inclusive_bound(self.state.root, key, true)?
+        let node = neighbor_bound(self.state.root, key, true, true)?
         Some((node.key, node.value))
     }
     /// 读取不小于查询键的最小键及其值。
     pub fn ceiling_key_value(self: &Self, key: &K) Option[(K, V)] {
-        let node = inclusive_bound(self.state.root, key, false)?
+        let node = neighbor_bound(self.state.root, key, false, true)?
+        Some((node.key, node.value))
+    }
+    /// 读取严格小于查询键的最大键及其值。
+    pub fn lower_key_value(self: &Self, key: &K) Option[(K, V)] {
+        let node = neighbor_bound(self.state.root, key, true, false)?
+        Some((node.key, node.value))
+    }
+    /// 读取严格大于查询键的最小键及其值。
+    pub fn higher_key_value(self: &Self, key: &K) Option[(K, V)] {
+        let node = neighbor_bound(self.state.root, key, false, false)?
         Some((node.key, node.value))
     }
     /// 弹出最小键及其值。
