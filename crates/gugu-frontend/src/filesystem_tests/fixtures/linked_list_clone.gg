@@ -1,0 +1,63 @@
+//! 链表显式克隆元素，普通赋值仍共享列表。
+use std.collections.{LinkedList}
+use std.io.{println}
+
+fn cloned[T: Clone](value: &T) T = Clone::clone(value)
+
+struct Logged { value: int, calls: &int }
+impl Clone for Logged {
+    fn clone(self: &Self) Self {
+        *self.calls = *self.calls * 10 + self.value
+        Self { value: self.value + 10, calls: self.calls }
+    }
+}
+
+fn calls_in_order() int {
+    let calls = 0
+    let source = LinkedList[Logged]::new()
+    _ = source.push_back(Logged { value: 2, calls: &calls })
+    _ = source.push_front(Logged { value: 1, calls: &calls })
+    let tail = source.push_back(Logged { value: 3, calls: &calls })
+    let copy = cloned(&source)
+    if copy.len() != 3 || source.len() != 3 { return 0 }
+    for expected in 11..14 {
+        let Some(duplicate) = copy.pop_front() else { return 0 }
+        if duplicate.value != expected { return 0 }
+    }
+    let Ok(original_tail) = tail.value() else { return 0 }
+    if !copy.is_empty() || source.len() != 3 || original_tail.value != 3 { return 0 }
+    calls
+}
+
+fn independent_contents() int {
+    let first_values = [7, 8]
+    let second_values = [9]
+    let first = Vec[int]::from_slice(&first_values)
+    let second = Vec[int]::from_slice(&second_values)
+    let nested = [first, second]
+    let source = LinkedList[Vec[int]]::from_slice(&nested)
+    let alias = source
+    let copy = source.clone()
+    let Some(copied_front) = copy.front() else { return 0 }
+    let Some(original_front) = source.front() else { return 0 }
+    copied_front.push(10)
+    if copied_front.len() != 3 || original_front.len() != 2 || first.len() != 2 { return 0 }
+    _ = copy.pop_back()
+    _ = alias.push_front(Vec[int]::new())
+    if copy.len() == 1 && source.len() == 3 { 1 } else { 0 }
+}
+
+fn empty_and_none() int {
+    let source = LinkedList[Option[int]]::new()
+    let empty_copy = source.clone()
+    _ = source.push_back(None)
+    _ = source.push_back(Some(7))
+    if !empty_copy.is_empty() { return 0 }
+    let copy = source.clone()
+    if copy.pop_front() != Some(None) || copy.pop_front() != Some(Some(7)) { return 0 }
+    if copy.is_empty() && source.front() == Some(None) && source.len() == 2 { 1 } else { 0 }
+}
+
+fn main() {
+    println(calls_in_order(), ":", independent_contents(), ":", empty_and_none())
+}

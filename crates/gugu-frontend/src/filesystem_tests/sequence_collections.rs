@@ -456,6 +456,19 @@ fn linked_list_slice_methods_copy_values_and_keep_nodes_and_snapshots() {
 }
 
 #[test]
+fn linked_list_clone_preserves_order_and_builds_independent_nodes() {
+    check_iterator_cases(
+        include_str!("fixtures/linked_list_clone.gg"),
+        &[
+            ("calls_in_order", 123),
+            ("independent_contents", 1),
+            ("empty_and_none", 1),
+        ],
+        &[],
+    );
+}
+
+#[test]
 fn linked_list_snapshot_keeps_values_across_edits_and_splices() {
     check_iterator_cases(
         include_str!("fixtures/list_snapshot.gg"),

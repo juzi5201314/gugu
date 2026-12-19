@@ -212,3 +212,12 @@ impl[T] IntoIter for LinkedList[T] {
 impl[T] Default for LinkedList[T] {
     fn default() Self = Self::new()
 }
+impl[T: Clone] Clone for LinkedList[T] {
+    fn clone(self: &Self) Self {
+        // 在第一次调用元素的 clone 前保存原链表的元素顺序。
+        let values = self.iter()
+        let copy = Self::new()
+        while let Some(value) = values.next() { _ = copy.push_back(value.clone()) }
+        copy
+    }
+}
