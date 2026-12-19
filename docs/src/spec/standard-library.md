@@ -1408,7 +1408,7 @@ ShellCommand.new 在 Linux 与 macOS 固定执行 `/bin/sh -c <script>`，在 Wi
 
 ShellCommand 只接受裸 string，不提供自动模板、参数转义类型或动态拼接 lint。script 的 quoting、命令替换、重定向、glob、编码与注入风险全部按所选 shell 解释；包含不可信数据时必须改用结构化 Command。ShellCommand 是普通程序接口；build.gg 只能使用 std.build.run，不能借它绕过 build action 记录和权限门。
 
-## 环境与虚拟 cwd
+## 环境与虚拟 cwd {#process-environment}
 
 `std.env.args()` 返回启动 argv 的不可变 OsString 快照。`args`、`get`、`vars`、`set` 和 `remove` 都是公开函数，可直接用 `std.env` 完整路径调用，也可通过模块导入调用。环境 API 读写真实 OS 进程环境：
 
@@ -1421,6 +1421,8 @@ fn remove(name: OsString) Result[(), env.Error]
 fn current_dir() Path
 fn set_current_dir(path: Path) Result[(), io.Error]
 ```
+
+`get` 成功时用 `Ok(None)` 表示未设置，用 `Ok(Some(value))` 表示变量存在，即使值为空；读取失败则返回 `Err`，与未设置不同。
 
 `args` 每次返回启动 argv 的独立 Vec，修改结果不会改变进程参数；启动后修改宿主 argv 也不改变该快照。Windows 宿主 argv/cwd 若不能表示为严格 OsString，启动以 InvalidConfiguration 失败，不做有损替换。Gugu runtime 用一把启动时建立的专用进程锁线性化 get、vars、set、remove、cwd 替换和 Command.spawn 的环境/cwd 联合快照；任一 Gugu 协程只观察修改前或修改后的完整环境。外部 C/系统库不使用这把锁：程序若让 FFI 与 env.set/remove 并发访问宿主环境，行为由外部 ABI 决定，Gugu 不保证数据竞争安全。名称和值不得含 NUL；名称还不得为空或含 `=`，否则返回 InvalidInput。Windows 名称按系统 ordinal ignore-case 比较，Linux 按 byte 区分。set 空值后 get 返回 Some(空)，remove 后为 None，删除不存在的键成功。
 

@@ -333,6 +333,55 @@ fn main() {
 
 两次检查都成功时，块尾的整数变成 `Ok(6)`，不需要在块内再写一层 `Ok`。起始页和页数都无效时，第一个 `?` 已结束当前块，因此只报告起始页错误。任一步失败时，`end` 得到相应的 `Err`，随后仍会执行块外的 `match` 和打印。`show_window` 不必返回 `Result`；是这个有类型标注的 `try` 表达式接收了错误，两步的错误类型都与它的 `string` 一致。完整规则见[表达式与语句](../spec/expressions.md#try-block)。
 
+## 从环境变量读取应用设置 {#app-environment-setting}
+
+给程序留一个可选的名字设置：没有设置时问候“世界”，显式设为空时关闭问候，设置了名字时就使用它。这三种情况不必挤成同一个空字符串。
+
+用 `gugu new --bin env-greeting` 新建练习包，进入 `env-greeting`，把下面的代码保存到 `src/main.gg`：
+
+```gugu
+//! 用应用自己的环境变量设置问候对象。
+use std.env
+use std.io
+use std.path.{OsString}
+
+fn main() Result[(), env.Error] {
+    let name = OsString::from_string("DEMO_GREETING_NAME")?
+    match env.get(name)? {
+        None => io.println("你好，世界"),
+        Some(value) => {
+            if value.is_empty() {
+                io.println("已关闭问候")
+            } else {
+                match value.to_string() {
+                    Ok(person) => io.println("你好，", person),
+                    Err(_) => io.println("名字不是有效文本"),
+                }
+            }
+        },
+    }
+    Ok(())
+}
+```
+
+在 Bash 等兼容的 shell 中运行：
+
+```sh
+(unset DEMO_GREETING_NAME; gugu run -q --offline)
+DEMO_GREETING_NAME='' gugu run -q --offline
+DEMO_GREETING_NAME='橘子 汽水' gugu run -q --offline
+```
+
+三次依次打印：
+
+```text
+你好，世界
+已关闭问候
+你好，橘子 汽水
+```
+
+第一条只在子 shell 中取消设置；后两条只给各自执行的命令设置变量。当前 shell 里的原值不变，也不用改配置文件。`env.get` 成功后得到 `Option[OsString]`：未设置是 `None`，空值是存在的 `Some`。用 `is_empty()` 检查空值，需要显示文本时再调用 `to_string()`。如果读取环境时出错，`?` 返回错误，不会当成未设置。规则见[环境与虚拟 cwd](../spec/standard-library.md#process-environment)。
+
 ## 下一步
 
 - 值、句柄与所有权：[值、句柄与资源](values-handles.md)

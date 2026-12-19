@@ -468,6 +468,9 @@ doc_example_groups! {
     guide_local_try_result {
         "guide/getting-started.md": 7..=7;
     }
+    guide_app_environment_setting {
+        "guide/getting-started.md": 8..=8;
+    }
     guide_target_api_docs {
         "guide/deployment.md": 1..=1;
     }
