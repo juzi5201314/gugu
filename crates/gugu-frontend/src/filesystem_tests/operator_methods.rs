@@ -281,6 +281,14 @@ fn ordered_extrema_preserve_ties_and_compare_only_once() {
 }
 
 #[test]
+fn keyed_extrema_extract_left_then_right_and_compare_keys_once() {
+    check_order(
+        include_str!("fixtures/keyed_extrema.gg"),
+        b"1:21:1\n2:12:2\n1:13:3\n3:13:4\n2:13:4\n",
+    );
+}
+
+#[test]
 fn reverse_order_swaps_comparison_inputs_and_preserves_equality() {
     check_order(
         include_str!("fixtures/reverse_order.gg"),

@@ -10,6 +10,20 @@ pub fn max[T: Ord](left: T, right: T) T = if left > right { left } else { right 
 pub fn min_max[T: Ord](left: T, right: T) (T, T) =
     if left > right { (right, left) } else { (left, right) }
 
+/// 从左到右各取一次键；取较小键的输入，平局取左侧。
+pub fn min_by_key[T, K: Ord, F: Fn(&T) K](left: T, right: T, key: F) T {
+    let left_key = key(&left)
+    let right_key = key(&right)
+    if left_key > right_key { right } else { left }
+}
+
+/// 从左到右各取一次键；取较大键的输入，平局取右侧。
+pub fn max_by_key[T, K: Ord, F: Fn(&T) K](left: T, right: T, key: F) T {
+    let left_key = key(&left)
+    let right_key = key(&right)
+    if left_key > right_key { left } else { right }
+}
+
 /// 保留载荷和相等关系，只把载荷的比较次序反转。
 pub struct Reverse[T] {
     /// 未修改的原值。
