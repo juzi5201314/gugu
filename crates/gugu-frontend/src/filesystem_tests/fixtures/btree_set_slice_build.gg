@@ -1,0 +1,81 @@
+//! 有序集合批量插入保留实际的首次存入项。
+use std.collections.{BTreeSet}
+use std.io.{println}
+
+struct Item { rank: int, marker: int }
+
+impl Eq for Item {
+    fn eq(self: &Self, other: &Self) bool = self.rank == other.rank
+}
+
+impl Ord for Item {
+    fn cmp(self: &Self, other: &Self) int = Ord::cmp(&self.rank, &other.rank)
+}
+
+// 等价与顺序都只取决于值类型的 rank。
+unsafe impl StableOrd for Item {}
+
+fn item(rank: int, marker: int) Item = Item { rank: rank, marker: marker }
+
+fn expect_item(entry: Option[Item], rank: int, marker: int) {
+    let Some(entry) = entry else { panic("missing item") }
+    if entry.rank != rank || entry.marker != marker { panic("wrong stored representative") }
+}
+
+fn lookup(set: &BTreeSet[Item], rank: int) Option[Item] {
+    let query = item(rank, -1)
+    set.get(&query)
+}
+
+fn insert_each(set: &BTreeSet[Item], values: &[Item]) {
+    for i in 0..values.len() { _ = set.insert(values[i]) }
+}
+
+fn main() {
+    let empty: [Item; 0] = []
+    let first_empty = BTreeSet[Item]::from_slice(&empty)
+    let other_empty = BTreeSet[Item]::from_slice(&empty)
+    if !first_empty.is_empty() || !other_empty.is_empty() { panic("empty construction") }
+
+    let rows = [item(3, 30), item(1, 10), item(3, 39)]
+    let set = BTreeSet[Item]::from_slice(&rows)
+    let separate = BTreeSet[Item]::from_slice(&rows)
+    let manual = BTreeSet[Item]::new()
+    insert_each(&manual, &rows)
+    if set.len() != 2 { panic("unsorted duplicates") }
+    expect_item(lookup(&set, 3), 3, 30)
+    rows[0] = item(9, 90)
+    if lookup(&set, 9).is_some() { panic("retained a source slot") }
+    expect_item(lookup(&set, 3), 3, 30)
+    let snapshot = set.iter()
+
+    let more = [item(3, 300), item(2, 20), item(2, 29)]
+    let alias = set
+    alias.extend_from_slice(&more)
+    set.extend_from_slice(&empty)
+    insert_each(&manual, &more)
+    first_empty.extend_from_slice(&more)
+    if set.len() != 3 || alias.len() != manual.len() || separate.len() != 2 ||
+       first_empty.len() != 2 || !other_empty.is_empty() || lookup(&separate, 2).is_some() {
+        panic("set identities or length")
+    }
+
+    let live = set.iter()
+    let expected = manual.iter()
+    expect_item(live.next(), 1, 10)
+    expect_item(live.next(), 2, 20)
+    expect_item(live.next(), 3, 30)
+    expect_item(expected.next(), 1, 10)
+    expect_item(expected.next(), 2, 20)
+    expect_item(expected.next(), 3, 30)
+    expect_item(snapshot.next(), 1, 10)
+    expect_item(snapshot.next(), 3, 30)
+    if live.next().is_some() || expected.next().is_some() || snapshot.next().is_some() {
+        panic("extra items")
+    }
+    expect_item(lookup(&set, 3), 3, 30)
+    expect_item(lookup(&alias, 2), 2, 20)
+    let Some(old) = lookup(&set, 3) else { panic("lost original item") }
+    let Some(new) = lookup(&set, 2) else { panic("lost added item") }
+    println(set.len(), ":", old.marker, ":", new.marker)
+}

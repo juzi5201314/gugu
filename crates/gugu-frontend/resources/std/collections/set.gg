@@ -111,6 +111,12 @@ impl[T: Ord + StableOrd] BTreeSet[T] {
         let map = BTreeMap[T, ()]::new()
         Self { map: map }
     }
+    /// 按切片顺序插入元素，返回独立的有序集合。
+    pub fn from_slice(values: &[T]) Self {
+        let set = Self::new()
+        set.extend_from_slice(values)
+        set
+    }
     pub fn len(self: &Self) int = self.map.len()
     pub fn is_empty(self: &Self) bool = self.map.is_empty()
     /// 读取最小元素。
@@ -172,6 +178,10 @@ impl[T: Ord + StableOrd] BTreeSet[T] {
     }
     pub fn insert(self: &Self, key: T) bool {
         match self.map.insert(key, ()) { None => true, Some(value) => false }
+    }
+    /// 逐项插入切片中的元素，保留每个等价类最先存入的元素。
+    pub fn extend_from_slice(self: &Self, values: &[T]) {
+        for i in 0..values.len() { _ = self.insert(values[i]) }
     }
     pub fn remove(self: &Self, key: &T) bool {
         match self.map.remove(key) { None => false, Some(value) => true }

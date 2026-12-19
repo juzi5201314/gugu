@@ -390,6 +390,14 @@ fn ordered_map_slice_ingestion_preserves_sequential_insert_semantics() {
 }
 
 #[test]
+fn ordered_set_slice_ingestion_keeps_the_first_equivalent_element() {
+    assert_eq!(
+        printed(include_str!("fixtures/btree_set_slice_build.gg")),
+        "3:30:20\n"
+    );
+}
+
+#[test]
 fn alternating_pops_and_key_removals_keep_live_and_snapshot_values_separate() {
     assert_eq!(
         printed(include_str!("fixtures/btree_mixed_remove.gg")),

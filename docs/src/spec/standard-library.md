@@ -743,6 +743,7 @@ impl[T: Eq + Hash + StableHash] HashSet[T] {
 
 impl[T: Ord + StableOrd] BTreeSet[T] {
     fn new() Self
+    fn from_slice(values: &[T]) Self
     fn len(self: &Self) int
     fn is_empty(self: &Self) bool
     fn first(self: &Self) Option[T]
@@ -762,12 +763,15 @@ impl[T: Ord + StableOrd] BTreeSet[T] {
     fn insert(self: &Self, key: T) bool
     fn remove(self: &Self, key: &T) bool
     fn take(self: &Self, key: &T) Option[T]
+    fn extend_from_slice(self: &Self, values: &[T])
     fn iter(self: &Self) BTreeSetIter[T]
     fn for_each_ref[F: Fn(&T) ()](self: &Self, f: F)
 }
 ```
 
 Set 的 `insert` 只在新增元素时返回 true，`remove` 只在实际删除时返回 true。`for_each_ref` 恰好访问每个现存元素一次，空 Set 不调用 callback；view 内通过任一别名写同一 Set 必须 panic。BTreeSet 的遍历为升序。三种 Map 与三种 Set 均实现 `IntoIter`；其关联迭代器实现 Iter，Map 的 Item 为 `(K, V)`，Set 为 T，耗尽后继续返回 None。
+
+`BTreeSet.from_slice` 创建独立的有序集合，`extend_from_slice` 向已有集合追加元素。两者按切片次序逐项执行 `insert`，不要求输入已排序。等价元素保留最先存入集合的实际元素，包括追加之前就存在的元素。空切片不增加元素。元素按普通传递规则复制，不保留源切片的槽，也不要求 `Clone`。在已有集合上追加后，别名能看到新元素，已有迭代快照不变。
 
 `BTreeMap[K, V]` 与 `BTreeSet[T]` 实现 `Default`。每次调用和各自的 `new()` 一样创建独立的空集合；普通赋值仍共享同一集合。键或元素仍须满足 `Ord + StableOrd`，但键、元素和映射值都不需要实现 `Default`。
 
