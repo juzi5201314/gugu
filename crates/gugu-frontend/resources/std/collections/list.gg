@@ -197,3 +197,6 @@ impl[T] IntoIter for LinkedList[T] {
     type Iter = VecIter[T]
     fn into_iter(self: Self) VecIter[T] = self.iter()
 }
+impl[T] Default for LinkedList[T] {
+    fn default() Self = Self::new()
+}

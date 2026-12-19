@@ -1,0 +1,36 @@
+//! 独立的空链表无需默认构造元素。
+use std.collections.{LinkedList}
+use std.io.{println}
+
+struct Entry { value: int }
+fn fresh[T: Default]() T = T::default()
+
+fn direct_and_generic() int {
+    let direct = LinkedList[Entry]::default()
+    let generic: LinkedList[Entry] = fresh()
+    let alias = direct
+    if !direct.is_empty() || !generic.is_empty() || direct.front().is_some() || direct.back().is_some() { return 0 }
+    _ = alias.push_back(Entry { value: 13 })
+    _ = direct.push_front(Entry { value: 7 })
+    if direct.len() != 2 || !generic.is_empty() { return 0 }
+    _ = generic.push_back(Entry { value: 19 })
+    let Some(first) = direct.front() else { return 0 }
+    let Some(last) = alias.back() else { return 0 }
+    let Some(other) = generic.front() else { return 0 }
+    if first.value == 7 && last.value == 13 && other.value == 19 && generic.len() == 1 { 1 } else { 0 }
+}
+
+fn separate_array_slots() int {
+    let lists: [LinkedList[Option[int]]; 2] = Default::default()
+    let left = lists[0]
+    let right = lists[1]
+    if !left.is_empty() || !right.is_empty() { return 0 }
+    _ = left.push_back(None)
+    if left.front() != Some(None) || !right.is_empty() { return 0 }
+    _ = right.push_front(Some(5))
+    if left.front() == Some(None) && right.back() == Some(Some(5)) && lists[0].len() == 1 && lists[1].len() == 1 { 1 } else { 0 }
+}
+
+fn main() {
+    println(direct_and_generic(), ":", separate_array_slots())
+}

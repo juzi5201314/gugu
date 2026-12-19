@@ -438,6 +438,15 @@ fn linked_list_ends_preserve_order_and_only_invalidate_removed_cursors() {
 }
 
 #[test]
+fn linked_list_defaults_do_not_require_element_defaults_or_share_lists() {
+    check_iterator_cases(
+        include_str!("fixtures/linked_list_default.gg"),
+        &[("direct_and_generic", 1), ("separate_array_slots", 1)],
+        &[],
+    );
+}
+
+#[test]
 fn linked_list_snapshot_keeps_values_across_edits_and_splices() {
     check_iterator_cases(
         include_str!("fixtures/list_snapshot.gg"),
