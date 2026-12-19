@@ -140,6 +140,47 @@ gugu tree -p core --depth 0      # core
 
 如果没有设置 `default-members`，从根启动时，像 `123-team` 这样只管理成员的工作区默认选全部成员；如果根清单也有 `[package]`，默认只选根包。显式传 `-p` 或 `--workspace` 会覆盖默认选择，后者也会选入根包。
 
+## 在工作区共享依赖声明 {#workspace-shared-dependency}
+
+多个成员使用同一个库时，可以把依赖来源写在工作区根，再让需要它的成员分别引用。先从空目录新建一个练习工作区：
+
+```text
+gugu new --workspace shared-deps
+cd shared-deps
+gugu new --lib messages
+gugu new --bin client
+gugu new --bin reporter
+```
+
+在根目录的 `gugu.toml` 末尾添加：
+
+```toml
+[workspace.dependencies]
+messages = { path = "../messages" }
+```
+
+然后在 `client/gugu.toml` 和 `reporter/gugu.toml` 的末尾各添加：
+
+```toml
+[dependencies]
+messages = { workspace = true }
+```
+
+这个条目虽然写在根清单中，继承后的相对 `path` 仍从使用它的成员目录算。`client/`、`reporter/` 和 `messages/` 都在同一层，所以用 `../messages`，两个成员就会引用同一个库。仅在根声明不会给成员自动加依赖；每个使用者都要写 `workspace = true`。练习里的来源都是本地路径，不需要 registry。
+
+从工作区根运行：
+
+```text
+gugu tree --workspace --offline --depth 1
+gugu tree -p client --frozen --depth 1
+gugu tree -p reporter --frozen --depth 1
+gugu check --workspace --frozen
+```
+
+第一条命令显示 `client` 和 `reporter` 各自依赖 `messages`，并写入工作区根的 `gugu.lock`。后两次看树各自只选择一个成员，仍使用这份锁；最后一条命令也沿用它检查全部成员。三条 `--frozen` 命令都保持离线且不改写锁文件。
+
+如果某个成员需要不同的依赖来源，就在该成员内写完整依赖条目，不要在 `workspace = true` 旁再填一个 `path`。
+
 ## 添加并运行一个示例 {#package-examples}
 
 `core` 是库包，不必添加 `src/main.gg` 也可以附带单独运行的示例。沿用上面的 `123-team`，在 `core/examples/quick.gg` 写入：
