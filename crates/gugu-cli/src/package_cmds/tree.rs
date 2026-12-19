@@ -68,11 +68,7 @@ impl<'a> Tree<'a> {
                 }
             }
         }
-        if let Some(name) = invert
-            && tree.roots.is_empty()
-        {
-            return Err(format!("锁图中没有 package `{name}`"));
-        }
+        require_invert_match(invert, |_| !tree.roots.is_empty())?;
         tree.roots.sort_unstable();
         if duplicates {
             // PackageId 按包名、版本、来源排序。先按包名分组，再比较版本，不能只数节点。
@@ -97,6 +93,41 @@ impl<'a> Tree<'a> {
             .get(package)
             .map(Vec::as_slice)
             .unwrap_or_default()
+    }
+}
+
+fn require_invert_match(
+    invert: Option<&str>,
+    found: impl FnOnce(&str) -> bool,
+) -> Result<(), String> {
+    if let Some(name) = invert
+        && !found(name)
+    {
+        return Err(format!("锁图中没有 package `{name}`"));
+    }
+    Ok(())
+}
+
+fn build_tree_view<'a, 'p>(
+    lock: &'a LockGraph,
+    workspace: &Path,
+    selected: impl IntoIterator<Item = &'p Path>,
+    depth: Option<u32>,
+    duplicates: bool,
+    invert: Option<&str>,
+    format: OutputFormat,
+) -> Result<Option<Tree<'a>>, String> {
+    if format == OutputFormat::JsonDiagnosticShort {
+        // 项目、锁和包选择已校验；只有 --invert 的名称还可能产生诊断。
+        require_invert_match(invert, |name| {
+            lock.packages.iter().any(|p| p.id.name() == name)
+        })?;
+        return Ok(None);
+    }
+    if invert.is_some() || duplicates {
+        Tree::reverse(lock, invert, duplicates, depth).map(Some)
+    } else {
+        Ok(Some(Tree::forward(lock, workspace, selected, depth)))
     }
 }
 
@@ -259,18 +290,18 @@ pub(crate) fn run_tree(
         Ok(value) => value,
         Err(code) => return code,
     };
-    let tree = if invert.is_some() || duplicates {
-        match Tree::reverse(&context.lock, invert, duplicates, depth) {
-            Ok(tree) => tree,
-            Err(error) => return fail(format, 2, error),
-        }
-    } else {
-        Tree::forward(
-            &context.lock,
-            context.project.workspace().root(),
-            packages.iter().map(|package| package.root()),
-            depth,
-        )
+    let tree = match build_tree_view(
+        &context.lock,
+        context.project.workspace().root(),
+        packages.iter().map(|package| package.root()),
+        depth,
+        duplicates,
+        invert,
+        format,
+    ) {
+        Ok(Some(tree)) => tree,
+        Ok(None) => return 0,
+        Err(error) => return fail(format, 2, error),
     };
     match format {
         OutputFormat::Text => {
@@ -364,6 +395,39 @@ mod tests {
                 .map(|(alias, id)| lock_dependency(alias, (*id).clone()))
                 .collect(),
             features: Default::default(),
+        }
+    }
+
+    #[test]
+    fn short_diagnostics_validate_inversion_without_building_a_tree() {
+        let [app, lib] = ["app", "lib"].map(lock_id);
+        let lock = LockGraph {
+            version: 1,
+            packages: vec![package(&app, &[("renamed", &lib)]), package(&lib, &[])],
+        };
+
+        for depth in [None, Some(0), Some(1)] {
+            for duplicates in [false, true] {
+                for invert in [None, Some("lib"), Some("renamed"), Some("missing")] {
+                    let selected = std::iter::once_with(|| -> &'static Path {
+                        panic!("diagnostic-only mode must not enumerate displayed roots")
+                    });
+                    let actual = build_tree_view(
+                        &lock,
+                        Path::new("ws"),
+                        selected,
+                        depth,
+                        duplicates,
+                        invert,
+                        OutputFormat::JsonDiagnosticShort,
+                    );
+                    let expected = Tree::reverse(&lock, invert, duplicates, depth).map(|_| ());
+                    match expected {
+                        Ok(()) => assert!(actual.unwrap().is_none()),
+                        Err(message) => assert_eq!(actual.err(), Some(message)),
+                    }
+                }
+            }
         }
     }
 

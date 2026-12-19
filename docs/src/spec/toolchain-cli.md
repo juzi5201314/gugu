@@ -304,7 +304,7 @@ API 页面只列出当前配置启用的结构体和 union 公共字段、枚举
 
 按锁图中的包名匹配，不用本地别名。同名的不同版本或来源各有一个根；同一包通过多个别名依赖同一目标时，在该目标下一次只列一个直接依赖方。根和依赖方按包身份排序。没有依赖方时仍显示根；找不到包名时退出码为 `2`。文本和 JSON 方向一致，反向查询中 `package-tree` 的 `dependencies` 数组表示直接依赖方。
 
-`--format json` 发布一个 `package-tree` 事件，payload 的 `roots` 数组按 text 树相同的根顺序排列。每个节点至少含 `name`、`version`、`source`、`repeated`、`truncated` 与 `dependencies`；`source.kind` 为 `path`、`git` 或 `registry`，并分别携带 `path`、`url`/`commit`/`tree` 或 `registry` 字段。`repeated` 标记此前已在同一棵树中出现过的节点，`truncated` 标记深度上限截断的节点。`json-diagnostic-short` 成功时不发布树结果，错误仍按诊断通道输出。
+`--format json` 发布一个 `package-tree` 事件，payload 的 `roots` 数组按 text 树相同的根顺序排列。每个节点至少含 `name`、`version`、`source`、`repeated`、`truncated` 与 `dependencies`；`source.kind` 为 `path`、`git` 或 `registry`，并分别携带 `path`、`url`/`commit`/`tree` 或 `registry` 字段。`repeated` 标记此前已在同一棵树中出现过的节点，`truncated` 标记深度上限截断的节点。`json-diagnostic-short` 不构造或发布展示用的树，但仍解析锁图、校验选择的包和 `--invert` 的根包名；错误按诊断通道输出。
 
 ### `gugu vendor`
 
