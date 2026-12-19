@@ -27,7 +27,7 @@
 
 `--format text|json|json-diagnostic-short`、`--offline`、`--locked`、`--frozen`、`--vendor`、`--require-signature`、`--deny-yanked`、`--target <目标>`、`-p owner/name`、`--workspace`、`--lib`/`--bin`/`--test`/`--bench`/`--example`/`--all-targets`、`--features`、`--strip`、`--permission` 与 `--read-allows` 等 build.gg 预授权、`--config`、`--cache-dir`、`--target-dir`、`-Z`。
 
-优先级：命令行 > 环境变量 > workspace 配置 > 用户配置 > 内置默认。
+优先级：命令行选项 > 环境变量 > 显式 `--config` 文件 > workspace 配置 > 用户配置 > 内置默认。多份显式配置按命令行顺序读取，后面的可覆盖同一键。可用[缓存位置示例](../guide/package-build.md#cache-config-precedence)核对生效结果。
 
 优化目标默认 `speed`：`gugu build main.gg -O` 等价于 `--opt-level=speed`；`gugu build main.gg -Os` 等价于 `--opt-level=size`。也可在 `.gugu/config.toml` 的 `[build]` 中写 `opt-level = "size"`，命令行优先，重复指定报错。两档均保留独立可执行文件；size 降低内联预算、禁用扩张循环的优化，并共享安全的重复代码。预编译 runtime/std 按档位选择，缓存不会混用。
 

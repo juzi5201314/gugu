@@ -433,6 +433,40 @@ gugu build -A                                # 放行全部（慎用）
 
 `gugu clean --all` 还会删除构建目录。清理范围和路径设置见[工具链与命令行](../spec/toolchain-cli.md)。
 
+### 核对多份配置下的缓存位置 {#cache-config-precedence}
+
+想给本地和 CI 使用不同的缓存根目录，不必修改共享配置。先从空目录新建一个练习包：
+
+```text
+gugu new --bin cache-config
+cd cache-config
+```
+
+在包根创建 `.gugu/config.toml`，写入：
+
+```toml
+[cache]
+dir = ".from-workspace"
+```
+
+在包根另外保存两份同样结构的 `team.toml` 和 `job.toml`，把其中的 `dir` 分别改成 `.from-team` 和 `.from-job`。在没有设置 `GUGU_CACHE_DIR` 的终端中运行：
+
+```text
+gugu cache dir --offline --format json
+gugu --config team.toml cache dir --offline --config job.toml --format json
+gugu --config job.toml cache dir --offline --config team.toml --format json
+```
+
+查看每条 `cache-dir` 事件的 `payload.dir`：三次分别指向 `.from-workspace`、`.from-job` 和 `.from-team` 内的编译缓存子目录。这里不是把 `[cache].dir` 原样回显。对于同一个键，后写在命令行上的 `--config` 覆盖前面的；放在子命令前还是后不改变读取顺序。
+
+如果设置了 `GUGU_CACHE_DIR`，它会覆盖这些配置文件。还想仅为这条命令指定位置，可以显式传 `--cache-dir`：
+
+```text
+gugu --config team.toml cache dir --offline --config job.toml --cache-dir .once-cache --format json
+```
+
+即使设置了环境变量，结果也会指向 `.once-cache` 内的缓存。这些查询不编译或清理，也不改写配置文件。
+
 ### 为一次构建隔离产物和缓存 {#isolated-build-cache}
 
 想试验清理命令，又不想碰平时的缓存或构建产物，可以从空目录新建一个练习包：
