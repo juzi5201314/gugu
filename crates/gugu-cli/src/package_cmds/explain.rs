@@ -1,9 +1,8 @@
 //! 诊断目录、帮助和单条解释共用同一份登记表。
 
-use std::fmt::Write;
+use std::fmt::{self, Write};
 
 use gugu_compiler::DiagnosticCode;
-use serde_json::json;
 
 use crate::{commands::fail, output::OutputFormat};
 
@@ -45,42 +44,93 @@ pub(crate) fn lint_help() -> String {
     help
 }
 
+#[derive(Clone, Copy)]
+enum ExplanationName {
+    Registered(DiagnosticCode),
+    Named(&'static str),
+}
+
+impl fmt::Display for ExplanationName {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Registered(code) => fmt::Debug::fmt(code, formatter),
+            Self::Named(name) => formatter.write_str(name),
+        }
+    }
+}
+
+impl serde::Serialize for ExplanationName {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+// 直接序列化时延续旧 JSON 对象的字段顺序。
 #[derive(serde::Serialize)]
 struct Explanation {
     code: &'static str,
-    name: String,
-    lint: Option<&'static str>,
     description: &'static str,
+    lint: Option<&'static str>,
+    name: ExplanationName,
 }
 
 impl Explanation {
     fn registered(code: DiagnosticCode) -> Self {
         Self {
             code: code.as_str(),
-            name: format!("{code:?}"),
+            description: code.description(),
             lint: CODED_LINTS
                 .into_iter()
                 .find_map(|(c, name)| (c == code).then_some(name)),
-            description: code.description(),
+            name: ExplanationName::Registered(code),
         }
     }
 
     fn named((name, description): (&'static str, &'static str)) -> Self {
         Self {
             code: name,
-            name: name.into(),
-            lint: Some(name),
             description,
+            lint: Some(name),
+            name: ExplanationName::Named(name),
         }
     }
 
-    fn title(&self) -> String {
-        if self.code == self.name {
-            self.code.to_owned()
-        } else {
-            format!("{} {}", self.code, self.name)
+    fn write_title(&self, output: &mut String) {
+        if matches!(self.name, ExplanationName::Registered(_)) {
+            output.push_str(self.code);
+            output.push(' ');
         }
+        write!(output, "{}", self.name).expect("写入字符串");
     }
+}
+
+#[derive(serde::Serialize)]
+struct ExplanationReport {
+    code: &'static str,
+    description: &'static str,
+    kind: &'static str,
+    name: ExplanationName,
+}
+
+#[derive(serde::Serialize)]
+struct ExplanationList {
+    entries: ExplanationEntries,
+    kind: &'static str,
+}
+
+struct ExplanationEntries;
+
+impl serde::Serialize for ExplanationEntries {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(explanation_entries())
+    }
+}
+
+fn explanation_entries() -> impl Iterator<Item = Explanation> {
+    DiagnosticCode::ALL
+        .into_iter()
+        .map(Explanation::registered)
+        .chain(NAMED_LINTS.into_iter().map(Explanation::named))
 }
 
 fn explain_code(query: &str) -> Option<DiagnosticCode> {
@@ -121,37 +171,47 @@ fn explain_report(query: &str, format: OutputFormat) -> Result<Option<String>, S
         .or_else(|| explain_lint(query))
         .ok_or_else(|| format!("未登记的诊断码或 lint 名：`{query}`"))?;
     Ok(match format {
-        OutputFormat::Text => Some(format!("{}\n{}", entry.title(), entry.description)),
-        OutputFormat::Json => Some(json!({
-            "kind": "explain", "code": entry.code, "name": entry.name, "description": entry.description,
-        }).to_string()),
+        OutputFormat::Text => {
+            let mut text = String::new();
+            entry.write_title(&mut text);
+            text.push('\n');
+            text.push_str(entry.description);
+            Some(text)
+        }
+        OutputFormat::Json => Some(
+            serde_json::to_string(&ExplanationReport {
+                code: entry.code,
+                description: entry.description,
+                kind: "explain",
+                name: entry.name,
+            })
+            .expect("序列化内置诊断说明"),
+        ),
         OutputFormat::JsonDiagnosticShort => None,
     })
 }
 
 fn list_report(format: OutputFormat) -> Option<String> {
-    let entries = DiagnosticCode::ALL
-        .into_iter()
-        .map(Explanation::registered)
-        .chain(NAMED_LINTS.into_iter().map(Explanation::named));
     match format {
-        OutputFormat::Text => Some(
-            entries
-                .map(|entry| {
-                    let title = entry.title();
-                    match entry.lint {
-                        Some(lint) if entry.code != entry.name => format!("{title} ({lint})"),
-                        _ => title,
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join("\n"),
-        ),
+        OutputFormat::Text => {
+            let mut text = String::new();
+            for (i, entry) in explanation_entries().enumerate() {
+                if i != 0 {
+                    text.push('\n');
+                }
+                entry.write_title(&mut text);
+                if let (ExplanationName::Registered(_), Some(lint)) = (entry.name, entry.lint) {
+                    write!(text, " ({lint})").expect("写入字符串");
+                }
+            }
+            Some(text)
+        }
         OutputFormat::Json => Some(
-            json!({
-                "kind": "explain-list", "entries": entries.collect::<Vec<_>>(),
+            serde_json::to_string(&ExplanationList {
+                entries: ExplanationEntries,
+                kind: "explain-list",
             })
-            .to_string(),
+            .expect("序列化内置诊断目录"),
         ),
         OutputFormat::JsonDiagnosticShort => None,
     }
@@ -200,6 +260,7 @@ mod tests {
             assert_eq!(title, heading);
             let json = explain_report(query, OutputFormat::Json).unwrap().unwrap();
             let result: serde_json::Value = serde_json::from_str(&json).unwrap();
+            assert_eq!(result.to_string(), json);
             assert_eq!(result["kind"], "explain");
             assert_eq!(result["description"], description);
             assert_eq!(
@@ -261,6 +322,7 @@ mod tests {
     fn explain_list_is_complete_in_stable_order_and_round_trips_each_query() {
         let json = list_report(OutputFormat::Json).unwrap();
         let catalog: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(catalog.to_string(), json);
         assert_eq!(catalog["kind"], "explain-list");
         let entries = catalog["entries"].as_array().unwrap();
         let names = DiagnosticCode::ALL
@@ -285,6 +347,16 @@ mod tests {
         }
         let text = list_report(OutputFormat::Text).unwrap();
         assert_eq!(text.lines().count(), entries.len());
+        for (line, entry) in text.lines().zip(entries) {
+            let code = entry["code"].as_str().unwrap();
+            let name = entry["name"].as_str().unwrap();
+            let expected = match (code == name, entry["lint"].as_str()) {
+                (true, _) => name.to_owned(),
+                (false, Some(lint)) => format!("{code} {name} ({lint})"),
+                (false, None) => format!("{code} {name}"),
+            };
+            assert_eq!(line, expected);
+        }
         assert!(text.starts_with("E0001 SourceRead\n"));
         assert!(text.contains("\nE0064 Unused (unused)\n"));
         assert!(text.ends_with("\nbad_initialism\nlong_line\nuse_order"));

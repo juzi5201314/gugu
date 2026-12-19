@@ -394,7 +394,7 @@ API 页面只列出当前配置启用的结构体和 union 公共字段、枚举
 
 文本输出包含诊断码、登记名称和说明；`--format json` 输出为含 `kind: "explain"`、`code`、`name`、`description` 的单个对象，说明与文本输出一致。`json-diagnostic-short` 不输出成功查询结果。未知诊断码或 lint 名以退出码 `2` 失败，两种 JSON 格式都输出 `cli-error`。
 
-`gugu explain --list` 在项目目录外也能列出所有可查询项。诊断码按编号升序排列，带 lint 别名的诊断只列一次，末尾按名称列出仅有名称的 lint。文本模式每行显示一个条目，例如 `E0064 Unused (unused)`。`--format json` 输出一个 `kind: "explain-list"` 对象，`entries` 数组中每项包含与单独查询一致的 `code`、`name`、`description`，另有 `lint` 字段，非 lint 为 `null`，否则为可查询的 lint 名。`json-diagnostic-short` 成功时无输出。`--list` 与单条查询参数必须二选一，重复或同时指定以退出码 `2` 失败。
+`gugu explain --list` 在项目目录外也能列出所有可查询项。诊断码按编号升序排列，带 lint 别名的诊断只列一次，末尾按名称列出仅有名称的 lint。文本模式每行显示一个条目，例如 `E0064 Unused (unused)`。`--format json` 输出一个 `kind: "explain-list"` 对象，`entries` 数组中每项包含与单独查询一致的 `code`、`name`、`description`，另有 `lint` 字段，非 lint 为 `null`，否则为可查询的 lint 名。文本和 JSON 的条目顺序一致；完整 JSON 目录是单行对象，不混入构建或诊断事件。`json-diagnostic-short` 成功时无输出。`--list` 与单条查询参数必须二选一，重复或同时指定以退出码 `2` 失败。
 
 ### `gugu version`
 
