@@ -228,6 +228,27 @@ fn main() Result[(), io.Error] {
 
 `fs.read_string` 读完整个文件并按 UTF-8 解码，适合这种小文本。空文件是成功读取，内容为空；文件不存在或无法解码则返回错误。`?` 在失败时直接把错误从 `main` 返回，程序把诊断写到标准错误并以非零状态退出，不会拿空文本代替错误。
 
+## 从工作区运行并读取相对路径 {#run-working-directory}
+
+把上节的 `read-note/` 放进一个新目录。在新目录创建 `gugu.toml`，把这个包登记为成员：
+
+```toml
+[workspace]
+members = ["read-note"]
+```
+
+在工作区根的 `note.txt` 写入 `工作区根`，把 `read-note/note.txt` 改成 `成员目录`。保留上节的源码，从工作区根依次运行：
+
+```text
+gugu run -q --offline -p read-note
+cd read-note
+gugu run -q --offline
+```
+
+第一次打印 `工作区根`，第二次打印 `成员目录`。两次执行的是同一个包的程序；`-p read-note` 只选择包，不会为程序切换目录。因此从工作区根运行时，如果根下没有 `note.txt`，程序会报找不到文件，不会改读包里的同名文件。
+
+`--target-dir` 也只决定产物写到哪里。要让程序按相对路径读取成员目录里的文件，先进入成员目录再运行。
+
 ## 下一步
 
 - 值、句柄与所有权：[值、句柄与资源](values-handles.md)
