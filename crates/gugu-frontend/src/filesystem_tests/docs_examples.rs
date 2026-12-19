@@ -443,6 +443,9 @@ doc_example_groups! {
     guide_program_arguments {
         "guide/getting-started.md": 4..=4;
     }
+    guide_read_small_text_file {
+        "guide/getting-started.md": 5..=5;
+    }
     guide_target_api_docs {
         "guide/deployment.md": 1..=1;
     }

@@ -184,6 +184,40 @@ gugu run -q -- --format
 
 `env.args()` 返回原生系统字符串 `OsString` 的列表。第 0 项是启动时给出的程序名，第一个用户实参在索引 1，所以用 `get(1)` 读取。没有那一项时得到 `None`；传入 `""` 则得到一个确实存在的空实参。`OsString` 不一定能转换为 Gugu 的 `string`，因此示例也处理了 `to_string()` 失败的情况。完整传参规则见[工具链与命令行](../spec/toolchain-cli.md)。
 
+## 读取一个小文本文件 {#read-small-text-file}
+
+在空目录新建一个练习包：
+
+```text
+gugu new --bin read-note
+cd read-note
+```
+
+在 `gugu.toml` 同一目录创建 `note.txt`，用 UTF-8 保存下面这一行：
+
+```text
+午后有风。
+```
+
+把 `src/main.gg` 改为：
+
+```gugu
+//! 读取并打印一个小文本文件。
+use std.fs
+use std.io
+use std.path.{Path}
+
+fn main() Result[(), io.Error] {
+    let text = fs.read_string(Path::from_string("note.txt"))?
+    io.print(text)
+    Ok(())
+}
+```
+
+仍在包根目录执行 `gugu run -q --offline`，程序会打印 `午后有风。`。这里的 `note.txt` 是相对程序当前目录的路径，不是相对 `src/`。用 `io.print` 可以原样保留文件是否有末尾换行，而不是额外追加换行。
+
+`fs.read_string` 读完整个文件并按 UTF-8 解码，适合这种小文本。空文件是成功读取，内容为空；文件不存在或无法解码则返回错误。`?` 在失败时直接把错误从 `main` 返回，程序把诊断写到标准错误并以非零状态退出，不会拿空文本代替错误。
+
 ## 下一步
 
 - 值、句柄与所有权：[值、句柄与资源](values-handles.md)

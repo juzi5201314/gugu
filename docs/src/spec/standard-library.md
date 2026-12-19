@@ -1086,6 +1086,8 @@ fn symlink(target: Path, link: Path) Result[(), io.Error]
 fn read_link(path: Path) Result[Path, io.Error]
 ```
 
+读取小型 UTF-8 文件并传播错误的完整例子，见[读取一个小文本文件](../guide/getting-started.md#read-small-text-file)。
+
 OpenOptions 显式设置 read、write、append、truncate、create、create_new 与 follow_symlinks；非法组合在 open 时返回 InvalidInput。`OpenOptions.new()` 将前六项设为 false，`follow_symlinks` 设为 true；这些选项是公开 bool 字段。必须至少启用 read、write、append 之一；truncate、create、create_new 要求 write 或 append；append 与 truncate 不可同时启用。create_new 优先于 create，排他创建失败不得截断已有文件。`follow_symlinks = false` 拒绝最终路径分量为符号链接；若需先打开再检查，检查与后续截断必须作用于同一已打开句柄，拒绝链接之前不得执行截断。`create_new` 只保证单次 OS open 的排他创建语义。`write` 等价于 create + truncate + write_all，不承诺崩溃一致性或原子替换。rename、copy、remove_dir_all 的跨文件系统、部分完成、symlink 和平台差异通过具体 io.Error 变体报告，标准库不把多次 syscall 包装成伪原子操作。跨设备 rename 返回 `CrossesDevices`，不隐式退化为复制后删除。多步骤操作在取得临时句柄后失败时仍须执行清理；查询或检查的主错误不被后续清理错误覆盖，临时缓冲也须归还。
 
 File 实现 Read、Write 与 Seek，并提供 metadata、set_len、sync_data、sync_all、try_clone 和幂等 close。close 的完成必须建立在平台关闭操作已经执行之上；运行时资源耗尽导致关闭操作无法提交时属于 runtime failure，不能伪造成功关闭。值复制共享同一关闭状态与文件位置；关闭一旦被请求，新操作返回 `Closed`，已开始的操作仍须归还操作租约才能执行平台关闭。后续 close 返回已记录的关闭结果（包括错误），不能重复关闭 OS handle；所有用户租约归还且平台关闭完成后，控制存储才可回收。GC 搬迁不得增加或重复释放资源租约；不可达资源值的同一租约最多释放一次，已转发的旧副本不再承担释放责任。`try_clone` 创建独立可关闭的 OS handle，但文件位置仍按宿主 duplicate 语义共享。`copy` 在截断目的文件前比较 device/inode，源与目的指向同一文件时返回 `InvalidInput`；其它错误可能发生在已经复制部分内容之后。目标打开失败仍关闭已打开的源；传输期间短写只重试未写后缀，零写返回 `WriteZero`，任一读写错误立即停止传输并保留已写内容，不回滚或删除目标。清理错误不得覆盖打开、元数据检查、截断或传输的主错误。传输成功后须检查目标关闭结果，关闭失败返回该错误；只有传输与目标关闭均成功才返回复制字节数。
