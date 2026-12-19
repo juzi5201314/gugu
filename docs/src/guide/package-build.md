@@ -536,3 +536,21 @@ fn main() {
 `use lib.{total}` 从同一源码根的 `lib.gg` 导入公开函数。`line_total` 没有标记 `pub`，所以即使在同一个包里，`main.gg` 也不能导入它。
 
 只检查库、不检查命令行入口时，运行 `gugu check --offline --lib`。想明确选定这个可执行目标时，运行 `gugu run -q --offline --bin total-cli`。
+
+## 在检查时要求公开 API 有文档 {#public-api-docs-lint}
+
+让 `missing_docs` 在检查时报告错误，可以及时发现缺少的公开文档，不必先生成 API 页面。用 `gugu new --lib api-notes` 创建库包，进入 `api-notes`，把 `src/lib.gg` 改成：
+
+```gugu
+//! 页码与每页条目上限。
+#![deny(missing_docs)]
+
+fn default_limit() int = 20
+
+/// 返回一页最多展示的条目数。
+pub fn page_limit() int = default_limit()
+```
+
+在包根目录运行 `gugu check --offline --lib`。上面的例子会通过：`//!` 说明模块的用途，`///` 说明对外公开的 `page_limit`。私有辅助函数 `default_limit` 不需要公开文档。
+
+试着分别删掉 `//!` 或 `///` 一行再检查，两次都得到 `E0063`，指出缺的是模块文档还是公开函数文档。这个 lint 默认是警告；示例中的 `#![deny(missing_docs)]` 把它提升为错误。也可用 `gugu explain missing_docs` 查看说明。

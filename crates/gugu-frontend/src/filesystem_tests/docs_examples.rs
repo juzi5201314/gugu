@@ -31,6 +31,7 @@ use crate::{
 // 这个示例需要清单中的 feature 声明，使用项目请求而非单文件请求。
 const DEFAULT_FEATURE_GUIDE: (&str, usize, usize) = ("guide/package-build.md", 3, 3);
 const SAME_PACKAGE_LIBRARY_GUIDE: (&str, usize, usize) = ("guide/package-build.md", 4, 5);
+const PUBLIC_API_DOCS_LINT_GUIDE: (&str, usize, usize) = ("guide/package-build.md", 6, 6);
 // 这个示例需要清单中的自定义测试入口和测试域。
 const CUSTOM_HARNESS_GUIDE: (&str, usize, usize) = ("guide/testing.md", 4, 4);
 
@@ -402,6 +403,12 @@ fn guide_same_package_library() {
     check(file, start..=end);
 }
 
+#[test]
+fn guide_public_api_docs_lint() {
+    let (file, start, end) = PUBLIC_API_DOCS_LINT_GUIDE;
+    check(file, start..=end);
+}
+
 macro_rules! doc_example_groups {
     ($(
         $group:ident {
@@ -412,6 +419,7 @@ macro_rules! doc_example_groups {
             $($(($file, $start, $end),)*)*
             DEFAULT_FEATURE_GUIDE,
             SAME_PACKAGE_LIBRARY_GUIDE,
+            PUBLIC_API_DOCS_LINT_GUIDE,
             CUSTOM_HARNESS_GUIDE,
         ];
         $(
