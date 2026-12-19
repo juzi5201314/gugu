@@ -475,6 +475,9 @@ doc_example_groups! {
     guide_bounded_heap {
         "guide/values-handles.md": 5..=5;
     }
+    guide_ordered_chapter_neighbors {
+        "guide/values-handles.md": 6..=6;
+    }
     reference_cheatsheet {
         "reference/syntax-cheatsheet.md": 1..=3;
     }

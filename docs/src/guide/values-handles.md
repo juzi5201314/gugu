@@ -174,3 +174,52 @@ fn main() {
 保留下来的是 `2`、`2`、`3`，从最大堆弹出时是降序；`Reverse[int]` 则让最后一个队列先返回 `3`，原值仍通过 `value` 读取。
 
 想逐项弹出结果又保留原堆时，可以先调用 `heap.clone()`，再从副本弹出。元素也必须实现 `Clone`。直接写 `let copy = heap` 不会复制堆；从 `copy` 弹出也会改变 `heap`。
+
+## 按起始页查找相邻章节 {#chapter-neighbors}
+
+目录只记录每章的起始页，查第 17 页属于哪一章时，不能只查键 17。把起始页和章节名存在 `BTreeMap[int, string]` 中，用 `floor_key_value` 找不大于查询页码的最大起始页：
+
+```gugu
+//! 用章节起始页查找当前章节和前后章节。
+use std.collections.{BTreeMap}
+use std.io
+
+fn print_section(label: string, found: Option[(int, string)]) {
+    match found {
+        Some((page, title)) => io.println(label, ": ", page, " ", title),
+        None => io.println(label, ": 无"),
+    }
+}
+
+fn main() {
+    let sections = BTreeMap[int, string]::new()
+    _ = sections.insert(35, "附录")
+    _ = sections.insert(1, "引言")
+    _ = sections.insert(12, "安装")
+
+    let start = 12
+    print_section("不晚于 12 页", sections.floor_key_value(&start))
+    print_section("不早于 12 页", sections.ceiling_key_value(&start))
+    print_section("12 页之前", sections.lower_key_value(&start))
+    print_section("12 页之后", sections.higher_key_value(&start))
+
+    let middle = 17
+    print_section("第 17 页所在章节", sections.floor_key_value(&middle))
+    let first = 1
+    print_section("第 1 页之前", sections.lower_key_value(&first))
+}
+```
+
+<!-- docs-example: output -->
+```text
+不晚于 12 页: 12 安装
+不早于 12 页: 12 安装
+12 页之前: 1 引言
+12 页之后: 35 附录
+第 17 页所在章节: 12 安装
+第 1 页之前: 无
+```
+
+`floor_key_value` 和 `ceiling_key_value` 都包含相等的情况：查 12 页，两个方法都会返回从 12 页开始的“安装”。要从那里跳到上一章或下一章，用严格的 `lower_key_value` 或 `higher_key_value`，它们不会再返回当前章节。
+
+这些查询返回实际保存的键和值，不修改有序表。没有符合条件的起始页时返回 `None`，例如查第 1 页之前的章节。完整接口见[标准库：集合与 Hash](../spec/standard-library.md#collections-and-hash)。
