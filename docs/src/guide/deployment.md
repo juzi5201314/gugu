@@ -26,6 +26,36 @@ gugu build --target x86_64-linux --strip
 
 交叉构建成功只说明生成了目标平台的可执行文件，不代表程序已经在该平台运行过。部署前应在目标系统上运行程序、检查动态库依赖并执行测试。编译器登记的目标也不等于已发布的工具链安装包；发布计划见[发布清单](../reference/release-manifest.md#artifacts)。
 
+## 按目标生成 API 文档 {#target-api-docs}
+
+同一个库在不同平台上可以公开不同的接口。先运行 `gugu new --lib port-api` 并进入 `port-api`，把下面的源码保存为 `src/lib.gg`。
+
+```gugu
+//! 按目标生成 API 文档的示例。
+
+/// 每个平台都可用。
+pub fn answer() int = 42
+
+/// Linux 目标的接口。
+#[cfg(os = "linux")]
+pub fn linux_hint() int = 1
+
+/// Windows 目标的接口。
+#[cfg(os = "windows")]
+pub fn windows_hint() int = 2
+```
+
+在库包根目录里，把两套文档写到不同目录：
+
+```text
+gugu doc --offline --no-deps --target x86_64-linux --target-dir target/api-linux
+gugu doc --offline --no-deps --target x86_64-windows --target-dir target/api-windows
+```
+
+分别打开 `target/api-linux/doc/index.html` 和 `target/api-windows/doc/index.html`，点 `port-api`，再点 `lib`。两页都有 `answer`；Linux 页还有 `linux_hint`，Windows 页则是 `windows_hint`。点 `[source]` 可查看原始源码，两个条件分支都还在。
+
+这里的 `cfg(os = …)` 看的是 `--target` 指定的平台，不是运行命令的电脑。生成 Windows 文档不需要执行 Windows 程序，也不代替在 Windows 上测试。默认配置下，两次调用若不指定 `--target-dir`，都会写进 `target/doc/`；想保留两套结果就用不同的目录。
+
 ## 可重现构建
 
 同一 CompilerIdentity 与输入产生语义等价且可重现的结果。建议发布流水线用：

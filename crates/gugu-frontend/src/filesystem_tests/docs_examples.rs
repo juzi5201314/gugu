@@ -391,6 +391,9 @@ doc_example_groups! {
     guide_program_arguments {
         "guide/getting-started.md": 4..=4;
     }
+    guide_target_api_docs {
+        "guide/deployment.md": 1..=1;
+    }
     guide_package_example_target {
         "guide/package-build.md": 1..=1;
     }

@@ -93,6 +93,8 @@ gugu tree --workspace --depth 1
 
 运行 `gugu doc -p app` 时，`app` 仍能调用 `core`，但总览不会自动列出未选中的工作区成员 `core`。想同时浏览两个成员的文档，用 `gugu doc --workspace`。额外生成的 `deps/` 页面只属于工作区成员之外的依赖。
 
+同一个库在不同平台公开的接口不同时，可以[按目标生成 API 文档](deployment.md#target-api-docs)并保留不同的输出目录。
+
 `gugu.toml` 用 `members`/`exclude` 声明 workspace；`-p owner/name` 选单包、`--workspace` 选全部。收集式命令（`test`/`bench`/`--all-targets`/`--lib`）跳过没有对应 target 的成员。
 
 新建工作区把根目录下的普通子目录当作成员，默认排除 `target`、`vendor` 和以点开头的目录。如果旧工作区在初始化 Git 后提示 `.git` 不是合法成员，可在根清单的 `[workspace]` 下把 `".*"` 加到 `exclude`。自定义输出目录也要排除，例如用 `--target-dir out` 时可以写 `exclude = ["target", "vendor", ".*", "out"]`。
