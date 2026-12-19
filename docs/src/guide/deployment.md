@@ -112,6 +112,25 @@ gugu cache verify                # 校验全局 action cache 完整性
 
 如果冻结构建报告锁文件缺失或落后，在本地按[离线检查和更新锁文件](package-build.md#refresh-lock-offline)刷新并核对，不要在发布流水线里重写锁文件。缓存键、指纹输入与失效语义见[包、依赖与构建模型](../spec/packages-builds.md)。
 
+## 在 CI 中保存编译诊断 {#ci-compiler-diagnostics}
+
+当 CI 需要把编译诊断交给编辑器或检查脚本时，在包根目录用下面的 Bash 步骤。它把诊断保存到 `diagnostics.ndjson`，同时让步骤保留 `gugu check` 的退出码：
+
+```bash
+status=0
+gugu check --offline --format json-diagnostic-short > diagnostics.ndjson || status=$?
+cat diagnostics.ndjson
+exit "$status"
+```
+
+已有且必须沿用提交的锁文件时，把 `--offline` 换成 `--frozen`。这里仅捕获标准输出，不把标准错误混进诊断文件。不要只检查文件是否为空，也不要让打印日志的命令替代原退出码。
+
+逐行解析，每行一个 JSON 对象。先看 `reason`：`compiler-diagnostic` 的 `payload` 有 `severity`、`code`、`file`、`line` 和 `column`；`cli-error` 没有源码位置，从 `payload.message` 读取原因。
+
+检查成功且没有诊断时，文件为空；只出现警告时也可能退出 `0`。编译错误通常退出 `1`，传入未知选项等用法错误退出 `2`。
+
+例如，给入门示例的 `main` 加上未使用的 `let spare = 3`，会记录 `severity: warning` 和 `code: E0064`，但这一步仍成功。删掉这行再运行，诊断文件会被清空。还需要 `build-start` 和 `build-finish` 等构建事件时，改用 `--format json`。字段说明见[工具链与命令行](../spec/toolchain-cli.md)。
+
 ## 发布到 registry
 
 先在 `[package]` 中显式设置 `publish = true`，并配置默认 registry。预览文件和生成归档不需要登录。以下检查不会上传归档：
