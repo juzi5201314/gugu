@@ -328,6 +328,8 @@ API 页面只列出当前配置启用的结构体和 union 公共字段、枚举
 
 `--list` 只列出按相同规则筛选的归档文件，不创建输出目录，不写入或覆盖归档。文本模式按归档顺序逐行打印包内相对路径，使用 `/` 分隔；`--format json` 输出一条 `package-list` 事件，`payload.files` 是同序路径数组。`--quiet` 不省略文件列表。无论是否使用 `--list`，`json-diagnostic-short` 成功时都不输出。
 
+`payload.files` 的各路径是普通 JSON 字符串，包括需要转义的字符；解析 JSON 后得到的路径与归档内的相对路径一致。
+
 打包只收集所选 package，不递归收进带有独立 `gugu.toml` 的子包。归档清单不保留 `[workspace]`，会展开继承的依赖并移除有版本回退的本地 `path` 覆盖；`--list` 和 `publish` 使用同一份文件选择规则。
 
 `package --list`、`package` 和 `publish` 使用相同的缓存目录排除规则。例如在包内设置 `--cache-dir .build-cache` 后，即使 `include = ["**"]`，其中的缓存文件也不会进入包。

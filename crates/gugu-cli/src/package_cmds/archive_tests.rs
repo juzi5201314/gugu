@@ -413,6 +413,26 @@ fn package_list_matches_archive_contents_without_writing_the_archive() {
 }
 
 #[test]
+fn package_list_serializes_exact_paths_and_event_order() {
+    let files = PackageFiles::new(
+        ["src/lib.gg", "docs/说明 一.md", "docs/notes \"Q\".md"]
+            .into_iter()
+            .map(|path| (path.to_owned(), Vec::new()))
+            .collect(),
+    )
+    .unwrap();
+    assert_eq!(
+        render_package_list(&files, OutputFormat::Json).unwrap(),
+        r#"{"payload":{"files":["docs/notes \"Q\".md","docs/说明 一.md","src/lib.gg"]},"reason":"package-list"}"#
+    );
+    assert_eq!(
+        render_package_list(&files, OutputFormat::Text).unwrap(),
+        "docs/notes \"Q\".md\ndocs/说明 一.md\nsrc/lib.gg"
+    );
+    assert!(render_package_list(&files, OutputFormat::JsonDiagnosticShort).is_none());
+}
+
+#[test]
 fn archive_globs_count_unicode_scalars_within_each_component() {
     for name in ["a", "é", "文", "🙂"] {
         assert!(glob_match("docs/?.md", &format!("docs/{name}.md")));

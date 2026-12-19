@@ -17,7 +17,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use gugu_compiler::{DependencyInput, DependencySpec, Project};
+use gugu_compiler::{DependencyInput, DependencySpec, PackageFiles, Project};
 use serde_json::json;
 
 use crate::{
@@ -112,18 +112,7 @@ fn package_report(
     let format = format_of(options);
     let files = collect_archive_files(project, package, options)?;
     if list {
-        let paths: Vec<_> = files.files().keys().map(String::as_str).collect();
-        return Ok(match format {
-            OutputFormat::Text => Some(paths.join("\n")),
-            OutputFormat::Json => Some(
-                json!({
-                    "reason": "package-list",
-                    "payload": { "files": paths },
-                })
-                .to_string(),
-            ),
-            OutputFormat::JsonDiagnosticShort => None,
-        });
+        return Ok(render_package_list(&files, format));
     }
     let checksum = files.checksum();
     let out_dir = options
@@ -145,6 +134,50 @@ fn package_report(
         ),
         OutputFormat::JsonDiagnosticShort => None,
     })
+}
+
+// 按已验证的包内键次序序列化，不逐个复制路径为 JSON 值。
+struct PackageListPaths<'a>(&'a PackageFiles);
+
+impl serde::Serialize for PackageListPaths<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.0.files().keys())
+    }
+}
+
+#[derive(serde::Serialize)]
+struct PackageListPayload<'a> {
+    files: PackageListPaths<'a>,
+}
+
+#[derive(serde::Serialize)]
+struct PackageListEvent<'a> {
+    // 字段顺序保持既有输出。
+    payload: PackageListPayload<'a>,
+    reason: &'static str,
+}
+
+fn render_package_list(files: &PackageFiles, format: OutputFormat) -> Option<String> {
+    match format {
+        OutputFormat::Text => Some(
+            files
+                .files()
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ),
+        OutputFormat::Json => Some(
+            serde_json::to_string(&PackageListEvent {
+                payload: PackageListPayload {
+                    files: PackageListPaths(files),
+                },
+                reason: "package-list",
+            })
+            .expect("包内路径和事件字段可序列化"),
+        ),
+        OutputFormat::JsonDiagnosticShort => None,
+    }
 }
 
 fn archive_name(package: &gugu_compiler::Package) -> String {
