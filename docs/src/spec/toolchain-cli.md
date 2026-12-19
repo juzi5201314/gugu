@@ -363,6 +363,8 @@ API 页面只列出当前配置启用的结构体和 union 公共字段、枚举
 
 `--format json` 下，`cache clean` 报告 `freed_bytes`，`cache gc` 报告 `evicted`、`freed_bytes` 和 `remaining_bytes`，`cache verify` 报告 `checked` 和 `quarantined`。计数与字节数都用整数，`--quiet` 不省略这些事件。校验发现并隔离损坏条目时仍报告统计，退出码为 `1`。`json-diagnostic-short` 不报告统计，隔离条目时改报一条 `cli-error`。
 
+在练习包中分别清理产物和缓存的完整示例，见[为一次构建隔离产物和缓存](../guide/package-build.md#isolated-build-cache)。
+
 ### `gugu explain <code>`
 
 解释诊断码或 lint 名。每个已登记诊断码和 lint 都必须提供非空的触发条件与修复建议；编译器内部不变量错误应指引用户报告最小复现。查询忽略首尾空白和 ASCII 大小写差异，例如 `gugu explain ' e0066 '`；结果仍按目录中的登记拼写显示。`gugu help explain` 和 `gugu explain --help` 都列出支持的 lint 名及其对应诊断码：

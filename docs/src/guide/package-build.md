@@ -338,3 +338,34 @@ gugu build -A                                # 放行全部（慎用）
 - 只想清理缓存：`gugu clean --cache`（也可用 `gugu cache clean`）清理编译缓存，`gugu clean --registry` 清理 registry 下载的依赖。两种选项可以一起使用，此时保留构建目录。
 
 `gugu clean --all` 还会删除构建目录。清理范围和路径设置见[工具链与命令行](../spec/toolchain-cli.md)。
+
+### 为一次构建隔离产物和缓存 {#isolated-build-cache}
+
+想试验清理命令，又不想碰平时的缓存或构建产物，可以从空目录新建一个练习包：
+
+```text
+gugu new --bin cache-demo
+cd cache-demo
+gugu build --offline --target-dir .demo-out --cache-dir .demo-cache
+gugu cache dir --cache-dir .demo-cache
+gugu cache verify --cache-dir .demo-cache --format json
+```
+
+`--target-dir` 指定产物目录，程序在 `.demo-out/<目标>/bin/` 下。`--cache-dir` 指定缓存根目录；`cache dir` 显示 `.demo-cache` 内实际使用的编译缓存目录。第一次构建后，校验结果中的 `payload.checked` 大于 0，`payload.quarantined` 为 0。
+
+先清理练习包的产物，再检查同一份缓存：
+
+```text
+gugu clean --target-dir .demo-out
+gugu cache verify --cache-dir .demo-cache --format json
+```
+
+`.demo-out` 整个被删除，但 `.demo-cache` 中已检查的编译缓存还在。反过来，重建产物后也可以只清理编译缓存：
+
+```text
+gugu build --offline --target-dir .demo-out --cache-dir .demo-cache
+gugu cache clean --cache-dir .demo-cache
+gugu cache verify --cache-dir .demo-cache --format json
+```
+
+此时 `payload.checked` 为 0，刚生成的程序仍在 `.demo-out`。这些清理命令只针对练习中指定的目录；操作自定义目录前，请确认目录里没有自己要保留的内容。
