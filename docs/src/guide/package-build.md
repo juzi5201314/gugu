@@ -497,3 +497,42 @@ gugu cache verify --cache-dir .demo-cache --format json
 ```
 
 此时 `payload.checked` 为 0，刚生成的程序仍在 `.demo-out`。这些清理命令只针对练习中指定的目录；操作自定义目录前，请确认目录里没有自己要保留的内容。
+
+## 让命令行入口调用同包的库 {#same-package-library}
+
+运行 `gugu new --lib total-cli`，进入 `total-cli`。让库负责计算、命令行入口负责显示结果，不需要在清单中把本包声明为自己的依赖。把下面两个文件放在 `src/` 下：
+
+`lib.gg`：
+
+```gugu
+//! 计算订单合计。
+
+fn line_total(quantity: int, unit_price: int) int = quantity * unit_price
+
+/// 练习订单的合计。
+pub fn total() int = line_total(3, 14)
+```
+
+`main.gg`：
+
+```gugu
+//! 打印订单合计。
+use std.io
+
+use lib.{total}
+
+fn main() {
+    io.println("合计: ", total())
+}
+```
+
+添加 `src/main.gg` 后会自动发现名为 `total-cli` 的 bin。在包根运行 `gugu run -q --offline`，得到：
+
+<!-- docs-example: output -->
+```text
+合计: 42
+```
+
+`use lib.{total}` 从同一源码根的 `lib.gg` 导入公开函数。`line_total` 没有标记 `pub`，所以即使在同一个包里，`main.gg` 也不能导入它。
+
+只检查库、不检查命令行入口时，运行 `gugu check --offline --lib`。想明确选定这个可执行目标时，运行 `gugu run -q --offline --bin total-cli`。
