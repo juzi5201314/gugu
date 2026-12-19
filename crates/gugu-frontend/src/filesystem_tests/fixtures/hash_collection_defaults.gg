@@ -1,0 +1,54 @@
+//! 默认创建普通 HashMap 和 HashSet 不需要为键和值定义默认值。
+use std.collections.{HashMap, HashSet}
+use std.io.{println}
+
+#[derive(Eq, Hash, StableHash)]
+struct Key { number: int }
+
+struct Payload { amount: int }
+
+fn fresh[T: Default]() T = T::default()
+
+fn default_maps_are_independent() bool {
+    let left: HashMap[Key, Payload] = fresh()
+    let right = HashMap[Key, Payload]::default()
+    let alias = left
+    let key = Key { number: 1 }
+    if !left.is_empty() || !right.is_empty() { return false }
+    if alias.insert(key, Payload { amount: 7 }).is_some() || !right.is_empty() {
+        return false
+    }
+    if right.insert(key, Payload { amount: 8 }).is_some() { return false }
+    let Some(a) = left.get(&key) else { return false }
+    let Some(b) = right.get(&key) else { return false }
+    a.amount == 7 && b.amount == 8 && left.len() == 1 && alias.len() == 1 && right.len() == 1
+}
+
+fn default_sets_are_independent() bool {
+    let left = HashSet[Key]::default()
+    let right: HashSet[Key] = Default::default()
+    let alias = left
+    let one = Key { number: 1 }
+    let two = Key { number: 2 }
+    if !left.is_empty() || !right.is_empty() { return false }
+    if !alias.insert(one) || !right.is_empty() { return false }
+    if !right.insert(two) { return false }
+    left.contains(&one) && !left.contains(&two) && right.contains(&two) && !right.contains(&one)
+}
+
+fn default_aggregate_slots_are_independent() bool {
+    let slots: ([HashMap[Key, Payload]; 2], [HashSet[Key]; 2]) = Default::default()
+    let map = slots.0[0]
+    let set = slots.1[0]
+    let key = Key { number: 3 }
+    if !map.is_empty() || !set.is_empty() || !slots.0[1].is_empty() || !slots.1[1].is_empty() {
+        return false
+    }
+    if map.insert(key, Payload { amount: 9 }).is_some() || !set.insert(key) { return false }
+    let Some(item) = slots.0[0].get(&key) else { return false }
+    item.amount == 9 && slots.1[0].contains(&key) && slots.0[1].is_empty() && slots.1[1].is_empty()
+}
+
+fn main() {
+    println(default_maps_are_independent(), ":", default_sets_are_independent(), ":", default_aggregate_slots_are_independent())
+}

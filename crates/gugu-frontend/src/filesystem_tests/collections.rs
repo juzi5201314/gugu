@@ -459,6 +459,14 @@ fn ordered_collections_default_to_separate_empty_instances() {
 }
 
 #[test]
+fn ordinary_hash_collections_default_independently_without_element_defaults() {
+    assert_eq!(
+        printed(include_str!("fixtures/hash_collection_defaults.gg")),
+        "true:true:true\n"
+    );
+}
+
+#[test]
 fn set_relations_use_current_membership_and_allow_nested_read_only_queries() {
     assert_eq!(printed(include_str!("fixtures/set_relations.gg")), "2:12\n");
 }

@@ -43,6 +43,9 @@ impl[T: Eq + Hash + StableHash] HashSet[T] {
         self.map.for_each_ref(fn(key: &T, value: &()) { f(key) })
     }
 }
+impl[T: Eq + Hash + StableHash] Default for HashSet[T] {
+    fn default() Self = Self::new()
+}
 impl[T] Iter for HashSetIter[T] {
     type Item = T
     fn next(self: &Self) Option[T] {

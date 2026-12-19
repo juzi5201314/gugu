@@ -211,6 +211,9 @@ impl[K: Eq + Hash + StableHash, V] HashMap[K, V] {
         HashMapIter { stack: stack, bucket: None }
     }
 }
+impl[K: Eq + Hash + StableHash, V] Default for HashMap[K, V] {
+    fn default() Self = Self::new()
+}
 impl[K: Eq + Hash + StableHash, V] Entry[K, V] {
     pub fn and_modify[F: Fn(V) V](self: &Self, f: F) Self {
         _ = self.map.update(&self.key, f)

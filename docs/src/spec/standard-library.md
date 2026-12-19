@@ -773,7 +773,7 @@ Set 的 `insert` 只在新增元素时返回 true，`remove` 只在实际删除�
 
 `BTreeSet.from_slice` 创建独立的有序集合，`extend_from_slice` 向已有集合追加元素。两者按切片次序逐项执行 `insert`，不要求输入已排序。等价元素保留最先存入集合的实际元素，包括追加之前就存在的元素。空切片不增加元素。元素按普通传递规则复制，不保留源切片的槽，也不要求 `Clone`。在已有集合上追加后，别名能看到新元素，已有迭代快照不变。
 
-`BTreeMap[K, V]` 与 `BTreeSet[T]` 实现 `Default`。每次调用和各自的 `new()` 一样创建独立的空集合；普通赋值仍共享同一集合。键或元素仍须满足 `Ord + StableOrd`，但键、元素和映射值都不需要实现 `Default`。
+`HashMap[K, V]`、`HashSet[T]`、`BTreeMap[K, V]` 与 `BTreeSet[T]` 实现 `Default`。每次调用和各自的 `new()` 一样创建独立的空集合；普通赋值仍共享同一集合。普通哈希集合的键或元素仍须满足 `Eq + Hash + StableHash`，有序集合的键或元素仍须满足 `Ord + StableOrd`。键、元素和映射值都不需要实现 `Default`。
 
 `HashSet`、`SecureHashSet` 和 `BTreeSet` 的 `take(&key)` 删除与查询键等价的元素并返回 `Some(原元素)`。未命中时返回 `None`，不改变集合。所有别名都能看到删除，已有的迭代快照保持不变。即使查询键不存在，`take` 仍是写操作，不能在同一集合的只读 view 中调用。
 
