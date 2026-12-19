@@ -131,6 +131,32 @@ exit "$status"
 
 例如，给入门示例的 `main` 加上未使用的 `let spare = 3`，会记录 `severity: warning` 和 `code: E0064`，但这一步仍成功。删掉这行再运行，诊断文件会被清空。还需要 `build-start` 和 `build-finish` 等构建事件时，改用 `--format json`。字段说明见[工具链与命令行](../spec/toolchain-cli.md)。
 
+## 预览打包文件 {#preview-package-files}
+
+准备一个含 `src/lib.gg` 的库，例如运行 `gugu new --lib tidy-docs`。在包里添加四个文本文件：`ABOUT.md`、`docs/guide.md`、`docs/draft.md` 和 `notes.txt`。将 `gugu.toml` 的 `[package]` 改为：
+
+```toml
+[package]
+name = "tidy-docs"
+version = "0.0.0"
+readme = "ABOUT.md"
+include = ["docs/**"]
+exclude = ["docs/draft.md"]
+```
+
+在包根目录运行 `gugu package --list --offline`，得到相对于包根的文件列表：
+
+```text
+ABOUT.md
+docs/guide.md
+gugu.toml
+src/lib.gg
+```
+
+`include` 选入 `docs/` 下的候选文件，`exclude` 再移除其中的草稿。`notes.txt` 没有被选中；清单、库入口和显式声明的 README 不必写进 `include`。因此可以先用较窄的候选集合，再预览实际选入的文件。
+
+脚本可以运行 `gugu package --list --offline --format json`，读取 `reason` 为 `package-list` 的事件中的 `payload.files`。预览不会生成归档或改写清单和锁文件，也不需要登录 registry。
+
 ## 发布到 registry
 
 先在 `[package]` 中显式设置 `publish = true`，并配置默认 registry。预览文件和生成归档不需要登录。以下检查不会上传归档：
