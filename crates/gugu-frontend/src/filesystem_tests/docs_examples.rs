@@ -30,6 +30,8 @@ use crate::{
 
 // 这个示例需要清单中的 feature 声明，使用项目请求而非单文件请求。
 const DEFAULT_FEATURE_GUIDE: (&str, usize, usize) = ("guide/package-build.md", 3, 3);
+// 这个示例需要清单中的自定义测试入口和测试域。
+const CUSTOM_HARNESS_GUIDE: (&str, usize, usize) = ("guide/testing.md", 4, 4);
 
 fn docs_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -344,6 +346,55 @@ fn guide_default_source_feature() {
     }
 }
 
+#[test]
+fn guide_custom_test_harness() {
+    let page = fs::read_to_string(docs_root().join(CUSTOM_HARNESS_GUIDE.0)).unwrap();
+    let section = page.split_once("{#custom-test-harness}").unwrap().1;
+    let section = section.split("\n## ").next().unwrap();
+    let manifest = section
+        .split_once("```toml\n")
+        .and_then(|(_, rest)| rest.split_once("```"))
+        .map(|(body, _)| body)
+        .expect("自定义测试指南缺少清单围栏");
+    let programs = blocks(section);
+    let [example] = programs.as_slice() else {
+        panic!("必须有一个自定义测试入口示例");
+    };
+    assert!(example.output.is_some(), "示例需校验输出");
+
+    let root = tempfile::tempdir().unwrap();
+    let check_dir = root.path().join("checks");
+    fs::create_dir(&check_dir).unwrap();
+    fs::write(check_dir.join("main.gg"), &example.code).unwrap();
+    fs::write(
+        root.path().join("gugu.toml"),
+        format!("[package]\nname = \"smoke-demo\"\n{manifest}"),
+    )
+    .unwrap();
+    let project = Project::discover(root.path()).unwrap();
+    let package = project.current_package().unwrap();
+    let [target] = package.targets() else {
+        panic!("必须只有文档指定的测试目标");
+    };
+    assert_eq!(target.kind(), TargetKind::Test);
+    assert_eq!(target.name(), "smoke");
+    assert!(!target.harness());
+    let request = CompileRequest::project_target(
+        package,
+        target,
+        "smoke-demo",
+        TargetName::X86_64Linux,
+        vec![],
+        BTreeSet::new(),
+    )
+    .with_test_domain();
+    run(
+        "自定义测试入口",
+        example,
+        &Compiler::shared().compile_to_lir(request),
+    );
+}
+
 macro_rules! doc_example_groups {
     ($(
         $group:ident {
@@ -353,6 +404,7 @@ macro_rules! doc_example_groups {
         const REGISTERED: &[(&str, usize, usize)] = &[
             $($(($file, $start, $end),)*)*
             DEFAULT_FEATURE_GUIDE,
+            CUSTOM_HARNESS_GUIDE,
         ];
         $(
             #[test]

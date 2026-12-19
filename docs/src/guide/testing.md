@@ -100,7 +100,7 @@ gugu bench --test basic   # 只运行 tests/basic.gg 里的基准，不运行其
 
 用 `gugu test --help` 查看如何选包和编译目标；用 `gugu test -- --help` 或 `gugu bench -- --help` 查看内建运行器支持的筛选选项。若误写成 `--lsit`，运行器会报错而不会执行整组用例。
 
-分隔符 `--` 之后的 `--help`、`--list` 和 `--exact` 由内建运行器处理。若目标设置了 `harness = false`，传 `--help` 或 `--list` 也会运行它的 `main`，具体行为由该入口决定。
+分隔符 `--` 之后的 `--help`、`--list` 和 `--exact` 由内建运行器处理。若目标设有[自定义测试入口](#custom-test-harness)，这些参数由它的 `main` 自行处理。
 
 `test` 和 `bench` 只能在宿主目标上执行。包与目标的选择规则见[包、依赖与构建模型](../spec/packages-builds.md)。
 
@@ -204,3 +204,46 @@ gugu bench -q --bench array_ops -- --exact array_ops.swap_four
 `iter` 只计回调的时间，适合反复读同一份输入。`iter_batched` 在计时外为每次迭代调用 `prepare`，只计 `swap_ends`；这样每次交换都从同一组值开始，不会沿用上次修改后的输入。每个基准只调用一次 `iter` 或 `iter_batched`。用 `black_box` 隔开输入和结果，避免这个短示例被计算成常量。对比前后版本时保持输入和编译选项一致。更多细节见[基准规范](../spec/testing.md#benchmark-harness)。
 
 本仓库自身用 `cargo nextest run --workspace` 跑 Rust 侧回归。Rust 侧的性能基准是 `harness = false` 的 Cargo bench，需手工运行，不进默认套件，见[性能与延迟门禁](../internals/performance.md)。
+
+## 自己编写测试入口 {#custom-test-harness}
+
+如果一个冒烟测试要在同一个入口里完成准备和断言，可以只为该目标关闭内建运行器，不影响包里的其他测试。把下面的条目追加到包根目录的 `gugu.toml`：
+
+```toml
+[[test]]
+name = "smoke"
+path = "checks/main.gg"
+harness = false
+```
+
+在包根目录创建 `checks/main.gg`。清单已指定路径，不需要把这个文件放进 `tests/`。
+
+```gugu
+//! 检查分页起点。
+use std.io
+use std.test
+
+fn page_offset(page: int, size: int) int = (page - 1) * size
+
+#[cfg(test)]
+fn main() {
+    test.assert_eq(page_offset(3, 20), 40)
+    io.println("smoke: ok")
+}
+```
+
+<!-- docs-example: output -->
+```text
+smoke: ok
+```
+
+在包根目录运行：
+
+```text
+gugu test -q --test smoke
+gugu test -q --test smoke -- --list
+```
+
+两条命令都会运行 `main` 并打印 `smoke: ok`；断言失败时则以非零状态退出。这里不收集 `#[test]` 或文档测试，也没有内建运行器的摘要。第二条中的 `--list` 只是传给程序的实参；这个入口没读取它，所以不能用这条命令预览测试。需要处理实参时，见[读取命令行实参](getting-started.md#program-arguments)。
+
+`harness = false` 只换掉入口，不会退出测试域：`#[cfg(test)]` 仍生效，也仍可使用 `[test-dependencies]`。如果只需要各自独立的测试用例，沿用默认的 `#[test]` 即可。
