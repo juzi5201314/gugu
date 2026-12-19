@@ -37,6 +37,37 @@ gugu update                               # 按当前清单刷新锁文件
 
 解析产物写 `gugu.lock`；`--locked` 要求锁文件已最新、`--frozen` 等价 `--locked --offline`、`--offline` 只用本地缓存与 vendor。CI 上建议 `gugu build --frozen`。
 
+## 离线检查和更新锁文件 {#refresh-lock-offline}
+
+用两个本地包试一遍，不需要 registry。先在一个空目录创建工作区和初始的 `gugu.lock`：
+
+```text
+gugu new --workspace lock-demo
+cd lock-demo
+gugu new --lib core
+gugu new --bin app
+gugu add -p app core --path ../core --offline
+gugu tree --workspace --offline --depth 1
+```
+
+此时 `app` 的直接依赖是 `core@0.0.0`。如果在最后一步生成锁之前运行 `gugu tree --workspace --frozen --depth 1`，命令会报告锁文件不存在，也不会替你创建它。
+
+把 `core/gugu.toml` 里的版本从 `0.0.0` 改为 `0.0.1`，但先别更新锁文件。在工作区根运行：
+
+```text
+gugu tree --workspace --frozen --depth 1
+```
+
+命令返回非零，提示 `--locked 要求 gugu.lock 与当前清单、目标和 feature 一致`。旧锁文件不会被改写。要接受清单变化，先刷新锁，再用冻结模式核对：
+
+```text
+gugu update --offline
+gugu tree --workspace --frozen --depth 1
+gugu check -p app --frozen
+```
+
+现在树中显示 `core@0.0.1`，两个冻结检查都不会改写更新后的锁。用 `--offline` 更新时，所需依赖必须在本地可用；它和冻结检查不同，允许重算并写回锁文件。实际项目里核对并一起提交清单与锁的变更，CI 再用 `--frozen` 验证，不要在 CI 里顺手更新。
+
 ## registry 依赖的获取
 
 依赖从配置的 registry 解析：索引取元数据、归档入库到全局缓存、锁文件记录 checksum 与签名。`gugu vendor` 把依赖物化到 workspace `vendor/`，配合 `--vendor` 离线构建。发布侧见[发布与生态](../spec/publishing-ecosystem.md)。

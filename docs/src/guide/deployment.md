@@ -31,11 +31,11 @@ gugu build --target x86_64-linux --strip
 同一 CompilerIdentity 与输入产生语义等价且可重现的结果。建议发布流水线用：
 
 ```text
-gugu build --frozen --locked     # 锁文件冻结 + 离线
+gugu build --frozen              # 锁文件冻结 + 离线
 gugu cache verify                # 校验全局 action cache 完整性
 ```
 
-缓存键、指纹输入与失效语义见[包、依赖与构建模型](../spec/packages-builds.md)。
+如果冻结构建报告锁文件缺失或落后，在本地按[离线检查和更新锁文件](package-build.md#refresh-lock-offline)刷新并核对，不要在发布流水线里重写锁文件。缓存键、指纹输入与失效语义见[包、依赖与构建模型](../spec/packages-builds.md)。
 
 ## 发布到 registry
 
