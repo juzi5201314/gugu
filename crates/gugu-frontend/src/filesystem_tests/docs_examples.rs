@@ -449,6 +449,9 @@ doc_example_groups! {
     guide_target_api_docs {
         "guide/deployment.md": 1..=1;
     }
+    guide_optimization_modes {
+        "guide/deployment.md": 2..=2;
+    }
     guide_package_example_target {
         "guide/package-build.md": 1..=1;
     }

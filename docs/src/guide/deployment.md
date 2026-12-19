@@ -56,6 +56,51 @@ gugu doc --offline --no-deps --target x86_64-windows --target-dir target/api-win
 
 这里的 `cfg(os = …)` 看的是 `--target` 指定的平台，不是运行命令的电脑。生成 Windows 文档不需要执行 Windows 程序，也不代替在 Windows 上测试。默认配置下，两次调用若不指定 `--target-dir`，都会写进 `target/doc/`；想保留两套结果就用不同的目录。
 
+## 保留两种优化档位的产物 {#optimization-modes}
+
+`-O` 选择速度优先（`speed`），`-Os` 选择体积优先（`size`）。它们不是调试和发布模式：没指定其它配置时已经使用 `speed`。想比较两档，可从同一份源码构建，并把产物放在两个目录。
+
+运行 `gugu new --bin build-modes`，进入 `build-modes`，把 `src/main.gg` 改成：
+
+```gugu
+//! 对照两种构建档位的同一个程序。
+use std.io
+
+fn main() {
+    io.println("结果: ", 6 * 7)
+}
+```
+
+<!-- docs-example: output -->
+```text
+结果: 42
+```
+
+在包根目录为宿主构建两份可执行文件：
+
+```text
+gugu build --offline -O --target-dir target/speed
+gugu build --offline -Os --target-dir target/size
+```
+
+在 `target/speed/<目标>/bin/` 和 `target/size/<目标>/bin/` 下都能找到 `build-modes`（Windows 上为 `build-modes.exe`）。优化档位不会加到文件名上，因此这里用了不同的 `--target-dir`。用同一组参数运行，两条命令都应打印 `结果: 42`：
+
+```text
+gugu run -q --offline -O --target-dir target/speed
+gugu run -q --offline -Os --target-dir target/size
+```
+
+这验证两份程序的输出一致，不代表哪份在真实负载下更快。要比较大小或速度，用你实际准备部署的程序和输入。
+
+如果希望这个包默认使用体积档，在包根目录的 `.gugu/config.toml` 中写：
+
+```toml
+[build]
+opt-level = "size"
+```
+
+此后不加 `-O` 或 `-Os` 会使用 `size`，显式给 `-O` 仍会覆盖为 `speed`。用 `gugu build --offline --format json --target-dir target/configured` 核对配置时，在 `build-finish` 事件的 `payload.image-plan.optimization-goal` 中能看到实际选中的档位。
+
 ## 可重现构建
 
 同一 CompilerIdentity 与输入产生语义等价且可重现的结果。建议发布流水线用：
