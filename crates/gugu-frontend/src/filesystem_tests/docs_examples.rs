@@ -454,6 +454,9 @@ doc_example_groups! {
     guide_read_small_text_file {
         "guide/getting-started.md": 5..=5;
     }
+    guide_option_match {
+        "guide/getting-started.md": 6..=6;
+    }
     guide_target_api_docs {
         "guide/deployment.md": 1..=1;
     }

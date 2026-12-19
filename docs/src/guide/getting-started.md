@@ -249,6 +249,41 @@ gugu run -q --offline
 
 `--target-dir` 也只决定产物写到哪里。要让程序按相对路径读取成员目录里的文件，先进入成员目录再运行。
 
+## 区分没有值与零 {#option-match}
+
+`Option[int]` 表示一个可能不存在的整数。读取 `Vec[int]` 的第一项时，`first()` 在集合为空时返回 `None`。首项恰好是零时，返回的却是 `Some(0)`。
+
+用 `gugu new --bin first-score` 新建练习包，进入 `first-score`，把下面的代码保存到 `src/main.gg`：
+
+```gugu
+//! 区分没有第一项和第一项是零。
+use std.io
+
+fn print_first(first: Option[int]) {
+    match first {
+        Some(value) => io.println("第一项: ", value),
+        None => io.println("没有第一项"),
+    }
+}
+
+fn main() {
+    let scores = Vec[int]::new()
+    print_first(scores.first())
+    scores.push(0)
+    print_first(scores.first())
+}
+```
+
+运行 `gugu run -q --offline`：
+
+<!-- docs-example: output -->
+```text
+没有第一项
+第一项: 0
+```
+
+`Some(value)` 把已有的整数绑定到 `value`，`None` 则没有可读取的整数。删除 `None` 分支又不提供兜底分支时，`gugu check` 会报 `E0042`，指出还有没处理的情况。完整的匹配规则见[模式](../spec/patterns.md)。
+
 ## 下一步
 
 - 值、句柄与所有权：[值、句柄与资源](values-handles.md)
