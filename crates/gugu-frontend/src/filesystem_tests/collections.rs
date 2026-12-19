@@ -382,6 +382,14 @@ fn ordered_insertion_searches_once_and_keeps_the_original_equivalent_key() {
 }
 
 #[test]
+fn ordered_map_slice_ingestion_preserves_sequential_insert_semantics() {
+    assert_eq!(
+        printed(include_str!("fixtures/btree_slice_build.gg")),
+        "4:20:34\n"
+    );
+}
+
+#[test]
 fn alternating_pops_and_key_removals_keep_live_and_snapshot_values_separate() {
     assert_eq!(
         printed(include_str!("fixtures/btree_mixed_remove.gg")),

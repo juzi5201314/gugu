@@ -157,6 +157,12 @@ impl[K: Ord + StableOrd, V] BTreeMap[K, V] {
         let state: State[K, V] = State { root: None, length: 0, views: 0 }
         Self { state: &state }
     }
+    /// 按输入顺序插入键值对，返回独立的有序表。
+    pub fn from_slice(entries: &[(K, V)]) Self {
+        let map = Self::new()
+        map.extend_from_slice(entries)
+        map
+    }
     pub fn len(self: &Self) int = self.state.length
     pub fn is_empty(self: &Self) bool = self.len() == 0
     /// 一次替换共享根，旧快照仍持有自己的根。
@@ -240,6 +246,13 @@ impl[K: Ord + StableOrd, V] BTreeMap[K, V] {
         }
         self.state.root = Some(root)
         match old { None => None, Some(node) => Some(node.value) }
+    }
+    /// 逐项插入切片中的键值对，等价键的处理与 insert 相同。
+    pub fn extend_from_slice(self: &Self, entries: &[(K, V)]) {
+        for i in 0..entries.len() {
+            let (key, value) = entries[i]
+            _ = self.insert(key, value)
+        }
     }
     fn remove_node(self: &Self, key: &K) Option[&Node[K, V]] {
         self.writable()

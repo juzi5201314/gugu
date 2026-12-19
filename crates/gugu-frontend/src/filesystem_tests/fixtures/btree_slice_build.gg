@@ -1,0 +1,83 @@
+//! 批量构造和追加复用有序表的逐项插入语义。
+use std.collections.{BTreeMap}
+use std.io.{println}
+
+struct Key { rank: int, marker: int }
+struct Value { amount: int }
+
+impl Eq for Key {
+    fn eq(self: &Self, other: &Self) bool = self.rank == other.rank
+}
+
+impl Ord for Key {
+    fn cmp(self: &Self, other: &Self) int = Ord::cmp(&self.rank, &other.rank)
+}
+
+// 排序只读两个键的 rank，不使用可变的外部状态。
+unsafe impl StableOrd for Key {}
+
+fn key(rank: int, marker: int) Key = Key { rank: rank, marker: marker }
+
+fn value(amount: int) Option[Value] = Some(Value { amount: amount })
+
+fn read(map: &BTreeMap[Key, Option[Value]], rank: int) (int, int) {
+    let query = key(rank, -1)
+    let Some((stored, slot)) = map.get_key_value(&query) else { panic("missing stored key") }
+    let amount = match slot { Some(item) => item.amount, None => -1 }
+    (stored.marker, amount)
+}
+
+fn insert_each(map: &BTreeMap[Key, Option[Value]], entries: &[(Key, Option[Value])]) {
+    for i in 0..entries.len() {
+        let (k, v) = entries[i]
+        _ = map.insert(k, v)
+    }
+}
+
+fn main() {
+    let empty: [(Key, Option[Value]); 0] = []
+    let independent = BTreeMap[Key, Option[Value]]::from_slice(&empty)
+    let still_empty = BTreeMap[Key, Option[Value]]::from_slice(&empty)
+    if !independent.is_empty() { panic("empty input") }
+
+    let rows: [(Key, Option[Value]); 2] = [
+        (key(2, 20), value(21)),
+        (key(2, 29), value(22)),
+    ]
+    let actual = BTreeMap[Key, Option[Value]]::from_slice(&rows)
+    let manual = BTreeMap[Key, Option[Value]]::new()
+    insert_each(&manual, &rows)
+    if actual.len() != 1 || read(&actual, 2) != (20, 22) {
+        panic("original key and last value")
+    }
+    rows[0] = (key(9, 90), value(99))
+    if read(&actual, 2) != (20, 22) { panic("source slot was retained") }
+
+    let extras: [(Key, Option[Value]); 2] = [(key(4, 40), value(44)), (key(1, 10), None)]
+    let unsorted = BTreeMap[Key, Option[Value]]::from_slice(&extras)
+    if unsorted.len() != 2 || read(&unsorted, 1) != (10, -1) || read(&unsorted, 4) != (40, 44) {
+        panic("unsorted source")
+    }
+    let more: [(Key, Option[Value]); 2] = [(key(2, 200), None), (key(3, 30), value(33))]
+    let tail: [(Key, Option[Value]); 1] = [(key(3, 300), value(34))]
+    let alias = actual
+    alias.extend_from_slice(&extras)
+    alias.extend_from_slice(&more)
+    alias.extend_from_slice(&tail)
+    insert_each(&manual, &extras)
+    insert_each(&manual, &more)
+    insert_each(&manual, &tail)
+    actual.extend_from_slice(&empty)
+    if actual.len() != 4 || actual.len() != manual.len() { panic("length") }
+    for rank in 1..5 {
+        if read(&actual, rank) != read(&manual, rank) { panic("different from repeated insert") }
+    }
+    independent.extend_from_slice(&more)
+    if independent.len() != 2 || !still_empty.is_empty() { panic("shared empty tables") }
+    let (original, replaced) = read(&actual, 2)
+    let (inserted, last) = read(&actual, 3)
+    if original != 20 || replaced != -1 || inserted != 30 || last != 34 {
+        panic("equivalent key or optional payload")
+    }
+    println(actual.len(), ":", original, ":", last)
+}

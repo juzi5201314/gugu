@@ -668,6 +668,8 @@ impl[K: Eq + Hash + StableHash, V] HashMap[K, V] {
 
 impl[K: Ord + StableOrd, V] BTreeMap[K, V] {
     fn new() Self
+    fn from_slice(entries: &[(K, V)]) Self
+    fn extend_from_slice(self: &Self, entries: &[(K, V)])
     fn len(self: &Self) int
     fn is_empty(self: &Self) bool
     fn first_key_value(self: &Self) Option[(K, V)]
@@ -708,6 +710,8 @@ impl[K: Ord + StableOrd, V] BTreeEntry[K, V] {
 `new` 建立空 Map；`len` 返回键数，`is_empty` 等价于长度为零。键按 Eq 相等或 Ord 比较等价视为同一键。`get` / `contains_key` 只查询；`insert` 在新键时返回 None，在已有键时替换 value 并返回旧值；`remove` 删除已有键并返回旧值，缺失时返回 None 且不改变长度。插入使长度超出 int 上界时 panic。BTreeMap 的查询、插入、删除使用 O(log len) 次键比较；其 `iter` 和 `for_each_ref` 都按键升序访问，每个键恰好一次。
 
 `BTreeMap.insert` 遇到排序等价的键时保留原键，只替换对应的值。例如两个键的比较结果为零，但另有不参与排序的字段，替换后遍历得到的仍是原键。若旧值本身是 `None`，返回 `Some(None)`，与插入新键返回的 `None` 不同。
+
+`BTreeMap.from_slice` 创建独立的有序表；`extend_from_slice` 向已有表写入。两者都按切片顺序逐项调用 `insert`，不要求输入已排序。等价键保留首次存入的实际键，值由最后一次写入决定；空切片不插入条目。键和值按普通传递规则复制，不保留源切片的槽，也不要求 `Clone`。
 
 查询和移除也使用排序等价性。`get` 或 `remove` 返回 `Some(None)` 表示找到了值为 `None` 的条目；只有找不到键才返回 `None`。删除只移除命中条目，所有其它键值对和已有迭代器的快照均不变。
 
