@@ -580,15 +580,27 @@ fn anchored(items: &[DocItem]) -> impl Iterator<Item = (&DocItem, Cow<'_, str>)>
     })
 }
 
-fn write_item_html(out: &mut String, item: &DocItem, module: &DocModule, anchor: &str) {
+fn write_item_html(
+    out: &mut String,
+    item: &DocItem,
+    module: &DocModule,
+    anchor: &str,
+    qualified: &mut String,
+) {
     write_declaration_html(out, item, module, 3, anchor);
     for (member, suffix) in anchored(&item.members) {
         // 只有类型带成员；值与类型重名时，成员链接仍用原类型名。
-        let name = format!("{}.{suffix}", item.name);
-        write_declaration_html(out, member, module, 4, &name);
+        qualified.clear();
+        qualified.push_str(&item.name);
+        qualified.push('.');
+        qualified.push_str(&suffix);
+        write_declaration_html(out, member, module, 4, qualified);
+        let member_end = qualified.len();
         for field in &member.members {
-            let qualified = format!("{name}.{}", field.name);
-            write_declaration_html(out, field, module, 5, &qualified);
+            qualified.push('.');
+            qualified.push_str(&field.name);
+            write_declaration_html(out, field, module, 5, qualified);
+            qualified.truncate(member_end);
         }
     }
 }
@@ -619,8 +631,9 @@ fn module_html(module: &DocModule, package: &str) -> String {
                 html.push_str("</td></tr>");
             }
             html.push_str("</table>");
+            let mut qualified = String::new();
             for (item, anchor) in entries {
-                write_item_html(html, item, module, &anchor);
+                write_item_html(html, item, module, &anchor, &mut qualified);
             }
         }
     })
@@ -1297,6 +1310,55 @@ required-features = ["extra"]
             let (_, rest) = page.split_once(&format!("<h5 id=\"{id}\">")).unwrap();
             let (heading, _) = rest.split_once("</h5>").unwrap();
             assert!(heading.contains(&format!("href=\"#{id}\"")));
+            assert!(heading.contains(&format!("href=\"src/lib.html#L{line}\"")));
+        }
+    }
+
+    #[test]
+    fn qualified_anchors_reset_between_fields_members_and_types() {
+        let item = |kind, name: &str, line, members| DocItem {
+            kind,
+            name: name.into(),
+            line,
+            members,
+            signature: name.into(),
+            source_path: "src/lib.gg".into(),
+            docs: String::new(),
+        };
+        let first_fields = vec![
+            item("field", "长编号", 3, vec![]),
+            item("field", "短", 4, vec![]),
+        ];
+        let variants = vec![
+            item("variant", "记录", 2, first_fields),
+            item("variant", "记录", 5, vec![item("field", "短", 6, vec![])]),
+            item("variant", "A", 7, vec![]),
+        ];
+        let page = module_html(
+            &DocModule {
+                path: "lib".into(),
+                docs: String::new(),
+                source_path: "src/lib.gg".into(),
+                items: vec![
+                    item("enum", "消息", 1, variants),
+                    item("struct", "B", 8, vec![item("field", "xy", 9, vec![])]),
+                ],
+            },
+            "example",
+        );
+        for (level, anchor, line) in [
+            (5, "消息.记录.长编号", 3),
+            (5, "消息.记录.短", 4),
+            (4, "消息.记录-2", 5),
+            (5, "消息.记录-2.短", 6),
+            (4, "消息.A", 7),
+            (4, "B.xy", 9),
+        ] {
+            let start = format!("<h{level} id=\"i-{anchor}\">");
+            assert_eq!(page.matches(&start).count(), 1, "{anchor}");
+            let (_, tail) = page.split_once(&start).unwrap();
+            let (heading, _) = tail.split_once(&format!("</h{level}>")).unwrap();
+            assert!(heading.contains(&format!("href=\"#i-{anchor}\"")));
             assert!(heading.contains(&format!("href=\"src/lib.html#L{line}\"")));
         }
     }
