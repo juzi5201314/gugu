@@ -1,0 +1,38 @@
+//! 键和值各自读取按键排序的快照，不依赖值的 Clone 或 Ord。
+use std.collections.{BTreeMap, BTreeMapKeys, BTreeMapValues}
+use std.io.{println}
+
+struct Ticket { code: int }
+fn ticket_code(ticket: Option[Ticket]) int {
+    match ticket { Some(value) => value.code, None => -1 }
+}
+
+fn main() {
+    let map = BTreeMap[int, Ticket]::new()
+    let empty_keys = map.keys()
+    let empty_values = map.values()
+    _ = map.insert(3, Ticket { code: 7 })
+    _ = map.insert(1, Ticket { code: 40 })
+    _ = map.insert(2, Ticket { code: 40 })
+    println(empty_keys.next().is_none(), ":", empty_values.next().is_none())
+
+    let keys: BTreeMapKeys[int, Ticket] = map.keys()
+    let values: BTreeMapValues[int, Ticket] = map.values()
+    println(keys.next(), ":", ticket_code(values.next()))
+    let copied_keys = keys
+    let copied_values = values
+
+    let alias = map
+    alias.clear()
+    _ = alias.insert(9, Ticket { code: 12 })
+    println(keys.next(), ":", keys.next(), ":", copied_keys.next())
+    println(ticket_code(values.next()), ":", ticket_code(values.next()), ":", ticket_code(copied_values.next()))
+    println(keys.next().is_none(), ":", keys.next().is_none(), ":",
+        values.next().is_none(), ":", values.next().is_none())
+
+    let total_keys = 0
+    let total_values = 0
+    for key in map.keys() { total_keys += key }
+    for ticket in map.values() { total_values += ticket.code }
+    println(total_keys, ":", total_values)
+}

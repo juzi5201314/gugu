@@ -91,7 +91,9 @@ fn main() {
 快照首项：签收
 ```
 
-处理完两端后，只剩下编号 2 的“核对”。`snapshot` 在取出任务之前创建，所以仍从“签收”开始。若只需要有序的键，用 `BTreeSet`，通过 `first()`、`last()` 查看两端，通过 `pop_first()`、`pop_last()` 取出元素。
+处理完两端后，只剩下编号 2 的“核对”。`snapshot` 在取出任务之前创建，所以仍从“签收”开始。若不需要保存值，用 `BTreeSet`，通过 `first()`、`last()` 查看两端，通过 `pop_first()`、`pop_last()` 取出元素。
+
+在已建好的 `BTreeMap` 上，用 `for key in tasks.keys()` 只读键，或用 `for job in tasks.values()` 只读值。它们都按键的顺序读取创建时的快照。例如键 1 和 3 都对应“签收”时，值游标会产生两次“签收”。
 
 若条件和已有标签都用 `HashSet[string]` 表示，`required.is_subset(&available)` 检查所需标签是否齐全，等价于 `available.is_superset(&required)`。用 `available.is_disjoint(&blocked)` 检查是否避开了所有排除项。例如已有“签收”和“核对”，要求“核对”，排除“归档”，三个判断都返回 `true`。`SecureHashSet` 和 `BTreeSet` 也支持这三个方法，比较时两侧集合类型必须相同。用非负整数编号时，也可以这样比较两个 `BitSet`。
 

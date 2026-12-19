@@ -403,6 +403,14 @@ fn ordered_cursors_copied_midway_advance_independently_over_the_old_tree() {
 }
 
 #[test]
+fn ordered_map_key_and_value_cursors_project_independent_snapshots() {
+    assert_eq!(
+        printed(include_str!("fixtures/btree_projected_cursors.gg")),
+        "true:true\nSome(1):40\nSome(2):Some(3):Some(2)\n40:7:40\ntrue:true:true:true\n9:12\n"
+    );
+}
+
+#[test]
 fn ordered_endpoints_read_the_live_root_without_comparing_or_removing_keys() {
     assert_eq!(
         printed(include_str!("fixtures/btree_endpoints.gg")),

@@ -6,6 +6,10 @@ pub struct BTreeMap[K, V] { state: &State[K, V] }
 pub struct BTreeEntry[K, V] { map: BTreeMap[K, V], key: K }
 struct Frame[K, V] { node: &Node[K, V], next: Option[&Frame[K, V]] }
 pub struct BTreeMapIter[K, V] { pending: Option[&Node[K, V]], stack: Option[&Frame[K, V]] }
+/// 按升序产生有序表快照中的键。
+pub struct BTreeMapKeys[K, V] { inner: BTreeMapIter[K, V] }
+/// 按键升序产生有序表快照中的值。
+pub struct BTreeMapValues[K, V] { inner: BTreeMapIter[K, V] }
 
 fn new_frame[K, V](node: &Node[K, V], next: Option[&Frame[K, V]]) &Frame[K, V] {
     let result = Frame { node: node, next: next }
@@ -249,6 +253,10 @@ impl[K: Ord + StableOrd, V] BTreeMap[K, V] {
     }
     pub fn entry(self: &Self, key: K) BTreeEntry[K, V] = BTreeEntry { map: *self, key: key }
     pub fn iter(self: &Self) BTreeMapIter[K, V] = BTreeMapIter { pending: self.state.root, stack: None }
+    /// 按键升序读取快照，不遍历或收集整张表。
+    pub fn keys(self: &Self) BTreeMapKeys[K, V] = BTreeMapKeys { inner: self.iter() }
+    /// 按键升序读取值的快照，不去除相等的值。
+    pub fn values(self: &Self) BTreeMapValues[K, V] = BTreeMapValues { inner: self.iter() }
 }
 impl[K: Ord + StableOrd, V] Default for BTreeMap[K, V] {
     fn default() Self = Self::new()
@@ -271,9 +279,8 @@ impl[K: Ord + StableOrd, V] BTreeEntry[K, V] {
         match self.map.get(&self.key) { Some(old) => old, None => self.or_insert(f()) }
     }
 }
-impl[K, V] Iter for BTreeMapIter[K, V] {
-    type Item = (K, V)
-    fn next(self: &Self) Option[(K, V)] {
+impl[K, V] BTreeMapIter[K, V] {
+    fn next_node(self: &Self) Option[&Node[K, V]] {
         // 只保存走向左子树后仍要返回的祖先。最左节点可直接产出，不必先压栈再弹出。
         let node = match self.pending {
             Some(start) => {
@@ -291,6 +298,13 @@ impl[K, V] Iter for BTreeMapIter[K, V] {
             },
         }
         self.pending = node.right
+        Some(node)
+    }
+}
+impl[K, V] Iter for BTreeMapIter[K, V] {
+    type Item = (K, V)
+    fn next(self: &Self) Option[(K, V)] {
+        let node = self.next_node()?
         Some((node.key, node.value))
     }
 }
@@ -298,6 +312,30 @@ impl[K, V] IntoIter for BTreeMapIter[K, V] {
     type Item = (K, V)
     type Iter = BTreeMapIter[K, V]
     fn into_iter(self: Self) BTreeMapIter[K, V] = self
+}
+impl[K, V] Iter for BTreeMapKeys[K, V] {
+    type Item = K
+    fn next(self: &Self) Option[K] {
+        let node = self.inner.next_node()?
+        Some(node.key)
+    }
+}
+impl[K, V] IntoIter for BTreeMapKeys[K, V] {
+    type Item = K
+    type Iter = BTreeMapKeys[K, V]
+    fn into_iter(self: Self) BTreeMapKeys[K, V] = self
+}
+impl[K, V] Iter for BTreeMapValues[K, V] {
+    type Item = V
+    fn next(self: &Self) Option[V] {
+        let node = self.inner.next_node()?
+        Some(node.value)
+    }
+}
+impl[K, V] IntoIter for BTreeMapValues[K, V] {
+    type Item = V
+    type Iter = BTreeMapValues[K, V]
+    fn into_iter(self: Self) BTreeMapValues[K, V] = self
 }
 impl[K: Ord + StableOrd, V] IntoIter for BTreeMap[K, V] {
     type Item = (K, V)

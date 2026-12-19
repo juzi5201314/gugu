@@ -84,6 +84,8 @@ trait Iter {
 
 标准集合的 IntoIter/Iter 实现捕获创建时快照并逐项产生语义副本；创建迭代器后的集合修改不会改变该迭代器观察到的序列，具体封存与分离成本见[标准库 · 集合与 Hash](standard-library.md#collections-and-hash)。
 
+`BTreeMap[K, V].keys()` 与 `values()` 分别返回 `BTreeMapKeys[K, V]` 与 `BTreeMapValues[K, V]`。两种快照游标都实现 `Iter` 和 `IntoIter`，沿用同一张表的键升序，分别产生各条目的键或值，不去重也不按值重新排序。创建游标不提前遍历；每次 `next()` 只产生所需字段的语义副本，不要求 `Clone`。复制已前进的游标不影响原游标，耗尽后重复读取返回 `None`。
+
 `std.iter.IterExt[T]` 为所有 `Iter::Item = T` 的迭代器提供以下方法，用户自定义迭代器也自动获得这些方法。适配和消费从当前游标开始，按值传入迭代器，不改变原迭代器的值游标；底层共享状态仍遵守该迭代器自身的语义。
 
 - `map(fn(T) U)` 与 `filter(fn(T) bool)` 返回同时实现 `Iter` 和 `IntoIter` 的惰性适配器；创建时不调用回调，不提前遍历。
