@@ -110,7 +110,7 @@ license = "MIT"
 
 在想要继承的成员清单 `[package]` 下，把原有的版本行替换为 `version.workspace = true`，再写 `owner.workspace = true` 和 `license.workspace = true`。没选择继承的字段不会被自动填入。运行 `gugu tree --workspace` 可以核对包名和版本；打包时，归档内的清单会写入实际值。包名和 `publish` 开关仍由各包自己声明。
 
-想看工作区中的 `app` 直接依赖了谁，运行 `gugu tree -p app --depth 1`。反过来，想看整个工作区中谁直接依赖 `core`，运行 `gugu tree --workspace --invert core --depth 1`。只想检查是否同时引入了多个版本时，运行 `gugu tree --workspace --duplicates --depth 0`。
+想看工作区中的 `app` 直接依赖了谁，运行 `gugu tree -p app --depth 1`。反过来，想看整个工作区中谁直接依赖 `core`，运行 `gugu tree --workspace --invert core --depth 1`。只想检查是否同时引入了多个版本时，运行 `gugu tree --workspace --duplicates --depth 0`。 完整练习见[追查两个版本分别从哪里引入](#trace-duplicate-versions)。
 
 先运行 `gugu tree --workspace` 生成全工作区锁后，可以用 `gugu check -p app --locked` 只检查 `app`。只要全量锁仍与工作区一致，并覆盖本次检查所需的依赖和 feature，就无需为单个成员重写锁文件。
 
@@ -139,6 +139,59 @@ gugu tree -p core --depth 0      # core
 `--depth 0` 只显示顶层包。在根运行 `gugu tree --depth 1`，仍会在 `app` 下看到直接依赖 `core`。在 `core/` 里执行 `gugu tree --depth 0` 则只显示 `core`：从成员目录启动时，默认选当前成员，不使用根的 `default-members`。
 
 如果没有设置 `default-members`，从根启动时，像 `123-team` 这样只管理成员的工作区默认选全部成员；如果根清单也有 `[package]`，默认只选根包。显式传 `-p` 或 `--workspace` 会覆盖默认选择，后者也会选入根包。
+
+## 追查两个版本分别从哪里引入 {#trace-duplicate-versions}
+
+下面用两个本地版本和一个工作区复现，不需要 registry，也不编译程序。从一个空目录执行：
+
+```text
+gugu new --lib codec-v1
+gugu new --lib codec-v2
+gugu new --workspace tree-demo
+cd tree-demo
+gugu new --lib left
+gugu new --lib right
+```
+
+在 `../codec-v1/gugu.toml` 与 `../codec-v2/gugu.toml` 的 `[package]` 中，都把包名设为 `name = "codec"`，加入 `owner = "demo"`，版本分别设为 `1.0.0` 和 `2.0.0`。两个目录都在工作区外。给 `left/gugu.toml` 加入：
+
+```toml
+[dependencies]
+legacy_codec = { package = "demo/codec", version = "1", path = "../../codec-v1" }
+```
+
+给 `right/gugu.toml` 加入：
+
+```toml
+[dependencies]
+new_codec = { package = "demo/codec", version = "2", path = "../../codec-v2" }
+```
+
+每个 `path` 都从引用它的成员目录计算，不是从工作区根算。从 `tree-demo` 运行：
+
+```text
+gugu tree --offline --workspace --duplicates --depth 0
+gugu tree --frozen --workspace --duplicates --invert demo/codec --depth 1
+```
+
+第一条生成锁，只列出两个版本。第二条沿用锁，在每个版本下列出直接引入它的成员：
+
+```text
+└── demo/codec@1.0.0 (path+../codec-v1)
+    └── left@0.0.0 (path+left)
+└── demo/codec@2.0.0 (path+../codec-v2)
+    └── right@0.0.0 (path+right)
+```
+
+`--invert` 用锁图中的包名 `demo/codec`，而不是成员清单中的 `legacy_codec` 或 `new_codec`。去掉 `--depth 1` 可以继续向上看间接引入者。查到重复版本本身不是命令错误；在脚本中用 `--format json` 读取 `package-tree` 的 `payload.roots`，不要只看退出码。
+
+在这个练习中，可以把 `left` 的依赖改为 `version = "2"`、`path = "../../codec-v2"`，保留已有别名。重新解析并检查：
+
+```text
+gugu tree --offline --workspace --duplicates --format json
+```
+
+现在 `payload.roots` 是空数组：两个成员共享同一个版本。实际项目先确认两个使用方都兼容目标版本，再统一依赖。
 
 ## 在工作区共享依赖声明 {#workspace-shared-dependency}
 

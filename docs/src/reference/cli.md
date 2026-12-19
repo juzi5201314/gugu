@@ -21,6 +21,8 @@
 | `gugu explain <code>` / `gugu explain --list` | 解释诊断码或 lint 名，或列出全部可查询项 |
 | `gugu version` / `gugu help` | 版本与帮助 |
 
+要查哪个成员引入了某个版本，见[追查两个版本分别从哪里引入](../guide/package-build.md#trace-duplicate-versions)。
+
 ## 常用全局参数
 
 `--format text|json|json-diagnostic-short`、`--offline`、`--locked`、`--frozen`、`--vendor`、`--require-signature`、`--deny-yanked`、`--target <目标>`、`-p owner/name`、`--workspace`、`--lib`/`--bin`/`--test`/`--bench`/`--example`/`--all-targets`、`--features`、`--strip`、`--permission` 与 `--read-allows` 等 build.gg 预授权、`--config`、`--cache-dir`、`--target-dir`、`-Z`。
