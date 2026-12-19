@@ -1,0 +1,49 @@
+//! 按键同时取两个输入，只比较一次且不要求输入可比较或可克隆。
+use std.cmp.{min_by_key, max_by_key, min_max_by_key}
+use std.io.{println}
+
+struct Job { priority: int, tag: int, calls: &int, comparisons: &int }
+struct Key { priority: int, comparisons: &int }
+
+impl Eq for Key {
+    fn eq(self: &Self, other: &Self) bool = self.priority == other.priority
+}
+
+impl Ord for Key {
+    fn cmp(self: &Self, other: &Self) int {
+        *self.comparisons += 1
+        Ord::cmp(&self.priority, &other.priority)
+    }
+}
+
+fn priority(job: &Job) Key {
+    *job.calls = *job.calls * 10 + job.tag
+    Key { priority: job.priority, comparisons: job.comparisons }
+}
+
+fn report_pair(left: Job, right: Job) {
+    *left.calls = 0
+    *left.comparisons = 0
+    let (lo, hi) = min_max_by_key(left, right, priority)
+    println(lo.tag, "/", hi.tag, ":", *left.calls, ":", *left.comparisons)
+}
+
+fn main() {
+    let calls = 0
+    let comparisons = 0
+    let small = Job { priority: 3, tag: 1, calls: &calls, comparisons: &comparisons }
+    let large = Job { priority: 9, tag: 2, calls: &calls, comparisons: &comparisons }
+    let tied = Job { priority: 3, tag: 3, calls: &calls, comparisons: &comparisons }
+
+    report_pair(large, small)
+    report_pair(small, large)
+    report_pair(tied, small)
+    let (lo, hi) = min_max_by_key(small, large, fn(job: &Job) int = 20 - job.priority)
+    println(lo.tag, "/", hi.tag)
+
+    calls = 0
+    comparisons = 0
+    let previous_lo = min_by_key(large, small, priority)
+    let previous_hi = max_by_key(large, small, priority)
+    println(previous_lo.tag, "/", previous_hi.tag, ":", calls, ":", comparisons)
+}

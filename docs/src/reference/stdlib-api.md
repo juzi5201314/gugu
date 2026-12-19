@@ -32,6 +32,8 @@
 
 如果记录本身没有排序规则，可以只按字段选。例如 `std.cmp.min_by_key(a, b, fn(job: &Job) int = job.priority)` 返回优先级较小的 `Job`；用 `max_by_key` 则选较大的。优先级相等时仍分别取左侧和右侧，取键函数从左到右对每项执行一次。
 
+需要两个原值时，用 `let (lo, hi) = std.cmp.min_max_by_key(a, b, fn(job: &Job) int = job.priority)`。这样每项只取一次键、两个键只比较一次；同优先级时 `lo` 是 `a`，`hi` 是 `b`。
+
 用 `std.cmp.Reverse[T]` 包装值可以反转比较顺序，同时用 `.value` 读取原值。若 `T` 实现了 `Clone`，`wrapped.clone()` 会调用一次载荷自己的 `clone`，返回装有克隆值的 `Reverse[T]`；直接赋值不会调用它。
 
 ## 集合：从切片构造、追加与缩短

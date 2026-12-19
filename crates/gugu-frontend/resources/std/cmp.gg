@@ -24,6 +24,13 @@ pub fn max_by_key[T, K: Ord, F: Fn(&T) K](left: T, right: T, key: F) T {
     if left_key > right_key { left } else { right }
 }
 
+/// 从左到右各取一次键，只比较一次；按键非降序返回原值，同键保持输入顺序。
+pub fn min_max_by_key[T, K: Ord, F: Fn(&T) K](left: T, right: T, key: F) (T, T) {
+    let left_key = key(&left)
+    let right_key = key(&right)
+    if left_key > right_key { (right, left) } else { (left, right) }
+}
+
 /// 保留载荷和相等关系，只把载荷的比较次序反转。
 pub struct Reverse[T] {
     /// 未修改的原值。

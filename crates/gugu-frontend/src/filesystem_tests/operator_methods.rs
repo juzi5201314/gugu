@@ -289,6 +289,14 @@ fn keyed_extrema_extract_left_then_right_and_compare_keys_once() {
 }
 
 #[test]
+fn keyed_extrema_pair_compares_once_and_keeps_tied_input_order() {
+    check_order(
+        include_str!("fixtures/keyed_extrema_pair.gg"),
+        b"1/2:21:1\n1/2:12:1\n3/1:31:1\n2/1\n1/2:2121:2\n",
+    );
+}
+
+#[test]
 fn reverse_order_swaps_comparison_inputs_and_preserves_equality() {
     check_order(
         include_str!("fixtures/reverse_order.gg"),
