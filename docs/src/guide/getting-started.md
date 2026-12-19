@@ -112,6 +112,16 @@ gugu explain --list
 
 前两条说明的是同一条 lint。这些查询不需要当前目录里有项目。删掉刚加的 `spare` 行，再运行 `gugu check`，警告就会消失。其它编号见[诊断码参考](../reference/diagnostics.md)。
 
+## 让未使用的参数阻止编译 {#unused-lint-scope}
+
+有时要保留一个暂时不用的参数，却不想放过模块里其它未读的值。沿用平方和程序（区间还是 `1..4`，上一步临时加的 `spare` 已删掉），把声明改成 `fn square(n: int, context: int) int = n * n`，循环里的调用改为 `square(n, 0)`。此时 `gugu check` 仍成功，但会对未使用的 `context` 报 `warning[E0064]`。
+
+在 `src/main.gg` 的第一行、`//!` 之前加上 `#![deny(unused)]`。再次运行 `gugu check`，同一条诊断变成 `error[E0064]`，检查失败。`deny(unused)` 只提升当前模块中这条 lint 的级别，不把其它类型的警告都变成错误。
+
+要保留这个参数，把 `context: int` 改为 `#[allow(unused)] context: int`。检查现在能通过，调用不需要再改。临时把 `let spare = 3` 加回 `main`，仍会报错：形参上的例外不影响其它形参、函数体或别的函数。验证完删掉 `spare`。
+
+如果改用 `#![forbid(unused)]`，已有的 `#[allow(unused)]` 会触发 `E0040`，不再允许局部降级。对于确实打算保留但不用的参数，可以删除该 `allow`，把参数名改为 `_context`。这时 `gugu check` 再次通过，`gugu run -q` 仍打印 `total = 14`。级别与作用域的完整规则见[词法结构](../spec/lexical.md)。
+
 ## 编译与运行
 
 ```text

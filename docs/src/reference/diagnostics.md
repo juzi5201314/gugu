@@ -53,6 +53,8 @@
 
 lint 级别 `allow`/`warn`/`deny`/`forbid` 规则见[格式化与代码风格](../spec/format-style.md)与[测试](../spec/testing.md)。
 
+如何提升 `unused` 的级别并只允许一个形参，见[让未使用的参数阻止编译](../guide/getting-started.md#unused-lint-scope)。
+
 ## 运行时报告
 
 fatal、`main` 返回 `Err` 与未处理 panic 的报告格式由 `GUGU_RUNTIME_DIAGNOSTICS` 控制（`text`/`json`/`both`），字段见[运行时与运维语义](../spec/runtime.md)。
