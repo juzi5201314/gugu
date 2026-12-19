@@ -59,6 +59,12 @@ impl[T] LinkedList[T] {
         let state = State[T] { first: None, last: None, length: 0, views: 0 }
         Self { state: &state }
     }
+    /// 按切片顺序构造独立的链表，不保留源槽。
+    pub fn from_slice(values: &[T]) Self {
+        let list = Self::new()
+        list.extend_from_slice(values)
+        list
+    }
     pub fn len(self: &Self) int = self.state.length
     pub fn is_empty(self: &Self) bool = self.len() == 0
     /// 清空列表，使所有旧游标失效，但不影响迭代快照。
@@ -83,6 +89,12 @@ impl[T] LinkedList[T] {
     }
     pub fn push_front(self: &Self, value: T) ListCursor[T] = self.add(value, None, self.state.first)
     pub fn push_back(self: &Self, value: T) ListCursor[T] = self.add(value, self.state.last, None)
+    /// 按切片顺序尾插，不影响已有节点的游标或迭代快照。
+    pub fn extend_from_slice(self: &Self, values: &[T]) {
+        let count = values.len()
+        if count > 9223372036854775807 - self.len() { panic("LinkedList 长度溢出") }
+        for i in 0..count { _ = self.push_back(values[i]) }
+    }
     /// 读取首项，不移除节点。
     pub fn front(self: &Self) Option[T] = Some(*payload(self.state.first?))
     /// 读取末项，不移除节点。

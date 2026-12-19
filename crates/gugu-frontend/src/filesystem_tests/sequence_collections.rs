@@ -447,6 +447,15 @@ fn linked_list_defaults_do_not_require_element_defaults_or_share_lists() {
 }
 
 #[test]
+fn linked_list_slice_methods_copy_values_and_keep_nodes_and_snapshots() {
+    check_iterator_cases(
+        include_str!("fixtures/linked_list_slice.gg"),
+        &[("copies_in_order", 1234), ("nested_and_empty", 1)],
+        &[],
+    );
+}
+
+#[test]
 fn linked_list_snapshot_keeps_values_across_edits_and_splices() {
     check_iterator_cases(
         include_str!("fixtures/list_snapshot.gg"),
