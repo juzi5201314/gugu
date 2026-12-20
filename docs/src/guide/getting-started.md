@@ -416,6 +416,40 @@ fn main() {
 
 `Result` 也带这个标记。如果失败会影响后续操作，用 `match` 处理，或像[读取文本文件](#read-small-text-file)那样用 `?` 把错误交给调用者，而不是为了消除警告用 `_ =` 忽略它。完整规则见[必须使用的返回值](../spec/lexical.md#must-use-results)。
 
+## 用 f-string 对齐报表列 {#format-report-columns}
+
+把名称左对齐、数量右对齐，可以让每行更容易扫读。用 `gugu new --bin stock-report` 创建练习包，进入该目录，把下面的代码保存到 `src/main.gg`：
+
+```gugu
+//! 输出名称与数量两列。
+use std.io
+
+fn print_row(item: string, units: int, width: int) {
+    io.println(f"| {item:<width$.width$} | {units:>4} |")
+}
+
+fn main() {
+    print_row("pen", 7, 8)
+    print_row("watercolor", 125, 8)
+    print_row("box", 12000, 8)
+}
+```
+
+运行 `gugu run -q --offline`：
+
+<!-- docs-example: output -->
+```text
+| pen      |    7 |
+| watercol |  125 |
+| box      | 12000 |
+```
+
+- `<width$` 表示左对齐、至少占 `width` 个位置；`width$` 从当前作用域的 `int` 参数读取列宽。短名称右侧会补空格。
+- `.width$` 是字符串精度，用同一个参数限制最多保留多少个 Unicode 标量。所以 `watercolor` 显示为 `watercol`。去掉 `.width$` 就只补齐短名称，不截断长名称。
+- `>4` 表示右对齐、至少占四个位置。宽度不是上限，所以第三行完整保留 `12000`。
+
+这里用 ASCII 商品名，便于看出各列占几个位置。文本精度不是终端显示宽度；宽字符或组合字符不一定在终端里对齐。完整规则见[静态格式化](../spec/standard-library.md#static-formatting)。
+
 ## 下一步
 
 - 值、句柄与所有权：[值、句柄与资源](values-handles.md)

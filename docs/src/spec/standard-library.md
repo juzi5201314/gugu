@@ -521,7 +521,7 @@ trait UpperExp  { fn upper_exp(self: &Self, out: &Formatter) }
 
 格式码映射固定为：无格式码 → `Print`，`?` → `Debug`，`b` → `Binary`，`o` → `Octal`，`x` → `LowerHex`，`X` → `UpperHex`，`e` → `LowerExp`，`E` → `UpperExp`。整数、浮点、bool、char、string、Bytes、Option、Result、数组、元组和标准集合由语言或标准库提供适用实现。
 
-格式说明采用 Rust 风格静态子集：fill/alignment、sign、alternate `#`、zero padding、width、precision 和 type code。width 与 precision 可以是编译期整数字面量，或用 `name$` 引用当前作用域中类型为 `int` 的绑定；负动态值是运行时 panic。格式能力不存在、标志与类型不兼容、未知格式码或格式说明未闭合都是编译错误。
+格式说明采用 Rust 风格静态子集：fill/alignment、sign、alternate `#`、zero padding、width、precision 和 type code。width 与 precision 可以是编译期整数字面量，或用 `name$` 引用当前作用域中类型为 `int` 的绑定；负动态值是运行时 panic。格式能力不存在、标志与类型不兼容、未知格式码或格式说明未闭合都是编译错误。列宽是最小宽度；字符串需要截断时用文本 precision。参见[用 f-string 对齐报表列](../guide/getting-started.md#format-report-columns)。
 
 标志与类型的兼容规则在推断收敛后按被格式化表达式的类型判定（`&T` 与 `T` 同类）：
 
