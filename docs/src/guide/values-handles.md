@@ -223,3 +223,51 @@ fn main() {
 `floor_key_value` 和 `ceiling_key_value` 都包含相等的情况：查 12 页，两个方法都会返回从 12 页开始的“安装”。要从那里跳到上一章或下一章，用严格的 `lower_key_value` 或 `higher_key_value`，它们不会再返回当前章节。
 
 这些查询返回实际保存的键和值，不修改有序表。没有符合条件的起始页时返回 `None`，例如查第 1 页之前的章节。完整接口见[标准库：集合与 Hash](../spec/standard-library.md#collections-and-hash)。
+
+## 保存引用指向的历史数值 {#snapshot-referent-values}
+
+假设一个 `Vec[&int]` 保存指向当前库存数的引用。`iter()` 记住的是创建时每个槽里的**引用**，不是引用指向的数值。要记录某一刻的库存，就在遍历时解引用，把读到的整数存进一个独立的 `Vec[int]`。
+
+把下面的代码放到包的 `src/main.gg`，执行 `gugu run -q --offline`：
+
+```gugu
+//! 对比引用槽的快照和按值保存的库存数。
+use std.io
+
+fn main() {
+    let stock = 3
+    let replacement = 7
+    let live = Vec[&int]::new()
+    live.push(&stock)
+    let previous_slots = live.iter()
+
+    let saved = Vec[int]::new()
+    for reference in live {
+        saved.push(*reference)
+    }
+
+    let editing = live
+    _ = editing.set(0, &replacement)
+    stock = 4
+
+    let Some(current) = live.first() else { return }
+    let Some(previous) = previous_slots.next() else { return }
+    let Some(recorded) = saved.first() else { return }
+    io.println("当前槽指向: ", *current)
+    io.println("旧快照读取: ", *previous)
+    io.println("保存的数值: ", recorded)
+}
+```
+
+<!-- docs-example: output -->
+```text
+当前槽指向: 7
+旧快照读取: 4
+保存的数值: 3
+```
+
+- `editing` 与 `live` 是同一个向量的两个别名。替换第一个槽后，`live` 的第一个引用指向 `replacement`，读到 7。
+- `previous_slots` 仍存着原先指向 `stock` 的引用。它不会改指向 `replacement`，但解引用时看到 `stock` 的当前值 4。
+- `saved` 不存引用，而是另存当时读出的整数 3。此后替换引用槽或修改 `stock` 都不会改变这条记录。
+
+要保留当时指向哪些对象，用迭代快照；要保留对象当时的数值，就在记录时把需要的值取出来。更多规则见[标准库：集合与 Hash](../spec/standard-library.md#collections-and-hash)。

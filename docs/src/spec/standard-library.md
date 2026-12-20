@@ -803,7 +803,7 @@ Set 的 `insert` 只在新增元素时返回 true，`remove` 只在实际删除�
 
 两端弹出和按键移除可以交替进行，每次操作都以剩余的键为准。例如键为 1、2、3、4 时，先移除 2，再弹出最大键 4，下一次弹出最小键仍会得到 1。重新插入已移除的键视为新增，先前的快照不因此改变。
 
-标准集合的 `iter()` 捕获创建时快照，产生元素的语义副本；Map 的 Item 是 `(K, V)`。Vec、HashMap、HashSet、BTreeMap、BTreeSet 创建迭代器的成本是 O(1)，之后通过任一集合别名插入、删除或替换值都不改变现有迭代器观察的键和值，每个快照元素恰好出现一次；这不递归复制元素内部的共享身份对象。内联 Small 容器和 LinkedList 创建迭代器时分别复制至多 N 个槽和当前全部节点值，以保持相同快照语义；因此它们的迭代器创建成本分别是 O(N) 上界和 O(len)。迭代器与集合可以同时存活，修改集合不会让 `next` panic，也不会让迭代结果弱一致。需要避免大值复制时使用 Map 的 `with_ref`、Map 的 `for_each_ref` 或 LinkedList 的 `for_each_ref`；这些 API 不改变 `iter()` 的 snapshot 语义。
+标准集合的 `iter()` 捕获创建时快照，产生元素的语义副本；Map 的 Item 是 `(K, V)`。Vec、HashMap、HashSet、BTreeMap、BTreeSet 创建迭代器的成本是 O(1)，之后通过任一集合别名插入、删除或替换值都不改变现有迭代器观察的键和值，每个快照元素恰好出现一次；这不递归复制元素内部的共享身份对象。 想保留引用目标当时的值，需要显式取出并另存；参见[保存引用指向的历史数值](../guide/values-handles.md#snapshot-referent-values)。内联 Small 容器和 LinkedList 创建迭代器时分别复制至多 N 个槽和当前全部节点值，以保持相同快照语义；因此它们的迭代器创建成本分别是 O(N) 上界和 O(len)。迭代器与集合可以同时存活，修改集合不会让 `next` panic，也不会让迭代结果弱一致。需要避免大值复制时使用 Map 的 `with_ref`、Map 的 `for_each_ref` 或 LinkedList 的 `for_each_ref`；这些 API 不改变 `iter()` 的 snapshot 语义。
 
 `BTreeMap` 和 `BTreeSet` 的迭代器按键升序产生快照中的成员。复制一个已经读取部分成员的游标，得到相同的未读后缀；推进副本不会消耗原游标。两者都不受后续清空或重新插入影响。
 

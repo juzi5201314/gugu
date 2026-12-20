@@ -687,6 +687,9 @@ doc_example_groups! {
     guide_ordered_chapter_neighbors {
         "guide/values-handles.md": 6..=6;
     }
+    guide_snapshot_referent_values {
+        "guide/values-handles.md": 7..=7;
+    }
     reference_cheatsheet {
         "reference/syntax-cheatsheet.md": 1..=3;
     }
