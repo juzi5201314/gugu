@@ -254,6 +254,26 @@ fn component_stars_match_ordinary_text_even_when_it_contains_stars() {
 }
 
 #[test]
+fn pattern_components_borrow_the_manifest_text_without_changing_its_parts() {
+    let pattern = String::from("应用/**/**/包*/**/命令");
+    let parts = super::split_pattern(&pattern).unwrap();
+    assert_eq!(parts, ["应用", "**", "包*", "**", "命令"]);
+    let offsets = [
+        0,
+        "应用/".len(),
+        "应用/**/**/".len(),
+        "应用/**/**/包*/".len(),
+        "应用/**/**/包*/**/".len(),
+    ];
+    for (part, offset) in parts.iter().zip(offsets) {
+        assert_eq!(part.as_ptr(), pattern[offset..].as_ptr());
+    }
+    for invalid in ["", "apps/", "apps//tool", "apps/./tool"] {
+        assert!(super::split_pattern(invalid).is_none(), "{invalid}");
+    }
+}
+
+#[test]
 fn recursive_components_emit_each_matching_directory_once() {
     let root = TempDir::new().unwrap();
     for name in ["app", "other/app", "pkg/a/pkg/app", "pkg/b/app"] {

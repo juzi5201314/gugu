@@ -184,7 +184,7 @@ fn expand_exclude_pattern(
 fn match_directories(
     directories: &mut WorkspaceDirectories<'_>,
     directory: &Path,
-    pattern: &[String],
+    pattern: &[&str],
     index: usize,
     expanded_roots: &mut BTreeMap<PathBuf, usize>,
     matches: &mut Vec<PathBuf>,
@@ -193,7 +193,7 @@ fn match_directories(
         matches.push(directory.to_path_buf());
         return Ok(());
     }
-    let current = &pattern[index];
+    let current = pattern[index];
     let recursive = current == "**";
     let subdirectories = directories.matching_children(directory, current)?;
     if recursive {
@@ -210,9 +210,8 @@ fn match_directories(
     // 下钻一层时保留 **，其它分量则移到下一项。
     let next = if recursive { index } else { index + 1 };
     // 首个 ** 之后，才可能以不同前缀进入同一个递归后缀。
-    let starts_suffix = !recursive
-        && pattern.get(next).is_some_and(|part| part == "**")
-        && pattern[..index].iter().any(|part| part == "**");
+    let starts_suffix =
+        !recursive && pattern.get(next) == Some(&"**") && pattern[..index].contains(&"**");
     for path in subdirectories {
         // 零层优先。如果这个子树已经用更靠后的 ** 展开过，从更早的
         // 分量进入也必须经过该 **，不可能再匹配出其它目录。
@@ -227,7 +226,8 @@ fn match_directories(
     Ok(())
 }
 
-fn split_pattern(pattern: &str) -> Option<Vec<String>> {
+/// 分量仅在本次展开中使用，直接引用清单中的原文。
+fn split_pattern(pattern: &str) -> Option<Vec<&str>> {
     if pattern.is_empty() || pattern.starts_with('/') || pattern.contains('\\') {
         return None;
     }
@@ -237,10 +237,10 @@ fn split_pattern(pattern: &str) -> Option<Vec<String>> {
             return None;
         }
         // 两个相邻的 ** 与单个 ** 可匹配的目录层数完全相同。
-        if component == "**" && components.last().is_some_and(|last| last == "**") {
+        if component == "**" && components.last() == Some(&"**") {
             continue;
         }
-        components.push(component.to_owned());
+        components.push(component);
     }
     Some(components)
 }
