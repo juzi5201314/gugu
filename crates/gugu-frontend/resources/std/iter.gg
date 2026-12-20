@@ -1,5 +1,40 @@
 use std.vec.{Vec}
 
+/// 不产生任何元素的前向迭代器。
+pub struct Empty[T] {}
+
+/// 至多产生一个元素的前向迭代器。
+pub struct Once[T] { pending: Option[T] }
+
+/// 创建一个空迭代器。
+pub fn empty[T]() Empty[T] = Empty[T] {}
+
+/// 创建一个恰好产生 value 一次的迭代器。
+pub fn once[T](value: T) Once[T] = Once[T] { pending: Some(value) }
+
+impl[T] Iter for Empty[T] {
+    type Item = T
+    fn next(self: &Self) Option[T] = None
+}
+impl[T] IntoIter for Empty[T] {
+    type Item = T
+    type Iter = Empty[T]
+    fn into_iter(self: Self) Empty[T] = self
+}
+impl[T] Iter for Once[T] {
+    type Item = T
+    fn next(self: &Self) Option[T] {
+        let value = self.pending
+        self.pending = None
+        value
+    }
+}
+impl[T] IntoIter for Once[T] {
+    type Item = T
+    type Iter = Once[T]
+    fn into_iter(self: Self) Once[T] = self
+}
+
 struct Counter {}
 
 impl Iter for Counter {

@@ -1,0 +1,46 @@
+//! 空源与单项源不要求 Clone、Default 或比较实现。
+use std.io.{println}
+use std.iter.{Empty, empty, once}
+
+struct Payload { amount: int }
+
+fn one_cursor() int {
+    let source = once(Payload { amount: 7 })
+    let sibling = source
+    let seen = 0
+    for value in source { seen += value.amount }
+    let Some(a) = source.next() else { return -1 }
+    let ended = source
+    let Some(b) = sibling.next() else { return -2 }
+    if source.next().is_some() || ended.next().is_some() || sibling.next().is_some() {
+        return -3
+    }
+    seen + a.amount + b.amount
+}
+
+fn nested_none() int {
+    let none: Option[int] = None
+    let one = once(none)
+    if one.next() != Some(None) { return -1 }
+    if one.next() != None || one.next() != None { return -2 }
+    1
+}
+
+fn empty_and_adapters() int {
+    let absent: Empty[Payload] = empty()
+    if absent.next().is_some() || absent.count() != 0 { return -1 }
+    let seen = 0
+    for value in absent { seen += value.amount }
+    let mapped = absent.map(fn(value: Payload) int {
+        seen += 1
+        value.amount
+    })
+    if mapped.next().is_some() || seen != 0 || empty::[int]().count() != 0 { return -2 }
+    let result = once(6).map(fn(value: int) int = value * 2).collect()
+    if result.len() != 1 { return -3 }
+    result[0]
+}
+
+fn main() {
+    println(one_cursor(), ":", nested_none(), ":", empty_and_adapters())
+}

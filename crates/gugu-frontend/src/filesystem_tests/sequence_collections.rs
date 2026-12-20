@@ -19,6 +19,19 @@ fn iterator_adapters_are_lazy_generic_and_preserve_snapshots() {
 }
 
 #[test]
+fn empty_and_once_create_forward_sources_without_element_traits() {
+    check_iterator_cases(
+        include_str!("fixtures/iter_sources.gg"),
+        &[
+            ("one_cursor", 21),
+            ("nested_none", 1),
+            ("empty_and_adapters", 12),
+        ],
+        &[],
+    );
+}
+
+#[test]
 fn argument_inference_precedes_nested_projection_comparison() {
     check_iterator_cases(
         include_str!("fixtures/deferred_return.gg"),
