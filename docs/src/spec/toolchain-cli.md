@@ -308,7 +308,7 @@ API 页面只列出当前配置启用的结构体和 union 公共字段、枚举
 
 同一版本被多条路径引用，或同一版本来自不同来源，都不构成多版本。可用 `--duplicates --invert <package>` 只检查一个包名。没有符合条件的包时命令成功，文本不输出内容，JSON 的 `roots` 为空数组。
 
-`gugu tree --invert <package>` 以指定包为根，逐层列出直接依赖上一层的包。若 `app` 依赖 `ui`，`ui` 又依赖 `core`，则 `gugu tree --invert core` 显示 `core → ui → app`；加上 `--depth 1` 只显示 `core → ui`。不会列出 `core` 自己的依赖或 `app` 的无关依赖。
+`gugu tree --invert <package>` 以指定包为根，逐层列出直接依赖上一层的包。若 `app` 依赖 `ui`，`ui` 又依赖 `core`，则 `gugu tree --invert core` 显示 `core → ui → app`；加上 `--depth 1` 只显示 `core → ui`。此时 JSON 的 `ui` 节点仍标为 `truncated: true`，其 `dependencies` 为空数组。不论是否限制深度，都不会列出 `core` 自己的依赖或 `app` 的无关依赖。
 
 按锁图中的包名匹配，不用本地别名。同名的不同版本或来源各有一个根；同一包通过多个别名依赖同一目标时，在该目标下一次只列一个直接依赖方。根和依赖方按包身份排序。没有依赖方时仍显示根；找不到包名时退出码为 `2`。文本和 JSON 方向一致，反向查询中 `package-tree` 的 `dependencies` 数组表示直接依赖方。
 

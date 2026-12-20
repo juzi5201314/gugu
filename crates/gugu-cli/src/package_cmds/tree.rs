@@ -56,6 +56,8 @@ impl<'a> Tree<'a> {
         depth: Option<u32>,
     ) -> Result<Self, String> {
         let include_edges = depth != Some(0);
+        // 一层反查只展开根包，因此不用为不同包名保留依赖方。
+        let direct_invert = invert.filter(|_| depth == Some(1));
         let mut tree = Self::default();
         for package in &lock.packages {
             let id = &package.id;
@@ -64,7 +66,9 @@ impl<'a> Tree<'a> {
             }
             if include_edges {
                 for edge in &package.dependencies {
-                    tree.children.entry(&edge.package).or_default().push(id);
+                    if direct_invert.is_none_or(|name| edge.package.name() == name) {
+                        tree.children.entry(&edge.package).or_default().push(id);
+                    }
                 }
             }
         }
@@ -671,6 +675,49 @@ mod tests {
         assert_eq!(view.children(&v1), [&a]);
         assert_eq!(view.children(&v2), [&b]);
         assert!(view.children(&other).is_empty());
+    }
+
+    #[test]
+    fn one_level_inversion_indexes_only_direct_parents_of_matching_roots() {
+        let [app, left, right, v1, unrelated] =
+            ["app", "left", "right", "core", "unrelated"].map(lock_id);
+        let v2 = PackageId::new(
+            "core",
+            gugu_compiler::Version::new(2, 0, 0),
+            PackageSource::Registry {
+                registry: "other".to_owned(),
+            },
+        );
+        let lock = LockGraph {
+            version: 1,
+            packages: vec![
+                package(&app, &[("left", &left), ("right", &right)]),
+                package(&right, &[("new", &v2), ("unrelated", &unrelated)]),
+                package(&left, &[("old", &v1), ("again", &v1)]),
+                package(&v2, &[]),
+                package(&v1, &[]),
+                package(&unrelated, &[]),
+            ],
+        };
+        for duplicates in [false, true] {
+            let depth = Some(1);
+            let full = Tree::reverse(&lock, Some("core"), duplicates, None).unwrap();
+            let direct = Tree::reverse(&lock, Some("core"), duplicates, depth).unwrap();
+            assert_eq!(direct.roots, [&v1, &v2]);
+            assert_eq!(direct.children.len(), 2);
+            assert_eq!(direct.children(&v1), [&left]);
+            assert_eq!(direct.children(&v2), [&right]);
+            assert!(full.children(&right).contains(&&app));
+            assert_eq!(tree_payload(&direct, depth), tree_payload(&full, depth));
+            let text = |view| {
+                let mut result = String::new();
+                visit_text_lines(view, depth, |prefix, marker, id| {
+                    writeln!(result, "{prefix}{marker}{id}").unwrap();
+                });
+                result
+            };
+            assert_eq!(text(&direct), text(&full));
+        }
     }
 
     #[test]
