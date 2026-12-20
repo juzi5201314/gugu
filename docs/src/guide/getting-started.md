@@ -676,6 +676,63 @@ gugu run -q --offline -- "周末 清单.txt"
 
 `env.args()` 的元素是 `OsString`。直接传给 `Path::from_os` 可以保留原生路径；例如在 Linux 上，即使文件名不是合法 UTF-8，程序也可以打开。如果用 `gugu run` 处理这样的数据文件，把它放在包目录外：构建仍要求包内输入的文件名是合法 UTF-8。不要先用 `to_string_lossy()` 再构造路径：显示用的替换字符可能让程序读到另一个文件。另一方面，`fs.read_string` 仍要求**文件内容**是合法 UTF-8，路径不转码不代表内容不解码。详见[程序实参的规则](../spec/standard-library.md#process-environment)。
 
+## 分开生成简报与调试信息 {#display-and-debug}
+
+读者想看到货品和数量，调试时却更需要知道值的类型和字段。可以给同一个类型分别实现 `Print` 和 `Debug`，不用把简报拼成固定的调试文本。
+
+用 `gugu new --bin shipment-display` 创建练习包，进入该目录，把下面的代码保存为 `src/main.gg`：
+
+```gugu
+//! 同一批货物的显示文本与调试文本。
+use std.io
+
+struct Shipment {
+    item: string
+    count: int
+}
+
+impl Print for Shipment {
+    fn print(self: &Self, out: &Formatter) {
+        out.write_str(self.item)
+        out.write_str(" × ")
+        self.count.print(out)
+    }
+}
+
+impl Debug for Shipment {
+    fn debug(self: &Self, out: &Formatter) {
+        let record = out.debug_struct("Shipment")
+        record.field("item", &self.item).field("count", &self.count).finish()
+    }
+}
+
+fn main() {
+    let shipment = Shipment { item: "paper", count: 3 }
+    io.println(shipment)
+    io.println(f"摘要：{shipment}")
+    io.println(f"{shipment:?}")
+    io.println(f"{shipment:#?}")
+}
+```
+
+运行 `gugu run -q --offline`：
+
+<!-- docs-example: output -->
+```text
+paper × 3
+摘要：paper × 3
+Shipment { item: "paper", count: 3 }
+Shipment {
+    item: "paper",
+    count: 3,
+}
+```
+
+- `io.println(shipment)` 和没有格式码的 `{shipment}` 都走 `Print`。实现只往收到的 `Formatter` 追加文本，不直接写终端；数量的十进制转换交给 `int` 自己的 `Print`。
+- `:?` 和 `:#?` 都走 `Debug`。`field` 按调用顺序格式化字段，`finish()` 补齐结束定界符。`#` 让同一个 builder 改用逐行缩进，不必在实现里分两条路径。字符串字段的引号来自字符串自身的 `Debug`。
+
+试着只删掉 `impl Debug`，再运行 `gugu check --offline`。两个调试插值会报 `E0038`，提示缺少 `Debug`；直接打印和默认插值不受影响。反过来只删掉 `impl Print`，直接打印和默认插值会报缺少 `Print`，调试插值不受影响。调试文本是给人看的，不要把它当成文件交换格式。完整规则见[静态格式化](../spec/standard-library.md#static-formatting)。
+
 ## 下一步
 
 - 值、句柄与所有权：[值、句柄与资源](values-handles.md)

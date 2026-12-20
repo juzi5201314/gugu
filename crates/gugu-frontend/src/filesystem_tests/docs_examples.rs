@@ -675,6 +675,9 @@ doc_example_groups! {
     guide_open_native_path_argument {
         "guide/getting-started.md": 15..=15;
     }
+    guide_display_and_debug {
+        "guide/getting-started.md": 16..=16;
+    }
     guide_target_api_docs {
         "guide/deployment.md": 1..=1;
     }
