@@ -437,6 +437,23 @@ fn workspace_packages_sort_by_complete_relative_paths_from_root_and_member() {
 }
 
 #[test]
+fn workspace_sort_keys_keep_normalized_separators_and_component_text() {
+    let root = std::path::Path::new("workspace");
+    for (path, expected) in [
+        ("workspace", ""),
+        ("workspace/a-b", "a-b"),
+        ("workspace/a//./b", "a/b"),
+        ("workspace/茶/叶", "茶/叶"),
+        ("sibling/nested", "sibling/nested"),
+    ] {
+        assert_eq!(
+            super::relative_path(root, std::path::Path::new(path)),
+            expected
+        );
+    }
+}
+
+#[test]
 fn default_members_preserve_workspace_path_order_across_nested_directories() {
     let root = TempDir::new().unwrap();
     let write_manifest = |patterns: &str| {

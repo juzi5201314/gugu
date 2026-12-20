@@ -276,12 +276,20 @@ fn wildcard_component(pattern: &str, value: &str) -> bool {
 }
 
 pub(crate) fn relative_path(root: &Path, path: &Path) -> String {
-    path.strip_prefix(root)
-        .unwrap_or(path)
+    let path = path.strip_prefix(root).unwrap_or(path);
+    let mut components = path
         .components()
-        .filter_map(|component| component.as_os_str().to_str())
-        .collect::<Vec<_>>()
-        .join("/")
+        .filter_map(|component| component.as_os_str().to_str());
+    let Some(first) = components.next() else {
+        return String::new();
+    };
+    let mut key = String::with_capacity(path.as_os_str().len());
+    key.push_str(first);
+    for component in components {
+        key.push('/');
+        key.push_str(component);
+    }
+    key
 }
 
 #[cfg(test)]
