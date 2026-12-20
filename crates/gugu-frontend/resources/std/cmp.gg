@@ -40,6 +40,9 @@ impl[T] Reverse[T] {
     /// 用原值构造一个反序包装。
     pub fn new(value: T) Self = Self { value }
 }
+impl[T: Default] Default for Reverse[T] {
+    fn default() Self = Self::new(T::default())
+}
 impl[T: Clone] Clone for Reverse[T] {
     fn clone(self: &Self) Self = Self { value: Clone::clone(&self.value) }
 }

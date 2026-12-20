@@ -1,0 +1,29 @@
+//! 默认构造反序包装只调用载荷的 Default。
+use std.cmp.{Reverse}
+use std.io.{println}
+
+struct Missing {}
+struct Ticket { number: int }
+static CALLS: int = 0
+impl Default for Ticket {
+    fn default() Self {
+        CALLS += 1
+        Ticket { number: CALLS }
+    }
+}
+
+fn fresh[T: Default](_seed: T) T = T::default()
+
+fn main() {
+    let first: Reverse[Ticket] = Default::default()
+    let direct = Reverse[Ticket]::default()
+    let nested = Reverse[Reverse[Ticket]]::default()
+    let generic = fresh(Reverse[Ticket]::new(Ticket { number: 99 }))
+    let slots: [Reverse[Ticket]; 2] = Default::default()
+    println(first.value.number, "|", direct.value.number, "|", nested.value.value.number, "|",
+        generic.value.number, "|", slots[0].value.number, "|", slots[1].value.number, "|", CALLS)
+
+    let absent: Reverse[Option[Missing]] = Default::default()
+    let zero = Reverse[int]::default()
+    println(zero.value, "|", zero > Reverse[int]::new(1), "|", absent.value.is_none())
+}

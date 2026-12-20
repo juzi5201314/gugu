@@ -33,6 +33,37 @@ fn reverse_clone_requires_the_payload_to_implement_clone() {
 }
 
 #[test]
+fn reverse_default_delegates_once_without_ordering_or_clone_bounds() {
+    let actual = printing::output(include_str!("fixtures/reverse_default.gg"), &[]);
+    assert_eq!(
+        actual,
+        [
+            (1, b"1|2|3|4|5|6|6\n".to_vec()),
+            (1, b"0|true|true\n".to_vec()),
+        ]
+    );
+}
+
+#[test]
+fn reverse_default_requires_the_payload_to_implement_default() {
+    let source = "use std.cmp.{Reverse}\nstruct Missing {}\nfn main() {\n    let wrapped: Reverse[Missing] = Default::default()\n    _ = wrapped\n}\n";
+    let compiled = Compiler::shared().compile_sema_for_test(CompileRequest::single_file(
+        "main.gg",
+        source,
+        TargetName::X86_64Linux,
+    ));
+    assert!(!compiled.is_success());
+    let errors = compiled.diagnostics().items();
+    assert!(
+        errors.iter().any(|error| {
+            error.code() == crate::DiagnosticCode::InvalidType
+                && error.message().contains("Missing 不满足 trait Default")
+        }),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn inferred_method_bounds_discard_only_impossible_receiver_heads() {
     let actual = printing::output(include_str!("fixtures/method_bound_heads.gg"), &[]);
     assert_eq!(actual, [(1, b"42:41:43:20\n".to_vec())]);
