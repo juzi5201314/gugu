@@ -436,6 +436,8 @@ vendor 根包含严格的 `.gugu-vendor.toml` 映射；每个 registry/Git packa
 
 实现中的 `ActionInputs` 按规范固定编码全部影响输出的输入，集合/映射按编码键排序，使用 `gugu-action-v1` BLAKE3 派生 `ActionKey`；其中必须包含 target descriptor、embedded runtime artifact manifest、runtime contract/analysis/codegen/encoder revision、compression/routing/provenance/combining policy 与 feature set。缓存命中只改变输入来源，不改变 key 或依赖输入字节。`TargetView` 物化到 workspace target 视图，并拒绝绝对路径与目录穿越。
 
+同一次 target 物化不接受相同的产物相对路径。检测到重复路径时，在写入任何本次产物之前拒绝请求，保留已有文件；成功时按提交的产物顺序返回其落盘路径。
+
 命令行的 `gugu cache dir` 返回 action 缓存目录。`gugu cache verify` 的检查数表示这里校验的条目数，不是编译器在本次构建中执行的内部查询数。
 
 内建 runtime/std 只允许在 compiler build-time 生成并嵌入 target 专属 `GUGURT01` artifact；用户编译不重新读取内建源，也不提供 artifact 缺失时的源码 fallback。artifact 的 magic/schema/length/digest/target/source manifest 或 revision 校验失败必须报告 compiler/backend invariant，不能产出镜像。

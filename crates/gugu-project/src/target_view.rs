@@ -33,7 +33,7 @@ impl TargetView {
         let target_root = self.root.join(target);
         let mut names = BTreeSet::new();
         for artifact in artifacts {
-            if !names.insert(artifact.relative_path.clone()) {
+            if !names.insert(&artifact.relative_path) {
                 return Err(CacheError::Invalid {
                     path: target_root.clone(),
                     message: format!("target 产物重复 `{}`", artifact.relative_path.display()),

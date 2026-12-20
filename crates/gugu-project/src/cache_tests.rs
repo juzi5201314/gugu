@@ -302,6 +302,44 @@ fn target_view_rejects_traversal_and_writes_artifacts_atomically() {
 }
 
 #[test]
+fn target_view_rejects_duplicate_artifacts_before_writing() {
+    let root = TempDir::new().expect("target root");
+    let view = TargetView::new(root.path());
+    let target = "x86_64-linux";
+    let target_root = root.path().join(target);
+    let index = Path::new("docs").join("index.html");
+    let module = Path::new("docs").join("module.html");
+    let artifact = |path: &Path, text: &str| {
+        TargetArtifact::new(path, text.as_bytes().to_vec()).expect("relative artifact path")
+    };
+    view.materialize(target, &[artifact(&index, "old")])
+        .expect("initial materialization");
+    let artifacts = [
+        artifact(&index, "new index"),
+        artifact(&module, "new module"),
+        artifact(&index, "duplicate"),
+    ];
+    assert_eq!(
+        view.materialize(target, &artifacts),
+        Err(CacheError::Invalid {
+            path: target_root.clone(),
+            message: format!("target 产物重复 `{}`", index.display())
+        })
+    );
+    let index_path = target_root.join(index);
+    let module_path = target_root.join(module);
+    assert_eq!(fs::read(&index_path).expect("old index"), b"old");
+    assert!(!module_path.exists());
+    assert_eq!(
+        view.materialize(target, &artifacts[..2])
+            .expect("unique artifacts"),
+        [index_path.clone(), module_path.clone()]
+    );
+    assert_eq!(fs::read(index_path).expect("new index"), b"new index");
+    assert_eq!(fs::read(module_path).expect("new module"), b"new module");
+}
+
+#[test]
 fn frozen_policy_is_explicitly_locked_and_offline() {
     assert_eq!(
         CachePolicy::frozen(),
