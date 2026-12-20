@@ -1,0 +1,40 @@
+//! 缺值或失败时只构造输出类型的默认值。
+use std.io.{println}
+
+struct Input { number: int }
+struct Failure {}
+struct Output { number: int }
+static DEFAULTS: int = 0
+
+impl Default for Output {
+    fn default() Self {
+        DEFAULTS += 1
+        Output { number: 90 + DEFAULTS }
+    }
+}
+
+fn main() {
+    let mapped = 0
+    let transform = fn(input: Input) Output {
+        mapped += 1
+        Output { number: input.number + mapped }
+    }
+    let absent: Option[Input] = None
+    let success: Result[Input, Failure] = Ok(Input { number: 7 })
+    let failure: Result[Input, Failure] = Err(Failure {})
+    let a = Some(Input { number: 4 }).map_or_default(transform)
+    let b = absent.map_or_default(transform)
+    let c = success.map_or_default(transform)
+    let d = failure.map_or_default(transform)
+    println(a.number, "|", b.number, "|", c.number, "|", d.number, "|", mapped, "|", DEFAULTS)
+
+    let transform_nested = fn(value: Option[Input]) Option[int] =
+        if value.is_none() { Some(8) } else { None }
+    let nested_success: Result[Option[Input], Failure] = Ok(absent)
+    let nested_absent: Option[Option[Input]] = None
+    let nested_failure: Result[Option[Input], Failure] = Err(Failure {})
+    println(Some(absent).map_or_default(transform_nested).unwrap_or(0), "|",
+        nested_success.map_or_default(transform_nested).unwrap_or(0), "|",
+        nested_absent.map_or_default(transform_nested).is_none(), "|",
+        nested_failure.map_or_default(transform_nested).is_none())
+}

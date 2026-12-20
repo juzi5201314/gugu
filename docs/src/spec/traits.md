@@ -197,6 +197,8 @@ trait Default {
 `Default` 是无接收者的关联函数，可用 `int::default()` 指明类型，或由期望类型确定 `Default::default()` 的 `Self`。`Option[T]` 的 `default` 是 `None`，不要求 `T: Default`。`Result` 没有 `Default`。`()`、`bool`、整数、`char`、`string` 的默认值分别为 `()`、`false`、`0`、`'\0'`、空字符串。数组与元组在每个元素都有 `Default` 时有 `Default`。定长数组按下标从小到大为每个元素分别调用一次 `default`，不能构造一次再复制；长度为零时同样要求元素满足约束，但不调用它的实现。
 元组也按下标从小到大分别调用元素的 `default`，包括多次出现的同一类型。嵌套数组与元组递归遵守这个次序；`Option[T]` 仍只构造 `None`。
 
+`Option[T].map_or_default(f)` 与 `Result[T, E].map_or_default(f)` 接受返回 `U` 的转换函数。对于 `Some(value)` 或 `Ok(value)` 只调用一次 `f(value)`；对于 `None` 或 `Err(error)` 不转换载荷，而是调用一次 `U::default()`。只要求结果类型 `U: Default`，不要求 `T` 或 `E` 实现 `Default`。结果直接是 `U`；`Some(None)` 和 `Ok(None)` 仍把实际载荷 `None` 传给 `f`。
+
 `std.cmp.Reverse[T]` 在 `T: Default` 时实现 `Default`。每次构造恰好调用一次 `T::default()`，把返回值原样放进 `value`。不比较或克隆载荷，不要求 `Eq`、`Ord` 或 `Clone`。嵌套的反序包装和由反序包装组成的数组同样适用。
 
 `Vec[T]`、`Deque[T]` 和 `SmallVec[T, N]` 的 `default()` 与各自的 `new()` 等价：每次创建独立的空集合，不构造元素，也不要求 `T: Default`。`SmallVec` 保留类型指定的内联容量 `N`，包括零容量。两个默认构造的集合不会因为修改其中一个而改变另一个；普通赋值仍只复制共享句柄。

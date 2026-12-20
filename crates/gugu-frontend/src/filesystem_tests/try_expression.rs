@@ -54,6 +54,47 @@ fn mapping_defaults_preserve_eager_order_and_call_only_the_selected_branch() {
 }
 
 #[test]
+fn map_or_default_constructs_only_the_needed_output_and_keeps_nested_absence() {
+    let actual = super::printing::output(
+        include_str!("fixtures/option_result_map_or_default.gg"),
+        &[],
+    );
+    assert_eq!(
+        actual,
+        [
+            (1, b"5|91|9|92|2|2\n".to_vec()),
+            (1, b"8|8|true|true\n".to_vec()),
+        ]
+    );
+}
+
+#[test]
+fn map_or_default_requires_default_on_the_output() {
+    for declaration in [
+        "let input = Some(1)",
+        "let input: Result[int, int] = Err(2)",
+    ] {
+        let source = format!(
+            "struct Missing {{}}\nfn main() {{\n    {declaration}\n    _ = input.map_or_default(fn(_: int) Missing = Missing {{}})\n}}\n"
+        );
+        let compiled = Compiler::shared().compile_sema_for_test(CompileRequest::single_file(
+            "main.gg",
+            source,
+            TargetName::X86_64Linux,
+        ));
+        assert!(!compiled.is_success(), "{declaration}");
+        let errors = compiled.diagnostics().items();
+        assert!(
+            errors.iter().any(|error| {
+                error.code() == crate::DiagnosticCode::InvalidType
+                    && error.message().contains("Missing 不满足 trait Default")
+            }),
+            "{declaration}: {errors:?}"
+        );
+    }
+}
+
+#[test]
 fn inspecting_variants_visits_only_the_selected_payload_and_returns_the_original() {
     let actual = super::printing::output(include_str!("fixtures/variant_inspect.gg"), &[]);
     assert_eq!(actual, [(1, b"273:4:3\n".to_vec())]);

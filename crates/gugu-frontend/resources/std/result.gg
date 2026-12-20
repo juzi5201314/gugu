@@ -19,6 +19,11 @@ impl[T, E] Result[T, E] {
         match self { Ok(value) => transform(value), Err(error) => fallback(error) }
     }
 
+    /// 转换 Ok 的值，仅在 Err 时构造返回类型的默认值。
+    pub fn map_or_default[U: Default, F: Fn(T) U](self: Self, transform: F) U {
+        match self { Ok(value) => transform(value), Err(_) => U::default() }
+    }
+
     /// 只转换成功值；失败时保留原错误。
     pub fn map[U, F: Fn(T) U](self: Self, transform: F) Result[U, E] {
         match self { Ok(value) => Ok(transform(value)), Err(error) => Err(error) }

@@ -19,6 +19,11 @@ impl[T] Option[T] {
         match self { Some(value) => transform(value), None => fallback() }
     }
 
+    /// 转换 Some 的值，仅在 None 时构造返回类型的默认值。
+    pub fn map_or_default[U: Default, F: Fn(T) U](self: Self, transform: F) U {
+        match self { Some(value) => transform(value), None => U::default() }
+    }
+
     /// 只转换 Some 中的值；转换结果仍包在 Some 里。
     pub fn map[U, F: Fn(T) U](self: Self, transform: F) Option[U] {
         match self { Some(value) => Some(transform(value)), None => None }
