@@ -471,6 +471,9 @@ doc_example_groups! {
     guide_app_environment_setting {
         "guide/getting-started.md": 8..=8;
     }
+    guide_must_use_returns {
+        "guide/getting-started.md": 9..=9;
+    }
     guide_target_api_docs {
         "guide/deployment.md": 1..=1;
     }

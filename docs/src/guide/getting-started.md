@@ -382,6 +382,40 @@ DEMO_GREETING_NAME='橘子 汽水' gugu run -q --offline
 
 第一条只在子 shell 中取消设置；后两条只给各自执行的命令设置变量。当前 shell 里的原值不变，也不用改配置文件。`env.get` 成功后得到 `Option[OsString]`：未设置是 `None`，空值是存在的 `Some`。用 `is_empty()` 检查空值，需要显示文本时再调用 `to_string()`。如果读取环境时出错，`?` 返回错误，不会当成未设置。规则见[环境与虚拟 cwd](../spec/standard-library.md#process-environment)。
 
+## 处理或明确舍弃返回值 {#must-use-return-value}
+
+`Vec.pop()` 从末尾移除一项，并返回 `Option`：非空时是被移除的值，空时是 `None`。如果只想取消最后一项，可以明确舍弃返回值；如果要处理被移除的任务，就应读取它。
+
+用 `gugu new --bin next-task` 新建练习包，进入 `next-task`，把下面的代码保存到 `src/main.gg`：
+
+```gugu
+#![deny(unused_must_use)]
+//! 取消预览任务，再处理下一项。
+use std.io
+
+fn main() {
+    let tasks = Vec[string]::new()
+    tasks.push("整理笔记")
+    tasks.push("预览")
+    _ = tasks.pop()
+    match tasks.pop() {
+        Some(task) => io.println("处理：", task),
+        None => io.println("没有任务"),
+    }
+}
+```
+
+运行 `gugu run -q --offline`：
+
+<!-- docs-example: output -->
+```text
+处理：整理笔记
+```
+
+`_ = tasks.pop()` 仍会执行移除，只是不使用取出的值。试着把这行改成 `tasks.pop();` 或 `let _ = tasks.pop()`，再运行 `gugu check --offline`。`Option` 带 `#[must_use]`，这两种写法都没有处理返回值，因此会报 `error[E0061]`。移除开头的 `deny` 后仍会提示 `warning[E0061]`，但检查可以成功。恢复原写法即可消除诊断。
+
+`Result` 也带这个标记。如果失败会影响后续操作，用 `match` 处理，或像[读取文本文件](#read-small-text-file)那样用 `?` 把错误交给调用者，而不是为了消除警告用 `_ =` 忽略它。完整规则见[必须使用的返回值](../spec/lexical.md#must-use-results)。
+
 ## 下一步
 
 - 值、句柄与所有权：[值、句柄与资源](values-handles.md)
