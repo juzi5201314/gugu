@@ -59,6 +59,76 @@ fn integer_math_preserves_width_overflow_and_radix_contracts() {
 }
 
 #[test]
+fn floating_classification_agrees_with_ieee_categories_at_both_widths() {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/float_classification.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    let mut harness = Harness::new(&compiled);
+    let mut memory = vec![0; 65536];
+    let magnitudes32 = [
+        0u32,
+        1,
+        0x007f_ffff,
+        0x0080_0000,
+        0x3f80_0000,
+        0x7f7f_ffff,
+        0x7f80_0000,
+        0x7f80_0001,
+        0x7fc0_0000,
+        0x7fff_ffff,
+    ];
+    for magnitude in magnitudes32 {
+        for sign in [0, 1u32 << 31] {
+            let bits = magnitude | sign;
+            let value = f32::from_bits(bits);
+            let mask = u64::from(value.is_finite())
+                | (u64::from(value.is_infinite()) << 1)
+                | (u64::from(value.is_nan()) << 2);
+            harness.reset_for_next_call(&mut memory);
+            assert_eq!(
+                harness.invoke("main.gg", "classify32", &[u64::from(bits)], &mut memory),
+                [mask],
+                "{bits:08x}",
+            );
+        }
+    }
+    let magnitudes64 = [
+        0u64,
+        1,
+        0x000f_ffff_ffff_ffff,
+        0x0010_0000_0000_0000,
+        0x3ff0_0000_0000_0000,
+        0x7fef_ffff_ffff_ffff,
+        0x7ff0_0000_0000_0000,
+        0x7ff0_0000_0000_0001,
+        0x7ff8_0000_0000_0000,
+        0x7fff_ffff_ffff_ffff,
+    ];
+    for magnitude in magnitudes64 {
+        for sign in [0, 1u64 << 63] {
+            let bits = magnitude | sign;
+            let value = f64::from_bits(bits);
+            let mask = u64::from(value.is_finite())
+                | (u64::from(value.is_infinite()) << 1)
+                | (u64::from(value.is_nan()) << 2);
+            harness.reset_for_next_call(&mut memory);
+            assert_eq!(
+                harness.invoke("main.gg", "classify64", &[bits], &mut memory),
+                [mask],
+                "{bits:016x}",
+            );
+        }
+    }
+}
+
+#[test]
 fn floating_square_root_is_correctly_rounded_at_ieee_boundaries() {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",

@@ -1652,6 +1652,8 @@ fn panic(message: string) !
 
 数学自由函数位于 `std.math`，浮点函数接受并返回 `f64`；`f32` 与 `f64` 同时提供对应固有方法，方法保持接收者的浮点宽度。`fma(x, y, z)` 与 `x.fma(y, z)` 只对精确的 `x * y + z` 作一次 nearest ties-even 舍入，包括溢出相消与次正规结果；它们不等同于分别舍入乘法和加法。
 
+`is_finite`、`is_infinite`、`is_nan` 返回 `bool`。前者匹配所有有限值（含正负零和次正规数），中者只匹配正负无穷，后者匹配所有 NaN 位型，不区分符号、载荷或是否为 quiet NaN。自由函数接收 `f64`；`f32` 与 `f64` 也提供同名固有方法，在各自的位宽上判断，不进行浮点运算。
+
 `std.math` 只稳定机器整数和 IEEE `f32` / `f64` 的完整数值层。BigInt、Decimal、Rational、Complex 与 SIMD 是官方 Registry package，不进入 std。
 
 每个整数类型提供 checked、saturating 与 overflowing 的 add/sub/mul/div/rem/neg（无符号类型没有 neg），以及 rotate_left/right、leading/trailing_zeros、leading/trailing_ones、count_ones、count_zeros、swap_bytes、reverse_bits、min、max、clamp 和 radix parse/format。checked 运算失败返回 None；saturating 钳位到类型边界；overflowing 返回 `(wrapped_value, overflowed)`。运行时普通算术仍按[类型系统](types.md)的环绕规则。

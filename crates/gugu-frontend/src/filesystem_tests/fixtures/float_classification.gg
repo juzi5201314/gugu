@@ -1,0 +1,25 @@
+//! 对原始 IEEE 浮点位型检查有限、无穷和 NaN。
+use std.io
+use std.math
+
+fn classification(finite: bool, infinite: bool, nan: bool) int =
+    (if finite { 1 } else { 0 }) +
+    (if infinite { 2 } else { 0 }) +
+    (if nan { 4 } else { 0 })
+
+fn classify32(bits: u32) int {
+    let value = unsafe { std.mem.transmute[u32, f32](bits) }
+    classification(value.is_finite(), value.is_infinite(), value.is_nan())
+}
+
+fn classify64(bits: uint) int {
+    let value = unsafe { std.mem.transmute[uint, f64](bits) }
+    let methods = classification(value.is_finite(), value.is_infinite(), value.is_nan())
+    let functions = classification(math.is_finite(value), math.is_infinite(value), math.is_nan(value))
+    if methods == functions { methods } else { -1 }
+}
+
+fn main() {
+    io.println("f32: ", classify32(0), classify32(1), classify32(0x7f800000), classify32(0xffc00000))
+    io.println("f64: ", classify64(0), classify64(1), classify64(0x7ff0000000000000), classify64(0xfff8000000000000))
+}

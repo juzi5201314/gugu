@@ -345,6 +345,19 @@ fn float_bits(value: f64) uint = unsafe { std.mem.transmute[f64, uint](value) }
 fn from_float_bits(value: uint) f64 = unsafe { std.mem.transmute[uint, f64](value) }
 fn float_abs(value: f64) f64 = from_float_bits(float_bits(value) & 0x7fffffffffffffff)
 pub fn copysign(value: f64, sign: f64) f64 = from_float_bits((float_bits(value) & 0x7fffffffffffffff) | (float_bits(sign) & 0x8000000000000000))
+// 分类只读 IEEE 位型，不做浮点运算，也不把 f32 扩宽。
+fn magnitude_bits64(value: f64) uint = float_bits(value) & 0x7fffffffffffffff
+fn magnitude_bits32(value: f32) u32 {
+    let bits = unsafe { std.mem.transmute[f32, u32](value) }
+    bits & 0x7fffffff
+}
+/// 正负零和次正规数都属于有限值。
+pub fn is_finite(value: f64) bool = magnitude_bits64(value) < 0x7ff0000000000000
+/// 仅正无穷和负无穷返回 true。
+pub fn is_infinite(value: f64) bool = magnitude_bits64(value) == 0x7ff0000000000000
+/// 识别所有 NaN 位型，不区分符号或载荷。
+pub fn is_nan(value: f64) bool = std.runtime.math_kernel.is_nan(value)
+
 pub fn trunc(value: f64) f64 {
     let bits = float_bits(value)
     let exponent = int((bits >> 52) & 0x7ff) - 1023
@@ -453,10 +466,16 @@ comptime source {
         source += "pub fn hypot(self, other: Self) Self = " + ty + "(hypot(f64(self), f64(other)))\n"
         source += "pub fn atan2(self, other: Self) Self = " + ty + "(atan2(f64(self), f64(other)))\n"
         if ty == "f32" {
+            source += "pub fn is_finite(self) bool = magnitude_bits32(self) < 0x7f800000\n"
+            source += "pub fn is_infinite(self) bool = magnitude_bits32(self) == 0x7f800000\n"
+            source += "pub fn is_nan(self) bool = magnitude_bits32(self) > 0x7f800000\n"
             source += "pub fn fma(self, multiplier: Self, addend: Self) Self = std.runtime.math_fma.fma32(self, multiplier, addend)\n"
             source += "pub fn sqrt(self) Self = unsafe { std.mem.transmute[u32, f32](u32(square_root_bits(uint(std.mem.transmute[f32, u32](self)), 23, 8))) }\n"
             source += "pub fn parse(text: string) Result[Self, ParseFloatError] { match std.fmt_float.parse(text, 23, 8) { Some(bits) => Ok(unsafe { std.mem.transmute[u32, f32](u32(bits)) }), None => Err(ParseFloatError {}) } }\n"
         } else {
+            source += "pub fn is_finite(self) bool = is_finite(self)\n"
+            source += "pub fn is_infinite(self) bool = is_infinite(self)\n"
+            source += "pub fn is_nan(self) bool = is_nan(self)\n"
             source += "pub fn fma(self, multiplier: Self, addend: Self) Self = fma(self, multiplier, addend)\n"
             source += "pub fn sqrt(self) Self = sqrt(self)\n"
             source += "pub fn parse(text: string) Result[Self, ParseFloatError] { match std.fmt_float.parse(text, 52, 11) { Some(bits) => Ok(from_float_bits(bits)), None => Err(ParseFloatError {}) } }\n"
