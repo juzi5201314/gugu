@@ -124,6 +124,36 @@ fn metadata_keeps_canonical_key_order_but_does_not_change_requirement_matching()
 }
 
 #[test]
+fn build_metadata_keeps_the_existing_debug_and_error_shapes() {
+    let version = Version::parse("1.2.3-rc.7+CI.0001.release-candidate").unwrap();
+    assert_eq!(
+        format!("{version:?}"),
+        concat!(
+            "Version { major: 1, minor: 2, patch: 3, ",
+            "pre: [\"rc\", \"7\"], build: [\"CI\", \"0001\", \"release-candidate\"] }"
+        )
+    );
+    assert_eq!(
+        format!("{:?}", Version::new(1, 2, 3)),
+        "Version { major: 1, minor: 2, patch: 3, pre: [], build: [] }"
+    );
+    for (suffix, diagnostic) in [
+        ("", "版本标识符不能为空"),
+        (".ci", "非法版本标识符 ``"),
+        ("ci..001", "非法版本标识符 ``"),
+        ("ci.", "非法版本标识符 ``"),
+        ("ci~dev", "非法版本标识符 `ci~dev`"),
+    ] {
+        let text = format!("1.2.3+{suffix}");
+        assert_eq!(Version::parse(&text).unwrap_err(), diagnostic);
+        assert_eq!(
+            VersionReq::parse(&format!("={text}")).unwrap_err(),
+            diagnostic
+        );
+    }
+}
+
+#[test]
 fn prerelease_numbers_compare_numerically_beyond_machine_width() {
     let versions = [
         "1.2.3-rc.9",

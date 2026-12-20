@@ -14,7 +14,33 @@ pub struct Version {
     minor: u64,
     patch: u64,
     pre: Vec<String>,
-    build: Vec<String>,
+    build: BuildSuffix,
+}
+
+/// 保留整个构建后缀，避免每个点分标识符单独分配。
+#[derive(Clone, Default, Eq, Ord, PartialEq, PartialOrd)]
+struct BuildSuffix(String);
+
+impl BuildSuffix {
+    fn parse(value: Option<&str>) -> Result<Self, String> {
+        let Some(value) = value else {
+            return Ok(Self::default());
+        };
+        for identifier in identifier_parts(value)? {
+            validate_identifier(identifier, false)?;
+        }
+        Ok(Self(value.to_owned()))
+    }
+}
+
+impl fmt::Debug for BuildSuffix {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut list = formatter.debug_list();
+        if !self.0.is_empty() {
+            list.entries(self.0.split('.'));
+        }
+        list.finish()
+    }
 }
 
 impl Version {
@@ -37,8 +63,8 @@ impl Version {
             major,
             minor,
             patch,
-            pre: parse_identifiers(pre, true)?,
-            build: parse_identifiers(build, false)?,
+            pre: parse_prerelease(pre)?,
+            build: BuildSuffix::parse(build)?,
         })
     }
 
@@ -49,7 +75,7 @@ impl Version {
             minor,
             patch,
             pre: Vec::new(),
-            build: Vec::new(),
+            build: BuildSuffix::default(),
         }
     }
 
@@ -82,29 +108,22 @@ impl Version {
     fn prerelease_base(&self) -> (u64, u64, u64) {
         (self.major, self.minor, self.patch)
     }
-
-    // 优先级相同的规范版本只可能在 build 后缀上不同。保留分隔符的字节顺序：
-    // 例如 +a- 排在 +a.b 前面，不能直接比较分段后的字符串列表。
-    fn build_suffix(&self) -> impl Iterator<Item = u8> {
-        self.build.iter().enumerate().flat_map(|(index, part)| {
-            std::iter::once(if index == 0 { b'+' } else { b'.' }).chain(part.bytes())
-        })
-    }
 }
 
 impl fmt::Display for Version {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "{}.{}.{}", self.major, self.minor, self.patch)?;
-        // 现有标识符直接写入输出，不另行拼接预发布或构建后缀。
-        for (separator, parts) in [("-", &self.pre), ("+", &self.build)] {
-            if let Some((first, rest)) = parts.split_first() {
-                formatter.write_str(separator)?;
-                formatter.write_str(first)?;
-                for part in rest {
-                    formatter.write_str(".")?;
-                    formatter.write_str(part)?;
-                }
+        if let Some((first, rest)) = self.pre.split_first() {
+            formatter.write_str("-")?;
+            formatter.write_str(first)?;
+            for part in rest {
+                formatter.write_str(".")?;
+                formatter.write_str(part)?;
             }
+        }
+        if !self.build.0.is_empty() {
+            formatter.write_str("+")?;
+            formatter.write_str(&self.build.0)?;
         }
         Ok(())
     }
@@ -112,8 +131,9 @@ impl fmt::Display for Version {
 
 impl Ord for Version {
     fn cmp(&self, other: &Self) -> Ordering {
+        // 两个非空后缀都有共同的 `+` 前缀；缺省后缀仍排在非空后缀前。
         self.precedence_cmp(other)
-            .then_with(|| self.build_suffix().cmp(other.build_suffix()))
+            .then_with(|| self.build.cmp(&other.build))
     }
 }
 
@@ -133,33 +153,38 @@ fn parse_number(value: Option<&str>, field: &str) -> Result<u64, String> {
         .map_err(|_| format!("{field} 超出无符号整数范围"))
 }
 
-fn parse_identifiers(
-    value: Option<&str>,
-    reject_numeric_leading_zero: bool,
-) -> Result<Vec<String>, String> {
-    let Some(value) = value else {
-        return Ok(Vec::new());
-    };
+fn identifier_parts(value: &str) -> Result<std::str::Split<'_, char>, String> {
     if value.is_empty() {
         return Err("版本标识符不能为空".to_owned());
     }
-    value
-        .split('.')
+    Ok(value.split('.'))
+}
+
+fn validate_identifier(identifier: &str, reject_numeric_leading_zero: bool) -> Result<(), String> {
+    if identifier.is_empty()
+        || !identifier
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    {
+        return Err(format!("非法版本标识符 `{identifier}`"));
+    }
+    if reject_numeric_leading_zero
+        && identifier.len() > 1
+        && identifier.bytes().all(|byte| byte.is_ascii_digit())
+        && identifier.starts_with('0')
+    {
+        return Err(format!("数字版本标识符 `{identifier}` 不能有前导零"));
+    }
+    Ok(())
+}
+
+fn parse_prerelease(value: Option<&str>) -> Result<Vec<String>, String> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    identifier_parts(value)?
         .map(|identifier| {
-            if identifier.is_empty()
-                || !identifier
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-            {
-                return Err(format!("非法版本标识符 `{identifier}`"));
-            }
-            if reject_numeric_leading_zero
-                && identifier.len() > 1
-                && identifier.bytes().all(|byte| byte.is_ascii_digit())
-                && identifier.starts_with('0')
-            {
-                return Err(format!("数字版本标识符 `{identifier}` 不能有前导零"));
-            }
+            validate_identifier(identifier, true)?;
             Ok(identifier.to_owned())
         })
         .collect()
@@ -396,8 +421,8 @@ fn parse_partial_version(input: &str) -> Result<PartialVersion, String> {
             major,
             minor,
             patch,
-            pre: parse_identifiers(pre, true)?,
-            build: parse_identifiers(build, false)?,
+            pre: parse_prerelease(pre)?,
+            build: BuildSuffix::parse(build)?,
         },
         precision,
         wildcard,
