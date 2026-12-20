@@ -129,6 +129,8 @@ unused = "warn"
 
 成员可用 `{ workspace = true }` 继承 `[workspace.package]` 字段、`[workspace.dependencies]` 条目和 `[workspace.lints]`。成员不能覆盖已经继承的 source、版本约束或 lint 级别后再声称继承；需要不同值时必须完全写出本地条目。依赖 feature 可以在继承条目上追加，不能删除根条目启用的 feature。
 
+未显式写 `workspace = true` 的依赖只使用该处的声明。即使工作区根有同一别名，也不会补充或替换本地声明的来源、版本或 feature。
+
 两个成员继承同一个本地路径依赖的可运行例子，见[在工作区共享依赖声明](../guide/package-build.md#workspace-shared-dependency)。
 
 `[package]` 可显式继承 `owner`、`version`、`description`、`license`、`repository`、`homepage`、`documentation`、`readme`、`authors`、`keywords` 和 `categories`。只有写了 `{ workspace = true }` 的字段取自 `[workspace.package]`，不自动填充未写的字段。继承标记不能与本地值混用；缺少对应根字段、标记不为 `true` 或根值类型不符都会报清单错误。包名和发布开关不能继承。工作区根同时也是包时同样适用。

@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
@@ -45,7 +46,7 @@ fn parse_manifest_metadata(
         let value = inherited_value(alias, entry, workspace_dependencies, manifest_path)?;
         metadata.dependencies.push(parse_dependency(
             alias,
-            &value,
+            value.as_ref(),
             domain,
             condition.cloned(),
             manifest_path,
@@ -226,7 +227,7 @@ pub(crate) fn normalize_archive_manifest(
     let inherited = root.and_then(|root| root.dependencies).unwrap_or_default();
     let mut edit = |alias: &str, entry: &mut toml::Value| {
         if entry.get("workspace").and_then(toml::Value::as_bool) == Some(true) {
-            *entry = inherited_value(alias, entry, &inherited, path)?;
+            *entry = inherited_value(alias, entry, &inherited, path)?.into_owned();
             changed = true;
         }
         if entry.get("path").is_some() && entry.get("version").is_some() {
@@ -282,21 +283,22 @@ fn edit_dependency_tables(
     Ok(())
 }
 
-fn inherited_value(
+/// 普通依赖借用当前清单条目；显式继承才合并为新表。
+fn inherited_value<'a>(
     alias: &str,
-    value: &toml::Value,
+    value: &'a toml::Value,
     workspace_dependencies: &BTreeMap<String, toml::Value>,
     manifest_path: &Path,
-) -> Result<toml::Value, ProjectError> {
+) -> Result<Cow<'a, toml::Value>, ProjectError> {
     let Some(table) = value.as_table() else {
-        return Ok(value.clone());
+        return Ok(Cow::Borrowed(value));
     };
     if !table
         .get("workspace")
         .and_then(toml::Value::as_bool)
         .unwrap_or(false)
     {
-        return Ok(value.clone());
+        return Ok(Cow::Borrowed(value));
     }
     let inherited = workspace_dependencies.get(alias).ok_or_else(|| {
         invalid_manifest(
@@ -343,7 +345,7 @@ fn inherited_value(
         }
         merged.insert(key.clone(), local.clone());
     }
-    Ok(toml::Value::Table(merged))
+    Ok(Cow::Owned(toml::Value::Table(merged)))
 }
 
 fn validate_dependency_fields(
@@ -642,6 +644,32 @@ fn invalid_dependency_fields_identify_the_alias_and_field() {
             "{message}"
         );
     }
+}
+
+#[test]
+fn local_dependency_values_are_borrowed_and_only_inheritance_is_merged() {
+    let manifest = Path::new("gugu.toml");
+    let workspace: BTreeMap<String, toml::Value> = BTreeMap::from([(
+        "core".to_owned(),
+        toml::from_str("path = \"../root-core\"\nfeatures = [\"base\"]").unwrap(),
+    )]);
+    for entry in [
+        toml::Value::String("1.2".to_owned()),
+        toml::from_str("path = \"../local-core\"").unwrap(),
+        toml::from_str("workspace = false\nfeatures = [\"local\"]").unwrap(),
+    ] {
+        let resolved = inherited_value("core", &entry, &workspace, manifest).unwrap();
+        assert!(matches!(resolved, Cow::Borrowed(value) if std::ptr::eq(value, &entry)));
+    }
+    let entry = toml::from_str("workspace = true\nfeatures = [\"extra\"]").unwrap();
+    let Cow::Owned(resolved) = inherited_value("core", &entry, &workspace, manifest).unwrap()
+    else {
+        panic!("继承的依赖必须是新的合并条目");
+    };
+    let expected: toml::Value =
+        toml::from_str("path = \"../root-core\"\nfeatures = [\"base\", \"extra\"]").unwrap();
+    assert_eq!(resolved, expected);
+    assert_eq!(workspace["core"]["features"].as_array().unwrap().len(), 1);
 }
 
 #[test]
