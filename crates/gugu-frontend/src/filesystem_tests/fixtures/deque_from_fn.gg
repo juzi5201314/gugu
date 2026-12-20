@@ -1,0 +1,53 @@
+//! 从下标按队首到队尾生成元素。
+use std.collections.{Deque}
+use std.io.{println}
+
+struct Task { id: int }
+
+fn order_and_ends() int {
+    let order = 0
+    let tasks = Deque[Task]::from_fn(4, fn(index: int) Task {
+        order = order * 10 + index + 1
+        Task { id: index + 10 }
+    })
+    let prior = tasks.iter()
+    let alias = tasks
+    let Some(first) = alias.pop_front() else { return -1 }
+    let Some(last) = tasks.pop_back() else { return -2 }
+    let Some(next) = tasks.front() else { return -3 }
+    let Some(original) = prior.next() else { return -4 }
+    if tasks.len() != 2 || first.id != 10 || last.id != 13 || next.id != 11 || original.id != 10 {
+        return -5
+    }
+    order
+}
+
+fn empty_and_none() int {
+    let calls = 0
+    let make = fn(index: int) Option[int] {
+        calls += 1
+        if index == 0 { None } else { Some(index) }
+    }
+    let empty = Deque::from_fn(0, make)
+    let other = Deque::from_fn(0, make)
+    if calls != 0 || !empty.is_empty() { return -1 }
+    empty.push_back(Some(3))
+    if !other.is_empty() { return -2 }
+    let values = Deque::from_fn(2, make)
+    if values.len() != 2 || values.pop_front() != Some(None) || values.pop_back() != Some(Some(1)) {
+        return -3
+    }
+    calls
+}
+
+#[used]
+fn negative() {
+    _ = Deque[int]::from_fn(-1, fn(index: int) int {
+        _ = index
+        panic("generator ran with negative length")
+    })
+}
+
+fn main() {
+    println(order_and_ends(), ":", empty_and_none())
+}

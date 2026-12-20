@@ -15,6 +15,9 @@ impl[T] Deque[T] {
     pub fn new() Self = Self::with_back(Vec[T]::new())
     /// 按切片的原顺序构造队列，不保留源槽。
     pub fn from_slice(values: &[T]) Self = Self::with_back(Vec[T]::from_slice(values))
+    /// 依次生成队首到队尾的元素，每个下标只调用一次 make。
+    pub fn from_fn[F: Fn(int) T](n: int, make: F) Self =
+        Self::with_back(Vec[T]::from_fn(n, make))
     fn with_back(back: Vec[T]) Self {
         let state = State[T] { front: Vec[T]::new(), back }
         Self { state: &state }

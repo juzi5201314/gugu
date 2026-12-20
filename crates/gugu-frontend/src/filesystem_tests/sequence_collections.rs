@@ -626,6 +626,15 @@ fn deque_resize_preserves_the_logical_front_and_old_snapshots() {
 }
 
 #[test]
+fn deque_from_fn_visits_each_queue_index_once_without_element_traits() {
+    check_iterator_cases(
+        include_str!("fixtures/deque_from_fn.gg"),
+        &[("order_and_ends", 1234), ("empty_and_none", 2)],
+        &[("negative", "negative from_fn length")],
+    );
+}
+
+#[test]
 fn deque_slice_appends_preserve_both_ends_and_existing_snapshots() {
     check_iterator_cases(
         include_str!("fixtures/deque_slices.gg"),
