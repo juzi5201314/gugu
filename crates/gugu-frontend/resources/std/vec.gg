@@ -28,6 +28,13 @@ impl[T] Vec[T] {
         let state = VecState { root: pack(values, level), level, length }
         Self { state: &state }
     }
+    /// 按下标从小到大为每个位置生成一个值，返回独立的新集合。
+    pub fn from_fn[F: Fn(int) T](n: int, make: F) Self {
+        if n < 0 { panic("negative from_fn length") }
+        let values = Self::new()
+        for index in 0..n { values.push(make(index)) }
+        values
+    }
     /// 追加切片中的全部元素，只复制末端路径和新增页，不改变既有迭代快照。
     pub fn extend_from_slice(self: &Self, values: &[T]) {
         if values.len() == 0 { return }

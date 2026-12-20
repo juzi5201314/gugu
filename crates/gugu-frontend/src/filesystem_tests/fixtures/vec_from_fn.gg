@@ -1,0 +1,61 @@
+//! 按下标生成向量，无需元素实现 Clone 或 Default。
+use std.io.{println}
+
+struct Item {
+    value: int
+}
+
+fn ordered() int {
+    let calls = 0
+    let values = Vec[Item]::from_fn(10, fn(index: int) Item {
+        if index != calls { panic("generator index is out of order") }
+        calls += 1
+        Item { value: index * index }
+    })
+    if calls != 10 || values.len() != 10 { return -1 }
+    for index in 0..10 {
+        let Some(item) = values.get(index) else { return -2 }
+        if item.value != index * index { return -3 }
+    }
+    calls
+}
+
+fn never(index: int) Option[int] {
+    _ = index
+    panic("generator must not be called")
+}
+
+fn empty_and_none() int {
+    let empty = Vec[Option[int]]::from_fn(0, never)
+    let absent = Vec[Option[int]]::from_fn(1, fn(index: int) Option[int] {
+        _ = index
+        None
+    })
+    let Some(item) = absent.first() else { return -1 }
+    if !item.is_none() || !empty.is_empty() || absent.len() != 1 { return -2 }
+    absent.len()
+}
+
+fn independent() int {
+    let values = Vec[Vec[int]]::from_fn(2, fn(index: int) Vec[int] {
+        let slot = Vec[int]::new()
+        slot.push(index)
+        slot
+    })
+    let Some(left) = values.first() else { return -1 }
+    let Some(right) = values.last() else { return -2 }
+    left.push(9)
+    if left.first() != Some(0) || right.first() != Some(1) || right.len() != 1 {
+        return -3
+    }
+    left.last().unwrap_or(-4)
+}
+
+#[used]
+fn negative() {
+    _ = Vec[Option[int]]::from_fn(-1, never)
+}
+
+fn main() {
+    println(ordered(), ":", empty_and_none(), ":", independent())
+}

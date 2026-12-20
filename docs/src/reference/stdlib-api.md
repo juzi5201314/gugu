@@ -40,6 +40,8 @@
 
 从 `std.collections` 导入 `SmallVec`。若 `data` 是 `[2, 3, 4]`，`let values = SmallVec[int, 2]::from_slice(data[..2])` 先放入 2、3，再用 `values.extend_from_slice(data[2..])` 追加 4。超过内联容量 2 时不必手动换容器。
 
+如果每个位置需要根据下标生成值，用 `Vec[int]::from_fn(3, fn(i: int) int = i * i)` 得到 0、1、4，不必先准备切片。生成函数只在构造时按顺序对每个下标调用一次；传入 0 不调用它。
+
 要把已有 `Vec`、`SmallVec` 或 `Deque` 缩短到最多五项，调用 `values.truncate(5)`；一项都不留则用 `values.clear()`。两个方法都会影响同一集合的所有别名。若只想读取前五项，不改动集合，用 `values.iter().take(5)`。
 
 需要补足长度时用 `Vec.resize`、`SmallVec.resize` 或 `Deque.resize`。例如在存有 2、3 的 `Vec[int]` 上调用 `values.resize(5, 0)`，结果是 2、3、0、0、0。再调用 `values.resize(1, 9)` 只保留开头的 2，不会用 9 覆盖它。队列从队首保留元素，在队尾补足长度。
