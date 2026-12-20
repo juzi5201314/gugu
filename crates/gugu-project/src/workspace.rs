@@ -53,7 +53,7 @@ impl<'a> WorkspaceDirectories<'a> {
 
 fn child_names(root: &Path, directory: &Path) -> Result<Vec<String>, ProjectError> {
     let mut names = Vec::new();
-    for entry in super::sorted_entries(directory, directory)? {
+    for (file_name, entry) in super::sorted_entries(directory, directory)? {
         let file_type = entry.file_type().map_err(|error| ProjectError::Io {
             path: entry.path(),
             message: error.to_string(),
@@ -61,7 +61,7 @@ fn child_names(root: &Path, directory: &Path) -> Result<Vec<String>, ProjectErro
         if file_type.is_symlink() || !file_type.is_dir() {
             continue;
         }
-        if let Ok(name) = entry.file_name().into_string()
+        if let Ok(name) = file_name.into_string()
             && entry.path().starts_with(root)
         {
             names.push(name);

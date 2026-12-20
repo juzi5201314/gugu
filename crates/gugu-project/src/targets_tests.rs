@@ -37,6 +37,33 @@ fn autodiscovered_target_preserves_native_paths_and_rejects_traversal() {
 }
 
 #[test]
+fn sorted_entries_keep_native_names_paired_with_their_paths() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path();
+    let mut expected = [
+        "zeta.gg",
+        "名称.txt",
+        "Alpha.gg",
+        ".hidden",
+        "name with space",
+    ]
+    .map(std::ffi::OsString::from);
+    for name in &expected {
+        fs::write(root.join(name), "").unwrap();
+    }
+    expected.sort();
+
+    let actual = sorted_entries(root, &root.join("gugu.toml"))
+        .unwrap()
+        .map(|(name, entry)| {
+            assert_eq!(entry.path(), root.join(&name));
+            name
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn discovers_single_package_targets() {
     let root = TempDir::new().expect("tempdir");
     let package = package(

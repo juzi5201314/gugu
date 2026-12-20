@@ -151,7 +151,7 @@ workspace 共享根目录的 `gugu.lock` 和 `target/`。在根执行命令时�
 | `examples/<name>.gg`、`examples/<name>/main.gg` | 独立 example target |
 | package 根 `build.gg` | 唯一 host build task |
 
-同名的文件形式与目录形式同时存在是错误。`auto-lib`、`auto-bins`、`auto-tests`、`auto-benches`、`auto-examples` 和 `auto-build` 可以分别关闭自动发现。显式 target 路径相对 package 根；两个 target 不能拥有同一 target 名与种类。显式 `path` 可直接位于 package 根（如 `main.gg`），其源码根为 package 根本身。target 自动发现与冲突检查会忽略构建输出目录 `target` 及隐藏目录。
+同名的文件形式与目录形式同时存在是错误。`auto-lib`、`auto-bins`、`auto-tests`、`auto-benches`、`auto-examples` 和 `auto-build` 可以分别关闭自动发现。显式 target 路径相对 package 根；两个 target 不能拥有同一 target 名与种类。显式 `path` 可直接位于 package 根（如 `main.gg`），其源码根为 package 根本身。target 自动发现与冲突检查会忽略构建输出目录 `target` 及隐藏目录。扫描同一目录时，先按宿主的原生文件名排序再逐项检查；不会按目录枚举返回的先后挑选首个无效入口。
 
 例如，`src/bin/target/main.gg` 和 `src/bin/.scratch/main.gg` 不会生成 bin；同级的普通文件 `src/bin/target.gg` 仍会生成名为 `target` 的 bin。`tests/`、`benches/` 和 `examples/` 也遵循这一目录过滤规则。
 

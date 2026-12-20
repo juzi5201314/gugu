@@ -6,6 +6,7 @@
 //! 只依赖 `gugu-base`，不依赖任何编译阶段；driver 用它发现项目并计算 action key。
 
 use std::{
+    ffi::OsString,
     fs,
     path::{Path, PathBuf},
 };
@@ -302,17 +303,39 @@ impl Project {
 pub(crate) fn sorted_entries(
     directory: &Path,
     manifest: &Path,
-) -> Result<Vec<fs::DirEntry>, ProjectError> {
+) -> Result<impl Iterator<Item = (OsString, fs::DirEntry)>, ProjectError> {
     let mut entries = fs::read_dir(directory)
         .map_err(|error| ProjectError::Io {
             path: directory.to_path_buf(),
             message: error.to_string(),
         })?
+        .map(|entry| entry.map(Some))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| ProjectError::Io {
             path: manifest.to_path_buf(),
             message: error.to_string(),
         })?;
-    entries.sort_by_cached_key(fs::DirEntry::file_name);
-    Ok(entries)
+    let mut names = entries
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| {
+            (
+                entry
+                    .as_ref()
+                    .expect("unconsumed directory entry")
+                    .file_name(),
+                index,
+            )
+        })
+        .collect::<Vec<_>>();
+    // 用枚举下标打破同名的平局，保留与稳定按名字排序相同的顺序。
+    names.sort_unstable();
+    Ok(names.into_iter().map(move |(name, index)| {
+        (
+            name,
+            entries[index]
+                .take()
+                .expect("each sorted entry index occurs once"),
+        )
+    }))
 }

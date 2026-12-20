@@ -263,12 +263,11 @@ fn discover_directory_targets(
     }
     let entries = sorted_entries(&directory, manifest)?;
     let mut names = BTreeSet::new();
-    for entry in entries {
+    for (file_name, entry) in entries {
         let file_type = entry.file_type().map_err(|error| ProjectError::Io {
             path: entry.path(),
             message: error.to_string(),
         })?;
-        let file_name = entry.file_name();
         if file_type.is_dir() && ignored_source_name(&file_name) {
             continue;
         }
@@ -441,8 +440,8 @@ fn collect_source_files(
     files: &mut BTreeSet<PathBuf>,
     manifest: &Path,
 ) -> Result<(), ProjectError> {
-    for entry in sorted_entries(directory, manifest)? {
-        if ignored_source_name(&entry.file_name()) {
+    for (file_name, entry) in sorted_entries(directory, manifest)? {
+        if ignored_source_name(&file_name) {
             continue;
         }
         let file_type = entry.file_type().map_err(|error| ProjectError::Io {
