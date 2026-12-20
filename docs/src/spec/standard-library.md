@@ -707,6 +707,10 @@ impl[K: Ord + StableOrd, V] BTreeEntry[K, V] {
     fn or_insert_with[F: Fn() V](self: &Self, f: F) V
     fn and_modify[F: Fn(V) V](self: &Self, f: F) Self
 }
+
+impl[K: Ord + StableOrd, V: Default] BTreeEntry[K, V] {
+    fn or_default(self: &Self) V
+}
 ```
 
 `new` 建立空 Map；`len` 返回键数，`is_empty` 等价于长度为零。键按 Eq 相等或 Ord 比较等价视为同一键。`get` / `contains_key` 只查询；`insert` 在新键时返回 None，在已有键时替换 value 并返回旧值；`remove` 删除已有键并返回旧值，缺失时返回 None 且不改变长度。插入使长度超出 int 上界时 panic。BTreeMap 的查询、插入、删除使用 O(log len) 次键比较；其 `iter` 和 `for_each_ref` 都按键升序访问，每个键恰好一次。
@@ -722,6 +726,8 @@ Map 和 Set 的 `clear()` 在 O(1) 时间内移除全部条目，不逐个查询
 SecureHashMap 提供与 HashMap 相同的 value 访问 API、契约和约束。`with_ref` 在 key 存在时对 value 建立 `ScopedRead` view，调用 callback 并返回 `Some` 结果；key 不存在时不调用 callback 并返回 `None`。`for_each_ref` 在一次共享结构访问期间逐项调用 callback，每个键恰好一次，空 Map 不调用 callback，不创建 snapshot，也不复制 K/V。两者都不能在 callback 中修改同一 map：通过任一别名发出的 `insert`、`remove`、`remove_entry`、`update` 与 Entry 写入在 view 内都是 panic，包括缺失键或本不会改变内容的写操作。整个 `with_ref` / `for_each_ref` 调用位于接收者的 view 动态 extent 内；callback 的无 suspend、无 escape 和 safepoint relocation 规则见[函数与闭包](functions.md#scoped-borrowed-view-callback)。
 
 `update` 只在键存在时调用一次 `f`，把当前 value 的语义副本交给它，再以返回值替换槽；存在时返回 true，缺失时不调用 f 并返回 false。`entry` 保存集合身份与键，不锁定当前是否存在；每次 Entry 操作都查询同一共享 Map 的当前状态。`and_modify` 等价于对该键 update 后返回 Entry；`or_insert` 在缺失时插入传入值，否则保留旧值；`or_insert_with` 只在缺失时调用一次 f 生成插入值。后两者返回最终 value 的语义副本。所有 Entry 操作只传入或返回语义副本，不产生集合内部引用。
+
+当值类型 `V: Default` 时，`BTreeEntry.or_default()` 与用 `or_insert_with` 惰性调用 `V::default()` 相同。键已经存在时直接返回现有值，不调用 `default`；缺失时才调用一次，不要求键实现 `Default`。结果仍按值传递，不是指向 Map 槽的引用；若值本身是共享句柄，返回它时保留其指向。
 
 Set 的元素约束与对应 Map 的键约束相同：
 

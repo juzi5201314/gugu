@@ -307,6 +307,10 @@ impl[K: Ord + StableOrd, V] BTreeEntry[K, V] {
         match self.map.get(&self.key) { Some(old) => old, None => self.or_insert(f()) }
     }
 }
+impl[K: Ord + StableOrd, V: Default] BTreeEntry[K, V] {
+    /// 只有键缺失时才构造并插入 V 的默认值。
+    pub fn or_default(self: &Self) V = self.or_insert_with(fn() V = V::default())
+}
 impl[K, V] BTreeMapIter[K, V] {
     fn next_node(self: &Self) Option[&Node[K, V]] {
         // 只保存走向左子树后仍要返回的祖先。最左节点可直接产出，不必先压栈再弹出。

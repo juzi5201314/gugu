@@ -390,6 +390,14 @@ fn ordered_map_slice_ingestion_preserves_sequential_insert_semantics() {
 }
 
 #[test]
+fn ordered_entries_initialize_default_only_when_the_key_is_absent() {
+    assert_eq!(
+        printed(include_str!("fixtures/btree_entry_default.gg")),
+        "40:2:20:2:1\n"
+    );
+}
+
+#[test]
 fn ordered_set_slice_ingestion_keeps_the_first_equivalent_element() {
     assert_eq!(
         printed(include_str!("fixtures/btree_set_slice_build.gg")),

@@ -1,0 +1,78 @@
+//! 对等价或已有键复用值，只为缺失键构造默认值。
+use std.collections.{BTreeMap}
+use std.io.{println}
+
+struct Key { rank: int, marker: int }
+impl Eq for Key {
+    fn eq(self: &Self, other: &Self) bool = self.rank == other.rank
+}
+impl Ord for Key {
+    fn cmp(self: &Self, other: &Self) int = Ord::cmp(&self.rank, &other.rank)
+}
+// 比较结果只依赖键自身的 rank。
+unsafe impl StableOrd for Key {}
+
+struct Count { n: int }
+static CALLS: int = 0
+impl Default for Count {
+    fn default() Self {
+        CALLS += 1
+        Count { n: CALLS }
+    }
+}
+
+fn defaults() (int, int, int) {
+    let map = BTreeMap[Key, Count]::new()
+    let existing = map.entry(Key { rank: 2, marker: 99 })
+    _ = map.insert(Key { rank: 2, marker: 20 }, Count { n: 40 })
+    let snapshot = map.iter()
+    let current = existing.or_default()
+    if current.n != 40 || CALLS != 0 { panic("occupied default") }
+    current.n = -1
+
+    let key = Key { rank: 1, marker: 10 }
+    let missing = map.entry(key)
+    if missing.or_default().n != 1 || missing.or_default().n != 1 || CALLS != 1 {
+        panic("missing default")
+    }
+    _ = map.remove(&key)
+    if missing.or_default().n != 2 || CALLS != 2 || map.len() != 2 {
+        panic("entry must read the current map")
+    }
+
+    let query = Key { rank: 2, marker: 0 }
+    let Some((stored, old_value)) = map.get_key_value(&query) else { panic("lost key") }
+    let Some((snapshot_key, snapshot_value)) = snapshot.next() else { panic("lost snapshot") }
+    if snapshot_key.marker != 20 || snapshot_value.n != 40 || snapshot.next().is_some() {
+        panic("snapshot changed")
+    }
+    (old_value.n, CALLS, stored.marker)
+}
+
+fn groups() int {
+    let map = BTreeMap[int, Vec[int]]::new()
+    map.entry(3).or_default().push(42)
+    map.entry(3).or_default().push(43)
+    let second = map.entry(4).or_default()
+    let first_key = 3
+    let Some(first) = map.get(&first_key) else { panic("missing group") }
+    if !second.is_empty() || first.get(0) != Some(42) || first.get(1) != Some(43) {
+        panic("group handles")
+    }
+    first.len()
+}
+
+struct Bare {}
+fn nested() int {
+    let map = BTreeMap[int, Option[Bare]]::new()
+    if map.entry(7).or_default().is_some() { panic("unexpected default") }
+    let key = 7
+    let Some(value) = map.get(&key) else { panic("None must occupy a map slot") }
+    if value.is_some() { panic("occupied optional value") }
+    map.len()
+}
+
+fn main() {
+    let (old_value, calls, marker) = defaults()
+    println(old_value, ":", calls, ":", marker, ":", groups(), ":", nested())
+}
