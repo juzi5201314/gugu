@@ -733,6 +733,39 @@ Shipment {
 
 试着只删掉 `impl Debug`，再运行 `gugu check --offline`。两个调试插值会报 `E0038`，提示缺少 `Debug`；直接打印和默认插值不受影响。反过来只删掉 `impl Print`，直接打印和默认插值会报缺少 `Print`，调试插值不受影响。调试文本是给人看的，不要把它当成文件交换格式。完整规则见[静态格式化](../spec/standard-library.md#static-formatting)。
 
+## 用 NFC 比较标签查找键 {#nfc-label-lookup}
+
+两个标签看起来相同，原始字节却可能不同。例如 `é` 可以是一个 Unicode 标量（U+00E9），也可以写成 `e` 加组合重音（U+0301）。Gugu 的字符串默认按 UTF-8 字节比较，不会自动把这两种写法当成同一个键。
+
+用 `gugu new --bin label-match` 创建练习包，进入该目录，把下面的代码保存到 `src/main.gg`。查找时把已保存的标签和新输入都转成 NFC，显示时仍保留原拼写。
+
+```gugu
+//! 保留标签的原拼写，另存查找键。
+use std.io
+use std.text.{NormalizationForm}
+
+fn lookup_key(label: string) string = label.normalize(NormalizationForm::NFC)
+
+fn main() {
+    let saved = "Caf\u{e9}"
+    let query = "Cafe\u{301}"
+    let saved_key = lookup_key(saved)
+    let query_key = lookup_key(query)
+    io.println("原字符串相等：", saved == query, "，NFC 键相等：", saved_key == query_key)
+    io.println("输入仍未改写：", query != query_key, "，大写仍不同：", saved_key != lookup_key("CAF\u{c9}"))
+}
+```
+
+运行 `gugu run -q --offline`：
+
+<!-- docs-example: output -->
+```text
+原字符串相等：false，NFC 键相等：true
+输入仍未改写：true，大写仍不同：true
+```
+
+`normalize` 返回一个字符串，不改写原值。这里 `query` 与 `query_key` 仍因字节不同而不相等；用 `saved_key` 和 `query_key` 比较才能匹配。NFC 只归一化规范等价的形式，不做大小写折叠，所以 `CAFÉ` 仍是不同的键。完整规则见[字符串规范](../spec/standard-library.md#mutable-cow-string)。
+
 ## 下一步
 
 - 值、句柄与所有权：[值、句柄与资源](values-handles.md)

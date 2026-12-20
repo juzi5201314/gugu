@@ -678,6 +678,9 @@ doc_example_groups! {
     guide_display_and_debug {
         "guide/getting-started.md": 16..=16;
     }
+    guide_nfc_label_lookup {
+        "guide/getting-started.md": 17..=17;
+    }
     guide_target_api_docs {
         "guide/deployment.md": 1..=1;
     }
