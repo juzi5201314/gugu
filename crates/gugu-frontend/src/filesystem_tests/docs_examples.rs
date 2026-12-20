@@ -669,6 +669,9 @@ doc_example_groups! {
     guide_prioritize_match_arms {
         "guide/getting-started.md": 13..=13;
     }
+    guide_defer_cleanup_boundaries {
+        "guide/getting-started.md": 14..=14;
+    }
     guide_target_api_docs {
         "guide/deployment.md": 1..=1;
     }

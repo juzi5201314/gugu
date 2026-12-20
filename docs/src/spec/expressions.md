@@ -153,6 +153,8 @@ while let Some(x) = it.next() { ... }
 
 ## `defer` {#defer}
 
+普通块退出与函数退出的可运行对照见[把清理放在正确的退出点](../guide/getting-started.md#defer-cleanup-boundaries)。
+
 <!-- docs-example: parse -->
 ```gugu
 fn demo(f: File) {

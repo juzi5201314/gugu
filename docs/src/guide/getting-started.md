@@ -592,6 +592,56 @@ fn main() {
 
 最后的 `Ready { .. }` 不带守卫，接住前两条规则都没选中的可取订单。删掉它试试：两件且不冷藏的订单就没有分支，`gugu check --offline` 会报 `E0042`。带这种运行时守卫的臂不计入穷尽性检查。这里用显式的 `Ready` 做兜底，而不是给整个 `match` 写 `_`；以后增加新订单状态时，编译器还会提示补上分支。规则见[模式](../spec/patterns.md)。
 
+## 把清理放在正确的退出点 {#defer-cleanup-boundaries}
+
+登记时，临时预览和编号只在准备块内有用，而登记本身要等外层确认后再结束。下面只用打印展示这些动作何时执行。把程序放到包的 `src/main.gg`，运行 `gugu run -q --offline`：
+
+```gugu
+//! 对照块退出的 defer 和函数退出的 defer ret。
+use std.io
+
+fn register(available: bool) int {
+    {
+        defer ret { io.println("结束登记") }
+        defer { io.println("归还编号") }
+        if !available {
+            io.println("缺少材料")
+            return 0
+        }
+        defer { io.println("清空预览") }
+        io.println("准备完成")
+    }
+    io.println("确认登记")
+    1
+}
+
+fn main() {
+    let first = register(false)
+    io.println("结果：", first)
+    let second = register(true)
+    io.println("结果：", second)
+}
+```
+
+<!-- docs-example: output -->
+```text
+缺少材料
+归还编号
+结束登记
+结果：0
+准备完成
+清空预览
+归还编号
+确认登记
+结束登记
+结果：1
+```
+
+- 缺少材料时，`return` 离开准备块并返回函数。已登记的“归还编号”和“结束登记”仍会执行；尚未到达“清空预览”的 `defer`，所以不会清空。
+- 正常走到准备块末尾时，普通 `defer` 按后登记先执行的顺序清空预览、归还编号。准备块里登记的 `defer ret` 不在这里执行，而是等函数完成“确认登记”后才结束登记。
+
+试着只去掉 `defer ret` 里的 `ret`。成功路径会先打印“结束登记”，再打印“确认登记”；提前返回路径的清理顺序不变。用普通 `defer` 清理只在当前块内使用的状态，用 `defer ret` 把清理推迟到函数退出。完整规则见[`defer`](../spec/expressions.md#defer)。
+
 ## 下一步
 
 - 值、句柄与所有权：[值、句柄与资源](values-handles.md)
