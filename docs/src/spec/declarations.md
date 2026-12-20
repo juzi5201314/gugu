@@ -19,7 +19,7 @@
 
 默认模块私有。`pub` 可被其他模块 `use`。结构体字段默认私有，公开字段写 `pub x: int`。枚举的元组变体载荷不单独声明可见性；变体可访问时，其载荷可用于构造与模式匹配。
 
-## `use`
+## `use` {#module-imports}
 
 <!-- docs-example: parse -->
 ```gugu
@@ -40,6 +40,8 @@ use std.io as io2
 大括号导入先查找模块的公开项和再导出，再回退到同名子模块。例如 `use std.runtime.{collect}` 导入公开函数，也可以通过 `as` 改名或用 `pub use` 再导出；它不开放同名私有实现模块，`use std.runtime.collect as hidden` 仍然报错。
 
 禁止 `use green.*` 全打散。循环 `use` 报错。`use` 不执行代码。
+
+用库入口的 `pub use` 让依赖方从固定模块路径访问现有声明；普通 `use` 只在当前模块引入名字。参见[把库的入口与实现文件分开](../guide/package-build.md#library-reexports)。
 
 公开再导出的目标不存在或不可见时，错误定位到失败的 `pub use`。多个模块经同一条失败的再导出导入名称，不重复报告该根因，也不把这条依赖链诊断为循环。独立的失败导入各自报告。
 

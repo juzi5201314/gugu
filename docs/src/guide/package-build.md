@@ -590,3 +590,58 @@ pub fn page_limit() int = default_limit()
 在包根目录运行 `gugu check --offline --lib`。上面的例子会通过：`//!` 说明模块的用途，`///` 说明对外公开的 `page_limit`。私有辅助函数 `default_limit` 不需要公开文档。
 
 试着分别删掉 `//!` 或 `///` 一行再检查，两次都得到 `E0063`，指出缺的是模块文档还是公开函数文档。这个 lint 默认是警告；示例中的 `#![deny(missing_docs)]` 把它提升为错误。也可用 `gugu explain missing_docs` 查看说明。
+
+## 把库的入口与实现文件分开 {#library-reexports}
+
+让调用方从库入口导入函数，不必知道实现放在哪个文件。先在一个空目录中创建两个相邻的包，再给 `counter` 添加本地依赖：
+
+```text
+gugu new --lib parcels
+gugu new --bin counter
+cd counter
+gugu add parcels --path ../parcels
+```
+
+在 `parcels/src/` 下放下面两个文件。实际计算留在 `rates.gg`，库入口只列出想从入口导出的名字。
+
+`rates.gg`：
+
+```gugu
+//! 运费计算。
+fn base_cost(pieces: int) int = pieces * 12
+
+/// 返回件数对应的运费，含统一处理费。
+pub fn quote(pieces: int) int = base_cost(pieces) + 6
+```
+
+`lib.gg`：
+
+```gugu
+//! 对外提供运费报价。
+pub use rates.{quote}
+```
+
+接着把 `counter/src/main.gg` 改成下面的程序。调用方通过清单中的依赖别名 `parcels` 到达库入口，没有引用 `rates.gg`。
+
+`main.gg`：
+
+```gugu
+//! 从本地库读取运费报价。
+use parcels.{quote}
+use std.io
+
+fn main() {
+    io.println("运费: ", quote(3))
+}
+```
+
+在 `counter` 目录运行 `gugu run -q --offline`：
+
+<!-- docs-example: output -->
+```text
+运费: 42
+```
+
+现在把 `parcels/src/rates.gg` 改名为 `parcel_rates.gg`，并在 `parcels/src/lib.gg` 中改用 `pub use parcel_rates.{quote}`。再次运行同一条命令，输出仍是 `运费: 42`，调用方不必修改。
+
+`pub use` 不复制函数，也不会把 `base_cost` 变成公开项。即使直接从对应的实现模块导入，调用方也不能访问这个私有函数。库入口若只写 `use parcel_rates.{quote}`，`lib.gg` 自己可以用它，但调用方不能再从入口导入。完整规则见[声明与模块](../spec/declarations.md#module-imports)。

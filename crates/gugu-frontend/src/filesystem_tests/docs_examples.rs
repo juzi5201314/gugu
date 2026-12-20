@@ -24,14 +24,16 @@ use std::{collections::BTreeSet, fs, ops::RangeInclusive, path::PathBuf};
 use self::extract::{Block, Mode, blocks};
 use super::{harness::Harness, printing::capture};
 use crate::{
-    Compilation, CompileRequest, Compiler, DependencyDomain, Project, ResolveOptions, TargetKind,
-    TargetName, format_source,
+    Compilation, CompileRequest, Compiler, DependencyDomain, DependencyInput, PackageFiles,
+    Project, ResolveOptions, TargetKind, TargetName, format_source,
 };
 
 // 这个示例需要清单中的 feature 声明，使用项目请求而非单文件请求。
 const DEFAULT_FEATURE_GUIDE: (&str, usize, usize) = ("guide/package-build.md", 3, 3);
 const SAME_PACKAGE_LIBRARY_GUIDE: (&str, usize, usize) = ("guide/package-build.md", 4, 5);
 const PUBLIC_API_DOCS_LINT_GUIDE: (&str, usize, usize) = ("guide/package-build.md", 6, 6);
+// 这个示例跨两个 path package，不能用同包多模块请求。
+const LIBRARY_REEXPORT_GUIDE: (&str, usize, usize) = ("guide/package-build.md", 7, 9);
 // 这个示例需要清单中的自定义测试入口和测试域。
 const CUSTOM_HARNESS_GUIDE: (&str, usize, usize) = ("guide/testing.md", 4, 4);
 
@@ -409,6 +411,75 @@ fn guide_public_api_docs_lint() {
     check(file, start..=end);
 }
 
+#[test]
+fn guide_library_reexport() {
+    let (file, start, end) = LIBRARY_REEXPORT_GUIDE;
+    let programs = read(file);
+    let [rates, lib, main] = &programs[start - 1..end] else {
+        panic!("库入口指南必须有三个源码块");
+    };
+    assert_eq!(rates.file.as_deref(), Some("rates.gg"));
+    assert_eq!(lib.file.as_deref(), Some("lib.gg"));
+    assert_eq!(main.file.as_deref(), Some("main.gg"));
+    assert!(main.output.is_some(), "示例需校验输出");
+
+    let root = tempfile::tempdir().unwrap();
+    let parcels = root.path().join("parcels");
+    let counter = root.path().join("counter");
+    fs::create_dir_all(parcels.join("src")).unwrap();
+    fs::create_dir_all(counter.join("src")).unwrap();
+    fs::write(parcels.join("src/rates.gg"), &rates.code).unwrap();
+    fs::write(parcels.join("src/lib.gg"), &lib.code).unwrap();
+    fs::write(counter.join("src/main.gg"), &main.code).unwrap();
+    fs::write(
+        parcels.join("gugu.toml"),
+        "[package]\nname = \"parcels\"\nversion = \"0.0.0\"\n",
+    )
+    .unwrap();
+    fs::write(
+        counter.join("gugu.toml"),
+        "[package]\nname = \"counter\"\nversion = \"0.0.0\"\n[dependencies]\nparcels = { path = \"../parcels\" }\n",
+    )
+    .unwrap();
+
+    let project = Project::discover(&counter).unwrap();
+    let package = project.current_package().unwrap();
+    let [target] = package.targets() else {
+        panic!("调用方必须只有一个可执行目标");
+    };
+    assert_eq!(target.kind(), TargetKind::Bin);
+    let lock = project
+        .resolve_dependencies(ResolveOptions::default())
+        .unwrap();
+    let app = lock
+        .packages
+        .iter()
+        .find(|item| item.id.name() == "counter")
+        .unwrap();
+    let [dependency] = app.dependencies.as_slice() else {
+        panic!("调用方必须只有一个本地依赖");
+    };
+    assert_eq!(dependency.alias, "parcels");
+    let input = DependencyInput::new(
+        dependency.package.clone(),
+        PackageFiles::from_directory(&parcels).unwrap(),
+    );
+    let request = CompileRequest::project_target(
+        package,
+        target,
+        app.id.to_string(),
+        TargetName::X86_64Linux,
+        Vec::new(),
+        BTreeSet::from([dependency.alias.clone()]),
+    )
+    .with_dependencies(&lock, &[input]);
+    run(
+        "库入口再导出",
+        main,
+        &Compiler::shared().compile_to_lir(request),
+    );
+}
+
 macro_rules! doc_example_groups {
     ($(
         $group:ident {
@@ -420,6 +491,7 @@ macro_rules! doc_example_groups {
             DEFAULT_FEATURE_GUIDE,
             SAME_PACKAGE_LIBRARY_GUIDE,
             PUBLIC_API_DOCS_LINT_GUIDE,
+            LIBRARY_REEXPORT_GUIDE,
             CUSTOM_HARNESS_GUIDE,
         ];
         $(
