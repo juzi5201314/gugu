@@ -37,6 +37,42 @@ gugu update                               # 按当前清单刷新锁文件
 
 解析产物写 `gugu.lock`；`--locked` 要求锁文件已最新、`--frozen` 等价 `--locked --offline`、`--offline` 只用本地缓存与 vendor。CI 上建议 `gugu build --frozen`。
 
+## 按目标选择本地依赖 {#target-local-dependencies}
+
+同一个包可以为 Linux 与 Windows 使用不同的库。先在空目录新建三个相邻的练习包，不需要 registry：
+
+```text
+gugu new --offline --lib labels-linux
+gugu new --offline --lib labels-windows
+gugu new --offline --bin label-cli
+cd label-cli
+```
+
+在 `label-cli/gugu.toml` 末尾添加：
+
+```toml
+[target.'cfg(target_os = "linux")'.dependencies]
+linux_labels = { package = "labels-linux", path = "../labels-linux" }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows_labels = { package = "labels-windows", path = "../labels-windows" }
+```
+
+左侧的 `linux_labels`、`windows_labels` 是源码中的依赖别名，`package` 写库的实际包名。两个 `path` 都从 `label-cli/gugu.toml` 所在目录算起。清单条件使用 `target_os`；在源码中对应的写法是 `#[cfg(os = "linux")]` 或 `#[cfg(os = "windows")]`，键名不是同一个。
+
+在 `label-cli` 目录执行：
+
+```text
+gugu tree --offline --target x86_64-linux --depth 1
+gugu tree --offline --target x86_64-windows --depth 1
+gugu check --offline --target x86_64-linux
+gugu check --offline --target x86_64-windows
+```
+
+两棵树的根都是 `label-cli`。第一棵只显示子项 `labels-linux`，第二棵只显示 `labels-windows`，跟运行命令的电脑是哪种系统无关。两条 `check` 也分别检查指定目标，不会执行程序。以后在源码里使用这些库时，把各自的 `use` 和依赖它的声明放在对应的源码 `cfg` 下；否则另一个目标没有这条依赖，不能无条件导入。
+
+这个练习的两个目标会得到不同的锁图。普通 `--offline` 禁用网络，但允许按本次目标更新 `gugu.lock`。使用 `--frozen` 时，先确认已有锁覆盖本次目标，不能仅凭锁文件存在就跨目标沿用。完整条件规则见[依赖声明与别名](../spec/packages-builds.md#dependency-declarations)。
+
 ## 离线检查和更新锁文件 {#refresh-lock-offline}
 
 用两个本地包试一遍，不需要 registry。先在一个空目录创建工作区和初始的 `gugu.lock`：

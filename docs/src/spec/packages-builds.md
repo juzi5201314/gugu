@@ -171,7 +171,7 @@ workspace 共享根目录的 `gugu.lock` 和 `target/`。在根执行命令时�
 
 普通 bin/example 和 `harness = false` 的 test/bench 必须提供合法 main；默认 test/bench 不调用用户 main。bin/test/bench/example 可以使用同 package lib 的公开 API，但不能借此访问 lib 的模块私有项。内联 `#[test]` / `#[bench]` 仍可以访问其所在模块的私有项。具体 harness 见[测试](testing.md)；库包中示例的检查、运行和构建见[包与构建教程](../guide/package-build.md#package-examples)。
 
-## 依赖声明与别名
+## 依赖声明与别名 {#dependency-declarations}
 
 依赖声明中的包名同样遵循 package 的短名和 `owner/name` 规则；用 `package` 指定包名时，声明的键作为别名。派生别名也不能是 `std`，包括测试、构建和按目标条件选择的依赖。
 
@@ -182,6 +182,8 @@ workspace 共享根目录的 `gugu.lock` 和 `target/`。在根执行命令时�
 - `[build.dependencies]`：只为宿主平台编译 `build.gg`，不进入任何 target graph 或最终镜像。
 
 目标条件依赖写在 `[target.'cfg(...)'.dependencies]` 和 `[target.'cfg(...)'.test-dependencies]`；build task 的宿主条件依赖写在 `[build.target.'cfg(...)'.dependencies]`。前两者按目标名求值，最后一项按宿主目标名求值。条件中的 cfg 名称必须来自规范目标键，不能由同一 package 的 build.gg 反向改变依赖解析。
+
+清单条件用 `target_os` 和 `target_arch` 匹配操作系统和架构；Gugu 源码中的 `#[cfg]` 则写 `os` 和 `arch`。例如清单写 `[target.'cfg(target_os = "windows")'.dependencies]`。两个本地依赖的示例见[按目标选择本地依赖](../guide/package-build.md#target-local-dependencies)。
 
 `target`、`build.target`、各条件对应的条目及其中的依赖表，以及 `build.dependencies`，一旦声明就必须是 TOML 表。空表合法；字符串、数组等不能当作空表跳过。检查清单结构时不按当前平台过滤条件，错误指出对应的完整字段路径，并在更新锁文件前报告。
 
