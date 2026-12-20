@@ -140,7 +140,7 @@ runtime 契约签名的记录目录不计入 executable mono/GIR/LIR body 数量
 
 子进程沿用发起 `gugu run` 时的工作目录。`-p` 选择包，而 `--target-dir` 指定产物目录；两者都不切换运行目录。
 
-`default-run` 与候选 bin 列表来自同一次项目发现。指定的默认名称不存在时，命令报错，不回退到其它 bin。显式给出位置目标或 `--bin <name>` 时，不使用 `default-run`。
+`default-run` 与候选 bin 列表来自同一次项目发现，填写的是发现的 bin 名而非源文件路径。指定的默认名称不存在时，命令报错，不回退到其它 bin。显式给出位置目标或 `--bin <name>` 时，不使用 `default-run`。文件入口与目录入口的配套示例见[为多个可执行入口指定默认项](../guide/package-build.md#multiple-bin-default)。
 
 `gugu run app --bin other` 指定了两个不同的 bin，命令在读取项目和写锁前以退出码 `2` 拒绝。两处名称相同、`--bin` 没有附带名称，或 `--bin` 位于程序实参分隔符 `--` 之后时，不构成冲突。
 

@@ -645,3 +645,59 @@ fn main() {
 现在把 `parcels/src/rates.gg` 改名为 `parcel_rates.gg`，并在 `parcels/src/lib.gg` 中改用 `pub use parcel_rates.{quote}`。再次运行同一条命令，输出仍是 `运费: 42`，调用方不必修改。
 
 `pub use` 不复制函数，也不会把 `base_cost` 变成公开项。即使直接从对应的实现模块导入，调用方也不能访问这个私有函数。库入口若只写 `use parcel_rates.{quote}`，`lib.gg` 自己可以用它，但调用方不能再从入口导入。完整规则见[声明与模块](../spec/declarations.md#module-imports)。
+
+## 为多个可执行入口指定默认项 {#multiple-bin-default}
+
+把日报和归档放在同一个包里，可以用默认入口运行日报，需要时再显式运行归档。用 `gugu new --lib dispatch-desk` 建一个没有 `src/main.gg` 的练习包，进入该目录。保留生成的 `src/lib.gg`，并创建下面两个入口。
+
+将日报保存为 `src/bin/daily.gg`。
+
+```gugu
+//! 输出日报的处理件数。
+use std.io
+
+fn main() {
+    io.println("日报：42")
+}
+```
+
+日报入口的输出：
+
+<!-- docs-example: output -->
+```text
+日报：42
+```
+
+将归档程序保存为 `src/bin/archive/main.gg`。目录形式适合把这个入口自己的模块放在同一目录。
+
+```gugu
+//! 输出归档的处理件数。
+use std.io
+
+fn main() {
+    io.println("归档：7")
+}
+```
+
+归档入口的输出：
+
+<!-- docs-example: output -->
+```text
+归档：7
+```
+
+这两个路径自动产生 `daily` 和 `archive`，不需要写 `[[bin]]`。此时直接运行 `gugu run -q --offline` 会因为有多个 bin、但未指定默认项而退出并报告错误。在 `gugu.toml` 已有的 `[package]` 表中加入：
+
+```toml
+default-run = "daily"
+```
+
+现在可以这样运行：
+
+```text
+gugu run -q --offline
+gugu run -q --offline archive
+gugu run -q --offline --bin archive
+```
+
+第一条打印日报，后两条都打印归档。这里填写的是 bin 名，不是源文件路径；例如目录入口的名字是 `archive`，不是 `main`。如果把默认名误写成 `missing`，第一条会报错，不会改跑别的入口；后两条仍能运行，因为已显式指定目标。只有一个 bin 时可以不写 `default-run`。

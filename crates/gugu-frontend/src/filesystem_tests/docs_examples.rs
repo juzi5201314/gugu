@@ -34,6 +34,7 @@ const SAME_PACKAGE_LIBRARY_GUIDE: (&str, usize, usize) = ("guide/package-build.m
 const PUBLIC_API_DOCS_LINT_GUIDE: (&str, usize, usize) = ("guide/package-build.md", 6, 6);
 // 这个示例跨两个 path package，不能用同包多模块请求。
 const LIBRARY_REEXPORT_GUIDE: (&str, usize, usize) = ("guide/package-build.md", 7, 9);
+const MULTIPLE_BIN_GUIDE: (&str, usize, usize) = ("guide/package-build.md", 10, 11);
 // 这个示例需要清单中的自定义测试入口和测试域。
 const CUSTOM_HARNESS_GUIDE: (&str, usize, usize) = ("guide/testing.md", 4, 4);
 const TEST_ONLY_HELPER_GUIDE: (&str, usize, usize) = ("guide/testing.md", 5, 5);
@@ -240,6 +241,10 @@ fn compile_package(
 }
 
 fn run(at: &str, block: &Block, output: &Compilation) {
+    run_entry(at, "main.gg", block, output);
+}
+
+fn run_entry(at: &str, entry_suffix: &str, block: &Block, output: &Compilation) {
     assert!(
         output.is_success(),
         "{at} 编译失败: {:?}",
@@ -254,10 +259,10 @@ fn run(at: &str, block: &Block, output: &Compilation) {
         .names
         .values()
         .find(|(path, name)| {
-            *name == "main" && path.ends_with("main.gg") && !path.starts_with("std/")
+            *name == "main" && path.ends_with(entry_suffix) && !path.starts_with("std/")
         })
         .map(|(path, _)| (*path).to_owned())
-        .expect("入口 main.gg::main");
+        .unwrap_or_else(|| panic!("{at} 缺少入口 {entry_suffix}::main"));
     harness.invoke(&entry, "main", &[], &mut vec![0; 262144]);
     let stdout: Vec<u8> = harness
         .calls
@@ -522,6 +527,68 @@ fn guide_library_reexport() {
     );
 }
 
+#[test]
+fn guide_default_run_distinguishes_the_two_discovered_bins() {
+    let (file, start, end) = MULTIPLE_BIN_GUIDE;
+    let page = fs::read_to_string(docs_root().join(file)).unwrap();
+    let (_, section) = page.split_once("{#multiple-bin-default}").unwrap();
+    let section = section.split("\n## ").next().unwrap();
+    let (_, config) = section.split_once("```toml\n").unwrap();
+    let (config, _) = config.split_once("```").unwrap();
+    let programs = blocks(&page);
+    let [daily, archive] = &programs[start - 1..end] else {
+        panic!("默认入口指南必须有两个源码块");
+    };
+    let inputs = [
+        ("daily", "src/bin/daily.gg", daily),
+        ("archive", "src/bin/archive/main.gg", archive),
+    ];
+
+    let root = tempfile::tempdir().unwrap();
+    fs::create_dir_all(root.path().join("src/bin/archive")).unwrap();
+    fs::write(
+        root.path().join("gugu.toml"),
+        format!("[package]\nname = \"dispatch-desk\"\n{config}"),
+    )
+    .unwrap();
+    for (_, path, example) in &inputs {
+        fs::write(root.path().join(path), &example.code).unwrap();
+    }
+    let project = Project::discover(root.path()).unwrap();
+    let package = project.current_package().unwrap();
+    assert_eq!(package.default_run(), Some("daily"));
+    let lock = project
+        .resolve_dependencies(ResolveOptions::default())
+        .unwrap();
+    let [entry] = lock.packages.as_slice() else {
+        panic!("默认入口指南不含依赖");
+    };
+    assert_eq!(package.targets().len(), 2);
+    for (name, path, example) in inputs {
+        assert!(example.output.is_some(), "两个入口都必须核验输出");
+        let target = package
+            .targets()
+            .iter()
+            .find(|target| target.name() == name && target.kind() == TargetKind::Bin)
+            .expect("自动发现命名 bin");
+        assert_eq!(target.entry(), root.path().join(path));
+        let request = CompileRequest::project_target(
+            package,
+            target,
+            entry.id.to_string(),
+            TargetName::X86_64Linux,
+            Vec::new(),
+            BTreeSet::new(),
+        );
+        run_entry(
+            name,
+            path,
+            example,
+            &Compiler::shared().compile_to_lir(request),
+        );
+    }
+}
+
 macro_rules! doc_example_groups {
     ($(
         $group:ident {
@@ -534,6 +601,7 @@ macro_rules! doc_example_groups {
             SAME_PACKAGE_LIBRARY_GUIDE,
             PUBLIC_API_DOCS_LINT_GUIDE,
             LIBRARY_REEXPORT_GUIDE,
+            MULTIPLE_BIN_GUIDE,
             CUSTOM_HARNESS_GUIDE,
             TEST_ONLY_HELPER_GUIDE,
         ];
