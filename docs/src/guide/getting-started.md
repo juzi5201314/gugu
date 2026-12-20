@@ -450,6 +450,55 @@ fn main() {
 
 这里用 ASCII 商品名，便于看出各列占几个位置。文本精度不是终端显示宽度；宽字符或组合字符不一定在终端里对齐。完整规则见[静态格式化](../spec/standard-library.md#static-formatting)。
 
+## 按字素簇截取标题预览 {#grapheme-preview}
+
+要按读者看到的字符限制标题预览，不能把这个上限直接当作字节偏移；f-string 的[字符串精度](#format-report-columns)也只数 Unicode 标量。比如 `a\u{301}` 的字母和重音是两个标量，组合在同一个字素簇里；`🇨🇳` 也由两个标量组成，但通常显示为一面旗帜。
+
+用 `gugu new --bin title-preview` 创建练习包，在 `src/main.gg` 中写下：
+
+```gugu
+//! 保留标题开头的完整字素簇。
+use std.io
+
+fn title_preview(title: string, limit: int) string {
+    if limit <= 0 {
+        return ""
+    }
+    let end = 0
+    let remaining = limit
+    for cluster in title.graphemes() {
+        end += cluster.len()
+        remaining -= 1
+        if remaining == 0 {
+            break
+        }
+    }
+    title[..end]
+}
+
+fn main() {
+    let title = "a\u{301}🇨🇳茶"
+    io.println("两项：[", title_preview(title, 2), "]")
+    io.println("上限较大：[", title_preview(title, 8), "]")
+    io.println("空输入：[", title_preview("", 2), "]")
+    io.println("零上限：[", title_preview(title, 0), "]")
+    io.println("负上限：[", title_preview(title, -1), "]")
+}
+```
+
+运行 `gugu run -q --offline`：
+
+<!-- docs-example: output -->
+```text
+两项：[á🇨🇳]
+上限较大：[á🇨🇳茶]
+空输入：[]
+零上限：[]
+负上限：[]
+```
+
+`graphemes()` 每次给出一个完整的字素簇。先用这些片段的 `len()` 累加字节数，再把结果传给 `title[..end]`；前两项的结束偏移是 `11`，不是 `2`。切片保留原有 UTF-8 字节，不合并或改写组合重音。这里限制的是字素簇数，不是终端列宽；切片规则见[可变 COW string](../spec/standard-library.md#mutable-cow-string)。
+
 ## 下一步
 
 - 值、句柄与所有权：[值、句柄与资源](values-handles.md)

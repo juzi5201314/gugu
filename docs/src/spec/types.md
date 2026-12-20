@@ -186,6 +186,8 @@ Windows 的 Gugu 函数内同样支持完整的 128 位除法和取模，包括�
 
 `len()`、capacity、range 与修改位置都按 byte 计。string 不支持单整数 `s[i]`；读取使用 `byte_at` / `char_at` 或迭代器。`s[a..b]` 等 range 返回 O(1) COW 快照，端点必须位于 UTF-8 scalar 边界，否则 panic。`==`、顺序与 Hash 按原始 UTF-8 byte 序列工作，不隐式 normalization。
 
+Unicode 标量数或字素簇数都不能直接用作切片偏移。若要保留前若干个完整字素簇，可以累加 `graphemes()` 返回的完整片段的字节长度，再用该偏移取前缀，见[标题预览示例](../guide/getting-started.md#grapheme-preview)。
+
 `+` 返回新 string；`+=` 修改左侧而不改变其它 string 值。完整固有接口、`Bytes` 快照与 COW 值语义见[标准库 · 可变 COW string](standard-library.md#mutable-cow-string)；backing 复用和管理动作只见 [GIR/LIR](../internals/gir-lir.md)。
 
 ## 元组、数组、切片

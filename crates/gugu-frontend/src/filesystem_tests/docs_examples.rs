@@ -592,6 +592,9 @@ doc_example_groups! {
     guide_format_report_columns {
         "guide/getting-started.md": 10..=10;
     }
+    guide_grapheme_preview {
+        "guide/getting-started.md": 11..=11;
+    }
     guide_target_api_docs {
         "guide/deployment.md": 1..=1;
     }
