@@ -397,6 +397,19 @@ fn smallvec_slice_appends_preserve_partial_inline_prefixes_and_snapshots() {
 }
 
 #[test]
+fn smallvec_from_fn_generates_in_order_before_and_after_inline_capacity() {
+    check_iterator_cases(
+        include_str!("fixtures/smallvec_from_fn.gg"),
+        &[
+            ("capacities", 112123),
+            ("empty_and_none", 3),
+            ("retained_referents", 1124),
+        ],
+        &[("negative", "negative from_fn length")],
+    );
+}
+
+#[test]
 fn vec_from_slice_respects_offsets_page_boundaries_and_snapshots() {
     check_iterator_cases(
         include_str!("fixtures/vec_from_slice.gg"),

@@ -31,6 +31,14 @@ impl[T, comptime N: int] SmallVec[T, N] {
         result
     }
 
+    /// 按下标依次生成各项，沿用 push 的内联和溢出行为。
+    pub fn from_fn[F: Fn(int) T](n: int, make: F) Self {
+        if n < 0 { panic("negative from_fn length") }
+        let result = Self::new()
+        for index in 0..n { result.push(make(index)) }
+        result
+    }
+
     /// 追加整个切片，迁移到堆后继续沿用同一个 Vec。
     pub fn extend_from_slice(self: &Self, values: &[T]) {
         if values.len() == 0 { return }

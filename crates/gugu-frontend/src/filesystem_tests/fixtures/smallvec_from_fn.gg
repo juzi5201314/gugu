@@ -1,0 +1,72 @@
+//! 按下标生成内联或溢出的小向量。
+use std.collections.{SmallVec}
+use std.io.{println}
+
+struct Reading { value: int }
+
+fn capacities() int {
+    let order = 0
+    let make = fn(index: int) Reading {
+        order = order * 10 + index + 1
+        Reading { value: index + 10 }
+    }
+    let below = SmallVec[Reading, 2]::from_fn(1, make)
+    let at = SmallVec[Reading, 2]::from_fn(2, make)
+    let above = SmallVec[Reading, 2]::from_fn(3, make)
+    let alias = at
+    alias.push(Reading { value: 99 })
+    if below.len() != 1 || at.len() != 3 || above.len() != 3 { return -1 }
+    let Some(first) = below.first() else { return -2 }
+    let Some(aliased) = at.last() else { return -3 }
+    let Some(middle) = above.get(1) else { return -4 }
+    let Some(last) = above.last() else { return -5 }
+    if first.value != 10 || aliased.value != 99 || middle.value != 11 || last.value != 12 {
+        return -6
+    }
+    order
+}
+
+fn empty_and_none() int {
+    let calls = 0
+    let make = fn(index: int) Option[int] {
+        calls += 1
+        if index == 0 { None } else { Some(index) }
+    }
+    let empty = SmallVec[Option[int], 0]::from_fn(0, make)
+    let other = SmallVec[Option[int], 0]::from_fn(0, make)
+    let inline = SmallVec[Option[int], 2]::from_fn(0, make)
+    if calls != 0 || !empty.is_empty() || !inline.is_empty() { return -1 }
+    empty.push(Some(3))
+    if !other.is_empty() { return -2 }
+    let values = SmallVec[Option[int], 0]::from_fn(3, make)
+    if values.len() != 3 || values.get(0) != Some(None) || values.get(2) != Some(Some(2)) {
+        return -3
+    }
+    calls
+}
+
+fn retained_referents() int {
+    let left = 10
+    let right = 20
+    let values = SmallVec[&int, 1]::from_fn(2, fn(index: int) &int {
+        if index == 0 { &left } else { &right }
+    })
+    let Some(first) = values.get(0) else { return -1 }
+    let Some(second) = values.get(1) else { return -2 }
+    *first = 11
+    right = 24
+    if left != 11 || *second != 24 { return -3 }
+    *first * 100 + *second
+}
+
+#[used]
+fn negative() {
+    _ = SmallVec[int, 2]::from_fn(-1, fn(index: int) int {
+        _ = index
+        panic("generator ran with negative length")
+    })
+}
+
+fn main() {
+    println(capacities(), ":", empty_and_none(), ":", retained_referents())
+}
