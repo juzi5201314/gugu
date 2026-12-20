@@ -1,0 +1,64 @@
+//! 反转链接，旧游标保留节点身份，旧迭代器保留原顺序。
+use std.collections.{LinkedList, ListCursor, StaleCursor}
+use std.io
+
+struct Task { id: int }
+
+fn number(value: Option[Task]) int {
+    match value { Some(task) => task.id, None => 0 }
+}
+
+fn neighbor(result: Result[Option[ListCursor[Task]], StaleCursor]) int {
+    match result {
+        Ok(Some(cursor)) => match cursor.value() { Ok(task) => task.id, Err(_) => -1 },
+        Ok(None) => 0,
+        Err(_) => -1,
+    }
+}
+
+fn reversed() int {
+    let list = LinkedList[Task]::new()
+    let first = list.push_back(Task { id: 1 })
+    let center = list.push_back(Task { id: 2 })
+    let last = list.push_back(Task { id: 3 })
+    let old = list.iter()
+    let alias = list
+    alias.reverse()
+
+    if list.len() != 3 || number(list.front()) != 3 || number(list.back()) != 1 { return -1 }
+    if neighbor(first.next()) != 0 || neighbor(first.previous()) != 2 { return -2 }
+    if neighbor(center.previous()) != 3 || neighbor(center.next()) != 1 { return -3 }
+    if neighbor(last.previous()) != 0 || neighbor(last.next()) != 2 { return -4 }
+    let Ok(initial) = first.value() else { return -5 }
+    if initial.id != 1 { return -6 }
+
+    let Ok(added) = list.insert_after(&center, Task { id: 4 }) else { return -7 }
+    let Ok(removed) = alias.remove(&last) else { return -8 }
+    if removed.id != 3 || !last.value().is_err() || neighbor(added.previous()) != 2 { return -9 }
+
+    let current = 0
+    for task in list { current = current * 10 + task.id }
+    let original = 0
+    for task in old { original = original * 10 + task.id }
+    current * 1000 + original
+}
+
+fn edges() int {
+    let list = LinkedList[Task]::new()
+    list.reverse()
+    if !list.is_empty() { return -1 }
+    let first = list.push_back(Task { id: 9 })
+    list.reverse()
+    if list.len() != 1 || neighbor(first.previous()) != 0 || neighbor(first.next()) != 0 { return -2 }
+    _ = list.push_back(Task { id: 8 })
+    list.reverse()
+    if number(list.front()) != 8 { return -3 }
+    list.reverse()
+    let Ok(original) = first.value() else { return -4 }
+    if original.id != 9 { return -5 }
+    number(list.pop_front()) * 10 + number(list.pop_back())
+}
+
+fn main() {
+    io.println(reversed(), ":", edges())
+}

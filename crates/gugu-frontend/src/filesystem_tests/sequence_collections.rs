@@ -478,6 +478,15 @@ fn linked_list_slice_methods_copy_values_and_keep_nodes_and_snapshots() {
 }
 
 #[test]
+fn reversing_linked_list_keeps_node_identity_and_old_snapshots() {
+    check_iterator_cases(
+        include_str!("fixtures/linked_list_reverse.gg"),
+        &[("reversed", 241123), ("edges", 98)],
+        &[],
+    );
+}
+
+#[test]
 fn linked_list_clone_preserves_order_and_builds_independent_nodes() {
     check_iterator_cases(
         include_str!("fixtures/linked_list_clone.gg"),

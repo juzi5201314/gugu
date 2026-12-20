@@ -67,6 +67,21 @@ impl[T] LinkedList[T] {
     }
     pub fn len(self: &Self) int = self.state.length
     pub fn is_empty(self: &Self) bool = self.len() == 0
+    /// 反转链表的链接，不更换节点或使已有游标失效。
+    pub fn reverse(self: &Self) {
+        writable(self.state)
+        if self.state.length < 2 { return }
+        let first = self.state.first
+        let next = first
+        while let Some(node) = next {
+            // 先记住原来的后继，再翻转这一节点的两个方向。
+            next = node.next
+            node.next = node.previous
+            node.previous = next
+        }
+        self.state.first = self.state.last
+        self.state.last = first
+    }
     /// 清空列表，使所有旧游标失效，但不影响迭代快照。
     pub fn clear(self: &Self) {
         writable(self.state)
