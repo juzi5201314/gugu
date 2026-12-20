@@ -36,6 +36,7 @@ const PUBLIC_API_DOCS_LINT_GUIDE: (&str, usize, usize) = ("guide/package-build.m
 const LIBRARY_REEXPORT_GUIDE: (&str, usize, usize) = ("guide/package-build.md", 7, 9);
 // 这个示例需要清单中的自定义测试入口和测试域。
 const CUSTOM_HARNESS_GUIDE: (&str, usize, usize) = ("guide/testing.md", 4, 4);
+const TEST_ONLY_HELPER_GUIDE: (&str, usize, usize) = ("guide/testing.md", 5, 5);
 
 fn docs_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -400,6 +401,47 @@ fn guide_custom_test_harness() {
 }
 
 #[test]
+fn guide_test_only_helper() {
+    let (file, start, end) = TEST_ONLY_HELPER_GUIDE;
+    let programs = read(file);
+    let [example] = &programs[start - 1..end] else {
+        panic!("测试辅助函数指南必须有一个源码块");
+    };
+    run("普通构建", example, &compile_single(example));
+
+    let compiler = Compiler::shared();
+    let target = TargetName::X86_64Linux;
+    let tested = compiler.compile_to_lir(CompileRequest::single_file_test(
+        "lib.gg",
+        &example.code,
+        target,
+    ));
+    run("测试构建", example, &tested);
+    let mut harness = Harness::new(&tested);
+    assert!(
+        harness
+            .invoke("lib.gg", "counts_remaining_stock", &[], &mut vec![0; 65536])
+            .is_empty()
+    );
+
+    let ordinary_call = compiler.compile_to_lir(CompileRequest::single_file(
+        "lib.gg",
+        format!("{}\nfn main() {{ _ = sample_counts() }}\n", example.code),
+        target,
+    ));
+    assert!(!ordinary_call.is_success());
+    assert!(
+        ordinary_call
+            .diagnostics()
+            .items()
+            .iter()
+            .any(|item| item.message().contains("sample_counts")),
+        "{:?}",
+        ordinary_call.diagnostics().items()
+    );
+}
+
+#[test]
 fn guide_same_package_library() {
     let (file, start, end) = SAME_PACKAGE_LIBRARY_GUIDE;
     check(file, start..=end);
@@ -493,6 +535,7 @@ macro_rules! doc_example_groups {
             PUBLIC_API_DOCS_LINT_GUIDE,
             LIBRARY_REEXPORT_GUIDE,
             CUSTOM_HARNESS_GUIDE,
+            TEST_ONLY_HELPER_GUIDE,
         ];
         $(
             #[test]

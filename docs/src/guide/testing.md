@@ -247,3 +247,37 @@ gugu test -q --test smoke -- --list
 两条命令都会运行 `main` 并打印 `smoke: ok`；断言失败时则以非零状态退出。这里不收集 `#[test]` 或文档测试，也没有内建运行器的摘要。第二条中的 `--list` 只是传给程序的实参；这个入口没读取它，所以不能用这条命令预览测试。需要处理实参时，见[读取命令行实参](getting-started.md#program-arguments)。
 
 `harness = false` 只换掉入口，不会退出测试域：`#[cfg(test)]` 仍生效，也仍可使用 `[test-dependencies]`。如果只需要各自独立的测试用例，沿用默认的 `#[test]` 即可。
+
+## 把辅助函数留在测试里 {#test-only-helper}
+
+用 `#[cfg(test)]` 让样例数据或辅助函数只在测试构建中可用，用 `#[test]` 标记运行器真正要执行的用例。两者不必标在同一个函数上。
+
+用 `gugu new --lib stock-count` 创建一个练习包，再把 `stock-count/src/lib.gg` 改成：
+
+```gugu-test
+//! 计算取走货品后剩余的数量。
+
+/// 返回剩余数量。
+pub fn remaining(stock: int, picked: int) int = stock - picked
+
+#[cfg(test)]
+fn sample_counts() (int, int) = (7, 3)
+
+#[test]
+fn counts_remaining_stock() {
+    let (stock, picked) = sample_counts()
+    std.test.assert_eq(remaining(stock, picked), 4)
+}
+```
+
+在 `stock-count` 目录运行：
+
+```text
+gugu check -q --lib --offline
+gugu test -q --lib --offline -- --list
+gugu test -q --lib --offline
+```
+
+第一条在普通构建域检查库。此时 `remaining` 可用，`sample_counts` 和测试用例都不存在；若在普通库代码中调用 `sample_counts()`，编译器会报找不到它。
+
+第二条只列出 `lib.counts_remaining_stock: test`。辅助函数虽然在测试域可用，但没有标记 `#[test]`，所以不单独列出或运行。第三条执行这一个测试，摘要是 `1 passed; 0 failed; 0 ignored`。用例不必标记 `pub`。完整规则见[测试构建](../spec/testing.md#test-build)。
