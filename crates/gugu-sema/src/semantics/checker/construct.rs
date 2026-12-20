@@ -1,8 +1,23 @@
+use std::collections::btree_map::Entry;
+
 use super::*;
+
+fn duplicate_initializer_message(name: &str, previous: &Span, current: &Span) -> String {
+    let line = previous.line();
+    let column = previous.column();
+    if previous.path() == current.path() {
+        format!("重复初始化字段 `{name}`；首次初始化在 {line}:{column}")
+    } else {
+        format!(
+            "重复初始化字段 `{name}`；首次初始化在 {}:{line}:{column}",
+            previous.path().display()
+        )
+    }
+}
 
 fn missing_record_fields(
     ctor: &super::super::model::Constructor,
-    seen: &BTreeSet<&str>,
+    seen: &BTreeMap<&str, &Span>,
     local: bool,
 ) -> String {
     // 按声明顺序提示，避免大记录挤满整行，也不枚举其它模块的私有字段。
@@ -10,7 +25,7 @@ fn missing_record_fields(
     let mut visible = 0;
     let mut hidden = false;
     for field in &ctor.fields {
-        if seen.contains(field.name.as_str()) {
+        if seen.contains_key(field.name.as_str()) {
             continue;
         }
         if !local && !field.public {
@@ -177,7 +192,7 @@ impl Checker<'_, '_> {
         &mut self,
         ty: &Ty,
         ctor: &super::super::model::Constructor,
-        seen: &BTreeSet<&str>,
+        seen: &BTreeMap<&str, &Span>,
         unknown: Vec<(&str, Span)>,
         span: &Span,
     ) {
@@ -243,19 +258,25 @@ impl Checker<'_, '_> {
             .constructor_at(self.module, path, &parts, target.as_ref())
         {
             Ok(Some((ty, ctor))) => {
-                let mut seen = BTreeSet::new();
+                let mut seen = BTreeMap::new();
                 let mut unknown = Vec::new();
                 let lookup = ctor.field_lookup(fields.len);
                 for f in self.model.modules[self.module].active_field_exprs(fields) {
                     let name = self.model.name(self.module, f.name);
-                    let first = seen.insert(name);
-                    if !first {
-                        self.error(
-                            DiagnosticCode::InvalidExpression,
-                            format!("重复初始化字段 `{name}`"),
-                            f.span.clone(),
-                        );
-                    }
+                    let first = match seen.entry(name) {
+                        Entry::Vacant(entry) => {
+                            entry.insert(&f.span);
+                            true
+                        }
+                        Entry::Occupied(entry) => {
+                            self.error(
+                                DiagnosticCode::InvalidExpression,
+                                duplicate_initializer_message(name, entry.get(), &f.span),
+                                f.span.clone(),
+                            );
+                            false
+                        }
+                    };
                     if let Some((_, field)) = lookup.find(name) {
                         if !field.public && self.model.def_module(&ty) != Some(self.module) {
                             self.error(

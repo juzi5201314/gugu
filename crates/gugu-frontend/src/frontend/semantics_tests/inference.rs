@@ -436,19 +436,31 @@ fn record_initializers_report_missing_and_unknown_fields_instead_of_union_counts
             (7, 9, "缺少字段 `name`、`age`"),
             (8, 29, "构造器没有字段 `aeg`；缺少字段 `age`"),
             (9, 37, "构造器没有字段 `extra`"),
-            (10, 29, "重复初始化字段 `name`"),
+            (10, 29, "重复初始化字段 `name`；首次初始化在 10:18"),
             (11, 9, "缺少字段 `weight`"),
             (12, 36, "构造器没有字段 `id`；缺少字段 `user`"),
             (13, 37, "构造器没有字段 `extra`"),
             (13, 44, "未解析名称 `missing`"),
             (14, 29, "构造器没有字段 `bad`；缺少字段 `age`"),
             (15, 37, "构造器没有字段 `spare`"),
-            (15, 50, "重复初始化字段 `spare`"),
+            (15, 50, "重复初始化字段 `spare`；首次初始化在 15:37"),
             (15, 57, "未解析名称 `absent`"),
             (17, 1, "声明中的类型变量未能唯一收敛"),
             (18, 37, "构造器没有字段 `extra`"),
             (20, 1, "声明中的类型变量未能唯一收敛"),
             (22, 37, "构造器没有字段 `extra`"),
+        ],
+    );
+}
+
+#[test]
+fn duplicate_record_initializers_point_to_the_first_enabled_field() {
+    assert_semantic_errors(
+        include_str!("fixtures/duplicate_record_initializers.gg"),
+        &[
+            (10, 9, "重复初始化字段 `value`；首次初始化在 9:21"),
+            (11, 9, "重复初始化字段 `value`；首次初始化在 9:21"),
+            (13, 48, "重复初始化字段 `value`；首次初始化在 13:38"),
         ],
     );
 }

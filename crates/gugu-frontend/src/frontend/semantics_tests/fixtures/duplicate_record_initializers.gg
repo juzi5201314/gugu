@@ -1,0 +1,15 @@
+//! 练习重复记录字段的诊断位置。
+struct Reading { label: string, value: int }
+enum Event { Reading { label: string, value: int }, Idle }
+
+fn main() {
+    let value = 2
+    _ = Reading {
+        #[cfg(false)] value: disabled,
+        label: "甲", value,
+        value: 4,
+        value: 5,
+    }
+    _ = Event::Reading { label: "乙", value: 6, value: 7 }
+    _ = Reading { label: "丙", value, #[cfg(false)] value: disabled }
+}
