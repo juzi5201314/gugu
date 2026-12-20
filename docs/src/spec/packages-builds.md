@@ -277,6 +277,8 @@ Feature 必须 additive：启用 feature 不能删除 API、禁用依赖或改�
 
 根包也使用解析得到的 feature 闭包。读取根包的锁图记录时，按规范包名、精确版本和本地 source 匹配，不会把其它归属者或其它目录的同名包当作根包。若 `default = ["bundle"]` 且 `bundle = ["cli"]`，则默认构建会选择要求 `cli` 的 target，源码中的 `cfg(feature = "cli")` 也生效。关闭自动默认 feature 后仍可用 `--features bundle` 或显式 `--features default` 启用它。混合选择 target 时，各 target 只读取本域结果。
 
+已解析但为空的域仍使用空 feature 集；只有尚未取得对应域记录时（例如预选 target），才回退到命令行请求的 feature 集。
+
 目标选择校验启用项是否已在当前包声明。改变已知 feature 的次序或重复传入同名项不会改变选中的目标；如果列表含有未声明的名称，在选择目标前报告传入列表中的第一个未知项。
 
 ## 锁文件

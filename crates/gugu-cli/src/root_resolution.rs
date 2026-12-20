@@ -1,5 +1,5 @@
 //! 按根包的精确身份读取锁图，在选择 target 和构造编译请求时使用同一域。
-use std::{collections::BTreeSet, path::Path};
+use std::{cell::OnceCell, collections::BTreeSet, path::Path};
 
 use gugu_compiler::{
     DependencyDomain, LockGraph, LockedPackage, Package, PackageSource, ProjectError, Target,
@@ -12,7 +12,8 @@ pub(crate) struct RootResolution<'a> {
     package: &'a Package,
     locked: Option<&'a LockedPackage>,
     run: RunDomain,
-    requested: Vec<String>,
+    options: &'a GlobalArgs,
+    requested: OnceCell<Vec<String>>,
 }
 
 impl<'a> RootResolution<'a> {
@@ -20,7 +21,7 @@ impl<'a> RootResolution<'a> {
         lock: &'a LockGraph,
         root: &Path,
         package: &'a Package,
-        options: &GlobalArgs,
+        options: &'a GlobalArgs,
         run: RunDomain,
     ) -> Self {
         let relative = package
@@ -41,7 +42,8 @@ impl<'a> RootResolution<'a> {
             package,
             locked,
             run,
-            requested: enabled_features(options, package),
+            options,
+            requested: OnceCell::new(),
         }
     }
 
@@ -60,10 +62,17 @@ impl<'a> RootResolution<'a> {
     }
 
     pub(crate) fn features(&self, kind: TargetKind) -> &[String] {
-        // 只做 target 预选、没有锁记录时仍按命令行校验名称。已解析的空集合不是缺失。
         self.locked
             .and_then(|record| record.features.get(&self.domain(kind)))
-            .map_or(self.requested.as_slice(), Vec::as_slice)
+            .map_or_else(
+                || {
+                    // 预选或缺失该域时才准备命令行回退；已解析的空集合不是缺失。
+                    self.requested
+                        .get_or_init(|| enabled_features(self.options, self.package))
+                        .as_slice()
+                },
+                Vec::as_slice,
+            )
     }
 
     pub(crate) fn targets(
@@ -165,6 +174,55 @@ mod tests {
                 RootResolution::new(&lock, workspace, &package, &options, RunDomain::Default);
             assert_eq!(view.features(TargetKind::Lib), ["default"]);
         }
+    }
+
+    #[test]
+    fn requested_features_are_materialized_once_only_for_missing_domains() {
+        let root = Path::new("workspace");
+        let package = Package::new(
+            root.to_path_buf(),
+            root.join("gugu.toml"),
+            None,
+            "app".to_owned(),
+            "1.0.0".to_owned(),
+            ["alpha", "suite", "zeta"].map(str::to_owned).into(),
+            Vec::new(),
+        );
+        let lock = LockGraph {
+            version: 1,
+            packages: vec![LockedPackage {
+                id: PackageId::new(
+                    "app",
+                    Version::new(1, 0, 0),
+                    PackageSource::Path {
+                        path: ".".to_owned(),
+                    },
+                ),
+                checksum: None,
+                dependencies: Vec::new(),
+                features: [
+                    (DependencyDomain::Normal, vec![]),
+                    (DependencyDomain::Test, vec!["suite".to_owned()]),
+                ]
+                .into(),
+            }],
+        };
+        let options = GlobalArgs {
+            no_default_features: true,
+            features: Some(" zeta, alpha, , zeta ".to_owned()),
+            ..GlobalArgs::default()
+        };
+        let view = RootResolution::new(&lock, root, &package, &options, RunDomain::Default);
+        assert!(view.requested.get().is_none());
+        assert!(view.features(TargetKind::Lib).is_empty());
+        assert_eq!(view.features(TargetKind::Test), ["suite"]);
+        assert!(view.requested.get().is_none());
+        let build = view.features(TargetKind::Build);
+        assert_eq!(build, ["alpha", "zeta"]);
+        assert!(std::ptr::eq(build, view.features(TargetKind::Build)));
+        assert!(view.requested.get().is_some());
+        assert!(view.features(TargetKind::Lib).is_empty());
+        assert_eq!(view.features(TargetKind::Example), ["suite"]);
     }
 
     #[test]
@@ -280,11 +338,12 @@ required-features = ["testing"]
         let graph = project
             .resolve_dependencies(ResolveOptions::default())
             .unwrap();
+        let options = GlobalArgs::default();
         let view = RootResolution::new(
             &graph,
             project.workspace().root(),
             package,
-            &GlobalArgs::default(),
+            &options,
             RunDomain::Default,
         );
         assert_eq!(view.features(TargetKind::Lib), ["default"]);
