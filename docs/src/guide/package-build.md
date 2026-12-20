@@ -464,7 +464,7 @@ gugu build -A                                # 放行全部（慎用）
 
 在脚本里用 `gugu cache verify --format json` 查看检查数量 `checked` 和隔离数量 `quarantined`。发现损坏条目时退出码为 `1`，统计仍会输出。用 `gugu cache gc --format json` 可以查看实际回收的字节数 `freed_bytes`。
 
-- 只想重新生成项目产物：`gugu clean` 删除构建目录，保留缓存。默认目录是工作区的 `target/`；如果改过 `--target-dir` 或 `GUGU_TARGET_DIR`，先确认实际目录可以整个删除。
+- 只想重新生成项目产物：`gugu clean` 删除构建目录，保留缓存。默认目录是工作区的 `target/`；如果用过 `--target-dir`、`GUGU_TARGET_DIR` 或配置覆盖，可以先用相同路径设置运行 `gugu clean --dry-run`。它只列出实际选中的目录及其是否存在，不删除文件。
 - 只想清理缓存：`gugu clean --cache`（也可用 `gugu cache clean`）清理编译缓存，`gugu clean --registry` 清理 registry 下载的依赖。两种选项可以一起使用，此时保留构建目录。
 
 `gugu clean --all` 还会删除构建目录。清理范围和路径设置见[工具链与命令行](../spec/toolchain-cli.md)。

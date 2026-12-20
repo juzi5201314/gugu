@@ -66,6 +66,39 @@ pub(crate) fn run_clean(
     0
 }
 
+/// `gugu clean --dry-run` 只读取构建目录的存在状态。
+pub(crate) fn run_clean_preview(options: &crate::GlobalArgs) -> i32 {
+    let format = options.format.unwrap_or_default();
+    let root = match workspace_root() {
+        Ok(root) => root,
+        Err(error) => {
+            emit_cli_error(format, &error.to_string());
+            return 2;
+        }
+    };
+    let dir = build_dir_for_clean(&root, options);
+    if let Some(result) = clean_preview_report(&dir, dir.exists(), format) {
+        println!("{result}");
+    }
+    0
+}
+
+fn clean_preview_report(dir: &Path, exists: bool, format: OutputFormat) -> Option<String> {
+    match format {
+        OutputFormat::Text => {
+            let status = if exists { "would clean" } else { "nothing to clean" };
+            Some(format!("{status}: {}", dir.display()))
+        }
+        OutputFormat::Json => Some(
+            serde_json::json!({
+                "reason": "clean-preview", "payload": { "dir": dir.display().to_string(), "exists": exists },
+            })
+            .to_string(),
+        ),
+        OutputFormat::JsonDiagnosticShort => None,
+    }
+}
+
 /// `gugu cache <dir|clean|gc|verify>`。
 pub(crate) fn run_cache(options: &crate::GlobalArgs, command: &CacheCommand) -> i32 {
     let format = options.format.unwrap_or_default();
@@ -180,16 +213,20 @@ fn workspace_root() -> Result<PathBuf, ProjectError> {
         .map(|project| project.workspace().root().to_path_buf())
 }
 
+fn build_dir_for_clean(root: &Path, options: &crate::GlobalArgs) -> PathBuf {
+    options
+        .target_dir
+        .clone()
+        .unwrap_or_else(|| root.join("target"))
+}
+
 fn clean_target_dir(
     root: &Path,
     options: &crate::GlobalArgs,
     format: OutputFormat,
     removed: &mut Vec<String>,
 ) -> Option<PathBuf> {
-    let target_dir = options
-        .target_dir
-        .clone()
-        .unwrap_or_else(|| root.join("target"));
+    let target_dir = build_dir_for_clean(root, options);
     if target_dir.exists() {
         removed.push(format!("target/（{}）", target_dir.display()));
         Some(target_dir)
@@ -306,5 +343,46 @@ mod tests {
             serde_json::json!({"reason":"cache-dir","payload":{"dir":text}})
         );
         assert!(cache_dir_report(path, OutputFormat::JsonDiagnosticShort).is_none());
+    }
+
+    #[test]
+    fn clean_preview_reports_the_same_build_directory_without_writing() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let missing = root.join("target");
+        let custom = root.join("chosen output");
+        fs::create_dir(&custom).unwrap();
+        let existing = custom.join("keep.txt");
+        fs::write(&existing, b"keep").unwrap();
+        for (target_dir, expected, exists, message) in [
+            (None, &missing, false, "nothing to clean"),
+            (Some(custom.clone()), &custom, true, "would clean"),
+        ] {
+            let ordinary = crate::GlobalArgs {
+                target_dir,
+                ..crate::GlobalArgs::default()
+            };
+            let selected = build_dir_for_clean(root, &ordinary);
+            assert_eq!(&selected, expected);
+            assert_eq!(selected.exists(), exists);
+            assert_eq!(
+                clean_preview_report(&selected, exists, OutputFormat::Text).unwrap(),
+                format!("{message}: {}", selected.display())
+            );
+            let json = clean_preview_report(&selected, exists, OutputFormat::Json).unwrap();
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&json).unwrap(),
+                serde_json::json!({
+                    "reason": "clean-preview",
+                    "payload": { "dir": expected.display().to_string(), "exists": exists }
+                })
+            );
+            assert!(
+                clean_preview_report(&selected, exists, OutputFormat::JsonDiagnosticShort)
+                    .is_none()
+            );
+        }
+        assert!(!missing.exists());
+        assert_eq!(fs::read(existing).unwrap(), b"keep");
     }
 }

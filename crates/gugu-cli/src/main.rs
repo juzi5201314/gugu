@@ -345,6 +345,9 @@ pub(crate) enum Command {
     },
     /// 默认删除构建目录（通常是工作区的 target/，可由 --target-dir 覆盖）。
     Clean {
+        /// 只预览构建目录，不删除文件；不能与缓存清理选项合用。
+        #[arg(long, conflicts_with_all = ["cache", "registry", "all"])]
+        dry_run: bool,
         /// 清理编译缓存。可与 --registry 合用，保留构建目录。
         #[arg(long)]
         cache: bool,
@@ -635,7 +638,9 @@ fn execute(cli: Cli, internal: bool) -> i32 {
     match command {
         Command::Build { file } => run_compile(file, &options, false),
         Command::Check { file } => run_compile(file, &options, true),
+        Command::Clean { dry_run: true, .. } => cache::run_clean_preview(&options),
         Command::Clean {
+            dry_run: false,
             cache,
             registry,
             all,

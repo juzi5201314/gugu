@@ -248,6 +248,8 @@ API 页面只列出当前配置启用的结构体和 union 公共字段、枚举
 
 默认删除工作区的构建目录，通常是 `target/`。若通过 `--target-dir`、`GUGU_TARGET_DIR` 或配置指定了其他目录，删除的是实际选中的整个目录。使用自定义路径时，应先确认其中只有可重新生成的产物。
 
+`gugu clean --dry-run` 只预览默认清理范围：报告同一个构建目录及其是否存在，不统计目录内的文件，不创建或删除文件，也不处理缓存。与 `--cache`、`--registry` 或 `--all` 组合时以退出码 `2` 拒绝。`--format json` 返回一个 `clean-preview` 事件，`payload.dir` 是选中的路径，`payload.exists` 是当前的存在状态。文本和 JSON 的预览结果不会被 `--quiet` 隐藏；`json-diagnostic-short` 在成功时不输出内容。
+
 | 选项 | 构建目录 | 编译缓存 | registry 依赖缓存 |
 | --- | --- | --- | --- |
 | 不带清理选项 | 删除 | 保留 | 保留 |

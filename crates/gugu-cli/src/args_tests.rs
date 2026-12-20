@@ -326,11 +326,31 @@ fn clean_help_distinguishes_build_outputs_from_both_caches() {
     assert!(matches!(
         cli.command,
         Some(Command::Clean {
+            dry_run: false,
             cache: true,
             registry: true,
             all: false
         })
     ));
+}
+
+#[test]
+fn clean_dry_run_rejects_any_cache_cleanup_flag() {
+    let cli = Cli::try_parse_from(["gugu", "clean", "--dry-run"]).unwrap();
+    assert!(matches!(
+        cli.command,
+        Some(Command::Clean {
+            dry_run: true,
+            cache: false,
+            registry: false,
+            all: false
+        })
+    ));
+    for flag in ["--cache", "--registry", "--all"] {
+        let error = Cli::try_parse_from(["gugu", "clean", "--dry-run", flag]).unwrap_err();
+        assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
+        assert!(error.to_string().contains(flag), "{error}");
+    }
 }
 
 #[test]
