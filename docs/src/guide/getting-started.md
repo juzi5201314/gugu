@@ -642,6 +642,40 @@ fn main() {
 
 试着只去掉 `defer ret` 里的 `ret`。成功路径会先打印“结束登记”，再打印“确认登记”；提前返回路径的清理顺序不变。用普通 `defer` 清理只在当前块内使用的状态，用 `defer ret` 把清理推迟到函数退出。完整规则见[`defer`](../spec/expressions.md#defer)。
 
+## 把实参原样用作文件路径 {#open-native-path-argument}
+
+[读取命令行实参](#program-arguments)里的问候程序把名字转成了文本。如果实参是要打开的文件路径，就不用先转成 `string`。用 `gugu new --bin show-note --offline` 新建练习包，进入 `show-note`，把下面的程序保存为 `src/main.gg`：
+
+```gugu
+//! 按原生路径读取一个 UTF-8 文本文件。
+use std.env
+use std.fs
+use std.io
+use std.path.{Path}
+
+fn main() Result[(), io.Error] {
+    let args = env.args()
+    let Some(argument) = args.get(1) else {
+        io.println("用法：show-note <路径>")
+        return Ok(())
+    }
+    let path = Path::from_os(argument)
+    let text = fs.read_string(path)?
+    io.print(text)
+    Ok(())
+}
+```
+
+在包目录创建 UTF-8 文本 `周末 清单.txt`，写入“复核清单。”并换行。然后运行：
+
+```text
+gugu run -q --offline -- "周末 清单.txt"
+```
+
+引号把带空格的路径作为一个实参，`--` 把它交给程序。程序打印原样正文和换行。不传路径时只打印用法，不读文件。
+
+`env.args()` 的元素是 `OsString`。直接传给 `Path::from_os` 可以保留原生路径；例如在 Linux 上，即使文件名不是合法 UTF-8，程序也可以打开。如果用 `gugu run` 处理这样的数据文件，把它放在包目录外：构建仍要求包内输入的文件名是合法 UTF-8。不要先用 `to_string_lossy()` 再构造路径：显示用的替换字符可能让程序读到另一个文件。另一方面，`fs.read_string` 仍要求**文件内容**是合法 UTF-8，路径不转码不代表内容不解码。详见[程序实参的规则](../spec/standard-library.md#process-environment)。
+
 ## 下一步
 
 - 值、句柄与所有权：[值、句柄与资源](values-handles.md)

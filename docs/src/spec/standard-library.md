@@ -1030,6 +1030,8 @@ fn check(self: &CancelToken) Result[(), Cancelled]
 
 ## 路径
 
+命令行实参直接用作原生路径的可运行例子，见[把实参原样用作文件路径](../guide/getting-started.md#open-native-path-argument)。
+
 `std.path.OsString` 与 `Path` 是不可变、无损的跨平台值。Linux 与 macOS 保留任意非 NUL byte；Windows 保留合法 UTF-16。Path 的连接、替换文件名、父路径和扩展名操作返回新 Path，不修改原值。任何函数都只做字符串变换，不读取目录、不解析 `.` / `..`、不 canonicalize、不碰 symlink。
 
 ```text
