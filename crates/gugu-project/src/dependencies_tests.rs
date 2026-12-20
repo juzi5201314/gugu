@@ -855,6 +855,80 @@ fn rejects_dependency_cycles_and_unsatisfied_versions() {
 }
 
 #[test]
+fn lock_toml_canonicalizes_only_wire_order_and_domain_features() {
+    use DependencyDomain::{Build, Normal, Test};
+
+    let id = |name, minor, path: &str| {
+        PackageId::new(
+            name,
+            Version::new(1, minor, 0),
+            PackageSource::Path { path: path.into() },
+        )
+    };
+    let root = id("app", 0, "app");
+    let low = id("core", 2, "legacy");
+    let high = id("core", 10, "latest");
+    let edge = |alias: &str, package: &PackageId, domain, target: Option<&str>| LockedDependency {
+        alias: alias.into(),
+        package: package.clone(),
+        domain,
+        target: target.map(str::to_owned),
+        features: vec!["z".into(), "a".into(), "z".into()],
+        default_features: target.is_none(),
+    };
+    let edges = [
+        edge("z", &low, Build, None),
+        edge("x", &high, Normal, None),
+        edge("x", &low, Normal, Some(r#"cfg(target_os = "windows")"#)),
+        edge("a", &high, Test, None),
+        edge("x", &low, Normal, Some(r#"cfg(target_os = "linux")"#)),
+        edge("a", &high, Normal, None),
+    ];
+    let package = |id, dependencies, features| LockedPackage {
+        id,
+        checksum: None,
+        dependencies,
+        features,
+    };
+    let graph = LockGraph {
+        version: 1,
+        packages: vec![
+            package(high.clone(), vec![], Default::default()),
+            package(
+                root.clone(),
+                edges.to_vec(),
+                [
+                    (Normal, vec!["z".into(), "a".into(), "z".into()]),
+                    (Test, vec!["f".into(), "b".into()]),
+                ]
+                .into(),
+            ),
+            package(low.clone(), vec![], Default::default()),
+        ],
+    };
+    let original = graph.clone();
+    let text = graph.to_toml().unwrap();
+    assert_eq!(graph, original);
+    let decoded = LockGraph::from_toml(&text).unwrap();
+    assert!(
+        decoded
+            .packages
+            .iter()
+            .map(|package| &package.id)
+            .eq([&root, &low, &high])
+    );
+    let app = &decoded.packages[0];
+    assert_eq!(
+        app.dependencies,
+        [5, 2, 4, 1, 3, 0].map(|i| edges[i].clone())
+    );
+    assert_eq!(app.features[&Normal], ["a", "z"]);
+    assert_eq!(app.features[&Test], ["b", "f"]);
+    assert!(app.features[&Build].is_empty());
+    assert_eq!(decoded.to_toml().unwrap(), text);
+}
+
+#[test]
 fn lock_graph_rejects_absolute_path_and_unknown_edges() {
     let absolute = "version = 1\n[[package]]\nname = \"app\"\nversion = \"1.0.0\"\nsource = \"path+/tmp/app\"\ndependencies = []\nfeatures = { normal = [], test = [], build = [] }\n";
     assert!(LockGraph::from_toml(absolute).is_err());

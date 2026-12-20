@@ -19,24 +19,13 @@ impl LockGraph {
         if self.version != 1 {
             return Err(lock_error("锁文件版本必须为 1"));
         }
-        let mut packages = self.packages.clone();
+        let mut packages = self.packages.iter().collect::<Vec<_>>();
         packages.sort_by(|left, right| left.id.cmp(&right.id));
-        for package in &mut packages {
+        for package in &packages {
             validate_source(package.id.source())?;
             validate_checksum(package.id.source(), package.checksum.as_ref())?;
             for dependency in &package.dependencies {
                 validate_source(dependency.package.source())?;
-            }
-            package.dependencies.sort_by(|left, right| {
-                (left.domain, &left.alias, &left.package).cmp(&(
-                    right.domain,
-                    &right.alias,
-                    &right.package,
-                ))
-            });
-            for features in package.features.values_mut() {
-                features.sort();
-                features.dedup();
             }
         }
         let document = LockDocument {
@@ -214,43 +203,44 @@ struct LockDocumentOwned {
     package: Vec<LockPackageToml>,
 }
 
-impl From<LockedPackage> for LockPackageToml {
-    fn from(package: LockedPackage) -> Self {
+impl From<&LockedPackage> for LockPackageToml {
+    fn from(package: &LockedPackage) -> Self {
+        let mut dependencies = package.dependencies.iter().collect::<Vec<_>>();
+        dependencies.sort_by(|left, right| {
+            (left.domain, &left.alias, &left.package).cmp(&(
+                right.domain,
+                &right.alias,
+                &right.package,
+            ))
+        });
+        let features_for = |domain| {
+            let mut features = package.features.get(&domain).cloned().unwrap_or_default();
+            features.sort();
+            features.dedup();
+            features
+        };
         Self {
             name: package.id.name().to_owned(),
             version: package.id.version().to_string(),
             source: package.id.source().to_string(),
-            checksum: package.checksum,
-            dependencies: package
-                .dependencies
+            checksum: package.checksum.clone(),
+            dependencies: dependencies
                 .into_iter()
                 .map(|dependency| LockDependencyToml {
-                    alias: dependency.alias,
+                    alias: dependency.alias.clone(),
                     package: dependency.package.name().to_owned(),
                     version: dependency.package.version().to_string(),
                     source: dependency.package.source().to_string(),
                     kind: dependency.domain.to_string(),
-                    target: dependency.target,
-                    features: dependency.features,
+                    target: dependency.target.clone(),
+                    features: dependency.features.clone(),
                     default_features: dependency.default_features,
                 })
                 .collect(),
             features: LockFeaturesToml {
-                normal: package
-                    .features
-                    .get(&DependencyDomain::Normal)
-                    .cloned()
-                    .unwrap_or_default(),
-                test: package
-                    .features
-                    .get(&DependencyDomain::Test)
-                    .cloned()
-                    .unwrap_or_default(),
-                build: package
-                    .features
-                    .get(&DependencyDomain::Build)
-                    .cloned()
-                    .unwrap_or_default(),
+                normal: features_for(DependencyDomain::Normal),
+                test: features_for(DependencyDomain::Test),
+                build: features_for(DependencyDomain::Build),
             },
         }
     }
