@@ -58,6 +58,14 @@ fn restore_config_order(
     Ok(())
 }
 
+fn long_option_name(argument: &[u8]) -> Option<&[u8]> {
+    // ASCII 分隔符不依赖宿主编码；附着的路径值不需要转成文本。
+    argument
+        .strip_prefix(b"--")?
+        .split(|&byte| byte == b'=')
+        .next()
+}
+
 // clap 合并全局参数时只保留较深层的值，不能靠合并后的 ArgMatches 发现同名覆盖。
 // 语法已经由 clap 验证；这里只按声明识别选项名，不解析选项值或程序实参。
 fn validate_single_values(
@@ -78,17 +86,16 @@ fn validate_single_values(
         Ok(())
     };
     for argument in arguments.iter().skip(1).take_while(|arg| *arg != "--") {
-        let token = argument.to_string_lossy();
-        if let Some(long) = token.strip_prefix("--") {
-            let name = long.split_once('=').map_or(long, |(name, _)| name);
+        let bytes = argument.as_encoded_bytes();
+        if let Some(name) = long_option_name(bytes) {
             if let Some(arg) = command
                 .get_arguments()
-                .find(|arg| arg.get_long() == Some(name))
+                .find(|arg| arg.get_long().map(str::as_bytes) == Some(name))
             {
                 record(arg)?;
             }
-        } else if let Some(short) = token.strip_prefix('-') {
-            for flag in short.chars() {
+        } else if bytes.starts_with(b"-") {
+            for flag in argument.to_string_lossy().chars().skip(1) {
                 let Some(arg) = command
                     .get_arguments()
                     .find(|arg| arg.get_short() == Some(flag))

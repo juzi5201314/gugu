@@ -481,6 +481,34 @@ fn attached_config_paths_preserve_non_utf8_bytes_before_the_subcommand() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn attached_native_paths_keep_their_bytes_and_single_value_conflict() {
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt, path::PathBuf};
+
+    let path = OsString::from_vec(b"build-\xff=local".to_vec());
+    let mut attached = OsString::from("--target-dir=");
+    attached.push(&path);
+    let cli = super::parse_arguments([
+        OsString::from("gugu"),
+        attached.clone(),
+        OsString::from("check"),
+    ])
+    .unwrap();
+    assert_eq!(cli.global.target_dir, Some(PathBuf::from(path)));
+
+    let repeated = super::parse_arguments([
+        OsString::from("gugu"),
+        attached,
+        OsString::from("check"),
+        OsString::from("--target-dir"),
+        OsString::from("other"),
+    ])
+    .unwrap_err();
+    assert_eq!(repeated.kind(), clap::error::ErrorKind::ArgumentConflict);
+    assert!(repeated.to_string().contains("只能指定一次"));
+}
+
 #[test]
 fn optimization_aliases_and_conflicts() {
     use super::{OptimizationGoal, parse_arguments};
