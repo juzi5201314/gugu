@@ -499,6 +499,57 @@ fn main() {
 
 `graphemes()` 每次给出一个完整的字素簇。先用这些片段的 `len()` 累加字节数，再把结果传给 `title[..end]`；前两项的结束偏移是 `11`，不是 `2`。切片保留原有 UTF-8 字节，不合并或改写组合重音。这里限制的是字素簇数，不是终端列宽；切片规则见[可变 COW string](../spec/standard-library.md#mutable-cow-string)。
 
+## 用 `map_err` 转换错误类型 {#adapt-result-errors}
+
+`label` 返回 `Result[string, LabelError]`，它调用的 `checked_copies` 却返回 `Result[int, CopiesError]`。在类型不同的情况下，`?` 不会自动把底层错误转换成外层错误。先用 `map_err` 包一层，就能保留出错的份数，再用 `?` 把它返回给调用方。
+
+把下面的代码放到包的 `src/main.gg`，执行 `gugu run -q --offline`：
+
+```gugu
+//! 把底层份数错误保留在标签错误中。
+use std.io
+
+enum CopiesError { NonPositive(int) }
+enum LabelError { Copies(CopiesError), EmptyTitle }
+
+fn checked_copies(copies: int) Result[int, CopiesError] {
+    if copies < 1 { return Err(CopiesError::NonPositive(copies)) }
+    Ok(copies)
+}
+
+fn label_copies_error(error: CopiesError) LabelError = LabelError::Copies(error)
+
+fn label(title: string, copies: int) Result[string, LabelError] {
+    let count = checked_copies(copies).map_err(label_copies_error)?
+    if title == "" { return Err(LabelError::EmptyTitle) }
+    Ok(f"{title} × {count}")
+}
+
+fn show(result: Result[string, LabelError]) {
+    match result {
+        Ok(text) => io.println(text),
+        Err(LabelError::Copies(CopiesError::NonPositive(count))) =>
+            io.println("无效份数: ", count),
+        Err(LabelError::EmptyTitle) => io.println("标题为空"),
+    }
+}
+
+fn main() {
+    show(label("草稿", 2))
+    show(label("草稿", 0))
+    show(label("", 2))
+}
+```
+
+<!-- docs-example: output -->
+```text
+草稿 × 2
+无效份数: 0
+标题为空
+```
+
+`map_err` 保留 `Ok` 中的值，只在 `Err` 时调用 `label_copies_error`。份数无效时，`?` 直接从 `label` 返回包装后的错误，不再检查标题。份数有效时，标题错误仍能单独报告。试着删掉 `.map_err(label_copies_error)`、留下 `?`，检查时会收到 `E0041`，提示 `CopiesError` 与 `LabelError` 的类型不一致。若要改变的是成功值，用 `map`。失败出口的完整规则见[`Try` 接口](../spec/traits.md#try)。
+
 ## 下一步
 
 - 值、句柄与所有权：[值、句柄与资源](values-handles.md)

@@ -663,6 +663,9 @@ doc_example_groups! {
     guide_grapheme_preview {
         "guide/getting-started.md": 11..=11;
     }
+    guide_adapt_result_errors {
+        "guide/getting-started.md": 12..=12;
+    }
     guide_target_api_docs {
         "guide/deployment.md": 1..=1;
     }
