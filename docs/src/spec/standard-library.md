@@ -704,6 +704,10 @@ impl[K: Eq + Hash + StableHash, V] Entry[K, V] {
     fn and_modify[F: Fn(V) V](self: &Self, f: F) Self
 }
 
+impl[K: Eq + Hash + StableHash, V: Default] Entry[K, V] {
+    fn or_default(self: &Self) V
+}
+
 impl[K: Ord + StableOrd, V] BTreeEntry[K, V] {
     fn or_insert(self: &Self, value: V) V
     fn or_insert_with[F: Fn() V](self: &Self, f: F) V
@@ -729,7 +733,7 @@ SecureHashMap 提供与 HashMap 相同的 value 访问 API、契约和约束。`
 
 `update` 只在键存在时调用一次 `f`，把当前 value 的语义副本交给它，再以返回值替换槽；存在时返回 true，缺失时不调用 f 并返回 false。`entry` 保存集合身份与键，不锁定当前是否存在；每次 Entry 操作都查询同一共享 Map 的当前状态。`and_modify` 等价于对该键 update 后返回 Entry；`or_insert` 在缺失时插入传入值，否则保留旧值；`or_insert_with` 只在缺失时调用一次 f 生成插入值。后两者返回最终 value 的语义副本。所有 Entry 操作只传入或返回语义副本，不产生集合内部引用。
 
-当值类型 `V: Default` 时，`BTreeEntry.or_default()` 与用 `or_insert_with` 惰性调用 `V::default()` 相同。键已经存在时直接返回现有值，不调用 `default`；缺失时才调用一次，不要求键实现 `Default`。结果仍按值传递，不是指向 Map 槽的引用；若值本身是共享句柄，返回它时保留其指向。
+当值类型 `V: Default` 时，哈希表的 `Entry.or_default()` 与有序表的 `BTreeEntry.or_default()` 都等价于用 `or_insert_with` 惰性调用 `V::default()`。键已经存在时直接返回现有值，不调用 `default`；缺失时才调用一次，不要求键实现 `Default`。结果仍按值传递，不是指向 Map 槽的引用；若值本身是共享句柄，返回它时保留其指向。
 
 Set 的元素约束与对应 Map 的键约束相同：
 

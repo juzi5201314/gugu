@@ -1,0 +1,63 @@
+//! 有值时复用，只有缺少条目时才构造默认值。
+use std.collections.{HashMap}
+use std.io.{println}
+
+#[derive(Eq, Hash, StableHash)]
+struct Key { number: int }
+
+struct Ticket { number: int }
+static BUILT: int = 0
+
+impl Default for Ticket {
+    fn default() Self {
+        BUILT += 1
+        Ticket { number: BUILT }
+    }
+}
+
+fn serials() (int, int, int, int) {
+    let map = HashMap[Key, Ticket]::new()
+    let key = Key { number: 7 }
+    let entry = map.entry(key)
+    let alias = map
+
+    _ = alias.insert(key, Ticket { number: 42 })
+    let current = entry.or_default()
+    if current.number != 42 || BUILT != 0 { panic("occupied ticket must not default") }
+    current.number = -1
+
+    let Some(removed) = alias.remove(&key) else { panic("missing ticket") }
+    let first = entry.or_default().number
+    let again = entry.or_default().number
+    let other = map.entry(Key { number: 8 }).or_default().number
+    if map.len() != 2 { panic("wrong number of tickets") }
+    (removed.number, first, again, other)
+}
+
+fn grouped() int {
+    let map = HashMap[Key, Vec[int]]::new()
+    let key = Key { number: 9 }
+    map.entry(key).or_default().push(10)
+    map.entry(key).or_default().push(20)
+    let other = map.entry(Key { number: 10 }).or_default()
+    let Some(saved) = map.get(&key) else { panic("missing group") }
+    if !other.is_empty() || saved.get(0) != Some(10) || saved.get(1) != Some(20) {
+        panic("group handles changed")
+    }
+    saved.len()
+}
+
+struct Opaque {}
+fn nested() bool {
+    let map = HashMap[Key, Option[Opaque]]::new()
+    let key = Key { number: 11 }
+    if map.entry(key).or_default().is_some() { return false }
+    let Some(saved) = map.get(&key) else { return false }
+    saved.is_none() && map.len() == 1
+}
+
+fn main() {
+    let (old, first, again, other) = serials()
+    println(old, ":", first, ":", again, ":", other, ":", BUILT)
+    println(grouped(), ":", nested())
+}

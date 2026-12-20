@@ -467,6 +467,14 @@ fn ordered_collections_default_to_separate_empty_instances() {
 }
 
 #[test]
+fn hash_map_entries_initialize_default_only_when_the_key_is_absent() {
+    assert_eq!(
+        printed(include_str!("fixtures/hash_entry_default.gg")),
+        "42:1:1:2:2\n2:true\n"
+    );
+}
+
+#[test]
 fn ordinary_hash_collections_default_independently_without_element_defaults() {
     assert_eq!(
         printed(include_str!("fixtures/hash_collection_defaults.gg")),

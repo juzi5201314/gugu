@@ -232,6 +232,10 @@ impl[K: Eq + Hash + StableHash, V] Entry[K, V] {
         match self.map.get(&self.key) { Some(old) => old, None => self.or_insert(f()) }
     }
 }
+impl[K: Eq + Hash + StableHash, V: Default] Entry[K, V] {
+    /// 只有缺失键才构造并插入默认值。
+    pub fn or_default(self: &Self) V = self.or_insert_with(fn() V = V::default())
+}
 impl[K, V] Iter for HashMapIter[K, V] {
     type Item = (K, V)
     fn next(self: &Self) Option[(K, V)] {

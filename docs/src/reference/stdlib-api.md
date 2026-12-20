@@ -60,7 +60,7 @@
 
 对 `HashSet`、`SecureHashSet` 或 `BTreeSet`，用 `set.take(&query)` 取走原元素。仍以上面的编号为例，它返回的是存入的“甲”，再次查找返回 `None`。不删除时用 `get`；只关心是否删除成功时用 `remove`。
 
-给有序表中的每个键收集一组值时，可以用 `groups.entry(3).or_default().push(42)`，其中 `groups` 的类型为 `BTreeMap[int, Vec[int]]`。第一次访问缺失的键 3 会放入一个新的空 Vec，之后取得的是同一个 Vec 句柄。已有值时不执行默认构造；普通值仍按值返回，修改返回的副本不会替换表中的槽。
+给表中的每个键收集一组值时，可以用 `groups.entry(3).or_default().push(42)`，其中 `groups` 可以是 `HashMap[int, Vec[int]]` 或 `BTreeMap[int, Vec[int]]`。第一次访问缺失的键 3 会放入一个新的空 Vec，之后取得的是同一个 Vec 句柄。已有值时不执行默认构造；普通值仍按值返回，修改返回的副本不会替换表中的槽。
 
 ## 有序集合：查看或取走两端
 
