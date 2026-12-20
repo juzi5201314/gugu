@@ -129,6 +129,82 @@ fn floating_classification_agrees_with_ieee_categories_at_both_widths() {
 }
 
 #[test]
+fn normal_and_subnormal_classification_keeps_the_original_float_width() {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/float_normality.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    let mut harness = Harness::new(&compiled);
+    let mut memory = vec![0; 65536];
+    let normality_bits32 = [
+        0u32,
+        1,
+        2,
+        0x0000_4000,
+        0x007f_fffe,
+        0x007f_ffff,
+        0x0080_0000,
+        0x0080_0001,
+        0x0080_0002,
+        0x3f80_0000,
+        0x7f7f_ffff,
+        0x7f80_0000,
+        0x7f80_0001,
+        0x7fc0_0000,
+        0x7fff_ffff,
+    ];
+    for magnitude in normality_bits32 {
+        for sign in [0, 1u32 << 31] {
+            let bits = magnitude | sign;
+            let value = f32::from_bits(bits);
+            let flags = u64::from(value.is_normal()) | (u64::from(value.is_subnormal()) << 1);
+            harness.reset_for_next_call(&mut memory);
+            assert_eq!(
+                harness.invoke("main.gg", "normality32", &[u64::from(bits)], &mut memory),
+                [flags],
+                "{bits:08x}",
+            );
+        }
+    }
+    let normality_bits64 = [
+        0u64,
+        1,
+        2,
+        0x0000_0040_0000_0000,
+        0x000f_ffff_ffff_fffe,
+        0x000f_ffff_ffff_ffff,
+        0x0010_0000_0000_0000,
+        0x0010_0000_0000_0001,
+        0x0010_0000_0000_0002,
+        0x3ff0_0000_0000_0000,
+        0x7fef_ffff_ffff_ffff,
+        0x7ff0_0000_0000_0000,
+        0x7ff0_0000_0000_0001,
+        0x7ff8_0000_0000_0000,
+        0x7fff_ffff_ffff_ffff,
+    ];
+    for magnitude in normality_bits64 {
+        for sign in [0, 1u64 << 63] {
+            let bits = magnitude | sign;
+            let value = f64::from_bits(bits);
+            let flags = u64::from(value.is_normal()) | (u64::from(value.is_subnormal()) << 1);
+            harness.reset_for_next_call(&mut memory);
+            assert_eq!(
+                harness.invoke("main.gg", "normality64", &[bits], &mut memory),
+                [flags],
+                "{bits:016x}",
+            );
+        }
+    }
+}
+
+#[test]
 fn floating_square_root_is_correctly_rounded_at_ieee_boundaries() {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",

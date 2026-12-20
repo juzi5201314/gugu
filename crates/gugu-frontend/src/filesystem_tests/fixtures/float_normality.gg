@@ -1,0 +1,23 @@
+//! 在浮点类型的原始位宽上区分正规数与非零次正规数。
+use std.io
+use std.math
+
+fn flags(normal: bool, subnormal: bool) int =
+    (if normal { 1 } else { 0 }) + (if subnormal { 2 } else { 0 })
+
+fn normality32(bits: u32) int {
+    let value = unsafe { std.mem.transmute[u32, f32](bits) }
+    flags(value.is_normal(), value.is_subnormal())
+}
+
+fn normality64(bits: uint) int {
+    let value = unsafe { std.mem.transmute[uint, f64](bits) }
+    let methods = flags(value.is_normal(), value.is_subnormal())
+    let functions = flags(math.is_normal(value), math.is_subnormal(value))
+    if methods == functions { methods } else { -1 }
+}
+
+fn main() {
+    io.println("f32: ", normality32(0), normality32(1), normality32(0x00800000))
+    io.println("f64: ", normality64(0), normality64(1), normality64(0x0010000000000000))
+}

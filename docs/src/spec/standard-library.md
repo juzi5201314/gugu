@@ -1662,6 +1662,8 @@ fn panic(message: string) !
 
 `is_finite`、`is_infinite`、`is_nan` 返回 `bool`。前者匹配所有有限值（含正负零和次正规数），中者只匹配正负无穷，后者匹配所有 NaN 位型，不区分符号、载荷或是否为 quiet NaN。自由函数接收 `f64`；`f32` 与 `f64` 也提供同名固有方法，在各自的位宽上判断，不进行浮点运算。
 
+`is_normal` 和 `is_subnormal` 也是按原位宽判断的 `bool` 谓词，不进行浮点运算。正规数是非零的有限值，且其绝对值不小于该位宽的最小正正规数；次正规数是绝对值更小的非零有限值。正负零、正负无穷和所有 NaN 在两项中都返回 `false`。两者提供 `f64` 自由函数和 `f32`、`f64` 固有方法；`f32` 的次正规数不会因为转成 `f64` 后是正规数而被错误归类。
+
 `std.math` 只稳定机器整数和 IEEE `f32` / `f64` 的完整数值层。BigInt、Decimal、Rational、Complex 与 SIMD 是官方 Registry package，不进入 std。
 
 每个整数类型提供 checked、saturating 与 overflowing 的 add/sub/mul/div/rem/neg（无符号类型没有 neg），以及 rotate_left/right、leading/trailing_zeros、leading/trailing_ones、count_ones、count_zeros、swap_bytes、reverse_bits、min、max、clamp 和 radix parse/format。checked 运算失败返回 None；saturating 钳位到类型边界；overflowing 返回 `(wrapped_value, overflowed)`。运行时普通算术仍按[类型系统](types.md)的环绕规则。

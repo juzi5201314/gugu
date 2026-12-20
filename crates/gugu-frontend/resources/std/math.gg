@@ -358,6 +358,25 @@ pub fn is_infinite(value: f64) bool = magnitude_bits64(value) == 0x7ff0000000000
 /// 识别所有 NaN 位型，不区分符号或载荷。
 pub fn is_nan(value: f64) bool = std.runtime.math_kernel.is_nan(value)
 
+/// 排除零、次正规数、无穷和 NaN。
+pub fn is_normal(value: f64) bool {
+    let bits = magnitude_bits64(value)
+    bits >= 0x0010000000000000 && bits < 0x7ff0000000000000
+}
+/// 仅非零次正规数匹配，符号不影响结果。
+pub fn is_subnormal(value: f64) bool {
+    let bits = magnitude_bits64(value)
+    bits != 0 && bits < 0x0010000000000000
+}
+fn is_normal32(value: f32) bool {
+    let bits = magnitude_bits32(value)
+    bits >= 0x00800000 && bits < 0x7f800000
+}
+fn is_subnormal32(value: f32) bool {
+    let bits = magnitude_bits32(value)
+    bits != 0 && bits < 0x00800000
+}
+
 pub fn trunc(value: f64) f64 {
     let bits = float_bits(value)
     let exponent = int((bits >> 52) & 0x7ff) - 1023
@@ -469,6 +488,8 @@ comptime source {
             source += "pub fn is_finite(self) bool = magnitude_bits32(self) < 0x7f800000\n"
             source += "pub fn is_infinite(self) bool = magnitude_bits32(self) == 0x7f800000\n"
             source += "pub fn is_nan(self) bool = magnitude_bits32(self) > 0x7f800000\n"
+            source += "pub fn is_normal(self) bool = is_normal32(self)\n"
+            source += "pub fn is_subnormal(self) bool = is_subnormal32(self)\n"
             source += "pub fn fma(self, multiplier: Self, addend: Self) Self = std.runtime.math_fma.fma32(self, multiplier, addend)\n"
             source += "pub fn sqrt(self) Self = unsafe { std.mem.transmute[u32, f32](u32(square_root_bits(uint(std.mem.transmute[f32, u32](self)), 23, 8))) }\n"
             source += "pub fn parse(text: string) Result[Self, ParseFloatError] { match std.fmt_float.parse(text, 23, 8) { Some(bits) => Ok(unsafe { std.mem.transmute[u32, f32](u32(bits)) }), None => Err(ParseFloatError {}) } }\n"
@@ -476,6 +497,8 @@ comptime source {
             source += "pub fn is_finite(self) bool = is_finite(self)\n"
             source += "pub fn is_infinite(self) bool = is_infinite(self)\n"
             source += "pub fn is_nan(self) bool = is_nan(self)\n"
+            source += "pub fn is_normal(self) bool = is_normal(self)\n"
+            source += "pub fn is_subnormal(self) bool = is_subnormal(self)\n"
             source += "pub fn fma(self, multiplier: Self, addend: Self) Self = fma(self, multiplier, addend)\n"
             source += "pub fn sqrt(self) Self = sqrt(self)\n"
             source += "pub fn parse(text: string) Result[Self, ParseFloatError] { match std.fmt_float.parse(text, 52, 11) { Some(bits) => Ok(from_float_bits(bits)), None => Err(ParseFloatError {}) } }\n"
