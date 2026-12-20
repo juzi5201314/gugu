@@ -550,6 +550,48 @@ fn main() {
 
 `map_err` 保留 `Ok` 中的值，只在 `Err` 时调用 `label_copies_error`。份数无效时，`?` 直接从 `label` 返回包装后的错误，不再检查标题。份数有效时，标题错误仍能单独报告。试着删掉 `.map_err(label_copies_error)`、留下 `?`，检查时会收到 `E0041`，提示 `CopiesError` 与 `LabelError` 的类型不一致。若要改变的是成功值，用 `map`。失败出口的完整规则见[`Try` 接口](../spec/traits.md#try)。
 
+## 在 `match` 里先处理例外 {#prioritize-match-arms}
+
+取货单已取消时不安排货架。可取的订单先看是否需要冷藏，剩下的再按件数分到大件架或普通架。把下面的程序放到包的 `src/main.gg`，运行 `gugu run -q --offline`：
+
+```gugu
+//! 按取货单状态安排货架。
+use std.io
+
+enum PickupOrder {
+    Cancelled,
+    Ready { pieces: int, chilled: bool },
+}
+
+fn shelf(order: PickupOrder) string {
+    match order {
+        PickupOrder::Cancelled => "已取消",
+        PickupOrder::Ready { chilled: true, .. } => "冷藏柜",
+        PickupOrder::Ready { pieces, .. } if pieces > 2 => "大件架",
+        PickupOrder::Ready { .. } => "普通架",
+    }
+}
+
+fn main() {
+    io.println(shelf(PickupOrder::Cancelled))
+    io.println(shelf(PickupOrder::Ready { pieces: 4, chilled: true }))
+    io.println(shelf(PickupOrder::Ready { pieces: 4, chilled: false }))
+    io.println(shelf(PickupOrder::Ready { pieces: 2, chilled: false }))
+}
+```
+
+<!-- docs-example: output -->
+```text
+已取消
+冷藏柜
+大件架
+普通架
+```
+
+`Ready { chilled: true, .. }` 只检查 `chilled`，`..` 忽略未写出的字段。下一臂先匹配 `Ready` 并绑定 `pieces`，再检查 `if pieces > 2`。这个 `if` 叫守卫；为假时继续尝试下一臂。既需要冷藏又超过两件的订单符合两条规则，但冷藏臂在前，所以四件冷藏订单仍去冷藏柜。交换这两臂就会把它分到大件架。
+
+最后的 `Ready { .. }` 不带守卫，接住前两条规则都没选中的可取订单。删掉它试试：两件且不冷藏的订单就没有分支，`gugu check --offline` 会报 `E0042`。带这种运行时守卫的臂不计入穷尽性检查。这里用显式的 `Ready` 做兜底，而不是给整个 `match` 写 `_`；以后增加新订单状态时，编译器还会提示补上分支。规则见[模式](../spec/patterns.md)。
+
 ## 下一步
 
 - 值、句柄与所有权：[值、句柄与资源](values-handles.md)

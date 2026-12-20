@@ -90,6 +90,8 @@ fn demo(r: Result[int, string], x: int) {
 
 `match` 未穷尽时，`E0042` 指向被匹配的表达式。对布尔值、整数和字符，诊断给出一个仍需覆盖的值；对枚举或切片，可以指出仍有遗漏的构造器或长度。例如 `match flag { true => 1 }` 会提示补上 `false`。当某个构造器下只有部分载荷尚未覆盖时，提示不表示这个构造器的所有值都缺少分支。
 
+同一变体的优先匹配、带守卫的分类和兜底分支可见[取货单示例](../guide/getting-started.md#prioritize-match-arms)。
+
 ## `if let` / let 链 / `let-else`
 
 <!-- docs-example: parse -->

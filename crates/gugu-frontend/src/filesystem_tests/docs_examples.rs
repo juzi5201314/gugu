@@ -666,6 +666,9 @@ doc_example_groups! {
     guide_adapt_result_errors {
         "guide/getting-started.md": 12..=12;
     }
+    guide_prioritize_match_arms {
+        "guide/getting-started.md": 13..=13;
+    }
     guide_target_api_docs {
         "guide/deployment.md": 1..=1;
     }
