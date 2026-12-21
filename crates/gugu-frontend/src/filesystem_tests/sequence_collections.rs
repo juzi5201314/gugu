@@ -473,6 +473,15 @@ fn linked_list_ends_preserve_order_and_only_invalidate_removed_cursors() {
 }
 
 #[test]
+fn linked_list_contains_tests_snapshot_values_in_order() {
+    check_iterator_cases(
+        include_str!("fixtures/linked_list_contains.gg"),
+        &[("counted_queries", 1232), ("optional_membership", 1)],
+        &[],
+    );
+}
+
+#[test]
 fn linked_list_defaults_do_not_require_element_defaults_or_share_lists() {
     check_iterator_cases(
         include_str!("fixtures/linked_list_default.gg"),

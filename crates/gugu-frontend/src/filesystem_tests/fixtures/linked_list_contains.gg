@@ -1,0 +1,47 @@
+//! 链表成员查询按快照顺序比较，不改变节点或别名。
+use std.collections.{LinkedList}
+use std.io.{println}
+
+struct Reading { value: int, visited: &int }
+impl Eq for Reading {
+    fn eq(self: &Self, other: &Self) bool {
+        *self.visited = *self.visited * 10 + self.value
+        self.value == other.value
+    }
+}
+
+fn counted_queries() int {
+    let visited = 0
+    let list = LinkedList[Reading]::new()
+    let needle = Reading { value: 2, visited: &visited }
+    if list.contains(&needle) || visited != 0 { return -1 }
+    let first = list.push_back(Reading { value: 1, visited: &visited })
+    _ = list.push_back(needle)
+    _ = list.push_back(Reading { value: 3, visited: &visited })
+    _ = list.push_back(needle)
+    if !list.contains(&needle) || visited != 12 || list.len() != 4 { return -2 }
+    visited = 0
+    let missing = Reading { value: 4, visited: &visited }
+    if list.contains(&missing) || visited != 1232 { return -3 }
+    let Ok(original) = first.value() else { return -4 }
+    if original.value != 1 { return -5 }
+    visited
+}
+
+fn optional_membership() int {
+    let missing: Option[int] = None
+    let seven = Some(7)
+    let list = LinkedList[Option[int]]::new()
+    let alias = list
+    _ = list.push_back(missing)
+    _ = alias.push_back(seven)
+    if !alias.contains(&missing) || !list.contains(&seven) { return -1 }
+    let earlier = list.iter()
+    if alias.pop_front() != Some(None) || list.contains(&missing) || list.len() != 1 { return -2 }
+    if earlier.next() != Some(None) || earlier.next() != Some(seven) || earlier.next() != None { return -3 }
+    1
+}
+
+fn main() {
+    println(counted_queries(), ":", optional_membership())
+}

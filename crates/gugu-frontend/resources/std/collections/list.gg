@@ -234,6 +234,11 @@ impl[T] IntoIter for LinkedList[T] {
 impl[T] Default for LinkedList[T] {
     fn default() Self = Self::new()
 }
+impl[T: Eq] LinkedList[T] {
+    /// 按表头到表尾的快照比较，第一次相等时停止。
+    pub fn contains(self: &Self, value: &T) bool =
+        self.iter().any(fn(item: T) bool = item == *value)
+}
 impl[T: Clone] Clone for LinkedList[T] {
     fn clone(self: &Self) Self {
         // 在第一次调用元素的 clone 前保存原链表的元素顺序。
