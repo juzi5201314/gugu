@@ -49,9 +49,35 @@ fn walk(directory: &Path, root: &Path) -> BTreeMap<String, String> {
     files
 }
 
-fn is_fence(line: &str) -> bool {
+fn fence_marker(line: &str) -> Option<(u8, usize, &str)> {
     let trimmed = line.trim_start();
-    trimmed.starts_with("```") || trimmed.starts_with("~~~")
+    let marker = *trimmed.as_bytes().first()?;
+    if !matches!(marker, b'`' | b'~') {
+        return None;
+    }
+    let width = trimmed.bytes().take_while(|&byte| byte == marker).count();
+    (width >= 3).then(|| (marker, width, &trimmed[width..]))
+}
+
+/// 保留真实正文的物理行号；较短或另一种围栏仍然只是示例内容。
+fn prose_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    let mut open = None;
+    text.lines().enumerate().filter_map(move |(offset, line)| {
+        if let Some((marker, width, tail)) = fence_marker(line) {
+            if let Some((opened, minimum)) = open {
+                if marker == opened && width >= minimum && tail.trim_matches([' ', '\t']).is_empty()
+                {
+                    open = None;
+                }
+                return None;
+            }
+            if marker == b'~' || !tail.contains('`') {
+                open = Some((marker, width));
+                return None;
+            }
+        }
+        open.is_none().then_some((offset + 1, line))
+    })
 }
 
 /// 去掉行内代码，避免把 `` `chan[T](n)` `` 这类示例误当成链接。
@@ -138,25 +164,21 @@ struct PageIds {
     explicit: BTreeSet<String>,
 }
 
-fn page_ids(text: &str) -> PageIds {
-    let mut ids = PageIds::default();
-    let mut in_fence = false;
-    for line in text.lines() {
-        if is_fence(line) {
-            in_fence = !in_fence;
-            continue;
-        }
-        if in_fence {
-            continue;
-        }
-        let Some(rest) = line.strip_prefix('#') else {
-            continue;
-        };
+fn headings(text: &str) -> impl Iterator<Item = (usize, &str, Option<&str>)> {
+    prose_lines(text).filter_map(|(index, line)| {
+        let rest = line.strip_prefix('#')?;
         let heading = rest.trim_start_matches('#');
         if !heading.starts_with(' ') && !heading.starts_with('\t') {
-            continue;
+            return None;
         }
         let (body, explicit) = split_heading_attributes(heading.trim());
+        Some((index, body, explicit))
+    })
+}
+
+fn page_ids(text: &str) -> PageIds {
+    let mut ids = PageIds::default();
+    for (_, body, explicit) in headings(text) {
         match explicit {
             Some(id) => {
                 ids.all.insert(id.to_owned());
@@ -262,20 +284,12 @@ struct DocumentLink {
 fn document_links(sources: &BTreeMap<String, String>) -> Vec<DocumentLink> {
     let mut links = Vec::new();
     for (page, text) in sources {
-        let mut in_fence = false;
-        for (index, line) in text.lines().enumerate() {
-            if is_fence(line) {
-                in_fence = !in_fence;
-                continue;
-            }
-            if in_fence {
-                continue;
-            }
+        for (line_number, line) in prose_lines(text) {
             for target in link_targets(line) {
                 if let Some((destination, fragment)) = resolve(page, &target) {
                     links.push(DocumentLink {
                         page: page.clone(),
-                        line: index + 1,
+                        line: line_number,
                         target,
                         destination,
                         fragment,
@@ -287,15 +301,13 @@ fn document_links(sources: &BTreeMap<String, String>) -> Vec<DocumentLink> {
     links
 }
 
-#[test]
-fn every_document_link_resolves_to_a_heading() {
-    let sources = document_sources();
+fn unresolved_document_links(sources: &BTreeMap<String, String>) -> Vec<String> {
     let ids: BTreeMap<&str, PageIds> = sources
         .iter()
         .map(|(page, text)| (page.as_str(), page_ids(text)))
         .collect();
     let mut problems = Vec::new();
-    for link in document_links(&sources) {
+    for link in document_links(sources) {
         let Some(page) = ids.get(link.destination.as_str()) else {
             problems.push(format!(
                 "{}:{} 链接 `{}` 指向 docs/src 外的页面 `{}`",
@@ -310,6 +322,13 @@ fn every_document_link_resolves_to_a_heading() {
             ));
         }
     }
+    problems
+}
+
+#[test]
+fn every_document_link_resolves_to_a_heading() {
+    let sources = document_sources();
+    let problems = unresolved_document_links(&sources);
     assert!(
         problems.is_empty(),
         "文档链接失效 {} 条：\n{}",
@@ -355,28 +374,11 @@ fn explicit_anchors_are_unique_and_do_not_shadow_auto_ids() {
     let mut problems = Vec::new();
     for (page, text) in &sources {
         let mut seen: BTreeMap<String, usize> = BTreeMap::new();
-        let mut in_fence = false;
-        for (index, line) in text.lines().enumerate() {
-            if is_fence(line) {
-                in_fence = !in_fence;
-                continue;
-            }
-            if in_fence {
-                continue;
-            }
-            let Some(rest) = line.strip_prefix('#') else {
-                continue;
-            };
-            let heading = rest.trim_start_matches('#');
-            if !heading.starts_with(' ') && !heading.starts_with('\t') {
-                continue;
-            }
-            let (body, explicit) = split_heading_attributes(heading.trim());
+        for (line_number, body, explicit) in headings(text) {
             let id = explicit.map_or_else(|| auto_id(body), str::to_owned);
-            if let Some(previous) = seen.insert(id.clone(), index + 1) {
+            if let Some(previous) = seen.insert(id.clone(), line_number) {
                 problems.push(format!(
-                    "{page}:{} 与 {page}:{previous} 产生重复的标题 id `{id}`，mdBook 会静默输出重复锚点",
-                    index + 1
+                    "{page}:{line_number} 与 {page}:{previous} 产生重复的标题 id `{id}`，mdBook 会静默输出重复锚点"
                 ));
             }
         }
@@ -386,6 +388,66 @@ fn explicit_anchors_are_unique_and_do_not_shadow_auto_ids() {
         "标题 id 冲突 {} 处：\n{}",
         problems.len(),
         problems.join("\n")
+    );
+}
+
+#[test]
+fn nested_fences_keep_the_rest_of_the_page_visible_to_link_checks() {
+    const MARKDOWN: &str = r####"# 开头 {#intro}
+[开头](#intro)
+
+````markdown
+## 示例标题 {#example}
+```gugu
+## 行内示例伪标题 {#pseudocode}
+```
+[示例链接](not-a-page.md#shown)
+~~~~
+```` trailing-info
+## 仍在示例 {#still-code}
+`````
+## 真实中段 {#ready}
+[中段](#ready)
+
+~~~~
+~~~~ trailing-info
+## 波浪号示例 {#tilde-example}
+~~~
+[另一个示例](not-a-page.md#tilde)
+````
+~~~~~
+## 实际尾段 {#finish}
+[尾段](#finish)
+"####;
+    assert_eq!(
+        headings(MARKDOWN)
+            .map(|(line, _, explicit)| (line, explicit))
+            .collect::<Vec<_>>(),
+        [
+            (1, Some("intro")),
+            (14, Some("ready")),
+            (24, Some("finish"))
+        ]
+    );
+
+    let mut sources = BTreeMap::from([("chapter.md".to_owned(), MARKDOWN.to_owned())]);
+    let links = document_links(&sources);
+    assert_eq!(
+        links
+            .iter()
+            .map(|link| (link.line, link.fragment.as_str()))
+            .collect::<Vec<_>>(),
+        [(2, "intro"), (15, "ready"), (25, "finish")]
+    );
+    assert!(unresolved_document_links(&sources).is_empty());
+
+    sources
+        .get_mut("chapter.md")
+        .unwrap()
+        .push_str("[坏链接](#missing)\n");
+    assert_eq!(
+        unresolved_document_links(&sources),
+        ["chapter.md:26 链接 `#missing` 的锚点 `#missing` 在 `chapter.md` 中不存在"]
     );
 }
 
