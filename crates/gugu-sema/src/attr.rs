@@ -46,11 +46,13 @@ pub(super) fn validate_attributes(
     source: &str,
     source_map: &SourceMap,
     buffer: &mut TokenBuffer,
+    first_token: usize,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     let file = buffer.file.expect("属性校验需要源文件");
     let tokens = &mut buffer.tokens;
-    let mut index = 0;
+    // 词法扫描已经定位首个可能打开属性的记号，前面的普通记号无需重复遍历。
+    let mut index = first_token;
     while index < tokens.len() {
         if tokens[index].kind != TokenKind::Hash {
             index += 1;

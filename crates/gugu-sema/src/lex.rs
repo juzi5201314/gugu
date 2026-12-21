@@ -23,12 +23,15 @@ pub fn lex_in_expansion(
 ) -> Lexed {
     let mut lexer = Lexer::new(snapshot, source_map, file, expansion);
     lexer.scan_file();
-    validate_attributes(
-        lexer.source,
-        lexer.source_map,
-        &mut lexer.buffer,
-        &mut lexer.diagnostics,
-    );
+    if let Some(first_hash) = lexer.first_hash {
+        validate_attributes(
+            lexer.source,
+            lexer.source_map,
+            &mut lexer.buffer,
+            first_hash,
+            &mut lexer.diagnostics,
+        );
+    }
     Lexed {
         buffer: lexer.buffer,
         diagnostics: lexer.diagnostics,
@@ -44,6 +47,7 @@ struct Lexer<'a> {
     pos: usize,
     trivia_mark: u32,
     fstring_interp: u32,
+    first_hash: Option<usize>,
     buffer: TokenBuffer,
     diagnostics: Vec<Diagnostic>,
 }
@@ -66,6 +70,7 @@ impl<'a> Lexer<'a> {
             pos: 0,
             trivia_mark: 0,
             fstring_interp: 0,
+            first_hash: None,
             buffer: TokenBuffer {
                 file: Some(file),
                 tokens: Vec::with_capacity(cap),
@@ -183,6 +188,7 @@ impl<'a> Lexer<'a> {
             b'"' => self.scan_quoted_string(start, TokenKind::String, false, true),
             b'\'' => self.scan_char_literal(start, false),
             b'#' => {
+                self.first_hash.get_or_insert(self.buffer.tokens.len());
                 self.pos += 1;
                 self.push(TokenKind::Hash, start, self.pos, None);
             }
@@ -921,5 +927,67 @@ fn punct_pipe(bytes: &[u8]) -> (TokenKind, usize) {
         Some(b'|') => (TokenKind::OrOr, 2),
         Some(b'=') => (TokenKind::OrEq, 2),
         _ => (TokenKind::Or, 1),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn attribute_validation_skips_only_tokens_before_the_first_hash() {
+        for (source, hashes, errors) in [
+            ("", 0, 0),
+            (
+                r##"fn marker() string = "#[hidden]" // #![hidden]
+/* #[hidden] */"##,
+                0,
+                0,
+            ),
+            ("fn first() {}\n#[inline]\nfn second() {}\n", 1, 0),
+            ("#![deny(unused)]\n#[used]\nfn kept() {}\n", 2, 0),
+            (
+                "fn first() {}\n# #[unknown_attr_name]\n#[inline]\nfn second() {}\n",
+                3,
+                1,
+            ),
+            ("fn first() {}\n#[]\n#[inline", 2, 2),
+        ] {
+            let snapshot = SourceSnapshot::from_str("first-hash.gg", source).unwrap();
+            let map = SourceMap::new(vec![snapshot.clone()]).unwrap();
+            let file = map.file_id("first-hash.gg").unwrap();
+            let mut reference = Lexer::new(&snapshot, &map, file, ExpansionId::ROOT);
+            reference.scan_file();
+            let raw = &reference.buffer.tokens;
+            assert_eq!(
+                raw.iter()
+                    .filter(|token| token.kind == TokenKind::Hash)
+                    .count(),
+                hashes
+            );
+            assert_eq!(
+                reference.first_hash,
+                raw.iter().position(|token| token.kind == TokenKind::Hash)
+            );
+            validate_attributes(
+                reference.source,
+                &map,
+                &mut reference.buffer,
+                0,
+                &mut reference.diagnostics,
+            );
+            let actual = lex(&snapshot, &map, file);
+            assert_eq!(actual.diagnostics.len(), errors);
+            assert_eq!(actual.diagnostics, reference.diagnostics);
+            assert_eq!(actual.buffer.file, reference.buffer.file);
+            assert_eq!(actual.buffer.tokens, reference.buffer.tokens);
+            assert_eq!(actual.buffer.trivia, reference.buffer.trivia);
+            for symbol in actual.buffer.tokens.iter().filter_map(|token| token.symbol) {
+                assert_eq!(
+                    actual.buffer.intern.get_str(symbol),
+                    reference.buffer.intern.get_str(symbol)
+                );
+            }
+        }
     }
 }
