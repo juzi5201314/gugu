@@ -693,6 +693,9 @@ doc_example_groups! {
     guide_bounded_batch_count {
         "guide/getting-started.md": 21..=21;
     }
+    guide_split_setting_once {
+        "guide/getting-started.md": 22..=22;
+    }
     guide_target_api_docs {
         "guide/deployment.md": 1..=1;
     }

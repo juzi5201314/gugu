@@ -921,6 +921,45 @@ fn main() {
 
 `checked_add` 的结果是 `Option[u8]`。最后一批中两个实参都能用 `u8` 表示，但它们的和 256 不能，所以结果是 `None`。直接用 `+` 会环绕成 0，无法区分是没有登记件数还是超了上限。示例只显示这个值来作对照，不把它当作登记结果。如果需要拒绝而不是截到上限，就不要用 `saturating_add` 代替检查。整数方法的完整规则见[标准库规范](../spec/standard-library.md)。
 
+## 只在第一个等号处分开设置 {#split-setting-once}
+
+简易设置写成 `名称=值`。值里可以再有等号，也可以明确留空；没有分隔符则不是一条设置。把下面的程序保存到练习包的 `src/main.gg`，运行 `gugu run -q --offline`：
+
+```gugu
+//! 拆开一条设置，不丢失值里其余的等号。
+use std.io
+
+fn show(setting: string) {
+    match setting.split_once("=") {
+        Some((name, value)) => {
+            if name.is_empty() {
+                io.println("忽略: 缺少名称")
+            } else {
+                io.println(name, " -> [", value, "]")
+            }
+        }
+        None => io.println("忽略: 缺少等号"),
+    }
+}
+
+fn main() {
+    show("标题=季度=总结")
+    show("备注=")
+    show("备注")
+    show("=草案")
+}
+```
+
+<!-- docs-example: output -->
+```text
+标题 -> [季度=总结]
+备注 -> []
+忽略: 缺少等号
+忽略: 缺少名称
+```
+
+`split_once` 返回 `Option[(string, string)]`。`Some((name, value))` 同时取出两段：`备注=` 有分隔符，所以值是空字符串；只有 `备注` 才得到 `None`。空名称也是一次成功的拆分，由这个程序自己拒绝。除去第一个等号外，`split_once` 不会改写其余字符，也不会修剪空白。其它字符串操作见[可变 COW string](../spec/standard-library.md#mutable-cow-string)。
+
 ## 下一步
 
 - 值、句柄与所有权：[值、句柄与资源](values-handles.md)
