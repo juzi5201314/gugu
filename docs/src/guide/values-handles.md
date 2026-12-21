@@ -271,3 +271,48 @@ fn main() {
 - `saved` 不存引用，而是另存当时读出的整数 3。此后替换引用槽或修改 `stock` 都不会改变这条记录。
 
 要保留当时指向哪些对象，用迭代快照；要保留对象当时的数值，就在记录时把需要的值取出来。更多规则见[标准库：集合与 Hash](../spec/standard-library.md#collections-and-hash)。
+
+## 用元组返回两项库存统计 {#tuple-inventory-summary}
+
+库存变动用正数记入库、负数记出库。只遍历一次，就能得到库存净变化和入库笔数。返回类型 `(int, int)` 是一个元组：第一项是净变化，第二项是入库笔数。
+
+把下面的代码放到包的 `src/main.gg`，执行 `gugu run -q --offline`：
+
+```gugu
+//! 在一次遍历中计算库存净变化和入库笔数。
+use std.io
+
+fn summarize(changes: &[int]) (int, int) {
+    let net = 0
+    let additions = 0
+    for change in changes {
+        net += change
+        if change > 0 {
+            additions += 1
+        }
+    }
+    (net, additions)
+}
+
+fn main() {
+    let changes = [3, -1, 4]
+    let (net, additions) = summarize(&changes)
+    io.println("净变化: ", net)
+    io.println("入库笔数: ", additions)
+
+    let shipped = [-1, -2]
+    let (outbound_net, _) = summarize(&shipped)
+    io.println("只出库时的净变化: ", outbound_net)
+}
+```
+
+<!-- docs-example: output -->
+```text
+净变化: 6
+入库笔数: 2
+只出库时的净变化: -3
+```
+
+`let (net, additions)` 按位置给两项结果命名。如果只关心第一项，用 `_` 不绑定第二项；调用的仍是同一个函数，不必另外实现一套汇总逻辑。两项都是整数，调用方对结果的修改不会改变输入数组。
+
+这里结果只有两项，元组比较简洁。如果要在多处传递这组统计，或者以后要加更多同类型的结果，改用具名字段的结构体，读代码时就不用记位置顺序。更多解构写法见[模式](../spec/patterns.md)。
