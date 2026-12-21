@@ -101,6 +101,26 @@ opt-level = "size"
 
 此后不加 `-O` 或 `-Os` 会使用 `size`，显式给 `-O` 仍会覆盖为 `speed`。用 `gugu build --offline --format json --target-dir target/configured` 核对配置时，在 `build-finish` 事件的 `payload.image-plan.optimization-goal` 中能看到实际选中的档位。
 
+## 保留同一构建的原镜像与剥离镜像 {#strip-final-image}
+
+`-O` 和 `-Os` 决定编译时的优化档位；`--strip` 是最终镜像上的后处理，不会把当前档位切换为体积优先。如果要保留一份原镜像供检查，再单独准备要分发的镜像，请为两次构建指定不同的输出目录。剥离不会改变产物文件名。
+
+以[上一节的 build-modes 示例](#optimization-modes)为例，在 Linux x64 上进入同一个包，两次都选 `-O`，只为分发版本追加 `--strip`：
+
+```text
+gugu build --offline --target x86_64-linux -O --target-dir target/inspect
+gugu build --offline --target x86_64-linux -O --strip --target-dir target/deploy
+```
+
+直接执行刚写出的两个文件，避免用 `gugu run` 另行构建：
+
+```text
+./target/inspect/x86_64-linux/bin/build-modes
+./target/deploy/x86_64-linux/bin/build-modes
+```
+
+示例的两个程序都应打印 `结果: 42` 并正常退出。剥离只处理可移除的镜像元数据，不保证产物更小；已经没有可剥离条目的镜像甚至可能逐字节不变。分发前仍应在目标系统上直接运行实际产物并检查需要的功能。
+
 ## 可重现构建
 
 同一 CompilerIdentity 与输入产生语义等价且可重现的结果。建议发布流水线用：
