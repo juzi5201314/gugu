@@ -182,6 +182,8 @@ trait Ord {
 
 `std.cmp.Reverse[T]` 在 `T: Clone` 时实现 `Clone`。克隆恰好调用一次载荷的 `Clone`，用它返回的值构造新的反序包装，不比较载荷，也不要求 `Eq` 或 `Ord`。普通赋值仍按传值规则复制，不调用载荷的 `Clone`。
 
+`std.cmp.Reverse[T]` 在 `T: Debug` 时实现 `Debug`。它按单字段结构显示原始载荷，例如紧凑格式为 `Reverse { value: 3 }`；展开格式也保留类型名和 `value` 字段。每次显示把原始载荷交给它自己的 `Debug` 恰好一次，不要求载荷实现 `Print`、`Clone`、`Eq` 或 `Ord`。此实现不提供 `Print`，也不改变包装的比较语义。
+
 `Hash` 把值的语义字段馈送给调用方选择的 hasher；相等值必须产生相同输入。`Hasher` 与 `Formatter` 都是预导入的标准库名义类型，写入方法随 `std.hash` 与 `std.fmt` 提供。`Hasher::with_seed(uint)` 创建确定性 FoldHash-fast 状态；`write_int`、`write_uint`、`write_bool`、`write_char`、`write_str`、`write_bytes` 追加规范字节流，`finish() uint` 可重复读取且不封闭后续写入。具体编码见[标准库](standard-library.md#collections-and-hash)。用户 `impl Hash` 可调用这些方法，也可通过 `self.field.hash(hasher)` 递归馈送。
 
 ```text

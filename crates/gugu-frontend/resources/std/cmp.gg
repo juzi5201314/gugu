@@ -46,6 +46,11 @@ impl[T: Default] Default for Reverse[T] {
 impl[T: Clone] Clone for Reverse[T] {
     fn clone(self: &Self) Self = Self { value: Clone::clone(&self.value) }
 }
+impl[T: Debug] Debug for Reverse[T] {
+    fn debug(self: &Self, out: &Formatter) {
+        out.debug_struct("Reverse").field("value", &self.value).finish()
+    }
+}
 impl[T: Eq] Eq for Reverse[T] {
     fn eq(self: &Self, other: &Self) bool = Eq::eq(&self.value, &other.value)
 }

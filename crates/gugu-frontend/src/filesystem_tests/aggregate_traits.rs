@@ -64,6 +64,40 @@ fn reverse_default_requires_the_payload_to_implement_default() {
 }
 
 #[test]
+fn reverse_debug_formats_the_original_payload_once() {
+    let actual = printing::output(include_str!("fixtures/reverse_debug.gg"), &[]);
+    let text: Vec<_> = actual.into_iter().flat_map(|(_, bytes)| bytes).collect();
+    assert_eq!(
+        text,
+        b"Reverse { value: Tracked { label: \"paper\" } }\n\
+1\n\
+Reverse { value: Reverse { value: Tracked { label: \"paper\" } } }\n\
+2\n\
+Reverse {\n    value: 3,\n}\n"
+    );
+}
+
+#[test]
+fn reverse_debug_requires_the_payload_to_implement_debug() {
+    let source = "use std.cmp.{Reverse}\nstruct Missing {}\nfn main() {\n    let wrapped = Reverse[Missing]::new(Missing {})\n    let out = Formatter::new()\n    wrapped.debug(&out)\n}\n";
+    let compiled = Compiler::shared().compile_sema_for_test(CompileRequest::single_file(
+        "main.gg",
+        source,
+        TargetName::X86_64Linux,
+    ));
+    assert!(!compiled.is_success());
+    let errors = compiled.diagnostics().items();
+    assert!(
+        errors.iter().any(|error| {
+            error.code() == crate::DiagnosticCode::InvalidType
+                && error.message().contains("Missing")
+                && error.message().contains("Debug")
+        }),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn inferred_method_bounds_discard_only_impossible_receiver_heads() {
     let actual = printing::output(include_str!("fixtures/method_bound_heads.gg"), &[]);
     assert_eq!(actual, [(1, b"42:41:43:20\n".to_vec())]);

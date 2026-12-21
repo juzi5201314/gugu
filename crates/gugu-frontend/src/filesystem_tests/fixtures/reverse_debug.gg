@@ -1,0 +1,32 @@
+//! 反序包装保留自己的结构与载荷的调试显示。
+use std.cmp.{Reverse}
+use std.io.{println}
+
+struct Tracked { label: string, calls: &int }
+
+impl Debug for Tracked {
+    fn debug(self: &Self, out: &Formatter) {
+        *self.calls += 1
+        out.debug_struct("Tracked").field("label", &self.label).finish()
+    }
+}
+
+fn compact[T: Debug](value: &T) string {
+    let out = Formatter::new()
+    Debug::debug(value, &out)
+    out.finish()
+}
+
+fn main() {
+    let calls = 0
+    let original = Reverse[Tracked]::new(Tracked { label: "paper", calls: &calls })
+    println(compact(&original))
+    println(calls)
+
+    let nested = Reverse[Reverse[Tracked]]::new(original)
+    println(compact(&nested))
+    println(calls)
+
+    let number = Reverse[int]::new(3)
+    println(f"{number:#?}")
+}
