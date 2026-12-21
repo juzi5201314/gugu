@@ -205,6 +205,56 @@ fn normal_and_subnormal_classification_keeps_the_original_float_width() {
 }
 
 #[test]
+fn floating_sign_predicates_read_the_existing_bit_at_each_width() {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/float_sign_bits.gg"),
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    let mut harness = Harness::new(&compiled);
+    let mut memory = vec![0; 65536];
+    for magnitude in [0, 1, 0x3fc0_0000, 0x7f80_0000, 0x7fc0_0001] {
+        for sign in [0, 1u32 << 31] {
+            let bits = magnitude | sign;
+            let value = f32::from_bits(bits);
+            let flags =
+                u64::from(value.is_sign_positive()) | (u64::from(value.is_sign_negative()) << 1);
+            harness.reset_for_next_call(&mut memory);
+            assert_eq!(
+                harness.invoke("main.gg", "sign_flags32", &[u64::from(bits)], &mut memory),
+                [flags],
+                "{bits:08x}",
+            );
+        }
+    }
+    for magnitude in [
+        0,
+        1,
+        0x3ff8_0000_0000_0000,
+        0x7ff0_0000_0000_0000,
+        0x7ff8_0000_0000_0001,
+    ] {
+        for sign in [0, 1u64 << 63] {
+            let bits = magnitude | sign;
+            let value = f64::from_bits(bits);
+            let flags =
+                u64::from(value.is_sign_positive()) | (u64::from(value.is_sign_negative()) << 1);
+            harness.reset_for_next_call(&mut memory);
+            assert_eq!(
+                harness.invoke("main.gg", "sign_flags64", &[bits], &mut memory),
+                [flags | (flags << 2)],
+                "{bits:016x}",
+            );
+        }
+    }
+}
+
+#[test]
 fn floating_square_root_is_correctly_rounded_at_ieee_boundaries() {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",

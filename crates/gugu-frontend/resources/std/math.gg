@@ -342,15 +342,18 @@ pub const tau: f64 = 6.283185307179586476925286766559005768
 pub const sqrt2: f64 = 1.414213562373095048801688724209698079
 
 fn float_bits(value: f64) uint = unsafe { std.mem.transmute[f64, uint](value) }
+fn float_bits32(value: f32) u32 = unsafe { std.mem.transmute[f32, u32](value) }
 fn from_float_bits(value: uint) f64 = unsafe { std.mem.transmute[uint, f64](value) }
 fn float_abs(value: f64) f64 = from_float_bits(float_bits(value) & 0x7fffffffffffffff)
 pub fn copysign(value: f64, sign: f64) f64 = from_float_bits((float_bits(value) & 0x7fffffffffffffff) | (float_bits(sign) & 0x8000000000000000))
 // 分类只读 IEEE 位型，不做浮点运算，也不把 f32 扩宽。
 fn magnitude_bits64(value: f64) uint = float_bits(value) & 0x7fffffffffffffff
-fn magnitude_bits32(value: f32) u32 {
-    let bits = unsafe { std.mem.transmute[f32, u32](value) }
-    bits & 0x7fffffff
-}
+fn magnitude_bits32(value: f32) u32 = float_bits32(value) & 0x7fffffff
+/// 仅当符号位设置时返回 true，包括负零和负号 NaN。
+pub fn is_sign_negative(value: f64) bool = (float_bits(value) >> 63) != 0
+/// 仅当符号位未设置时返回 true，包括正零和正号 NaN。
+pub fn is_sign_positive(value: f64) bool = !is_sign_negative(value)
+fn is_sign_negative32(value: f32) bool = (float_bits32(value) >> 31) != 0
 /// 正负零和次正规数都属于有限值。
 pub fn is_finite(value: f64) bool = magnitude_bits64(value) < 0x7ff0000000000000
 /// 仅正无穷和负无穷返回 true。
@@ -485,6 +488,8 @@ comptime source {
         source += "pub fn hypot(self, other: Self) Self = " + ty + "(hypot(f64(self), f64(other)))\n"
         source += "pub fn atan2(self, other: Self) Self = " + ty + "(atan2(f64(self), f64(other)))\n"
         if ty == "f32" {
+            source += "pub fn is_sign_negative(self) bool = is_sign_negative32(self)\n"
+            source += "pub fn is_sign_positive(self) bool = !is_sign_negative32(self)\n"
             source += "pub fn is_finite(self) bool = magnitude_bits32(self) < 0x7f800000\n"
             source += "pub fn is_infinite(self) bool = magnitude_bits32(self) == 0x7f800000\n"
             source += "pub fn is_nan(self) bool = magnitude_bits32(self) > 0x7f800000\n"
@@ -494,6 +499,8 @@ comptime source {
             source += "pub fn sqrt(self) Self = unsafe { std.mem.transmute[u32, f32](u32(square_root_bits(uint(std.mem.transmute[f32, u32](self)), 23, 8))) }\n"
             source += "pub fn parse(text: string) Result[Self, ParseFloatError] { match std.fmt_float.parse(text, 23, 8) { Some(bits) => Ok(unsafe { std.mem.transmute[u32, f32](u32(bits)) }), None => Err(ParseFloatError {}) } }\n"
         } else {
+            source += "pub fn is_sign_negative(self) bool = is_sign_negative(self)\n"
+            source += "pub fn is_sign_positive(self) bool = is_sign_positive(self)\n"
             source += "pub fn is_finite(self) bool = is_finite(self)\n"
             source += "pub fn is_infinite(self) bool = is_infinite(self)\n"
             source += "pub fn is_nan(self) bool = is_nan(self)\n"
