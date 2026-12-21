@@ -259,6 +259,8 @@ enum Option[T] {
 
 `Meters(3)` 构造；`m.0` 读写内部值（可见性与字段相同：默认私有，`pub` 打开）。`type Meters = int` 仍是透明别名，不能单独 `impl`；`type Foo = impl Trait` 是不透明别名。名义包装用 newtype。`#[repr(transparent)]` 见本章「布局与 size_of」。
 
+用两个单字段结构体区分内层数字类型相同的参数，见[线路号和站点号示例](../guide/values-handles.md#separate-route-and-stop-ids)。
+
 枚举是标签联合。`match` 必须穷尽。编译器可以做 niche 压缩；`#[repr(C)]` / `#[repr(u8)]` 关掉压缩供 FFI。
 
 `Result` 与 `Option` 在预导入中。`?` 的操作数必须实现内建 `Try`（见 [接口](traits.md)）。标准库的 `Result` 与 `Option` 实现 `Try`；用户类型实现了 `Try` 就能用 `?`，没有其它重载入口。`?` **没有**错误类型的隐式转换：出口处（`try` 块或函数返回类型）的 `Try::Error` 必须与操作数相同。

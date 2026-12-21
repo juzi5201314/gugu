@@ -402,3 +402,38 @@ fn main() {
 ```
 
 编号还不在表里时，`and_modify` 不调用函数，`or_insert(1)` 放入 1。已有编号时，`and_modify` 把旧计数加一并写回，`or_insert(1)` 保留更新后的值，返回它的副本。这个副本不是表中计数的引用。`register` 按值接收的是 `BTreeMap` 句柄，仍操作调用方的同一张表，所以最后能看到所有登记。Entry 的完整规则见[集合与 Hash](../spec/standard-library.md#collections-and-hash)。
+
+## 让线路号和站点号不能传反 {#separate-route-and-stop-ids}
+
+一条线路和一个站点都可能编号为 7，但两者不能互换。如果函数的两个参数都写成 `int`，顺序传反也能通过检查。分别用两个单字段结构体，就能让参数类型表达编号的用途。
+
+把下面的程序放到练习包的 `src/main.gg`，运行 `gugu run -q --offline`：
+
+```gugu
+//! 数字相同，线路号和站点号仍是不同类型。
+use std.io
+
+type Number = int
+struct RouteId(Number)
+struct StopId(Number)
+
+fn show_stop(route: RouteId, stop: StopId) {
+    let RouteId(route_number) = route
+    let StopId(stop_number) = stop
+    io.println("线路 ", route_number, " / 站点 ", stop_number)
+}
+
+fn main() {
+    let number: Number = 7
+    let route = RouteId(number)
+    let stop = StopId(number)
+    show_stop(route, stop)
+}
+```
+
+<!-- docs-example: output -->
+```text
+线路 7 / 站点 7
+```
+
+`type Number = int` 只是给 `int` 起别名；真正区分两类编号的是 `struct RouteId(Number)` 和 `struct StopId(Number)`。`RouteId(number)` 显式构造线路号，`let RouteId(route_number) = route` 则在需要显示时取出内部数字。试着把调用改成 `show_stop(stop, route)`：`gugu check --offline` 会因参数类型不匹配而失败，编译器不会因为内部数字相同就接受。规则见[类型系统](../spec/types.md)。

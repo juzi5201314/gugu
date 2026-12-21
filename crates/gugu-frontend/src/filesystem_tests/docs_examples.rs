@@ -732,6 +732,9 @@ doc_example_groups! {
     guide_count_arrivals_by_window {
         "guide/values-handles.md": 10..=10;
     }
+    guide_separate_route_and_stop_ids {
+        "guide/values-handles.md": 11..=11;
+    }
     reference_cheatsheet {
         "reference/syntax-cheatsheet.md": 1..=3;
     }
