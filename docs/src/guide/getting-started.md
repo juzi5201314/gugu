@@ -1055,6 +1055,51 @@ fn main() {
 
 更多写法见[接口、实现与特化：约束](../spec/traits.md#trait-bounds)。
 
+## 用闭包保留各自的取号状态 {#separate-ticket-counters}
+
+自取从 100 号开始，配送从 500 号开始。两个入口需要分别取号；自取服务和前台则要共用一条序列。用一个创建函数返回闭包：每次创建有自己的下一个号码，把同一个取号函数赋给另一个变量则继续使用原来的号码。
+
+把下面的程序保存为练习包的 `src/main.gg`，运行 `gugu run -q --offline`：
+
+```gugu
+//! 分别创建两个取号函数，并共享其中一个。
+use std.io
+
+fn make_ticket_counter(first: int) fn() int {
+    let next = first
+    return fn() int {
+        let number = next
+        next += 1
+        number
+    }
+}
+
+fn main() {
+    let pickup = make_ticket_counter(100)
+    let delivery = make_ticket_counter(500)
+    let pickup_desk = pickup
+
+    io.println("自取: ", pickup())
+    io.println("配送: ", delivery())
+    io.println("自取前台: ", pickup_desk())
+    io.println("自取: ", pickup())
+    io.println("配送: ", delivery())
+}
+```
+
+<!-- docs-example: output -->
+```text
+自取: 100
+配送: 500
+自取前台: 101
+自取: 102
+配送: 501
+```
+
+`make_ticket_counter` 返回一个不接收参数、每次返回一个 `int` 的函数值。闭包读写它捕获的 `next`，所以创建函数返回后也能接着取号。两次调用 `make_ticket_counter` 各自创建一个 `next`；`let pickup_desk = pickup` 没有再次创建闭包，而是复制同一个函数句柄。前台取走 101 后，自取的下一号是 102，配送仍继续到 501。
+
+更多规则见[函数与闭包：捕获语义](../spec/functions.md#capture-semantics)。
+
 ## 下一步
 
 - 值、句柄与所有权：[值、句柄与资源](values-handles.md)
