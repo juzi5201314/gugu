@@ -1272,6 +1272,53 @@ fn main() {
 
 `raw` 不是完全不处理反斜杠：`\"` 写出一个双引号，`\\` 写出一个反斜杠，所以上面的标签行只显示一个结尾的反斜杠。`raw"""..."""` 允许正文包含单个双引号，源码中的实际换行也留在结果中。若需要把变量的值填进花括号，改用 `f"..."`，不要期待 `raw` 自动替换它。完整规则见[字符串与字节](../spec/lexical.md#string-literals)。
 
+## 把负坐标划进固定宽度的区块 {#tile-negative-coordinates}
+
+将一行网格每 4 格分成一个区块：区块 0 包含坐标 0 到 3，区块 -1 包含 -4 到 -1。格内偏移从 0 数到 3。整数除法向零截断，所以直接把负坐标的商和余数当作区块号和格内偏移，可能得到负偏移。
+
+把下面的程序保存为练习包的 `src/main.gg`，运行 `gugu run -q --offline`：
+
+```gugu
+//! 把一维坐标换成区块号和格内偏移。
+use std.io
+
+fn locate(x: int) (int, int) {
+    let width = 4
+    let block = x / width
+    let cell = x % width
+    if cell < 0 {
+        return (block - 1, cell + width)
+    }
+    (block, cell)
+}
+
+fn show(x: int) {
+    let (block, cell) = locate(x)
+    io.println(x, " -> 区块 ", block, ", 格 ", cell)
+}
+
+fn main() {
+    io.println("直接使用 / 和 %: ", -5 / 4, ", ", -5 % 4)
+    show(-5)
+    show(-4)
+    show(-1)
+    show(0)
+    show(5)
+}
+```
+
+<!-- docs-example: output -->
+```text
+直接使用 / 和 %: -1, -1
+-5 -> 区块 -2, 格 3
+-4 -> 区块 -1, 格 0
+-1 -> 区块 -1, 格 3
+0 -> 区块 0, 格 0
+5 -> 区块 1, 格 1
+```
+
+对 `-5`，直接相除得到 `(-1, -1)`，表示从区块 -1 的起点再往左一格。退到区块 -2，并把余数加上宽度 4，就得到合法的偏移 3；`-4` 正好落在区块边界上，余数为 0，不需要调整。转换后 `x = block * 4 + cell`，且 `0 ≤ cell < 4`。这是正宽度网格的分组办法，不改变 [整数除法与余数](../spec/types.md#integer-quotient-remainder) 的规则。
+
 ## 下一步
 
 - 值、句柄与所有权：[值、句柄与资源](values-handles.md)

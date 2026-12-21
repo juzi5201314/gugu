@@ -720,6 +720,9 @@ doc_example_groups! {
     guide_raw_display_templates {
         "guide/getting-started.md": 30..=30;
     }
+    guide_tile_negative_coordinates {
+        "guide/getting-started.md": 31..=31;
+    }
     guide_target_api_docs {
         "guide/deployment.md": 1..=1;
     }
