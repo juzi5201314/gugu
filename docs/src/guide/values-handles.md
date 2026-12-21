@@ -316,3 +316,50 @@ fn main() {
 `let (net, additions)` 按位置给两项结果命名。如果只关心第一项，用 `_` 不绑定第二项；调用的仍是同一个函数，不必另外实现一套汇总逻辑。两项都是整数，调用方对结果的修改不会改变输入数组。
 
 这里结果只有两项，元组比较简洁。如果要在多处传递这组统计，或者以后要加更多同类型的结果，改用具名字段的结构体，读代码时就不用记位置顺序。更多解构写法见[模式](../spec/patterns.md)。
+
+## 让方法返回预览或更新原值 {#method-receiver-copy}
+
+想看看画布换个宽度会是什么样，不必先改当前画布。用按值接收者 `self: Self` 生成预览；确定要修改时，再调用用引用接收者 `self: &Self` 的方法。
+
+把下面的程序放到包的 `src/main.gg`，运行 `gugu run -q --offline`：
+
+```gugu
+//! 区分尺寸预览与更新当前画布。
+use std.io
+
+struct Canvas {
+    width: int
+    height: int
+}
+
+impl Canvas {
+    fn with_width(self: Self, width: int) Self {
+        Self { width: width, height: self.height }
+    }
+
+    fn set_width(self: &Self, width: int) {
+        self.width = width
+    }
+}
+
+fn main() {
+    let canvas = Canvas { width: 80, height: 24 }
+    let preview = canvas.with_width(120)
+    io.println("创建预览后: ", canvas.width, " / ", preview.width)
+
+    canvas.set_width(90)
+    io.println("点调用后: ", canvas.width)
+
+    Canvas::set_width(&canvas, 100)
+    io.println("显式传引用后: ", canvas.width, " / ", preview.width)
+}
+```
+
+<!-- docs-example: output -->
+```text
+创建预览后: 80 / 120
+点调用后: 90
+显式传引用后: 100 / 120
+```
+
+这个结构体只有整数，按值传给 `with_width` 的画布是独立副本，当前画布不会被改动。点调用 `canvas.set_width(90)` 会为引用接收者自动取得 `&canvas`。写成 `Canvas::set_width` 时，接收者改为显式的第一个实参，因此要写出 `&canvas`。两种写法都更新原画布，不影响已经得到的预览。详见[函数与闭包](../spec/functions.md)。

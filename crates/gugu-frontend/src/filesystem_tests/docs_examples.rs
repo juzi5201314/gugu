@@ -714,6 +714,9 @@ doc_example_groups! {
     guide_tuple_inventory_summary {
         "guide/values-handles.md": 8..=8;
     }
+    guide_method_receiver_copy {
+        "guide/values-handles.md": 9..=9;
+    }
     reference_cheatsheet {
         "reference/syntax-cheatsheet.md": 1..=3;
     }
