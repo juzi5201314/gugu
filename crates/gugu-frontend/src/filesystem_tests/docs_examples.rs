@@ -708,6 +708,9 @@ doc_example_groups! {
     guide_summarize_lap_slices {
         "guide/getting-started.md": 26..=26;
     }
+    guide_fixed_width_byte_bit_order {
+        "guide/getting-started.md": 27..=27;
+    }
     guide_target_api_docs {
         "guide/deployment.md": 1..=1;
     }

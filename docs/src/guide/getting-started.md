@@ -1143,6 +1143,37 @@ fn main() {
 
 `[]` 匹配空切片；`[only]` 只匹配恰好一项。最后一个模式至少要有两项，`first` 和 `last` 分别取当前视图的首尾，`middle @ ..` 则绑定两者之间的切片。两圈时中间是空切片，总和为 0；四圈时只加中间的 60 和 59，不把首尾算进去。更多写法见[模式语法](../spec/patterns.md#pattern-syntax)。
 
+## 区分交换字节与反转位 {#fixed-width-byte-bit-order}
+
+读到一个由两个字节组成的记录标记时，可以用十六进制看看交换前后的差别。先用 `u16` 固定为 16 位：同一个数若选用更宽的类型，反转所覆盖的位也更多。
+
+把下面的程序保存到练习包的 `src/main.gg`，运行 `gugu run -q --offline`：
+
+```gugu
+//! 在同一个 16 位标记上比较交换字节与反转全部位。
+use std.io
+
+fn main() {
+    let tag: u16 = 0x1234
+    let swapped = tag.swap_bytes()
+    let reversed = tag.reverse_bits()
+    let bytes_back = swapped.swap_bytes()
+    let bits_back = reversed.reverse_bits()
+    io.println(f"原标记: {tag:04x}")
+    io.println(f"交换字节: {swapped:04x}，反转位: {reversed:04x}")
+    io.println(f"再做一遍: {bytes_back:04x} / {bits_back:04x}")
+}
+```
+
+<!-- docs-example: output -->
+```text
+原标记: 1234
+交换字节: 3412，反转位: 2c48
+再做一遍: 1234 / 1234
+```
+
+`1234` 由 `12` 和 `34` 两个字节组成。`swap_bytes()` 只交换它们，所以得到 `3412`。如果把 16 个二进制位全部倒过来，两个字节内部的位也会反转，`reverse_bits()` 因而得到 `2c48`。两种方法都返回新的 `u16`，同一操作再做一次就还原标记。格式说明 `04x` 只把数值显示为至少四位的十六进制，不会重新排列位，也不读写文件。相关规则见[类型系统](../spec/types.md)。
+
 ## 下一步
 
 - 值、句柄与所有权：[值、句柄与资源](values-handles.md)
