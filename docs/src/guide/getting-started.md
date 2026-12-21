@@ -766,6 +766,53 @@ fn main() {
 
 `normalize` 返回一个字符串，不改写原值。这里 `query` 与 `query_key` 仍因字节不同而不相等；用 `saved_key` 和 `query_key` 比较才能匹配。NFC 只归一化规范等价的形式，不做大小写折叠，所以 `CAFÉ` 仍是不同的键。完整规则见[字符串规范](../spec/standard-library.md#mutable-cow-string)。
 
+## 只在未填写时使用默认预设 {#optional-preset-transpose}
+
+报表的篇幅预设可以不填。没填时出 4 页；填了 `brief` 或 `full` 时用指定的页数；填错时应报告错误，而不是悄悄按缺省处理。
+
+程序先用 `map` 把可选文本变为 `Option[Result[int, string]]`。这样，没有填写仍然是 `None`，而填写但不合法是 `Some(Err(...))`。调用 `transpose()` 得到 `Result[Option[int], string]`，就可以用 `?` 先处理错误，再给缺失值设默认。
+
+把下面的代码放到包的 `src/main.gg`，执行 `gugu run -q --offline`：
+
+```gugu
+//! 区分缺失、有效和无效的报表预设。
+use std.io
+
+fn page_count(preset: Option[string]) Result[int, string] {
+    let checked = preset.map(fn(name: string) Result[int, string] {
+        if name == "brief" { return Ok(2) }
+        if name == "full" { return Ok(8) }
+        Err("未知预设")
+    })
+    let pages = checked.transpose()?
+    Ok(pages.unwrap_or(4))
+}
+
+fn print_pages(preset: Option[string]) {
+    match page_count(preset) {
+        Ok(pages) => io.println("页数: ", pages),
+        Err(reason) => io.println("配置错误: ", reason),
+    }
+}
+
+fn main() {
+    print_pages(None)
+    print_pages(Some("brief"))
+    print_pages(Some("full"))
+    print_pages(Some("other"))
+}
+```
+
+<!-- docs-example: output -->
+```text
+页数: 4
+页数: 2
+页数: 8
+配置错误: 未知预设
+```
+
+`None` 转成 `Ok(None)`，所以可以继续使用默认页数；`Some(Ok(2))` 转成 `Ok(Some(2))`，保留指定值；`Some(Err(...))` 则转成 `Err(...)`，在取默认值之前就由 `?` 返回。
+
 ## 下一步
 
 - 值、句柄与所有权：[值、句柄与资源](values-handles.md)

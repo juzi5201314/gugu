@@ -681,6 +681,9 @@ doc_example_groups! {
     guide_nfc_label_lookup {
         "guide/getting-started.md": 17..=17;
     }
+    guide_optional_preset_transpose {
+        "guide/getting-started.md": 18..=18;
+    }
     guide_target_api_docs {
         "guide/deployment.md": 1..=1;
     }
