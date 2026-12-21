@@ -82,8 +82,8 @@ pub struct TargetCondition {
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum CfgExpr {
-    Atom(String),
-    KeyValue(String, String),
+    Atom(&'static str),
+    KeyValue(&'static str, String),
     All(Vec<CfgExpr>),
     Any(Vec<CfgExpr>),
     Not(Box<CfgExpr>),
@@ -143,18 +143,18 @@ impl<'src> CfgParser<'src> {
         if self.consume('=') {
             self.skip_space();
             let value = self.parse_string()?;
-            if !matches!(
-                name.as_str(),
-                "target"
-                    | "target_arch"
-                    | "target_os"
-                    | "target_env"
-                    | "target_family"
-                    | "target_pointer_width"
-            ) {
-                return Err(format!("未知 target cfg 名称 `{name}`"));
-            }
-            return Ok(CfgExpr::KeyValue(name, value));
+            let key = [
+                "target",
+                "target_arch",
+                "target_os",
+                "target_env",
+                "target_family",
+                "target_pointer_width",
+            ]
+            .into_iter()
+            .find(|key| *key == name)
+            .ok_or_else(|| format!("未知 target cfg 名称 `{name}`"))?;
+            return Ok(CfgExpr::KeyValue(key, value.to_owned()));
         }
         if self.consume('(') {
             let mut args = Vec::new();
@@ -172,7 +172,7 @@ impl<'src> CfgParser<'src> {
                     return Err("target cfg 参数之间需要逗号".to_owned());
                 }
             }
-            return match name.as_str() {
+            return match name {
                 "all" => Ok(CfgExpr::All(args)),
                 "any" => Ok(CfgExpr::Any(args)),
                 "not" if args.len() == 1 => Ok(CfgExpr::Not(Box::new(
@@ -182,13 +182,14 @@ impl<'src> CfgParser<'src> {
                 _ => Err(format!("未知 target cfg 函数 `{name}`")),
             };
         }
-        if name == "true" || name == "false" {
-            return Ok(CfgExpr::Atom(name));
+        match name {
+            "true" => Ok(CfgExpr::Atom("true")),
+            "false" => Ok(CfgExpr::Atom("false")),
+            _ => Err(format!("target cfg 原子 `{name}` 不受支持")),
         }
-        Err(format!("target cfg 原子 `{name}` 不受支持"))
     }
 
-    fn parse_name(&mut self) -> Result<String, String> {
+    fn parse_name(&mut self) -> Result<&'src str, String> {
         let start = self.offset;
         while self
             .input
@@ -201,10 +202,10 @@ impl<'src> CfgParser<'src> {
         if self.offset == start {
             return Err("target cfg 缺少名称".to_owned());
         }
-        Ok(self.input[start..self.offset].to_owned())
+        Ok(&self.input[start..self.offset])
     }
 
-    fn parse_string(&mut self) -> Result<String, String> {
+    fn parse_string(&mut self) -> Result<&'src str, String> {
         if !self.consume('"') {
             return Err("target cfg 值必须是双引号字符串".to_owned());
         }
@@ -220,7 +221,7 @@ impl<'src> CfgParser<'src> {
         if self.offset == self.input.len() {
             return Err("target cfg 字符串缺少结束引号".to_owned());
         }
-        let value = self.input[start..self.offset].to_owned();
+        let value = &self.input[start..self.offset];
         self.offset += 1;
         Ok(value)
     }
@@ -253,7 +254,7 @@ impl<'src> CfgParser<'src> {
 impl CfgExpr {
     fn matches(&self, target: &str) -> bool {
         match self {
-            Self::Atom(value) => value == "true",
+            Self::Atom(value) => *value == "true",
             Self::KeyValue(key, value) => cfg_value(key, target) == value,
             Self::All(values) => values.iter().all(|value| value.matches(target)),
             Self::Any(values) => values.iter().any(|value| value.matches(target)),

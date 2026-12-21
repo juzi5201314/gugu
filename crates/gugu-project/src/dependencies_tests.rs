@@ -452,6 +452,49 @@ fn target_conditions_only_activate_matching_target() {
 }
 
 #[test]
+fn manifest_cfg_preserves_nested_conditions_and_errors() {
+    let input = r#"  cfg(all(true, not(false,), any(target = "aarch64-linux", target_env = "msvc"), target_pointer_width = "64",))  "#;
+    let condition = TargetCondition::parse(input).unwrap();
+    assert_eq!(condition.expression(), input.trim());
+    assert_eq!(condition.to_string(), input.trim());
+    assert!(condition.matches("aarch64-linux"));
+    assert!(condition.matches("x86_64-windows"));
+    assert!(!condition.matches("x86_64-linux"));
+    assert!(!condition.matches("aarch64-macos"));
+
+    assert!(
+        TargetCondition::parse("cfg(all())")
+            .unwrap()
+            .matches("x86_64-linux")
+    );
+    assert!(
+        !TargetCondition::parse("cfg(any())")
+            .unwrap()
+            .matches("x86_64-linux")
+    );
+    assert_eq!(
+        TargetCondition::parse("cfg(not(true, false))").unwrap_err(),
+        "target cfg not 只能有一个参数"
+    );
+    assert_eq!(
+        TargetCondition::parse(r#"cfg(unknown = "linux")"#).unwrap_err(),
+        "未知 target cfg 名称 `unknown`"
+    );
+    assert_eq!(
+        TargetCondition::parse("cfg(unknown = linux)").unwrap_err(),
+        "target cfg 值必须是双引号字符串"
+    );
+    assert_eq!(
+        TargetCondition::parse(r#"cfg(target_os = "视窗")"#).unwrap_err(),
+        "target cfg 字符串只允许 ASCII 且不允许转义"
+    );
+    assert_eq!(
+        TargetCondition::parse("cfg(all(true false))").unwrap_err(),
+        "target cfg 参数之间需要逗号"
+    );
+}
+
+#[test]
 fn resolves_path_registry_alias_features_and_domains_deterministically() {
     let root = TempDir::new().expect("tempdir");
     let app = package(

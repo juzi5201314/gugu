@@ -187,6 +187,8 @@ workspace 共享根目录的 `gugu.lock` 和 `target/`。在根执行命令时�
 
 清单条件用 `target_os` 和 `target_arch` 匹配操作系统和架构；Gugu 源码中的 `#[cfg]` 则写 `os` 和 `arch`。例如清单写 `[target.'cfg(target_os = "windows")'.dependencies]`。两个本地依赖的示例见[按目标选择本地依赖](../guide/package-build.md#target-local-dependencies)。
 
+清单条件可使用 `true`、`false`，也可用 `all(...)`、`any(...)` 和 `not(...)` 组合。空 `all()` 为真，空 `any()` 为假，`not` 必须恰好接收一个条件。等值匹配只接受 `target`、`target_arch`、`target_os`、`target_env`、`target_family` 和 `target_pointer_width`；值必须是双引号包围的 ASCII 字符串，不支持转义。
+
 `target`、`build.target`、各条件对应的条目及其中的依赖表，以及 `build.dependencies`，一旦声明就必须是 TOML 表。空表合法；字符串、数组等不能当作空表跳过。检查清单结构时不按当前平台过滤条件，错误指出对应的完整字段路径，并在更新锁文件前报告。
 
 依赖表中的 `package`、`registry`、`path`、`git`、`rev`、`branch`、`tag` 应为字符串；`default-features`、`optional`、`workspace` 应为布尔值；`features` 应为字符串数组。类型错误必须定位到依赖名和字段，不得当作字段缺失而改选 registry 或套用默认值。继承时也检查根条目，不能通过成员覆盖掩盖类型错误。
