@@ -711,6 +711,9 @@ doc_example_groups! {
     guide_fixed_width_byte_bit_order {
         "guide/getting-started.md": 27..=27;
     }
+    guide_choose_case_comparison {
+        "guide/getting-started.md": 28..=28;
+    }
     guide_target_api_docs {
         "guide/deployment.md": 1..=1;
     }

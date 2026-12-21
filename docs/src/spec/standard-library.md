@@ -296,7 +296,7 @@ fn normalize(self: &Self, form: NormalizationForm) string
 
 `string.is_ascii()` 与 `Bytes.is_ascii()` 只检查当前视图：所有字节都小于 128 时返回 `true`，空视图也返回 `true`。NUL 和 DEL 都属于 ASCII；原始字节不要求是合法 UTF-8。检查最多线性扫描一次，遇到首个非 ASCII 字节即可返回，无须分配或复制内容。
 
-`string.eq_ignore_ascii_case(other)` 和 `Bytes.eq_ignore_ascii_case(other)` 比较两个同类视图。只有 ASCII 的 `A` 到 `Z` 与对应的小写字母可互换，其余字节必须相同。例如 `"茶A"` 与 `"茶a"` 相等，`"É"` 与 `"é"` 不相等，`"ß"` 与 `"SS"` 也不相等。比较不分配转换后的副本，不要求 `Bytes` 是合法 UTF-8。需要 Unicode 大小写折叠时，请对字符串使用 `case_fold()`。
+`string.eq_ignore_ascii_case(other)` 和 `Bytes.eq_ignore_ascii_case(other)` 比较两个同类视图。只有 ASCII 的 `A` 到 `Z` 与对应的小写字母可互换，其余字节必须相同。例如 `"茶A"` 与 `"茶a"` 相等，`"É"` 与 `"é"` 不相等，`"ß"` 与 `"SS"` 也不相等。比较不分配转换后的副本，不要求 `Bytes` 是合法 UTF-8。需要 Unicode 大小写折叠时，请对字符串使用 `case_fold()`。 [大小写比较示例](../guide/getting-started.md#choose-case-comparison)演示两种方法的适用场景。
 
 `is_char_boundary(i)` 在常数时间内判断 `i` 能否作为当前字符串的 UTF-8 切片端点。0 和 `len()` 均为合法端点；负数、超过长度的偏移和落在续字节上的位置均返回 `false`，不触发 panic。
 
@@ -472,7 +472,7 @@ fn split_to(self: &Self, length: int) Bytes
 
 ByteBuffer 是高吞吐 I/O 缓冲；`Vec[byte]` 仍是通用共享身份集合。从可写 `&[byte]` 或 Vec 构造 Bytes 必须复制，从 ByteBuffer freeze 则不复制。
 
-## Unicode 文本
+## Unicode 文本 {#unicode-text}
 
 `std.text` 随工具链携带完整 Unicode 数据：UTF-8/UTF-16 编解码、Unicode scalar 属性、完整大小写、case folding、NFC/NFD/NFKC/NFKD normalization，以及 extended grapheme、word 与 line segmentation。正则表达式不因此进入 std。
 

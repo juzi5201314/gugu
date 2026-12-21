@@ -1174,6 +1174,40 @@ fn main() {
 
 `1234` 由 `12` 和 `34` 两个字节组成。`swap_bytes()` 只交换它们，所以得到 `3412`。如果把 16 个二进制位全部倒过来，两个字节内部的位也会反转，`reverse_bits()` 因而得到 `2c48`。两种方法都返回新的 `u16`，同一操作再做一次就还原标记。格式说明 `04x` 只把数值显示为至少四位的十六进制，不会重新排列位，也不读写文件。相关规则见[类型系统](../spec/types.md)。
 
+## 按文本用途选择大小写比较 {#choose-case-comparison}
+
+已知只使用 ASCII 字母的选项名，可以用 `eq_ignore_ascii_case` 对比，避免先构造小写副本。若标签面向用户，且产品需要忽略 Unicode 大小写，则对比较的两边使用 `case_fold()`，另外保留原文用于显示。
+
+把下面的程序保存为练习包的 `src/main.gg`，运行 `gugu run -q --offline`：
+
+```gugu
+//! 分别比较 ASCII 选项和可展示的 Unicode 标签。
+use std.io
+
+fn main() {
+    let flag = "VERBOSE"
+    let displayed = "Fußweg"
+    let query = "FUSSWEG"
+
+    io.println("ASCII 选项: ", flag.eq_ignore_ascii_case("verbose"))
+    io.println("ASCII 标签: ", displayed.eq_ignore_ascii_case(query))
+    io.println("小写结果: ", displayed.to_lowercase(), " / ", query.to_lowercase())
+    io.println("折叠键相同: ", displayed.case_fold() == query.case_fold())
+    io.println("显示标签: ", displayed)
+}
+```
+
+<!-- docs-example: output -->
+```text
+ASCII 选项: true
+ASCII 标签: false
+小写结果: fußweg / fussweg
+折叠键相同: true
+显示标签: Fußweg
+```
+
+`eq_ignore_ascii_case` 只忽略 ASCII 字母的大小写，因此不把 `ß` 和 `SS` 当作相同。转小写也不能替代折叠：两个小写结果仍然不同，但默认 Unicode 折叠会把 `ß` 映射为 `ss`，比较键因而相同。`case_fold()` 不改原文，也不做 Unicode 规范化或按某种语言排序。详见 [Unicode 文本](../spec/standard-library.md#unicode-text)。
+
 ## 下一步
 
 - 值、句柄与所有权：[值、句柄与资源](values-handles.md)
