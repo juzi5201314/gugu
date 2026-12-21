@@ -835,6 +835,8 @@ LinkedList 的节点是具有稳定 GC 身份且不复用代际的对象。`List
 
 `LinkedList[T]::from_slice(values: &[T]) -> LinkedList[T]` 创建一条独立链表。`extend_from_slice(values: &[T])` 在现有链表尾部按源切片顺序追加，与依次 `push_back` 一致。两者都按元素的传值规则复制，不保留切片的源槽，也不要求元素实现 `Clone`、`Default` 或比较。元素本身为 `None` 时仍占一个节点。空切片构造空表或不修改现有链表；追加后长度不能用 `int` 表示时在插入前 panic。追加对别名可见，不使已有游标失效，也不改变先前迭代快照。
 
+`LinkedList[T]::from_fn(n: int, make: F) -> LinkedList[T]` 要求 `F: Fn(int) T`。每次创建独立的新链表，从表头到表尾按下标 `0..n` 依次且恰好各调用一次 `make`，按传值规则尾插结果。即使元素本身为 `None`，也保留为一个节点。不要求元素实现 `Clone`、`Default` 或比较。n 为零时返回空表，不调用 `make`；n 为负数时在调用 `make` 之前 panic。
+
 当 `T: Clone` 时，`LinkedList[T].clone()` 先捕获调用时的元素快照，再从首到尾对每个元素调用一次 `clone`，按原顺序存入一条独立链表。添加或删除副本中的节点不会改变原链表或使原游标失效。元素自身的复制行为由各自的 `Clone` 定义；普通链表赋值仍只复制共享句柄。克隆空表也会创建独立的空表。
 
 `LinkedList[T]` 实现 `Default`。`LinkedList[T]::default()` 与 `new()` 一样，每次创建独立的空链表，不构造元素，也不要求 `T: Default`。默认构造数组时，各槽的空链表也彼此独立；普通赋值仍只复制共享句柄。

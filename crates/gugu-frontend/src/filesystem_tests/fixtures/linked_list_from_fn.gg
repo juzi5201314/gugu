@@ -1,0 +1,50 @@
+//! 按下标生成链表；缺失载荷也占一个节点。
+use std.collections.{LinkedList}
+use std.io.{println}
+
+struct Reading { value: int }
+
+fn ordered() int {
+    let order = 0
+    let list = LinkedList[Reading]::from_fn(3, fn(index: int) Reading {
+        order = order * 10 + index + 1
+        Reading { value: index + 10 }
+    })
+    if list.len() != 3 { return -1 }
+    let Some(first) = list.pop_front() else { return -2 }
+    let Some(last) = list.pop_back() else { return -3 }
+    let Some(middle) = list.pop_front() else { return -4 }
+    if first.value != 10 || middle.value != 11 || last.value != 12 || !list.is_empty() { return -5 }
+    order
+}
+
+fn empty_and_optional() int {
+    let calls = 0
+    let make = fn(index: int) Option[int] {
+        calls += 1
+        if index == 0 { None } else { Some(index) }
+    }
+    let empty = LinkedList[Option[int]]::from_fn(0, make)
+    let other = LinkedList[Option[int]]::from_fn(0, make)
+    if calls != 0 || !empty.is_empty() || !other.is_empty() { return -1 }
+    _ = empty.push_back(Some(9))
+    if !other.is_empty() { return -2 }
+
+    let values = LinkedList[Option[int]]::from_fn(3, make)
+    if values.len() != 3 || values.pop_front() != Some(None) || values.back() != Some(Some(2)) {
+        return -3
+    }
+    calls
+}
+
+#[used]
+fn negative() {
+    _ = LinkedList[int]::from_fn(-1, fn(index: int) int {
+        _ = index
+        panic("generator ran with negative length")
+    })
+}
+
+fn main() {
+    println(ordered(), ":", empty_and_optional())
+}

@@ -65,6 +65,13 @@ impl[T] LinkedList[T] {
         list.extend_from_slice(values)
         list
     }
+    /// 按从表头到表尾的下标顺序生成节点值。
+    pub fn from_fn[F: Fn(int) T](n: int, make: F) Self {
+        if n < 0 { panic("negative from_fn length") }
+        let list = Self::new()
+        for index in 0..n { _ = list.push_back(make(index)) }
+        list
+    }
     pub fn len(self: &Self) int = self.state.length
     pub fn is_empty(self: &Self) bool = self.len() == 0
     /// 反转链表的链接，不更换节点或使已有游标失效。

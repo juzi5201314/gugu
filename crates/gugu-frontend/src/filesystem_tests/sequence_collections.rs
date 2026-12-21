@@ -491,6 +491,15 @@ fn linked_list_slice_methods_copy_values_and_keep_nodes_and_snapshots() {
 }
 
 #[test]
+fn linked_list_from_fn_builds_nodes_in_index_order_without_element_traits() {
+    check_iterator_cases(
+        include_str!("fixtures/linked_list_from_fn.gg"),
+        &[("ordered", 123), ("empty_and_optional", 3)],
+        &[("negative", "negative from_fn length")],
+    );
+}
+
+#[test]
 fn reversing_linked_list_keeps_node_identity_and_old_snapshots() {
     check_iterator_cases(
         include_str!("fixtures/linked_list_reverse.gg"),
