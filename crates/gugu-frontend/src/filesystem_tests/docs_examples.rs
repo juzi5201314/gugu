@@ -684,6 +684,9 @@ doc_example_groups! {
     guide_optional_preset_transpose {
         "guide/getting-started.md": 18..=18;
     }
+    guide_separate_data_and_notices {
+        "guide/getting-started.md": 19..=19;
+    }
     guide_target_api_docs {
         "guide/deployment.md": 1..=1;
     }

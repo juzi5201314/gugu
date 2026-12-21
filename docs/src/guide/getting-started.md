@@ -813,6 +813,45 @@ fn main() {
 
 `None` 转成 `Ok(None)`，所以可以继续使用默认页数；`Some(Ok(2))` 转成 `Ok(Some(2))`，保留指定值；`Some(Err(...))` 则转成 `Err(...)`，在取默认值之前就由 `?` 返回。
 
+## 分开保存程序数据和运行提示 {#separate-data-and-notices}
+
+命令行程序的结果往往要交给下一步处理。用 `io.println` 把数据写到标准输出，用 `io.eprintln` 把给人看的提示写到标准错误。就算程序在两行数据之间打印提示，提示也不必进入数据文件。
+
+把下面的程序保存到练习包的 `src/main.gg`：
+
+```gugu
+//! 数据和预览提示写入不同的流。
+use std.io
+
+fn main() {
+    io.println("sku,count")
+    io.eprintln("提示: 这是库存预览")
+    io.println("paper,3")
+}
+```
+
+在包根目录使用 Bash 或兼容的 shell 运行。这里的重定向由 shell 执行，不是 Gugu 语法：
+
+```text
+gugu run -q --offline > preview.csv 2> preview.log
+```
+
+`preview.csv` 只保存标准输出，可直接作为本例的 CSV 数据：
+
+<!-- docs-example: output -->
+```text
+sku,count
+paper,3
+```
+
+`preview.log` 保存标准错误。本例成功运行时内容是：
+
+```text
+提示: 这是库存预览
+```
+
+`-q` 让工具链少输出构建过程，不会隐藏程序自己写的提示。此次运行的退出码仍是 0：写标准错误不等于运行失败。脚本要判断成功与否，应检查退出码，而不是日志文件是否为空。
+
 ## 下一步
 
 - 值、句柄与所有权：[值、句柄与资源](values-handles.md)
