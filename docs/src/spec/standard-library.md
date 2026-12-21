@@ -1689,6 +1689,8 @@ fn panic(message: string) !
 
 `ParseIntError` 按变体判等，`ParseFloatError` 没有附加信息，任意两个该类型的值相等。整数解析和进制格式化的结果可以直接比较，例如 `u8::parse("256", 10) == Err(ParseIntError::Overflow)`。浮点错误本身可比较，但 `f32` 与 `f64` 不实现 `Eq`，因此浮点解析的整个 `Result` 仍不能用 `==` 比较。
 
+在更新有限宽度的计数前，用 `checked_add` 区分恰好达到上界与无法表示的结果，见[批次登记示例](../guide/getting-started.md#bounded-batch-count)。
+
 `checked_mul` 依据数学乘积能否由返回类型精确表示判断溢出，不以环绕后的低位为准。例如令 `w = u128(1) << 64`，`(w + 1).checked_mul(w - 1)` 恰好得到 `Some(~u128(0))`，而 `w.overflowing_mul(w)` 返回 `(0, true)`。
 
 非零除数下，有符号商向零截断，余数为零或与被除数同号。例如 `int(-19).checked_div(4)` 得到 `Some(-4)`，对应的 `checked_rem(4)` 得到 `Some(-3)`。

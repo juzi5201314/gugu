@@ -890,6 +890,37 @@ fn main() {
 
 `rule: fn(int) int` 表示规则接收一个 `int`，返回一个 `int`。传入 `bulk_discount` 时不加括号：传的是函数本身，`invoice` 算出小计后才调用它。只用一次的半价规则可以直接写成没有名字的 `fn(subtotal: int) int = …`；它和具名函数在这里使用相同的参数类型。类型 `fn(int) int` 不写参数名，具体函数的参数表才写 `subtotal`。更多写法见[函数与闭包](../spec/functions.md)。
 
+## 在计数溢出时拒绝新增批次 {#bounded-batch-count}
+
+登记表用一个 `u8` 字段记录件数，最多能存 255。新批次加进去之前先检查和能不能表示：刚好达到 255 可以登记，超过才拒绝。把下面的程序保存到练习包的 `src/main.gg`，运行 `gugu run -q --offline`：
+
+```gugu
+//! 区分刚好达到计数上限和溢出。
+use std.io
+
+fn show_batch(current: u8, added: u8) {
+    match current.checked_add(added) {
+        Some(count) => io.println("接受，登记数: ", count),
+        None => io.println("拒绝；直接相加会得到: ", current + added),
+    }
+}
+
+fn main() {
+    show_batch(240, 7)
+    show_batch(250, 5)
+    show_batch(250, 6)
+}
+```
+
+<!-- docs-example: output -->
+```text
+接受，登记数: 247
+接受，登记数: 255
+拒绝；直接相加会得到: 0
+```
+
+`checked_add` 的结果是 `Option[u8]`。最后一批中两个实参都能用 `u8` 表示，但它们的和 256 不能，所以结果是 `None`。直接用 `+` 会环绕成 0，无法区分是没有登记件数还是超了上限。示例只显示这个值来作对照，不把它当作登记结果。如果需要拒绝而不是截到上限，就不要用 `saturating_add` 代替检查。整数方法的完整规则见[标准库规范](../spec/standard-library.md)。
+
 ## 下一步
 
 - 值、句柄与所有权：[值、句柄与资源](values-handles.md)
