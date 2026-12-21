@@ -363,3 +363,42 @@ fn main() {
 ```
 
 这个结构体只有整数，按值传给 `with_width` 的画布是独立副本，当前画布不会被改动。点调用 `canvas.set_width(90)` 会为引用接收者自动取得 `&canvas`。写成 `Canvas::set_width` 时，接收者改为显式的第一个实参，因此要写出 `&canvas`。两种写法都更新原画布，不影响已经得到的预览。详见[函数与闭包](../spec/functions.md)。
+
+## 按窗口登记到访次数 {#count-arrivals-by-window}
+
+每次到访都提供窗口编号。首次到访时登记为 1，之后在同一个编号上递增。用 `BTreeMap` 保存计数，报表就会按窗口编号排序，不用按登记顺序整理。
+
+把下面的程序放到练习包的 `src/main.gg`，运行 `gugu run -q --offline`：
+
+```gugu
+//! 初次登记和已有计数共用一条 Entry 链。
+use std.collections.{BTreeMap}
+use std.io
+
+fn register(counts: BTreeMap[int, int], window: int) int {
+    counts.entry(window).and_modify(fn(previous: int) int = previous + 1).or_insert(1)
+}
+
+fn main() {
+    let counts = BTreeMap[int, int]::new()
+    io.println("5 号首次: ", register(counts, 5))
+    _ = register(counts, 2)
+    io.println("5 号再次: ", register(counts, 5))
+    _ = register(counts, 5)
+    _ = register(counts, 2)
+
+    for (window, count) in counts {
+        io.println(window, " 号合计: ", count)
+    }
+}
+```
+
+<!-- docs-example: output -->
+```text
+5 号首次: 1
+5 号再次: 2
+2 号合计: 2
+5 号合计: 3
+```
+
+编号还不在表里时，`and_modify` 不调用函数，`or_insert(1)` 放入 1。已有编号时，`and_modify` 把旧计数加一并写回，`or_insert(1)` 保留更新后的值，返回它的副本。这个副本不是表中计数的引用。`register` 按值接收的是 `BTreeMap` 句柄，仍操作调用方的同一张表，所以最后能看到所有登记。Entry 的完整规则见[集合与 Hash](../spec/standard-library.md#collections-and-hash)。

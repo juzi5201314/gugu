@@ -729,6 +729,9 @@ doc_example_groups! {
     guide_method_receiver_copy {
         "guide/values-handles.md": 9..=9;
     }
+    guide_count_arrivals_by_window {
+        "guide/values-handles.md": 10..=10;
+    }
     reference_cheatsheet {
         "reference/syntax-cheatsheet.md": 1..=3;
     }
