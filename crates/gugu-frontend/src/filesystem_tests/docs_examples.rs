@@ -705,6 +705,9 @@ doc_example_groups! {
     guide_separate_ticket_counters {
         "guide/getting-started.md": 25..=25;
     }
+    guide_summarize_lap_slices {
+        "guide/getting-started.md": 26..=26;
+    }
     guide_target_api_docs {
         "guide/deployment.md": 1..=1;
     }

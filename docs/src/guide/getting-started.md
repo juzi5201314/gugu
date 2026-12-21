@@ -1100,6 +1100,49 @@ fn main() {
 
 更多规则见[函数与闭包：捕获语义](../spec/functions.md#capture-semantics)。
 
+## 用切片模式拆出首尾和中间 {#summarize-lap-slices}
+
+记录跑步每圈用时后，想分别显示第一圈、最后一圈和中间各圈的用时总和。记录可能还没有开始，也可能只有一圈。用同一个 `match` 按实际长度处理，不用先计算最后一项的下标。
+
+把下面的程序保存到练习包的 `src/main.gg`，运行 `gugu run -q --offline`：
+
+```gugu
+//! 按实际圈数区分空记录、单圈和有首尾的记录。
+use std.io
+
+fn summarize_laps(laps: &[int]) {
+    match laps {
+        [] => io.println("暂无圈速"),
+        [only] => io.println("单圈: ", only, " 秒"),
+        [first, middle @ .., last] => {
+            let total = 0
+            for seconds in middle {
+                total += seconds
+            }
+            io.println("首尾: ", first, " / ", last, " 秒；中间合计: ", total, " 秒")
+        }
+    }
+}
+
+fn main() {
+    let times = [62, 60, 59, 64]
+    summarize_laps(times[..0])
+    summarize_laps(times[..1])
+    summarize_laps(times[..2])
+    summarize_laps(times[..])
+}
+```
+
+<!-- docs-example: output -->
+```text
+暂无圈速
+单圈: 62 秒
+首尾: 62 / 60 秒；中间合计: 0 秒
+首尾: 62 / 64 秒；中间合计: 119 秒
+```
+
+`[]` 匹配空切片；`[only]` 只匹配恰好一项。最后一个模式至少要有两项，`first` 和 `last` 分别取当前视图的首尾，`middle @ ..` 则绑定两者之间的切片。两圈时中间是空切片，总和为 0；四圈时只加中间的 60 和 59，不把首尾算进去。更多写法见[模式语法](../spec/patterns.md#pattern-syntax)。
+
 ## 下一步
 
 - 值、句柄与所有权：[值、句柄与资源](values-handles.md)
