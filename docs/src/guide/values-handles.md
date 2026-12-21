@@ -437,3 +437,51 @@ fn main() {
 ```
 
 `type Number = int` 只是给 `int` 起别名；真正区分两类编号的是 `struct RouteId(Number)` 和 `struct StopId(Number)`。`RouteId(number)` 显式构造线路号，`let RouteId(route_number) = route` 则在需要显示时取出内部数字。试着把调用改成 `show_stop(stop, route)`：`gugu check --offline` 会因参数类型不匹配而失败，编译器不会因为内部数字相同就接受。规则见[类型系统](../spec/types.md)。
+
+## 按取货顺序登记库存 {#stock-field-evaluation-order}
+
+登记一次取货，要记住取货前的数量、实际取走的数量和取货后的余量。结构体声明可以把常用字段放在前面；构造记录时，仍可以按实际发生的顺序写出三项。
+
+把下面的程序保存到练习包的 `src/main.gg`，运行 `gugu run -q --offline`：
+
+```gugu
+//! 从同一个库存槽记录取货前后的数值。
+use std.io
+
+struct StockChange {
+    picked: int
+    after: int
+    before: int
+}
+
+fn pick(stock: &int, amount: int) int {
+    *stock -= amount
+    amount
+}
+
+fn main() {
+    let stock = 7
+    let change = StockChange {
+        before: stock,
+        picked: pick(&stock, 3),
+        after: stock,
+    }
+
+    io.println("取货前: ", change.before)
+    io.println("取走: ", change.picked)
+    io.println("取货后: ", change.after)
+    io.println("柜台余量: ", stock)
+}
+```
+
+<!-- docs-example: output -->
+```text
+取货前: 7
+取走: 3
+取货后: 4
+柜台余量: 4
+```
+
+构造式先读取 `before: stock`，把当时的 7 保留下来。接着 `pick(&stock, 3)` 扣减库存一次，并把返回的 3 放进 `picked`。最后，`after: stock` 读到更新后的 4。字段名决定保存到哪里，字段值表达式的书写顺序决定何时求值；`StockChange` 中的声明顺序不会把这三步重新排列。
+
+如果读取和修改的先后不够显眼，可以先分别写出 `before`、`picked`、`after` 三个局部变量，再用 `StockChange { before, picked, after }` 组装记录。更多规则见[求值顺序](../spec/expressions.md#evaluation-order)。

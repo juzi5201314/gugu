@@ -744,6 +744,9 @@ doc_example_groups! {
     guide_separate_route_and_stop_ids {
         "guide/values-handles.md": 11..=11;
     }
+    guide_stock_field_evaluation_order {
+        "guide/values-handles.md": 12..=12;
+    }
     reference_cheatsheet {
         "reference/syntax-cheatsheet.md": 1..=3;
     }
