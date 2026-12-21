@@ -1208,6 +1208,38 @@ ASCII 标签: false
 
 `eq_ignore_ascii_case` 只忽略 ASCII 字母的大小写，因此不把 `ß` 和 `SS` 当作相同。转小写也不能替代折叠：两个小写结果仍然不同，但默认 Unicode 折叠会把 `ß` 映射为 `ss`，比较键因而相同。`case_fold()` 不改原文，也不做 Unicode 规范化或按某种语言排序。详见 [Unicode 文本](../spec/standard-library.md#unicode-text)。
 
+## 校准值相减时保留低位 {#fma-calibration}
+
+若先乘一个系数、再扣掉一个接近的基准，最终想要的可能正是乘积低位的一点差值。下面用 `f32` 对照先存下乘积再相加，以及用 `fma` 只对最后的结果舍入一次。
+
+把下面的程序保存为练习包的 `src/main.gg`，运行 `gugu run -q --offline`：
+
+```gugu
+//! 比较 f32 校准计算的两种舍入方式。
+use std.io
+
+fn main() {
+    let scale: f32 = 4097.0
+    let bias: f32 = -16785408.0
+    let product = scale * scale
+    let separate = product + bias
+    let fused = scale.fma(scale, bias)
+
+    io.println("乘法舍入后: ", product)
+    io.println("分别计算: ", separate)
+    io.println("一次舍入: ", fused)
+}
+```
+
+<!-- docs-example: output -->
+```text
+乘法舍入后: 16785408
+分别计算: 0
+一次舍入: 1
+```
+
+`4097 × 4097` 精确等于 16,785,409，但两个相邻的 `f32` 只能表示 16,785,408 和 16,785,410。乘积正好居中，按取偶规则先舍入到 16,785,408，再加负的基准就得到 0。`scale.fma(scale, bias)` 对乘加的精确结果 1 只舍入一次，所以保留了这个差值。若规则要求先把乘积单独舍入，就应保留两步。自由函数 `std.math.fma` 使用 `f64`；要保持 `f32`，用这里的方法写法。见[机器数值与数学](../spec/standard-library.md#machine-math)。
+
 ## 下一步
 
 - 值、句柄与所有权：[值、句柄与资源](values-handles.md)

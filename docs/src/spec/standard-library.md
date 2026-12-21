@@ -1668,9 +1668,9 @@ fn panic(message: string) !
 
 运行时 trace 通过 stderr 输出 `gugu-runtime-trace-v1` 逐行 JSON；报告和回溯的环境变量、字段及 fatal 分类见[运行时与运维语义](runtime.md)。
 
-## 机器数值与数学
+## 机器数值与数学 {#machine-math}
 
-数学自由函数位于 `std.math`，浮点函数接受并返回 `f64`；`f32` 与 `f64` 同时提供对应固有方法，方法保持接收者的浮点宽度。`fma(x, y, z)` 与 `x.fma(y, z)` 只对精确的 `x * y + z` 作一次 nearest ties-even 舍入，包括溢出相消与次正规结果；它们不等同于分别舍入乘法和加法。
+数学自由函数位于 `std.math`，浮点函数接受并返回 `f64`；`f32` 与 `f64` 同时提供对应固有方法，方法保持接收者的浮点宽度。`fma(x, y, z)` 与 `x.fma(y, z)` 只对精确的 `x * y + z` 作一次 nearest ties-even 舍入，包括溢出相消与次正规结果；它们不等同于分别舍入乘法和加法。 [校准差值示例](../guide/getting-started.md#fma-calibration)对照了两个等价实数表达式在 `f32` 中的不同结果。
 
 `is_finite`、`is_infinite`、`is_nan` 返回 `bool`。前者匹配所有有限值（含正负零和次正规数），中者只匹配正负无穷，后者匹配所有 NaN 位型，不区分符号、载荷或是否为 quiet NaN。自由函数接收 `f64`；`f32` 与 `f64` 也提供同名固有方法，在各自的位宽上判断，不进行浮点运算。
 

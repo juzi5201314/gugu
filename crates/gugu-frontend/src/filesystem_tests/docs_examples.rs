@@ -714,6 +714,9 @@ doc_example_groups! {
     guide_choose_case_comparison {
         "guide/getting-started.md": 28..=28;
     }
+    guide_fma_calibration {
+        "guide/getting-started.md": 29..=29;
+    }
     guide_target_api_docs {
         "guide/deployment.md": 1..=1;
     }
