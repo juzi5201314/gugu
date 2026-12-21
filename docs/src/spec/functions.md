@@ -94,6 +94,8 @@ fn demo() {
 
 具名函数可以强制成 `fn(T) U`（环境为空）。闭包字面量在需要 `fn(T) U` 的上下文里同样强制：生成胖指针。
 
+两者作为同一种函数参数使用的完整程序见[计价规则示例](../guide/getting-started.md#invoice-callback)。
+
 擦除句柄的机器表示固定为 `code` 与 `environment` 两个车道。无捕获具名函数的环境为空，捕获闭包保留已经构造好的环境；擦除不能重新读取创建者的局部变量。`code` 指向 compiler 生成的 checked 适配入口，它接收环境车道并按目标的实际签名转发：无捕获目标不接收环境参数，捕获目标接收原环境。直接调用、程序入口、async body 与 runtime glue 的既有 ABI 不因函数取址而改变。
 
 ## 泛型 callable

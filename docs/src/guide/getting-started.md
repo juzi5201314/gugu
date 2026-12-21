@@ -852,6 +852,44 @@ paper,3
 
 `-q` 让工具链少输出构建过程，不会隐藏程序自己写的提示。此次运行的退出码仍是 0：写标准错误不等于运行失败。脚本要判断成功与否，应检查退出码，而不是日志文件是否为空。
 
+## 把计价规则传给同一个函数 {#invoice-callback}
+
+每本练习册 12 元。先按本数计算小计，再根据所选规则得到应付金额。只写一次小计计算，把随场景变化的规则作为函数参数。把下面的程序放到练习包的 `src/main.gg`，运行 `gugu run -q --offline`：
+
+```gugu
+//! 给同一个账单函数传入不同的计价规则。
+use std.io
+
+fn invoice(copies: int, rule: fn(int) int) int = rule(copies * 12)
+
+fn no_discount(subtotal: int) int = subtotal
+
+fn bulk_discount(subtotal: int) int {
+    if subtotal >= 60 {
+        subtotal - 10
+    } else {
+        subtotal
+    }
+}
+
+fn main() {
+    io.println("五本原价: ", invoice(5, no_discount))
+    io.println("四本满减: ", invoice(4, bulk_discount))
+    io.println("五本满减: ", invoice(5, bulk_discount))
+    io.println("五本半价: ", invoice(5, fn(subtotal: int) int = subtotal / 2))
+}
+```
+
+<!-- docs-example: output -->
+```text
+五本原价: 60
+四本满减: 48
+五本满减: 50
+五本半价: 30
+```
+
+`rule: fn(int) int` 表示规则接收一个 `int`，返回一个 `int`。传入 `bulk_discount` 时不加括号：传的是函数本身，`invoice` 算出小计后才调用它。只用一次的半价规则可以直接写成没有名字的 `fn(subtotal: int) int = …`；它和具名函数在这里使用相同的参数类型。类型 `fn(int) int` 不写参数名，具体函数的参数表才写 `subtotal`。更多写法见[函数与闭包](../spec/functions.md)。
+
 ## 下一步
 
 - 值、句柄与所有权：[值、句柄与资源](values-handles.md)

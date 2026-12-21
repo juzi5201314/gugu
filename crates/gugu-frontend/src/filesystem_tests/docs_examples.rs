@@ -687,6 +687,9 @@ doc_example_groups! {
     guide_separate_data_and_notices {
         "guide/getting-started.md": 19..=19;
     }
+    guide_invoice_callback {
+        "guide/getting-started.md": 20..=20;
+    }
     guide_target_api_docs {
         "guide/deployment.md": 1..=1;
     }
