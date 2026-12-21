@@ -884,6 +884,84 @@ fn featureless_dependencies_keep_transitive_edges_and_cycle_checks() {
 }
 
 #[test]
+fn local_diamond_merges_features_and_keeps_both_incoming_edges() {
+    let root = TempDir::new().unwrap();
+    let app = package(
+        &root,
+        "app",
+        r#"[package]
+name = "app"
+[dependencies]
+left = { path = "../left", default-features = false }
+right = { path = "../right", default-features = false }
+"#,
+        &[("src/lib.gg", "")],
+    );
+    for (parent, alias, feature) in [
+        ("left", "left_shared", "alpha"),
+        ("right", "right_shared", "beta"),
+    ] {
+        let manifest = format!(
+            "[package]\nname = \"{parent}\"\n[dependencies]\n{alias} = {{ package = \"shared\", path = \"../shared\", features = [\"{feature}\"], default-features = false }}\n"
+        );
+        package(&root, parent, &manifest, &[("src/lib.gg", "")]);
+    }
+    package(
+        &root,
+        "shared",
+        "[package]\nname = \"shared\"\n[features]\nalpha = []\nbeta = []\n",
+        &[("src/lib.gg", "")],
+    );
+    std::fs::write(
+        root.path().join("gugu.toml"),
+        "[workspace]\nmembers = [\"app\", \"left\", \"right\", \"shared\"]\n",
+    )
+    .unwrap();
+
+    let project = Project::discover(&app).unwrap();
+    let graph = project
+        .resolve_dependencies(ResolveOptions {
+            roots: vec!["app".to_owned()],
+            ..ResolveOptions::default()
+        })
+        .unwrap();
+    let graph = LockGraph::from_toml(&graph.to_toml().unwrap()).unwrap();
+    assert_eq!(
+        graph
+            .packages
+            .iter()
+            .map(|pkg| pkg.id.name())
+            .collect::<Vec<_>>(),
+        ["app", "left", "right", "shared"]
+    );
+    let find = |name| {
+        graph
+            .packages
+            .iter()
+            .find(|pkg| pkg.id.name() == name)
+            .unwrap()
+    };
+    let shared = find("shared");
+    assert_eq!(
+        shared.features[&DependencyDomain::Normal],
+        ["alpha", "beta"]
+    );
+    for (parent, alias, feature) in [
+        ("left", "left_shared", "alpha"),
+        ("right", "right_shared", "beta"),
+    ] {
+        let [edge] = find(parent).dependencies.as_slice() else {
+            panic!("expected one edge for {parent}")
+        };
+        assert_eq!(edge.package, shared.id);
+        assert_eq!(edge.alias, alias);
+        assert_eq!(edge.domain, DependencyDomain::Normal);
+        assert_eq!(edge.features, [feature]);
+        assert!(!edge.default_features);
+    }
+}
+
+#[test]
 fn rejects_dependency_cycles_and_unsatisfied_versions() {
     let root = TempDir::new().expect("tempdir");
     let app = package(

@@ -281,6 +281,8 @@ Feature 必须 additive：启用 feature 不能删除 API、禁用依赖或改�
 
 同一 package ID 分三域统一 feature：目标普通依赖域、目标 test/bench/example 域、宿主 build.gg 域。每个域内对所有选择 target 取并集；三域之间不泄漏，不同目标名之间也不统一。feature 集与目标名进入编译缓存 key。
 
+例如，同一目标的普通域中，`app` 通过 `left` 和 `right` 引入同一个本地 `shared`，两条边分别请求 `alpha` 和 `beta`。`shared` 只记录一份该域的结果，包含这两个 feature；两条入边仍分别记录自己的依赖别名和 feature 请求。
+
 根包也使用解析得到的 feature 闭包。读取根包的锁图记录时，按规范包名、精确版本和本地 source 匹配，不会把其它归属者或其它目录的同名包当作根包。若 `default = ["bundle"]` 且 `bundle = ["cli"]`，则默认构建会选择要求 `cli` 的 target，源码中的 `cfg(feature = "cli")` 也生效。关闭自动默认 feature 后仍可用 `--features bundle` 或显式 `--features default` 启用它。混合选择 target 时，各 target 只读取本域结果。
 
 已解析但为空的域仍使用空 feature 集；只有尚未取得对应域记录时（例如预选 target），才回退到命令行请求的 feature 集。

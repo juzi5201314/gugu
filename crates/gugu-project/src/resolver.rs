@@ -335,12 +335,12 @@ pub(crate) fn path_metadata_maps(
     Ok((path_packages, path_roots))
 }
 
-fn solve(context: &ResolverContext, state: ResolveState) -> Result<ResolveState, ProjectError> {
-    let Some(pending) = state.pending.first().cloned() else {
-        return Ok(state);
-    };
-    let mut base = state;
-    base.pending.remove(0);
+fn solve(context: &ResolverContext, mut base: ResolveState) -> Result<ResolveState, ProjectError> {
+    if base.pending.is_empty() {
+        return Ok(base);
+    }
+    // 取走队首已拥有的声明，不先复制这条边再丢弃原值。
+    let pending = base.pending.remove(0);
     let context_domain = base.nodes[pending.parent].domain;
     let candidates = candidate_choices(context, &base, &pending, context_domain)?;
     let mut best = None;
