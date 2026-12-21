@@ -197,26 +197,16 @@ impl<'a> Lexer<'a> {
             self.pos += 1;
         }
         let ident = &self.source[start..self.pos];
-        if ident == "f" && self.bytes.get(self.pos) == Some(&b'"') {
-            self.scan_fstring(start);
-            return;
-        }
-        if ident == "b" && self.bytes.get(self.pos) == Some(&b'"') {
-            let token_start = start;
-            self.scan_quoted_string(token_start, TokenKind::ByteString, true, true);
-            return;
-        }
-        if ident == "b" && self.bytes.get(self.pos) == Some(&b'\'') {
-            self.scan_char_literal(start, true);
-            return;
-        }
-        if ident == "c" && self.bytes.get(self.pos) == Some(&b'"') {
-            self.scan_quoted_string(start, TokenKind::CString, true, true);
-            return;
-        }
-        if ident == "raw" && self.bytes.get(self.pos) == Some(&b'"') {
-            self.scan_raw_string(start);
-            return;
+        match self.bytes.get(self.pos) {
+            Some(b'"') => match ident {
+                "f" => return self.scan_fstring(start),
+                "b" => return self.scan_quoted_string(start, TokenKind::ByteString, true, true),
+                "c" => return self.scan_quoted_string(start, TokenKind::CString, true, true),
+                "raw" => return self.scan_raw_string(start),
+                _ => {}
+            },
+            Some(b'\'') if ident == "b" => return self.scan_char_literal(start, true),
+            _ => {}
         }
         if let Some(kind) = keyword_kind(ident) {
             self.push(kind, start, self.pos, None);

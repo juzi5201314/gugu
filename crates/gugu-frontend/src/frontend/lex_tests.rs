@@ -123,6 +123,46 @@ fn strings_chars_and_raw() {
 }
 
 #[test]
+fn literal_prefixes_require_the_whole_adjacent_identifier() {
+    use TokenKind::{ByteChar, ByteString, CString, Char, FStringEnd, FStringStart, FStringText};
+    use TokenKind::{Ident, KwFn, KwIf, RawString, String};
+
+    for (source, expected) in [
+        (r#"f b c raw"#, &[Ident, Ident, Ident, Ident][..]),
+        (
+            r#"f"x" b"x" c"x" raw"x" b'x'"#,
+            &[
+                FStringStart,
+                FStringText,
+                FStringEnd,
+                ByteString,
+                CString,
+                RawString,
+                ByteChar,
+            ],
+        ),
+        (
+            r#"f "x" b 'x' c "x" raw "x""#,
+            &[Ident, String, Ident, Char, Ident, String, Ident, String],
+        ),
+        (
+            r#"ff"x" bb"x" cc"x" raw_suffix"x" _raw"x""#,
+            &[
+                Ident, String, Ident, String, Ident, String, Ident, String, Ident, String,
+            ],
+        ),
+        (
+            r#"f'x' c'x' raw'x'"#,
+            &[Ident, Char, Ident, Char, Ident, Char],
+        ),
+        (r#"fn"x" if'x'"#, &[KwFn, String, KwIf, Char]),
+        (r#"raw"""x""""#, &[RawString]),
+    ] {
+        assert_eq!(kinds_without_eof(source), expected, "{source}");
+    }
+}
+
+#[test]
 fn nested_block_comment_is_trivia() {
     let snapshot =
         SourceSnapshot::from_str("lex.gg", "a /* outer /* inner */ still */ b").expect("utf-8");
