@@ -1240,6 +1240,38 @@ fn main() {
 
 `4097 × 4097` 精确等于 16,785,409，但两个相邻的 `f32` 只能表示 16,785,408 和 16,785,410。乘积正好居中，按取偶规则先舍入到 16,785,408，再加负的基准就得到 0。`scale.fma(scale, bias)` 对乘加的精确结果 1 只舍入一次，所以保留了这个差值。若规则要求先把乘积单独舍入，就应保留两步。自由函数 `std.math.fma` 使用 `f64`；要保持 `f32`，用这里的方法写法。见[机器数值与数学](../spec/standard-library.md#machine-math)。
 
+## 在样板文字中保留反斜杠与花括号 {#raw-display-templates}
+
+展示一份待填写的样板时，可以用 `raw"..."` 照写 `\n` 和 `{room}`，而不把它们变成换行或插值。若样板本来就跨行，用 `raw"""..."""` 保留实际换行。
+
+把下面的程序保存为练习包的 `src/main.gg`，运行 `gugu run -q --offline`：
+
+```gugu
+//! 打印单行和多行的展示模板。
+use std.io
+
+fn main() {
+    let literal = raw"保留 \n 与 {room}"
+    let label = raw"标签 \"待核对\"，分隔符 \\"
+    let poster = raw"""地点: "阅览室"
+牌号: {room}"""
+
+    io.println(literal)
+    io.println(label)
+    io.println(poster)
+}
+```
+
+<!-- docs-example: output -->
+```text
+保留 \n 与 {room}
+标签 "待核对"，分隔符 \
+地点: "阅览室"
+牌号: {room}
+```
+
+`raw` 不是完全不处理反斜杠：`\"` 写出一个双引号，`\\` 写出一个反斜杠，所以上面的标签行只显示一个结尾的反斜杠。`raw"""..."""` 允许正文包含单个双引号，源码中的实际换行也留在结果中。若需要把变量的值填进花括号，改用 `f"..."`，不要期待 `raw` 自动替换它。完整规则见[字符串与字节](../spec/lexical.md#string-literals)。
+
 ## 下一步
 
 - 值、句柄与所有权：[值、句柄与资源](values-handles.md)

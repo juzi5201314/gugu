@@ -717,6 +717,9 @@ doc_example_groups! {
     guide_fma_calibration {
         "guide/getting-started.md": 29..=29;
     }
+    guide_raw_display_templates {
+        "guide/getting-started.md": 30..=30;
+    }
     guide_target_api_docs {
         "guide/deployment.md": 1..=1;
     }
