@@ -177,6 +177,25 @@ src/lib.gg
 
 脚本可以运行 `gugu package --list --offline --format json`，读取 `reason` 为 `package-list` 的事件中的 `payload.files`。预览不会生成归档或改写清单和锁文件，也不需要登录 registry。
 
+## 核对本地源归档能否复现 {#reproduce-local-source-archive}
+
+`gugu package --list` 只预览文件；要核对归档字节，需实际生成两份本地归档。用同一版本的 Gugu、同一包版本和输入内容，不要把输出写回待打包的目录。这个检查不需要登录，也不上传归档。
+
+例如，把 `checkout_a` 和 `checkout_b` 设置为包 `portable-notes` 0.1.0 的两个源码目录，在 Bash 中运行：
+
+```bash
+(
+    set -e
+    out_a=$(mktemp -d)
+    out_b=$(mktemp -d)
+    (cd "$checkout_a" && gugu package --offline --format json --target-dir "$out_a")
+    (cd "$checkout_b" && gugu package --offline --format json --target-dir "$out_b")
+    cmp "$out_a/package/portable-notes-0.1.0.tar.gz" "$out_b/package/portable-notes-0.1.0.tar.gz"
+)
+```
+
+两份归档逐字节相同时，`cmp` 不输出并以 `0` 退出。若不同，先核对实际被选入的文件、内容和打包工具版本；源码文件的修改时间和本地权限不写入规范归档。JSON 中的 `sha256` 是包内容摘要，并非对压缩文件本身计算的摘要；这里用 `cmp` 直接核对两份压缩文件。归档与摘要分别见[发布与生态](../spec/publishing-ecosystem.md)。
+
 ## 发布到 registry
 
 先在 `[package]` 中显式设置 `publish = true`，并配置默认 registry。预览文件和生成归档不需要登录。以下检查不会上传归档：

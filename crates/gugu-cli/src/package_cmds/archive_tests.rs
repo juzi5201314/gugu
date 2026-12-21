@@ -413,6 +413,69 @@ fn package_list_matches_archive_contents_without_writing_the_archive() {
 }
 
 #[test]
+fn local_archive_ignores_checkout_location_and_file_metadata() {
+    use std::time::{Duration, UNIX_EPOCH};
+
+    let temp = tempfile::tempdir().unwrap();
+    let entries = [
+        (
+            "gugu.toml",
+            "[package]\nname = \"portable-notes\"\nversion = \"0.1.0\"\n",
+        ),
+        ("src/lib.gg", "//! Example library.\n"),
+        ("README.md", "Portable notes\n"),
+    ];
+    let encode = |checkout: &Path, files: &[(&str, &str)], seconds: u64| {
+        let stamp = UNIX_EPOCH + Duration::from_secs(seconds);
+        for &(relative, content) in files {
+            let path = checkout.join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, content).unwrap();
+            let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+            file.set_times(fs::FileTimes::new().set_modified(stamp))
+                .unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = if seconds == 946_684_800 { 0o640 } else { 0o744 };
+                file.set_permissions(fs::Permissions::from_mode(mode))
+                    .unwrap();
+                assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, mode);
+            }
+            assert_eq!(file.metadata().unwrap().modified().unwrap(), stamp);
+        }
+        let project = Project::discover(checkout).unwrap();
+        let package = project.current_package().unwrap();
+        let files = collect_archive_files(&project, package, &GlobalArgs::default()).unwrap();
+        archive_bytes(&files).unwrap()
+    };
+    let mut reversed = entries;
+    reversed.reverse();
+    let first = encode(&temp.path().join("first"), &entries, 946_684_800);
+    let second = encode(&temp.path().join("second"), &reversed, 1_577_836_800);
+    assert_eq!(first, second);
+
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(first.as_slice()));
+    let headers = archive
+        .entries()
+        .unwrap()
+        .map(|entry| {
+            let entry = entry.unwrap();
+            let header = entry.header();
+            (
+                entry.path_bytes().into_owned(),
+                header.mode().unwrap(),
+                header.mtime().unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        headers,
+        ["README.md", "gugu.toml", "src/lib.gg"].map(|path| (path.as_bytes().to_vec(), 0o644, 0))
+    );
+}
+
+#[test]
 fn package_list_serializes_exact_paths_and_event_order() {
     let files = PackageFiles::new(
         ["src/lib.gg", "docs/说明 一.md", "docs/notes \"Q\".md"]

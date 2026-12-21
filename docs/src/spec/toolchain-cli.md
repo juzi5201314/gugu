@@ -340,6 +340,8 @@ API 页面只列出当前配置启用的结构体和 union 公共字段、枚举
 
 `package --list`、`package` 和 `publish` 使用相同的缓存目录排除规则。例如在包内设置 `--cache-dir .build-cache` 后，即使 `include = ["**"]`，其中的缓存文件也不会进入包。
 
+用同一工具链比较本地生成的归档时，可在不同输出目录打包并核对完整文件，见[核对本地源归档能否复现](../guide/deployment.md#reproduce-local-source-archive)。
+
 ### `gugu publish`
 
 `gugu help publish` 区分“不上传”和“不联网”：`--dry-run` 阻止上传，`--offline` 阻止网络访问，需要纯本地预检时同时使用两者。`gugu help yank` 说明撤回和恢复都需要联网。
