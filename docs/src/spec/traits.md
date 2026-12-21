@@ -303,7 +303,9 @@ impl Print for Foo[string] {
 }
 ```
 
-## 约束
+## 约束 {#trait-bounds}
+
+如果泛型函数只需判断元素是否相等，可以只声明 `T: Eq`，不必加上比较顺序所需的 `Ord`。完整示例见[用同一段泛型代码统计变化](../guide/getting-started.md#count-sample-changes)。
 
 ```gugu
 use std.fmt.{Formatter}

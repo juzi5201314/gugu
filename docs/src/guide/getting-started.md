@@ -1002,6 +1002,59 @@ fn main() {
 
 字号 16 通过时不会调用 `log_error`。字号 26 失败时，`log_error` 在 `inspect_err` 返回前执行一次，后续 `match` 仍拿到同一个 `Err`。示例把两层的输出都写到标准输出，便于看到先后顺序。这里只记录，不改变错误类型；需要换成调用者的错误类型时，用 [`map_err`](#adapt-result-errors)。
 
+## 用同一段泛型代码统计变化 {#count-sample-changes}
+
+按时间收到多条读数时，可以数一数相邻两项有多少次变化。连续收到同一个值不计数；从 3 变到 5 再回到 3，仍算两次变化。同一个函数也能统计房间状态：只需要判断两项是否相等，不需要给状态排序。
+
+把下面的代码保存为练习包的 `src/main.gg`，运行 `gugu run -q --offline`：
+
+```gugu
+//! 用同一个函数统计不同类型的相邻状态变化。
+use std.io
+
+#[derive(Eq)]
+struct RoomState {
+    occupied: bool
+    reserved: bool
+}
+
+fn count_changes[T: Eq](samples: &[T]) int {
+    let changes = 0
+    for index in 1..samples.len() {
+        if samples[index - 1] != samples[index] {
+            changes += 1
+        }
+    }
+    changes
+}
+
+fn main() {
+    let levels = [3, 3, 5, 5, 3]
+    let free = RoomState { occupied: false, reserved: false }
+    let taken = RoomState { occupied: true, reserved: false }
+    let held = RoomState { occupied: false, reserved: true }
+    let rooms = [free, taken, taken, held, free]
+    let first = [3]
+    let level_samples: &[int] = &levels
+    let room_samples: &[RoomState] = &rooms
+    let first_sample: &[int] = &first
+    io.println("读数变化: ", count_changes(level_samples))
+    io.println("房间状态变化: ", count_changes(room_samples))
+    io.println("单条读数的变化: ", count_changes(first_sample))
+}
+```
+
+<!-- docs-example: output -->
+```text
+读数变化: 2
+房间状态变化: 3
+单条读数的变化: 0
+```
+
+`T: Eq` 允许函数用 `!=` 比较同一种类型的样本。调用时从切片推断出 `int` 或 `RoomState`。整数本来就有 `Eq`；房间状态通过 `#[derive(Eq)]` 比较两个字段，不必实现 `Ord` 或 `Clone`。循环从第二项开始，每项只与前一项比较；只有一条读数时没有相邻对，结果是 0。
+
+更多写法见[接口、实现与特化：约束](../spec/traits.md#trait-bounds)。
+
 ## 下一步
 
 - 值、句柄与所有权：[值、句柄与资源](values-handles.md)
