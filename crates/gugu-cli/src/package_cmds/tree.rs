@@ -37,7 +37,8 @@ impl<'a> Tree<'a> {
             {
                 tree.roots.push(id);
             }
-            if include_edges {
+            // 无依赖的 package 仍可为根或叶；children() 为未索引项返回空切片。
+            if include_edges && !package.dependencies.is_empty() {
                 let children = package
                     .dependencies
                     .iter()
@@ -601,6 +602,49 @@ mod tests {
         assert_eq!(selected.children(&local), [&external]);
         let all = Tree::forward(&lock, workspace, [member, workspace], None);
         assert_eq!(all.roots, [&root, &local]);
+    }
+
+    #[test]
+    fn forward_tree_indexes_only_nonempty_dependencies_and_keeps_leaf_nodes() {
+        let [app, branch, leaf_a, leaf_b, spare] =
+            ["app", "branch", "leaf-a", "leaf-b", "spare"].map(lock_id);
+        let lock = LockGraph {
+            version: 1,
+            packages: vec![
+                package(&app, &[("branch", &branch), ("leaf_a", &leaf_a)]),
+                package(&branch, &[("leaf_a", &leaf_a), ("leaf_b", &leaf_b)]),
+                package(&leaf_a, &[]),
+                package(&leaf_b, &[]),
+                package(&spare, &[]),
+            ],
+        };
+        let tree = Tree::forward(
+            &lock,
+            Path::new("ws"),
+            [Path::new("ws/app"), Path::new("ws/spare")],
+            None,
+        );
+        assert_eq!(tree.roots, [&app, &spare]);
+        assert_eq!(
+            tree.children.keys().copied().collect::<Vec<_>>(),
+            [&app, &branch]
+        );
+
+        let payload = tree_payload(&tree, None);
+        let roots = payload["roots"].as_array().unwrap();
+        let app_children = &roots[0]["dependencies"];
+        let branch_children = &app_children[0]["dependencies"];
+        for (node, name, repeated) in [
+            (&branch_children[0], "leaf-a", false),
+            (&branch_children[1], "leaf-b", false),
+            (&app_children[1], "leaf-a", true),
+            (&roots[1], "spare", false),
+        ] {
+            assert_eq!(node["name"], name);
+            assert_eq!(node["dependencies"], json!([]));
+            assert_eq!(node["repeated"], repeated);
+            assert_eq!(node["truncated"], false);
+        }
     }
 
     #[test]
