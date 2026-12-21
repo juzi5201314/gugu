@@ -109,6 +109,8 @@ trait Error {
 
 `Option[T].inspect(visit)` 和 `Result[T, E].inspect(visit)` 在 `Some(value)` 或 `Ok(value)` 时立即调用一次 `visit(value)`。`Result[T, E].inspect_err(visit)` 只在 `Err(error)` 时立即调用一次 `visit(error)`。回调按值接收对应载荷并返回 `()`。三种方法都按值接收容器，返回原容器，不检查内层变体，不要求载荷实现 `Clone`。载荷是引用或共享句柄时，回调仍可通过它修改原对象。
 
+用 `inspect_err` 记录错误后继续处理原结果，见[字号校验示例](../guide/getting-started.md#observe-result-error)。
+
 `?` 仍按[表达式与语句](expressions.md)要求传播相同错误类型。可以先用下列固有方法显式转换，再用 `?`；标准库不提供隐式错误装箱。 跨层保留具体错误的完整示例见[用 `map_err` 转换错误类型](../guide/getting-started.md#adapt-result-errors)。
 
 | 接收者 | 方法 | 结果 |

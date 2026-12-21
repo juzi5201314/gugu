@@ -960,6 +960,48 @@ fn main() {
 
 `split_once` 返回 `Option[(string, string)]`。`Some((name, value))` 同时取出两段：`备注=` 有分隔符，所以值是空字符串；只有 `备注` 才得到 `None`。空名称也是一次成功的拆分，由这个程序自己拒绝。除去第一个等号外，`split_once` 不会改写其余字符，也不会修剪空白。其它字符串操作见[可变 COW string](../spec/standard-library.md#mutable-cow-string)。
 
+## 记录失败，但把错误原样交出去 {#observe-result-error}
+
+字号校验失败时，校验层希望先记下原因，预览入口仍需要决定怎样把错误告诉读者。用 `inspect_err` 在两层之间观察错误，不把它改成另一个错误，也不把失败当作成功。将下面的程序保存到练习包的 `src/main.gg`，运行 `gugu run -q --offline`：
+
+```gugu
+//! 先记录校验错误，再照常处理这个 Result。
+use std.io
+
+fn validate_size(size: int) Result[int, string] {
+    if size < 8 || size > 24 {
+        return Err("字号须在 8 到 24 之间")
+    }
+    Ok(size)
+}
+
+fn log_error(reason: string) {
+    io.println("记录: ", reason)
+}
+
+fn preview(size: int) {
+    let checked = validate_size(size).inspect_err(log_error)
+    match checked {
+        Ok(value) => io.println("预览字号: ", value),
+        Err(reason) => io.println("无法预览: ", reason),
+    }
+}
+
+fn main() {
+    preview(16)
+    preview(26)
+}
+```
+
+<!-- docs-example: output -->
+```text
+预览字号: 16
+记录: 字号须在 8 到 24 之间
+无法预览: 字号须在 8 到 24 之间
+```
+
+字号 16 通过时不会调用 `log_error`。字号 26 失败时，`log_error` 在 `inspect_err` 返回前执行一次，后续 `match` 仍拿到同一个 `Err`。示例把两层的输出都写到标准输出，便于看到先后顺序。这里只记录，不改变错误类型；需要换成调用者的错误类型时，用 [`map_err`](#adapt-result-errors)。
+
 ## 下一步
 
 - 值、句柄与所有权：[值、句柄与资源](values-handles.md)

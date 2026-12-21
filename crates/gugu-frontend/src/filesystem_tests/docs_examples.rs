@@ -696,6 +696,9 @@ doc_example_groups! {
     guide_split_setting_once {
         "guide/getting-started.md": 22..=22;
     }
+    guide_observe_result_error {
+        "guide/getting-started.md": 23..=23;
+    }
     guide_target_api_docs {
         "guide/deployment.md": 1..=1;
     }
