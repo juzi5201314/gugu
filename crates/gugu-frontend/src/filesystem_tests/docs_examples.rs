@@ -726,6 +726,9 @@ doc_example_groups! {
     guide_dispatch_or_pattern {
         "guide/getting-started.md": 32..=32;
     }
+    guide_sum_variable_room_seats {
+        "guide/getting-started.md": 33..=33;
+    }
     guide_target_api_docs {
         "guide/deployment.md": 1..=1;
     }

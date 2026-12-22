@@ -1361,6 +1361,40 @@ fn main() {
 
 `Counter(order, _) | Locker(_, order)` 用 `|` 连接两个备选模式。`order` 来自实际匹配的那一侧，两个备选必须绑定同一组名字，且对应类型相同；这里两边都绑定 `order: int`。`_` 忽略地点，不引入名字。取消记录由另一条臂处理，不会因为载荷里同样有整数就匹配前一臂。完整规则见[模式语法](../spec/patterns.md#pattern-syntax)。
 
+## 为可选的分会场累加席位 {#count-seats-with-variadic}
+
+活动总有一个主会场，但不一定开分会场。函数可以把主会场的席位数设为必填参数，把各分会场的席位数留给齐次变参。调用时直接列出席位数，不用为每种会场数量写一个函数。
+
+把下面的程序保存为练习包的 `src/main.gg`，运行 `gugu run -q --offline`：
+
+```gugu
+//! 计算主会场和若干分会场的总席位。
+use std.io
+
+fn total_seats(main_room: int, ...extra_seats: &[int]) int {
+    let total = main_room
+    for seats in extra_seats {
+        total += seats
+    }
+    total
+}
+
+fn main() {
+    io.println("只开主会场: ", total_seats(48))
+    io.println("加开一个分会场: ", total_seats(48, 16))
+    io.println("加开两个分会场: ", total_seats(48, 16, 8))
+}
+```
+
+<!-- docs-example: output -->
+```text
+只开主会场: 48
+加开一个分会场: 64
+加开两个分会场: 72
+```
+
+`...extra_seats: &[int]` 必须位于固定参数之后。函数内的 `extra_seats` 是一个切片，元素按实参顺序排列。只传 `48` 时，切片为空，循环不执行，直接得到主会场的席位数；传入 `48, 16, 8` 时，切片包含 `16` 和 `8`，不包含固定参数 `48`。尾部可以为空，但固定参数不能省略，各尾部实参都必须是 `int`。完整规则见[函数与闭包](../spec/functions.md)。
+
 ## 下一步
 
 - 值、句柄与所有权：[值、句柄与资源](values-handles.md)
