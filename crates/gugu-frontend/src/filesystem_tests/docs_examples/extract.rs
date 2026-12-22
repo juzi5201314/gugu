@@ -55,6 +55,11 @@ pub(super) fn blocks(text: &str) -> Vec<Block> {
             "text" if marker == Some("output") => {
                 let program = program(&mut blocks, index);
                 assert!(
+                    matches!(program.mode, Mode::Compile),
+                    "第 {} 行：output 只能修饰可执行的完整程序",
+                    index + 1
+                );
+                assert!(
                     program.output.is_none(),
                     "第 {} 行：重复的 output",
                     index + 1
@@ -126,5 +131,47 @@ fn mode(marker: Option<&str>, index: usize) -> Mode {
             Some(message) => Mode::Gap(message.trim().to_owned()),
             None => panic!("第 {} 行：未知标注 `{text}`", index + 1),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::blocks;
+
+    const PROGRAM: &str = "```gugu\nfn main() {}\n```\n";
+    const HELPER: &str = "```gugu\npub fn value() int = 42\n```\n";
+    const OUTPUT: &str = "\n<!-- docs-example: output -->\n```text\n42\n```\n";
+
+    #[test]
+    fn output_requires_runnable_program() {
+        let single = blocks(&format!("{PROGRAM}{OUTPUT}"));
+        assert_eq!(single.len(), 1);
+        assert_eq!(single[0].output.as_deref(), Some("42\n"));
+        let package = blocks(&format!(
+            "`main.gg`：\n{PROGRAM}\n`helper.gg`：\n<!-- docs-example: parse -->\n{HELPER}{OUTPUT}"
+        ));
+        assert_eq!(package.len(), 2);
+        assert_eq!(package[0].file.as_deref(), Some("main.gg"));
+        assert_eq!(package[0].output.as_deref(), Some("42\n"));
+        assert!(package[1].output.is_none());
+
+        fn rejected(markdown: &str, line: usize) {
+            let error = std::panic::catch_unwind(|| blocks(markdown))
+                .expect_err("non-running examples must not accept expected stdout");
+            let expected = format!("第 {line} 行：output 只能修饰可执行的完整程序");
+            assert_eq!(error.downcast_ref::<String>(), Some(&expected));
+        }
+        for mode in ["parse", "gap missing example feature", "bench"] {
+            rejected(
+                &format!("<!-- docs-example: {mode} -->\n{PROGRAM}{OUTPUT}"),
+                7,
+            );
+        }
+        rejected(
+            &format!(
+                "`main.gg`：\n<!-- docs-example: parse -->\n{PROGRAM}\n`helper.gg`：\n{HELPER}{OUTPUT}"
+            ),
+            13,
+        );
     }
 }
