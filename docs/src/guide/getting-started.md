@@ -1395,6 +1395,50 @@ fn main() {
 
 `...extra_seats: &[int]` 必须位于固定参数之后。函数内的 `extra_seats` 是一个切片，元素按实参顺序排列。只传 `48` 时，切片为空，循环不执行，直接得到主会场的席位数；传入 `48, 16, 8` 时，切片包含 `16` 和 `8`，不包含固定参数 `48`。尾部可以为空，但固定参数不能省略，各尾部实参都必须是 `int`。完整规则见[函数与闭包](../spec/functions.md)。
 
+## 统一两种进制的设备编号 {#normalize-device-numbers}
+
+旧清单用十六进制写设备编号，登记表用十进制。编号的数值范围是 0 到 255：要按来源选择进制，再让 `u8::parse` 同时检查数字拼写和范围。写回清单时统一为不带前缀的小写十六进制。
+
+把下面的程序保存为练习包的 `src/main.gg`，运行 `gugu run -q --offline`：
+
+```gugu
+//! 把两种来源的设备编号统一输出为十六进制。
+use std.io
+use std.math.{ParseIntError}
+
+fn device_number(text: string, radix: uint) Result[(u8, string), ParseIntError] {
+    let number = u8::parse(text.trim(), radix)?
+    let label = number.format_radix(16)?
+    Ok((number, label))
+}
+
+fn show(text: string, radix: uint) {
+    match device_number(text, radix) {
+        Ok((number, label)) => io.println("编号: ", number, " / ", label),
+        Err(ParseIntError::InvalidDigit) => io.println("编号含无效数字"),
+        Err(ParseIntError::Overflow) => io.println("编号超出 0 到 255"),
+        Err(ParseIntError::InvalidRadix) => io.println("进制设置无效"),
+    }
+}
+
+fn main() {
+    show("  Fa\n", 16)
+    show("250", 10)
+    show("GG", 16)
+    show("100", 16)
+}
+```
+
+<!-- docs-example: output -->
+```text
+编号: 250 / fa
+编号: 250 / fa
+编号含无效数字
+编号超出 0 到 255
+```
+
+`trim()` 在解析前去掉输入两端的空白；`parse` 自身不会忽略空白，也不会从文本猜进制。十六进制的 `Fa` 和十进制的 `250` 都是同一个 `u8` 值，`format_radix(16)` 把它写成 `fa`。`GG` 不是十六进制数字，而十六进制的 `100` 拼写合法、值却是 256，超出了 `u8` 的范围。进制本身若不在 2 到 36 之间则是另一种错误。本例用 `?` 保留错误，用具体变体决定提示，不把输入错误默认为某个设备编号。完整规则见[机器数值与数学](../spec/standard-library.md#machine-math)。
+
 ## 下一步
 
 - 值、句柄与所有权：[值、句柄与资源](values-handles.md)
