@@ -803,7 +803,9 @@ Set 的 `insert` 只在新增元素时返回 true，`remove` 只在实际删除�
 
 `HashMap`、`SecureHashMap` 与 `BTreeMap` 的 `remove_entry(&key)` 在删除时一并返回 `Some((原键, 当前值))`，不把查询键当成原键。值本身是 `None` 也算命中；未命中返回 `None` 且集合不变。和 `remove` 一样，已创建的快照不变，别名能看到删除。
 
-对于相同集合类型与元素类型的 `a` 和 `b`，`a.is_subset(&b)` 判断 `a` 的每一项是否都在 `b` 中，等价于 `b.is_superset(&a)`。相等的集合互为子集。`a.is_disjoint(&b)` 判断两者是否没有共同元素。空集是任意集合的子集，也与任意集合不相交。`HashSet`、`SecureHashSet` 和 `BTreeSet` 按各自的 `contains` 规则判断，不修改任一集合。
+#### 集合成员关系 {#set-membership-relations}
+
+对于相同集合类型与元素类型的 `a` 和 `b`，`a.is_subset(&b)` 判断 `a` 的每一项是否都在 `b` 中，等价于 `b.is_superset(&a)`。相等的集合互为子集。反过来，两侧互为子集也说明成员恰好相同，而只有元素数量相同不能推出成员相同。见[签到名单示例](../guide/values-handles.md#compare-check-in-sets)。`a.is_disjoint(&b)` 判断两者是否没有共同元素。空集是任意集合的子集，也与任意集合不相交。`HashSet`、`SecureHashSet` 和 `BTreeSet` 按各自的 `contains` 规则判断，不修改任一集合。
 
 `BTreeMap.first_key_value()` 和 `last_key_value()` 分别返回最小键、最大键与其当前值组成的 `Some((key, value))`；`BTreeSet.first()` 和 `last()` 返回相应的 `Some(key)`。两端按键的 `Ord` 顺序确定，与插入次序无关。空集合返回 `None`。这些查询不删除元素，也不重新比较键；允许在 `for_each_ref` 回调中调用。
 

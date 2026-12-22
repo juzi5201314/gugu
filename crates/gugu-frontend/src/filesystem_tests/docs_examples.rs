@@ -765,6 +765,9 @@ doc_example_groups! {
     guide_stock_field_evaluation_order {
         "guide/values-handles.md": 12..=12;
     }
+    guide_compare_check_in_sets {
+        "guide/values-handles.md": 13..=13;
+    }
     reference_cheatsheet {
         "reference/syntax-cheatsheet.md": 1..=3;
     }

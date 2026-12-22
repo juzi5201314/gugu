@@ -485,3 +485,45 @@ fn main() {
 构造式先读取 `before: stock`，把当时的 7 保留下来。接着 `pick(&stock, 3)` 扣减库存一次，并把返回的 3 放进 `picked`。最后，`after: stock` 读到更新后的 4。字段名决定保存到哪里，字段值表达式的书写顺序决定何时求值；`StockChange` 中的声明顺序不会把这三步重新排列。
 
 如果读取和修改的先后不够显眼，可以先分别写出 `before`、`picked`、`after` 三个局部变量，再用 `StockChange { before, picked, after }` 组装记录。更多规则见[求值顺序](../spec/expressions.md#evaluation-order)。
+
+## 用集合分别核对漏签与多签 {#compare-check-in-sets}
+
+签到记录可能乱序，同一个编号也可能扫两次。用 `BTreeSet[int]` 把两份名单按成员比较，再分别判断应到的人是否都来了，以及到场的人是否全在应到名单里。人数相同不能代替这两项检查。
+
+把下面的程序保存到练习包的 `src/main.gg`，运行 `gugu run -q --offline`：
+
+```gugu
+//! 分别核对应到人员和多出的签到人员。
+use std.collections.{BTreeSet}
+use std.io
+
+fn report(label: string, planned: &BTreeSet[int], scans: &[int]) {
+    let arrived = BTreeSet[int]::from_slice(scans)
+    let all_present = arrived.is_superset(planned)
+    let no_extra = arrived.is_subset(planned)
+    io.println(label, ": ", arrived.len(), " 人，应到齐全=", all_present, "，无额外=", no_extra)
+}
+
+fn main() {
+    let roster = [101, 205, 310]
+    let planned = BTreeSet[int]::from_slice(&roster)
+    let repeated = [310, 101, 205, 101]
+    let missing = [101, 310]
+    let expanded = [101, 205, 310, 412]
+    let replaced = [101, 310, 412]
+    report("重复扫码", &planned, &repeated)
+    report("漏签", &planned, &missing)
+    report("多签", &planned, &expanded)
+    report("人数相同但名单不同", &planned, &replaced)
+}
+```
+
+<!-- docs-example: output -->
+```text
+重复扫码: 3 人，应到齐全=true，无额外=true
+漏签: 2 人，应到齐全=false，无额外=true
+多签: 4 人，应到齐全=true，无额外=false
+人数相同但名单不同: 3 人，应到齐全=false，无额外=false
+```
+
+`from_slice` 把重复编号合并成一个成员，所以第一批的四次扫码只算三人。`arrived.is_superset(planned)` 问是否漏人；`arrived.is_subset(planned)` 问是否多了名单外的人。只有两个结果都为 `true`，到场成员才刚好等于应到成员。最后一批虽然也是三人，但少了 205、多了 412，因此两个结果都为 `false`。见[集合成员关系](../spec/standard-library.md#set-membership-relations)。
