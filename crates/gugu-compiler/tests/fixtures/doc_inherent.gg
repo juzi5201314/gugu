@@ -41,6 +41,15 @@ impl[T] Cell[T] {
     pub fn get(self: &Self) T = self.value
 }
 
+impl Cell[bool] {
+    fn hidden_only(self: &Self) bool = self.value
+}
+
+impl Cell[string] {
+    #[cfg(test)]
+    pub fn disabled_only(self: &Self) string = self.value
+}
+
 impl Cell[int] {
     /// 按整数读取。
     pub fn value(self: &Self) int = self.value

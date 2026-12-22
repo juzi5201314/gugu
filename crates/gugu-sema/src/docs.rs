@@ -594,13 +594,15 @@ fn append_inherent_members(module: &ParsedModule, source: &DocSource<'_>, entrie
         let Some(members) = owners.get_mut(module.tokens.intern.get_str(target)) else {
             continue;
         };
-        let header = item_signature(module, source, item);
+        // 只在第一个可展示成员出现时提取头部，后续成员复用。
+        let mut header = None;
         for id in items.as_slice(&module.arena.item_ids) {
             let member = &module.arena.items[id.0 as usize];
             if module.configured.item_active(*id)
                 && member.visibility == Visibility::Pub
                 && let Some(mut doc) = associated_doc(module, source, member)
             {
+                let header = header.get_or_insert_with(|| item_signature(module, source, item));
                 doc.signature = format!("{header} {{ {} }}", doc.signature);
                 members.push(doc);
             }
