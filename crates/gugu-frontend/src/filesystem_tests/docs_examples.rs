@@ -732,6 +732,9 @@ doc_example_groups! {
     guide_normalize_device_numbers {
         "guide/getting-started.md": 34..=34;
     }
+    guide_classify_pickup_hours {
+        "guide/getting-started.md": 35..=35;
+    }
     guide_target_api_docs {
         "guide/deployment.md": 1..=1;
     }
