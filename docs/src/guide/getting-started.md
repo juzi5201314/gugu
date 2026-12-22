@@ -1319,6 +1319,48 @@ fn main() {
 
 对 `-5`，直接相除得到 `(-1, -1)`，表示从区块 -1 的起点再往左一格。退到区块 -2，并把余数加上宽度 4，就得到合法的偏移 3；`-4` 正好落在区块边界上，余数为 0，不需要调整。转换后 `x = block * 4 + cell`，且 `0 ≤ cell < 4`。这是正宽度网格的分组办法，不改变 [整数除法与余数](../spec/types.md#integer-quotient-remainder) 的规则。
 
+## 让两种交接记录共用一条匹配臂 {#dispatch-or-pattern}
+
+柜台与自提柜的交接记录都带单号，但柜台记录把单号放在第一项，自提柜放在第二项。它们可以用同一条 `match` 臂处理；已取消的记录有单号，但不属于待交接记录。
+
+把下面的程序保存为练习包的 `src/main.gg`，运行 `gugu run -q --offline`：
+
+```gugu
+//! 用一个匹配臂处理两种待交接记录。
+use std.io
+
+enum Handoff {
+    Counter(int, string),
+    Locker(string, int),
+    Cancelled(int),
+}
+
+fn active_order(record: Handoff) Option[int] {
+    match record {
+        Handoff::Counter(order, _) | Handoff::Locker(_, order) => Some(order),
+        Handoff::Cancelled(_) => None,
+    }
+}
+
+fn main() {
+    let counter = Handoff::Counter(102, "北门")
+    let locker = Handoff::Locker("A3", 205)
+    let cancelled = Handoff::Cancelled(309)
+    io.println("柜台单号: ", active_order(counter))
+    io.println("自提柜单号: ", active_order(locker))
+    io.println("已取消: ", active_order(cancelled))
+}
+```
+
+<!-- docs-example: output -->
+```text
+柜台单号: Some(102)
+自提柜单号: Some(205)
+已取消: None
+```
+
+`Counter(order, _) | Locker(_, order)` 用 `|` 连接两个备选模式。`order` 来自实际匹配的那一侧，两个备选必须绑定同一组名字，且对应类型相同；这里两边都绑定 `order: int`。`_` 忽略地点，不引入名字。取消记录由另一条臂处理，不会因为载荷里同样有整数就匹配前一臂。完整规则见[模式语法](../spec/patterns.md#pattern-syntax)。
+
 ## 下一步
 
 - 值、句柄与所有权：[值、句柄与资源](values-handles.md)
