@@ -319,22 +319,35 @@ fn default_excluded(path: &str) -> bool {
 
 /// 组件级 glob：`**` 匹配任意深度，`*`/`?` 匹配组件内字符；pattern 是路径前缀即命中子树。
 fn glob_match(pattern: &str, path: &str) -> bool {
-    let pattern: Vec<&str> = pattern.split('/').collect();
-    let path: Vec<&str> = path.split('/').collect();
-    glob_components(&pattern, &path)
+    glob_components(pattern.split('/'), path.split('/'))
 }
 
-fn glob_components(pattern: &[&str], path: &[&str]) -> bool {
-    if pattern.is_empty() {
-        return true;
+fn glob_components(
+    mut pattern: std::str::Split<'_, char>,
+    mut path: std::str::Split<'_, char>,
+) -> bool {
+    while let Some(component) = pattern.next() {
+        if component == "**" {
+            loop {
+                let mut tail = path.clone();
+                if tail.next().is_none() {
+                    return pattern.all(|component| component == "**");
+                }
+                // 优先让 ** 匹配零段；失败后再从下一个完整路径段尝试。
+                if glob_components(pattern.clone(), path) {
+                    return true;
+                }
+                path = tail;
+            }
+        }
+        if !path
+            .next()
+            .is_some_and(|name| glob_component(component, name))
+        {
+            return false;
+        }
     }
-    if path.is_empty() {
-        return pattern.iter().all(|component| *component == "**");
-    }
-    if pattern[0] == "**" {
-        return glob_components(&pattern[1..], path) || glob_components(pattern, &path[1..]);
-    }
-    glob_component(pattern[0], path[0]) && glob_components(&pattern[1..], &path[1..])
+    true
 }
 
 fn glob_component(pattern: &str, name: &str) -> bool {

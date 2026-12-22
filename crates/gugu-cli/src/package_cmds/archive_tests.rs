@@ -523,6 +523,35 @@ fn glob_match_prefix_and_star() {
 }
 
 #[test]
+fn recursive_archive_globs_preserve_whole_component_prefixes() {
+    for (pattern, path, expected) in [
+        ("assets/**/icons/?.svg", "assets/icons/茶.svg", true),
+        (
+            "assets/**/icons/?.svg",
+            "assets/theme/v2/icons/🍊.svg",
+            true,
+        ),
+        (
+            "assets/**/icons/?.svg",
+            "assets/icons/old/icons/文.svg",
+            true,
+        ),
+        (
+            "assets/**/icons/?.svg",
+            "assets/theme/icons/hello.svg",
+            false,
+        ),
+        ("assets/**/icons/?.svg", "assets/theme/icon/茶.svg", false),
+        ("assets/**/**", "assets", true),
+        ("assets/**/**/icon.svg", "assets", false),
+        ("docs", "docs/reference/guide.md", true),
+        ("docs", "docs-old/reference/guide.md", false),
+    ] {
+        assert_eq!(glob_match(pattern, path), expected, "{pattern:?}, {path:?}");
+    }
+}
+
+#[test]
 fn package_root_source_guard_does_not_disable_manifest_filters() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
