@@ -308,7 +308,7 @@ API 页面只列出当前配置启用的结构体和 union 公共字段、枚举
 
 `gugu tree --duplicates` 找出锁图中同时存在多个版本的包，按包名、版本和来源分别列为根，并反向显示谁引入了各版本。例如 `left` 依赖 `core@1.1.0`，`right` 依赖 `core@2.0.0`，结果中能分别看到 `core@1.1.0 → left` 和 `core@2.0.0 → right`。只想比较版本时用 `--duplicates --depth 0`。
 
-同一版本被多条路径引用，或同一版本来自不同来源，都不构成多版本。可用 `--duplicates --invert <package>` 只检查一个包名。没有符合条件的包时命令成功，文本不输出内容，JSON 的 `roots` 为空数组。
+同一版本被多条路径引用，或同一版本来自不同来源，都不构成多版本。某个包名确实有多个版本时，该名称下的所有版本与来源身份都会保留为根，不会把同版本的不同来源合并。可用 `--duplicates --invert <package>` 只检查一个包名。没有符合条件的包时命令成功，文本不输出内容，JSON 的 `roots` 为空数组。
 
 `gugu tree --invert <package>` 以指定包为根，逐层列出直接依赖上一层的包。若 `app` 依赖 `ui`，`ui` 又依赖 `core`，则 `gugu tree --invert core` 显示 `core → ui → app`；加上 `--depth 1` 只显示 `core → ui`。此时 JSON 的 `ui` 节点仍标为 `truncated: true`，其 `dependencies` 为空数组。不论是否限制深度，都不会列出 `core` 自己的依赖或 `app` 的无关依赖。
 

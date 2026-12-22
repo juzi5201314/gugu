@@ -76,14 +76,7 @@ impl<'a> Tree<'a> {
         require_invert_match(invert, |_| !tree.roots.is_empty())?;
         tree.roots.sort_unstable();
         if duplicates {
-            // PackageId 按包名、版本、来源排序。先按包名分组，再比较版本，不能只数节点。
-            tree.roots = tree
-                .roots
-                .chunk_by(|a, b| a.name() == b.name())
-                .filter(|group| group.iter().any(|id| id.version() != group[0].version()))
-                .flatten()
-                .copied()
-                .collect();
+            retain_duplicate_versions(&mut tree.roots);
         }
         // 别名或依赖域不同，仍可能指向同一对包；反向视图只列一次直接依赖方。
         for parents in tree.children.values_mut() {
@@ -99,6 +92,28 @@ impl<'a> Tree<'a> {
             .map(Vec::as_slice)
             .unwrap_or_default()
     }
+}
+
+// PackageId 已按包名、版本、来源排序；把保留的整组压入同一缓冲区。
+fn retain_duplicate_versions(roots: &mut Vec<&PackageId>) {
+    let mut start = 0;
+    let mut kept = 0;
+    while start < roots.len() {
+        let mut end = start + 1;
+        while end < roots.len() && roots[end].name() == roots[start].name() {
+            end += 1;
+        }
+        // 同版本的不同来源不算重复；符合条件时仍保留组内全部来源。
+        if roots[start..end]
+            .iter()
+            .any(|id| id.version() != roots[start].version())
+        {
+            roots.copy_within(start..end, kept);
+            kept += end - start;
+        }
+        start = end;
+    }
+    roots.truncate(kept);
 }
 
 fn require_invert_match(
@@ -800,6 +815,57 @@ mod tests {
         let common = Tree::reverse(&lock, Some("common"), true, None).unwrap();
         assert!(common.roots.is_empty());
         assert!(Tree::reverse(&lock, Some("missing"), true, None).is_err());
+    }
+
+    #[test]
+    fn duplicate_groups_keep_sources_and_order_in_the_existing_root_buffer() {
+        let ids = [
+            ("a", 1, "one"),
+            ("b", 1, "one"),
+            ("b", 1, "two"),
+            ("b", 2, "one"),
+            ("c", 1, "one"),
+            ("c", 1, "two"),
+            ("d", 1, "one"),
+            ("d", 2, "one"),
+            ("e", 1, "one"),
+        ]
+        .map(|(name, major, path)| {
+            PackageId::new(
+                name,
+                gugu_compiler::Version::new(major, 0, 0),
+                PackageSource::Path { path: path.into() },
+            )
+        });
+        for (range, expected) in [
+            (0..0, &[][..]),
+            (0..1, &[][..]),
+            (4..6, &[][..]),
+            (1..4, &[1, 2, 3][..]),
+            (0..9, &[1, 2, 3, 6, 7][..]),
+        ] {
+            let mut roots: Vec<_> = ids[range].iter().collect();
+            let pointer = roots.as_ptr();
+            let capacity = roots.capacity();
+            let expected: Vec<_> = expected.iter().map(|&index| &ids[index]).collect();
+            retain_duplicate_versions(&mut roots);
+            assert_eq!(roots, expected);
+            assert_eq!(roots.as_ptr(), pointer);
+            assert_eq!(roots.capacity(), capacity);
+        }
+        for start in 0..=ids.len() {
+            for end in start..=ids.len() {
+                let mut roots: Vec<_> = ids[start..end].iter().collect();
+                let expected: Vec<_> = roots
+                    .chunk_by(|a, b| a.name() == b.name())
+                    .filter(|group| group.iter().any(|id| id.version() != group[0].version()))
+                    .flatten()
+                    .copied()
+                    .collect();
+                retain_duplicate_versions(&mut roots);
+                assert_eq!(roots, expected);
+            }
+        }
     }
 
     #[test]
