@@ -1,4 +1,5 @@
 use super::{CompileRequest, Compiler, TargetName, printing::invoke_compiled};
+mod arithmetic;
 
 fn run_stdout(compiled: &super::Compilation, entry: &str) -> Vec<u8> {
     invoke_compiled(compiled, entry, &[], 262144)
@@ -758,10 +759,13 @@ fn const_generic_arithmetic_terminates_recursive_instances() {
 
 #[test]
 fn const_generic_arithmetic_reports_invalid_instantiated_arguments() {
-    for (expression, message) in [
-        ("n - 1", "必须是非负整数"),
-        ("n / 0", "算术无效"),
-        ("n << 64", "算术无效"),
+    use crate::DiagnosticCode::{ComptimePanic, InvalidType};
+    for (expression, message, code) in [
+        ("n - 1", "必须是非负整数", InvalidType),
+        ("n / 0", "整数除零", ComptimePanic),
+        ("n % 0", "取余的除数为零", ComptimePanic),
+        ("1 << (n - 1)", "移位量不能为负数", ComptimePanic),
+        ("1 >> (n - 1)", "移位量不能为负数", ComptimePanic),
     ] {
         let source = include_str!("fixtures/const_generic_arithmetic_invalid.gg")
             .replace("EXPRESSION", expression);
@@ -776,7 +780,8 @@ fn const_generic_arithmetic_reports_invalid_instantiated_arguments() {
                 .diagnostics()
                 .items()
                 .iter()
-                .any(|diagnostic| diagnostic.message().contains(message)),
+                .any(|diagnostic| diagnostic.code() == code
+                    && diagnostic.message().contains(message)),
             "{expression}: {:?}",
             compiled.diagnostics().items()
         );

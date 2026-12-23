@@ -19,7 +19,8 @@ use std::fmt;
 /// revision 10：冻结类型的直接指针区间保留首字下标。
 /// revision 11：异步函数目标只保存在可重写的操作数列表中。
 /// revision 12：引用统一为内部根，原始调度句柄不参与扫描，直接根只用区间表示。
-pub const REVISION: u32 = 12;
+/// revision 13：符号常量算术保存操作数位宽与完整的中间常量位型。
+pub const REVISION: u32 = 13;
 
 /// 编解码错误。
 #[derive(Clone, Debug, Eq, PartialEq)]

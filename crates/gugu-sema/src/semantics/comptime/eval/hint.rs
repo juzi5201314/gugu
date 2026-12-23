@@ -91,6 +91,32 @@ pub(super) fn untyped_float(model: &Model<'_>, module: usize, id: ExprId) -> boo
     })
 }
 
+impl Model<'_> {
+    /// 符号整数表达式也继承外层的数值约束；已声明的操作数不因上下文改宽。
+    pub(in crate::semantics) fn contextual_integer_type(
+        &self,
+        module: usize,
+        expression: ExprId,
+        expected: Option<&Ty>,
+    ) -> Result<Ty, Diagnostic> {
+        let ty = if untyped(self, module, expression)
+            && let Some(ty) = expected
+        {
+            ty.clone()
+        } else {
+            self.constant_type(module, expression)?
+        };
+        if matches!(ty, Ty::Int { .. }) {
+            Ok(ty)
+        } else {
+            Err(self.error_at(
+                &self.modules[module].arena.exprs[expression.0 as usize].span,
+                "comptime 泛型实参中的参数表达式必须是整数算术",
+            ))
+        }
+    }
+}
+
 fn untyped_number(
     model: &Model<'_>,
     module: usize,

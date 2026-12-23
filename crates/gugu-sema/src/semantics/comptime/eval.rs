@@ -31,7 +31,10 @@ mod iteration;
 mod operations;
 pub mod shift;
 use hint::Hint;
-pub use operations::{checked_array_index, integer_arithmetic, integer_overflow, integer_panic};
+pub use operations::{
+    checked_array_index, divide as integer_divide, integer_arithmetic, integer_overflow,
+    integer_panic,
+};
 #[cfg(test)]
 mod source_tests;
 #[cfg(test)]
@@ -942,13 +945,11 @@ impl Model<'_> {
                 {
                     return Ok(in_type(value, &ty));
                 }
-                // 存储位型为负说明幅值至少是 2^127。正字面量处在有符号上下文时
-                // 交由类型检查器指出越界，避免后续运算把它误当成已求出的负数。
-                if matches!(&value, ConstantValue::Int(v) if *v < 0)
-                    && matches!(
-                        hint.resolve(self, module, state),
-                        Some(Ty::Int { signed: true, .. })
-                    )
+                // 已确定的整数上下文与检查器共用范围判断，不能先截断字面量再做运算。
+                // 未定型局部值和显式转换的实参没有目标提示，不在这里猜默认 int。
+                if matches!(lit, LitKind::Int { .. })
+                    && let Some(ty @ Ty::Int { .. }) = hint.resolve(self, module, state)
+                    && numeric::literal_ordinal(arena, lit, false, &ty).is_none()
                 {
                     return Err(self.fail(module, expression, "整数字面量超出目标类型范围"));
                 }
@@ -969,6 +970,13 @@ impl Model<'_> {
                         arena.exprs[expr.0 as usize].kind,
                         ExprKind::Literal(LitKind::Int { .. })
                     );
+                if negative_literal
+                    && let ExprKind::Literal(literal) = arena.exprs[expr.0 as usize].kind
+                    && let Some(ty @ Ty::Int { .. }) = hint.resolve(self, module, state)
+                    && numeric::literal_ordinal(arena, literal, true, &ty).is_none()
+                {
+                    return Err(self.fail(module, expression, "整数字面量超出目标类型范围"));
+                }
                 let operand_hint = if negative_literal { Hint::None } else { hint };
                 let inner = self.hinted_value(module, expr, state, operand_hint)?;
                 match (op, inner) {

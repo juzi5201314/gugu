@@ -91,7 +91,8 @@ pub enum QueryKind {
 /// revision 11：受管函数句柄和 dyn 的扫描区间包含起始字下标。
 /// revision 12：GIR 区分异步函数值与方法派发，不重复保存函数操作数。
 /// revision 13：冻结类型区分内部引用与原始调度句柄，删除冗余单直接根形态。
-pub const QUERY_REGISTRY_REVISION: u32 = 13;
+/// revision 14：符号常量算术编码携带整数位宽与中间常量位型。
+pub const QUERY_REGISTRY_REVISION: u32 = 14;
 
 impl QueryKind {
     /// 返回 kind 的稳定 ASCII 名。

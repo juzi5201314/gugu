@@ -253,7 +253,7 @@ impl Model<'_> {
 }
 
 // Int 的 i128 只承载位型。窄整数的最小值除以 -1 时也必须在下一次使用前回到原宽度。
-pub(super) fn divide(op: BinOp, a: i128, b: i128, ty: Option<&Ty>) -> Option<i128> {
+pub fn divide(op: BinOp, a: i128, b: i128, ty: Option<&Ty>) -> Option<i128> {
     if let Some(Ty::Int {
         signed: false,
         bits,

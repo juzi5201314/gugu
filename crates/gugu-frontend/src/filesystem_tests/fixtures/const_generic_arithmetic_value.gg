@@ -1,0 +1,5 @@
+use std.io.{println}
+
+fn number[comptime n: int]() int { n }
+fn value[comptime n: int]() int { number::[EXPRESSION]() }
+fn main() { println(value::[0]()) }

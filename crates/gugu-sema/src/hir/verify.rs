@@ -399,9 +399,9 @@ impl Module {
 
     pub(super) fn array_length(&self, length: &ArrayLength) -> bool {
         match length {
-            ArrayLength::Known(_) => true,
-            ArrayLength::Arithmetic(_, operands) => {
-                self.array_length(&operands.0) && self.array_length(&operands.1)
+            ArrayLength::Known(_) | ArrayLength::Constant(_) => true,
+            ArrayLength::Arithmetic(op, operands) => {
+                op.is_valid() && self.array_length(&operands.0) && self.array_length(&operands.1)
             }
             ArrayLength::Param((owner, index)) => {
                 self.definitions

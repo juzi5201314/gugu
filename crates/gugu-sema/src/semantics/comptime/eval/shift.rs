@@ -1,7 +1,9 @@
 //! 早期常量、晚期常量和单态化分支折叠使用同一移位规则。
 use super::{BinOp, ConstantValue, Ty, in_type};
 
-#[derive(Clone, Copy)]
+#[derive(
+    Clone, Copy, Debug, Eq, Hash, PartialEq, Ord, PartialOrd, serde::Serialize, serde::Deserialize,
+)]
 pub struct Width {
     pub signed: bool,
     pub bits: u16,

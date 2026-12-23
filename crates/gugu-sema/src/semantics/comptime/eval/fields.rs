@@ -64,23 +64,26 @@ impl Model<'_> {
     ) -> Result<Ty, Diagnostic> {
         let span = &self.modules[module].arena.exprs[expr.0 as usize].span;
         let names = self.path(module, path);
-        let (ty, offset) =
-            if let Some(root) = self.local_root_type(module, expr, path, stack, locals, lexical)? {
-                (root, 1)
-            } else {
-                let (def, end) = match self
-                    .constant_member(module, path)?
-                    .and_then(|member| member.definition)
-                {
-                    Some(def) => (def, names.len()),
-                    None => self
-                        .constant_path_root(module, path, &names)
-                        .map_err(|error| {
-                            Diagnostic::error(error.code(), error.message(), Some(span.clone()))
-                        })?,
-                };
-                (self.declared_constant_type(def, span, stack)?, end)
+        let (ty, offset) = if let Some(root) =
+            self.local_root_type(module, expr, path, stack, locals, lexical)?
+        {
+            (root, 1)
+        } else if names.len() == 1 && self.const_parameter_at(module, span, names[0]).is_some() {
+            (Ty::int(), 1)
+        } else {
+            let (def, end) = match self
+                .constant_member(module, path)?
+                .and_then(|member| member.definition)
+            {
+                Some(def) => (def, names.len()),
+                None => self
+                    .constant_path_root(module, path, &names)
+                    .map_err(|error| {
+                        Diagnostic::error(error.code(), error.message(), Some(span.clone()))
+                    })?,
             };
+            (self.declared_constant_type(def, span, stack)?, end)
+        };
         self.project_constant_field_type(module, span, ty, &names[offset..])
     }
 

@@ -19,7 +19,7 @@ impl ArrayLength {
                 Some(Ty::Var(id)) => Self::inferred(*id),
                 _ => self.clone(),
             },
-            Self::Known(_) => self.clone(),
+            Self::Known(_) | Self::Constant(_) => self.clone(),
             Self::Arithmetic(op, operands) => {
                 let value = Self::Arithmetic(
                     *op,
@@ -41,20 +41,32 @@ impl Model<'_> {
         expression: ExprId,
         params: &BTreeMap<String, Ty>,
     ) -> Result<ArrayLength, Diagnostic> {
+        self.contextual_const_arithmetic(module, expression, params, None)
+    }
+
+    fn contextual_const_arithmetic(
+        &self,
+        module: usize,
+        expression: ExprId,
+        params: &BTreeMap<String, Ty>,
+        expected: Option<&Ty>,
+    ) -> Result<ArrayLength, Diagnostic> {
         use crate::array_length::ConstOp;
+        use crate::semantics::comptime::eval::shift::Width;
         let expression = self.unparenthesized_expression(module, expression);
         let node = &self.modules[module].arena.exprs[expression.0 as usize];
+        let ty = self.contextual_integer_type(module, expression, expected)?;
+        let Ty::Int { signed, bits } = ty else {
+            unreachable!("已校验整数类型")
+        };
+        let width = Width { signed, bits };
         if !self.has_const_parameter(module, expression, params) {
-            let value = self.constant_int_with_context(module, expression, &[])?;
-            let magnitude = ArrayLength::Known(
-                u64::try_from(value.unsigned_abs())
-                    .map_err(|_| self.error_at(&node.span, "comptime 整数超出范围"))?,
-            );
-            return Ok(if value < 0 {
-                ArrayLength::Arithmetic(ConstOp::Sub, Box::new((ArrayLength::Known(0), magnitude)))
-            } else {
-                magnitude
-            });
+            let ConstantValue::Int(value) = self.eval_early_const(module, expression, &ty)? else {
+                return Err(self.error_at(&node.span, "需要整数常量"));
+            };
+            return Ok(u64::try_from(value)
+                .map(ArrayLength::Known)
+                .unwrap_or(ArrayLength::Constant(value)));
         }
         match node.kind {
             ExprKind::Path(path) => {
@@ -63,12 +75,23 @@ impl Model<'_> {
                 }
             }
             ExprKind::Binary { op, lhs, rhs } => {
-                if let Some(op) = ConstOp::from_binary(op) {
+                let right_type = (!matches!(op, BinOp::Shl | BinOp::Shr)).then_some(&ty);
+                let right_width = if right_type.is_none() {
+                    let Ty::Int { signed, bits } =
+                        self.contextual_integer_type(module, rhs, None)?
+                    else {
+                        unreachable!("已校验整数类型")
+                    };
+                    Width { signed, bits }
+                } else {
+                    width
+                };
+                if let Some(op) = ConstOp::from_binary(op, [width, right_width]) {
                     return Ok(ArrayLength::Arithmetic(
                         op,
                         Box::new((
-                            self.const_arithmetic(module, lhs, params)?,
-                            self.const_arithmetic(module, rhs, params)?,
+                            self.contextual_const_arithmetic(module, lhs, params, Some(&ty))?,
+                            self.contextual_const_arithmetic(module, rhs, params, right_type)?,
                         )),
                     ));
                 }
@@ -78,10 +101,10 @@ impl Model<'_> {
                 expr,
             } => {
                 return Ok(ArrayLength::Arithmetic(
-                    ConstOp::Sub,
+                    ConstOp::Sub(width),
                     Box::new((
                         ArrayLength::Known(0),
-                        self.const_arithmetic(module, expr, params)?,
+                        self.contextual_const_arithmetic(module, expr, params, Some(&ty))?,
                     )),
                 ));
             }

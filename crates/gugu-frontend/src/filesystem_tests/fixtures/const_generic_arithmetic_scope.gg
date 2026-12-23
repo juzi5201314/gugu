@@ -1,0 +1,9 @@
+use std.io.{println}
+
+const n: byte = byte(255)
+unsafe fn one() int { 1 }
+fn number[comptime n: int]() int { n }
+fn value[comptime n: int]() int {
+    unsafe { number::[n + one()]() }
+}
+fn main() { println(n, ":", value::[0]()) }

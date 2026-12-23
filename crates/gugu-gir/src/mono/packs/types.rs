@@ -8,6 +8,7 @@ impl Expander<'_, '_> {
         use crate::semantics::model::ArrayLength;
         match length {
             ArrayLength::Known(value) => Ok(hir::ArrayLength::Known(*value)),
+            ArrayLength::Constant(value) => Ok(hir::ArrayLength::Constant(*value)),
             ArrayLength::Arithmetic(op, operands) => Ok(hir::ArrayLength::Arithmetic(
                 *op,
                 Box::new((self.length(&operands.0)?, self.length(&operands.1)?)),
