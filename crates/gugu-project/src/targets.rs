@@ -6,11 +6,16 @@ use std::{
 };
 
 use super::{
+    PackageFiles,
     error::ProjectError,
     manifest::{RawManifest, RawPackage, RawTarget, validate_feature_name},
     model::{Target, TargetKind},
     sorted_entries,
 };
+
+#[path = "target_inputs.rs"]
+mod inputs;
+use inputs::TargetInput;
 
 pub(crate) fn discover_targets(
     root: &Path,
@@ -19,21 +24,21 @@ pub(crate) fn discover_targets(
     manifest: &Path,
 ) -> Result<Vec<Target>, ProjectError> {
     let mut targets = Vec::new();
+    let input = TargetInput::filesystem(root, manifest);
     let lib_name = package.name.as_deref().unwrap_or("lib").replace('-', "_");
     if let Some(lib) = raw.lib.as_ref() {
         targets.push(explicit_target(
-            root,
+            &input,
             TargetKind::Lib,
             lib.path.clone(),
             Some(lib_name),
             Vec::new(),
             true,
-            manifest,
         )?);
     } else if package.auto_lib.unwrap_or(true) {
         add_auto_file(
             &mut targets,
-            root,
+            &input,
             TargetKind::Lib,
             AutoFile {
                 name: &lib_name,
@@ -41,107 +46,9 @@ pub(crate) fn discover_targets(
                 required_features: Vec::new(),
                 harness: true,
             },
-            manifest,
         )?;
     }
-    if package.auto_bins.unwrap_or(true) {
-        add_auto_file(
-            &mut targets,
-            root,
-            TargetKind::Bin,
-            AutoFile {
-                name: package.name.as_deref().unwrap_or("main"),
-                path: Path::new("src/main.gg"),
-                required_features: Vec::new(),
-                harness: true,
-            },
-            manifest,
-        )?;
-        discover_directory_targets(
-            &mut targets,
-            root,
-            TargetKind::Bin,
-            Path::new("src/bin"),
-            true,
-            manifest,
-        )?;
-    }
-    add_explicit_targets(
-        &mut targets,
-        root,
-        TargetKind::Bin,
-        &raw.bin,
-        true,
-        manifest,
-    )?;
-    if package.auto_tests.unwrap_or(true) {
-        discover_directory_targets(
-            &mut targets,
-            root,
-            TargetKind::Test,
-            Path::new("tests"),
-            true,
-            manifest,
-        )?;
-    }
-    add_explicit_targets(
-        &mut targets,
-        root,
-        TargetKind::Test,
-        &raw.test,
-        true,
-        manifest,
-    )?;
-    if package.auto_benches.unwrap_or(true) {
-        discover_directory_targets(
-            &mut targets,
-            root,
-            TargetKind::Bench,
-            Path::new("benches"),
-            true,
-            manifest,
-        )?;
-    }
-    add_explicit_targets(
-        &mut targets,
-        root,
-        TargetKind::Bench,
-        &raw.bench,
-        true,
-        manifest,
-    )?;
-    if package.auto_examples.unwrap_or(true) {
-        discover_directory_targets(
-            &mut targets,
-            root,
-            TargetKind::Example,
-            Path::new("examples"),
-            true,
-            manifest,
-        )?;
-    }
-    add_explicit_targets(
-        &mut targets,
-        root,
-        TargetKind::Example,
-        &raw.example,
-        true,
-        manifest,
-    )?;
-    if package.auto_build.unwrap_or(true) {
-        add_auto_file(
-            &mut targets,
-            root,
-            TargetKind::Build,
-            AutoFile {
-                name: "build",
-                path: Path::new("build.gg"),
-                required_features: Vec::new(),
-                harness: true,
-            },
-            manifest,
-        )?;
-    }
+    discover_executable_targets(&mut targets, &input, package, raw)?;
     targets.sort_by(|left, right| {
         (left.kind(), left.name(), left.entry()).cmp(&(right.kind(), right.name(), right.entry()))
     });
@@ -157,13 +64,89 @@ pub(crate) fn discover_targets(
     Ok(targets)
 }
 
+pub(crate) fn verified_executable_targets(
+    files: &PackageFiles,
+    raw: &RawManifest,
+    manifest: &Path,
+) -> Result<Vec<Target>, ProjectError> {
+    let input = TargetInput::verified(files, manifest);
+    let mut targets = Vec::new();
+    discover_executable_targets(
+        &mut targets,
+        &input,
+        raw.package.as_ref().unwrap_or(&RawPackage::default()),
+        raw,
+    )?;
+    Ok(targets)
+}
+
+fn discover_executable_targets(
+    targets: &mut Vec<Target>,
+    input: &TargetInput<'_>,
+    package: &RawPackage,
+    raw: &RawManifest,
+) -> Result<(), ProjectError> {
+    if package.auto_bins.unwrap_or(true) {
+        add_auto_file(
+            targets,
+            input,
+            TargetKind::Bin,
+            AutoFile {
+                name: package.name.as_deref().unwrap_or("main"),
+                path: Path::new("src/main.gg"),
+                required_features: Vec::new(),
+                harness: true,
+            },
+        )?;
+        discover_directory_targets(targets, input, TargetKind::Bin, Path::new("src/bin"), true)?;
+    }
+    add_explicit_targets(targets, input, TargetKind::Bin, &raw.bin, true)?;
+    if package.auto_tests.unwrap_or(true) {
+        discover_directory_targets(targets, input, TargetKind::Test, Path::new("tests"), true)?;
+    }
+    add_explicit_targets(targets, input, TargetKind::Test, &raw.test, true)?;
+    if package.auto_benches.unwrap_or(true) {
+        discover_directory_targets(
+            targets,
+            input,
+            TargetKind::Bench,
+            Path::new("benches"),
+            true,
+        )?;
+    }
+    add_explicit_targets(targets, input, TargetKind::Bench, &raw.bench, true)?;
+    if package.auto_examples.unwrap_or(true) {
+        discover_directory_targets(
+            targets,
+            input,
+            TargetKind::Example,
+            Path::new("examples"),
+            true,
+        )?;
+    }
+    add_explicit_targets(targets, input, TargetKind::Example, &raw.example, true)?;
+    if package.auto_build.unwrap_or(true) {
+        add_auto_file(
+            targets,
+            input,
+            TargetKind::Build,
+            AutoFile {
+                name: "build",
+                path: Path::new("build.gg"),
+                required_features: Vec::new(),
+                harness: true,
+            },
+        )?;
+    }
+    Ok(())
+}
+
 fn add_explicit_targets(
     targets: &mut Vec<Target>,
-    root: &Path,
+    input: &TargetInput<'_>,
     kind: TargetKind,
     definitions: &[RawTarget],
     default_harness: bool,
-    manifest: &Path,
 ) -> Result<(), ProjectError> {
     for definition in definitions {
         let default_name = definition
@@ -176,45 +159,50 @@ fn add_explicit_targets(
             .name
             .clone()
             .unwrap_or_else(|| default_name.to_owned());
-        validate_target_name(&name, manifest)?;
+        let path = definition
+            .path
+            .clone()
+            .unwrap_or_else(|| default_target_path(kind, Some(&name)));
+        if !input.includes_explicit(&path)? {
+            continue;
+        }
+        validate_target_name(&name, input.manifest)?;
         targets.push(explicit_target(
-            root,
+            input,
             kind,
-            definition.path.clone(),
+            Some(path),
             Some(name),
             definition.required_features.clone(),
             definition.harness.unwrap_or(default_harness),
-            manifest,
         )?);
     }
     Ok(())
 }
 
 fn explicit_target(
-    root: &Path,
+    input: &TargetInput<'_>,
     kind: TargetKind,
     path: Option<PathBuf>,
     name: Option<String>,
     required_features: Vec<String>,
     harness: bool,
-    manifest: &Path,
 ) -> Result<Target, ProjectError> {
     let path = path.unwrap_or_else(|| default_target_path(kind, name.as_deref()));
-    let entry = resolve_entry(root, &path, manifest)?;
-    let name = name.unwrap_or_else(|| default_target_name(&entry, root));
-    validate_target_name(&name, manifest)?;
+    let entry = input.resolve_entry(&path)?;
+    let name = name.unwrap_or_else(|| default_target_name(&entry, input.root));
+    validate_target_name(&name, input.manifest)?;
     for feature in &required_features {
         validate_feature_name(
             feature,
             format_args!("{kind} `{name}` 的 `required-features`"),
-            manifest,
+            input.manifest,
         )?;
     }
     Ok(Target::new(
         kind,
         name,
         entry.clone(),
-        source_root(root, &entry, kind, manifest)?,
+        input.source_root(&entry, kind)?,
         normalize_features(required_features),
         harness,
     ))
@@ -229,46 +217,43 @@ struct AutoFile<'a> {
 
 fn add_auto_file(
     targets: &mut Vec<Target>,
-    root: &Path,
+    input: &TargetInput<'_>,
     kind: TargetKind,
     file: AutoFile<'_>,
-    manifest: &Path,
 ) -> Result<(), ProjectError> {
-    if !root.join(file.path).is_file() {
+    if !input.is_file(&input.root.join(file.path)) {
         return Ok(());
     }
     targets.push(explicit_target(
-        root,
+        input,
         kind,
         Some(file.path.to_path_buf()),
         Some(file.name.to_owned()),
         file.required_features,
         file.harness,
-        manifest,
     )?);
     Ok(())
 }
 
 fn discover_directory_targets(
     targets: &mut Vec<Target>,
-    root: &Path,
+    input: &TargetInput<'_>,
     kind: TargetKind,
     directory: &Path,
     harness: bool,
-    manifest: &Path,
 ) -> Result<(), ProjectError> {
+    let root = input.root;
+    let manifest = input.manifest;
     let directory = root.join(directory);
-    if !directory.is_dir() {
+    if !input.is_dir(&directory) {
         return Ok(());
     }
-    let entries = sorted_entries(&directory, manifest)?;
+    let entries = input.entries(&directory)?;
     let mut names = BTreeSet::new();
-    for (file_name, entry) in entries {
-        let file_type = entry.file_type().map_err(|error| ProjectError::Io {
-            path: entry.path(),
-            message: error.to_string(),
-        })?;
-        if file_type.is_dir() && ignored_source_name(&file_name) {
+    for entry in entries {
+        let file_name = entry.name();
+        let file_type = entry.kind()?;
+        if file_type.directory && ignored_source_name(file_name) {
             continue;
         }
         let Some(file_name) = file_name.to_str() else {
@@ -277,13 +262,13 @@ fn discover_directory_targets(
                 message: "target 名必须是 UTF-8".to_owned(),
             });
         };
-        let (name, path) = if file_type.is_file()
+        let (name, path) = if file_type.file
             && let Some(name) = file_name.strip_suffix(".gg")
         {
             (name.to_owned(), entry.path())
-        } else if file_type.is_dir() {
+        } else if file_type.directory {
             let main = entry.path().join("main.gg");
-            if !main.is_file() {
+            if !input.is_file(&main) {
                 continue;
             }
             (file_name.to_owned(), main)
@@ -310,19 +295,34 @@ fn discover_directory_targets(
             })?
             .replace(std::path::MAIN_SEPARATOR, "/");
         targets.push(explicit_target(
-            root,
+            input,
             kind,
             Some(PathBuf::from(relative_path)),
             Some(name),
             Vec::new(),
             harness,
-            manifest,
         )?);
     }
     Ok(())
 }
 
 fn resolve_entry(root: &Path, path: &Path, manifest: &Path) -> Result<PathBuf, ProjectError> {
+    validate_entry_path(path, manifest)?;
+    let candidate = root.join(path);
+    let entry = fs::canonicalize(&candidate).map_err(|error| ProjectError::TargetDiscovery {
+        package: manifest.to_path_buf(),
+        message: format!("无法读取 target 入口 `{}`：{error}", path.display()),
+    })?;
+    if !entry.starts_with(root) || !entry.is_file() {
+        return Err(ProjectError::TargetDiscovery {
+            package: manifest.to_path_buf(),
+            message: format!("target 入口 `{}` 不在 package 内或不是文件", path.display()),
+        });
+    }
+    Ok(entry)
+}
+
+fn validate_entry_path(path: &Path, manifest: &Path) -> Result<(), ProjectError> {
     if path.is_absolute()
         || path.components().any(|component| {
             matches!(
@@ -337,18 +337,7 @@ fn resolve_entry(root: &Path, path: &Path, manifest: &Path) -> Result<PathBuf, P
             message: format!("target 入口 `{}` 不是 package 内相对路径", path.display()),
         });
     }
-    let candidate = root.join(path);
-    let entry = fs::canonicalize(&candidate).map_err(|error| ProjectError::TargetDiscovery {
-        package: manifest.to_path_buf(),
-        message: format!("无法读取 target 入口 `{}`：{error}", path.display()),
-    })?;
-    if !entry.starts_with(root) || !entry.is_file() {
-        return Err(ProjectError::TargetDiscovery {
-            package: manifest.to_path_buf(),
-            message: format!("target 入口 `{}` 不在 package 内或不是文件", path.display()),
-        });
-    }
-    Ok(entry)
+    Ok(())
 }
 
 fn source_root(

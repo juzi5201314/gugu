@@ -7,6 +7,84 @@ use super::super::{
 use super::*;
 
 #[test]
+fn verified_targets_match_local_discovery_and_preserve_native_paths() {
+    let temp = TempDir::new().unwrap();
+    let manifest = "[package]\nname = \"demo\"\n[features]\ncli = []\n[[bin]]\nname = \"manual\"\npath = \"src/manual.gg\"\nrequired-features = [\"cli\"]\n";
+    let sources = [
+        ("src/lib.gg", ""),
+        ("src/main.gg", ""),
+        ("src/manual.gg", ""),
+        ("src/bin/tool.gg", ""),
+        ("src/bin/nested/main.gg", ""),
+        ("src/bin/target.gg", ""),
+        ("src/bin/target/main.gg", ""),
+        ("src/bin/.scratch/main.gg", ""),
+        ("tests/basic.gg", ""),
+        ("benches/perf/main.gg", ""),
+        ("examples/demo.gg", ""),
+        ("build.gg", ""),
+    ];
+    let root = package(&temp, "demo", manifest, &sources);
+    let project = Project::discover(&root).unwrap();
+    let local = project.current_package().unwrap();
+    let mut files =
+        std::collections::BTreeMap::from([("gugu.toml".into(), manifest.as_bytes().to_vec())]);
+    files.extend(
+        sources
+            .iter()
+            .map(|(path, source)| ((*path).into(), source.as_bytes().to_vec())),
+    );
+    let files = PackageFiles::new(files).unwrap();
+    let raw = toml::from_str(manifest).unwrap();
+    let verified = verified_executable_targets(&files, &raw, Path::new("gugu.toml")).unwrap();
+    let summarize = |targets: &[Target], root: &Path| {
+        let mut result: Vec<_> = targets
+            .iter()
+            .filter(|target| target.kind() != TargetKind::Lib)
+            .map(|target| {
+                (
+                    target.kind(),
+                    target.name().to_owned(),
+                    target.entry().strip_prefix(root).unwrap().to_path_buf(),
+                    target
+                        .source_root()
+                        .strip_prefix(root)
+                        .unwrap()
+                        .to_path_buf(),
+                    target.required_features().to_vec(),
+                    target.harness(),
+                )
+            })
+            .collect();
+        result.sort();
+        result
+    };
+    assert_eq!(
+        summarize(local.targets(), &root),
+        summarize(&verified, Path::new(""))
+    );
+}
+
+#[test]
+fn verified_targets_reject_directory_spellings_and_file_ancestors() {
+    let files = PackageFiles::new(std::collections::BTreeMap::from([
+        ("src/tool.gg".into(), Vec::new()),
+        ("src/tool.gg/nested.gg".into(), Vec::new()),
+    ]))
+    .unwrap();
+    for path in ["src/tool.gg/", "src/tool.gg/.", "src/tool.gg/nested.gg"] {
+        let raw = toml::from_str(&format!(
+            "[package]\nname = \"demo\"\n[[bin]]\nname = \"tool\"\npath = \"{path}\"\n"
+        ))
+        .unwrap();
+        assert!(
+            verified_executable_targets(&files, &raw, Path::new("gugu.toml")).is_err(),
+            "{path}"
+        );
+    }
+}
+
+#[test]
 fn autodiscovered_target_preserves_native_paths_and_rejects_traversal() {
     let directory = TempDir::new().unwrap();
     let root = package(

@@ -25,8 +25,8 @@ mod support;
 pub use cache::candidates_from_lock;
 pub use cache::{
     ActionInputs, ActionKey, ActionMeta, ActionStore, CacheError, CachePolicy, DependencyCache,
-    DependencyInput, GcReport, PackageFiles, TargetArtifact, TargetView, VerifyReport,
-    default_cache_root, materialize_vendor, prepare_dependency_inputs,
+    DependencyInput, GcReport, LibraryConfiguration, PackageFiles, TargetArtifact, TargetView,
+    VerifyReport, default_cache_root, materialize_vendor, prepare_dependency_inputs,
 };
 pub use dependencies::{
     DependencyDomain, DependencySource, DependencySpec, LockGraph, LockedDependency, LockedPackage,

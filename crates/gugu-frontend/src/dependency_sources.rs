@@ -9,6 +9,7 @@ struct Library<'a> {
     input: &'a DependencyInput,
     target: Target,
     declared: Vec<String>,
+    excluded: BTreeSet<PathBuf>,
     namespace: String,
 }
 
@@ -109,9 +110,11 @@ fn collect_libraries<'a>(
         let input = *files
             .get(&id)
             .ok_or_else(|| invalid(&id, "依赖缺少已验证源码输入"))?;
-        let (target, declared) = input
+        let configuration = input
             .library_configuration()
             .map_err(|error| invalid(&id, error.to_string()))?;
+        let excluded =
+            project_sources::other_target_paths(&configuration.targets, &configuration.library);
         pending.extend(
             active_edges(package, false, domain, cfg.target()).map(|edge| edge.package.to_string()),
         );
@@ -121,8 +124,9 @@ fn collect_libraries<'a>(
             Library {
                 package,
                 input,
-                target,
-                declared,
+                target: configuration.library,
+                declared: configuration.declared_features,
+                excluded,
                 namespace,
             },
         );
@@ -172,6 +176,9 @@ fn install_library(
             && !relative
                 .split('/')
                 .any(project_sources::ignored_source_name)
+            && !Path::new(path)
+                .ancestors()
+                .any(|part| library.excluded.contains(part))
         {
             snapshots.push(
                 SourceSnapshot::from_bytes(format!("{logical_root}/{path}"), bytes)

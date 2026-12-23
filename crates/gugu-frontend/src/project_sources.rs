@@ -23,7 +23,7 @@ impl ProjectSources {
             package_root: package.root().to_owned(),
             source_root: selected.source_root().to_owned(),
             entry: selected.entry().to_owned(),
-            excluded: other_target_paths(package, selected),
+            excluded: other_target_paths(package.targets(), selected),
         }
     }
 
@@ -40,9 +40,8 @@ impl ProjectSources {
     }
 }
 
-fn other_target_paths(package: &Package, selected: &Target) -> BTreeSet<PathBuf> {
-    let library = package
-        .targets()
+pub(super) fn other_target_paths(targets: &[Target], selected: &Target) -> BTreeSet<PathBuf> {
+    let library = targets
         .iter()
         .find(|target| target.kind() == TargetKind::Lib);
     let shared = |path: &std::path::Path| {
@@ -51,7 +50,7 @@ fn other_target_paths(package: &Package, selected: &Target) -> BTreeSet<PathBuf>
     };
     let current = target_module_directory(selected.entry());
     let mut excluded = BTreeSet::new();
-    for target in package.targets() {
+    for target in targets {
         let entry = target.entry();
         if target.kind() == TargetKind::Lib
             || !entry.starts_with(selected.source_root())

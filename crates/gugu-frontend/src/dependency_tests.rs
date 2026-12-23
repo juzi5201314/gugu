@@ -117,6 +117,30 @@ fn replace_files(input: &DependencyInput, additions: &[(&str, &str)]) -> Depende
     DependencyInput::new(input.package().clone(), PackageFiles::new(files).unwrap())
 }
 
+fn compile_library(package: project::LockedPackage, input: DependencyInput) -> Compilation {
+    compile(
+        "use api.{value}\nfn main() { _ = value() }\n",
+        vec![package],
+        vec![input],
+        &[("api", 0)],
+    )
+}
+
+fn dependency_paths(result: &Compilation) -> Vec<&str> {
+    result
+        .source_map()
+        .snapshots()
+        .iter()
+        .filter_map(|source| {
+            source
+                .logical_path()
+                .strip_prefix("__packages/")?
+                .split_once('/')
+                .map(|(_, path)| path)
+        })
+        .collect()
+}
+
 #[test]
 fn dependency_sources_ignore_hidden_and_output_tree_modules_but_keep_assets() {
     let source = "use target.{base}\nconst data: [byte; 3] = std.mem.embed_file(\".scratch/data.txt\")\npub fn value() int = base() + int(data[0])\n";
@@ -183,6 +207,233 @@ fn dependency_sources_still_diagnose_visible_malformed_modules() {
             .span()
             .is_some_and(|span| span.path().ends_with("src/broken.gg"))
     }));
+}
+
+#[test]
+fn dependency_library_excludes_automatically_discovered_binary_sources() {
+    let (package, input) = dependency(
+        "libpkg",
+        "use bin.shared.{base}\nuse bin.toolbox.{bonus}\npub fn value() int = base() + bonus()\n",
+    );
+    let input = replace_files(
+        &input,
+        &[
+            ("src/main.gg", "fn broken("),
+            ("src/bin/tool.gg", "fn broken("),
+            ("src/bin/tool/helper.gg", "fn broken("),
+            ("src/bin/runner/main.gg", "fn broken("),
+            ("src/bin/runner/helper.gg", "fn broken("),
+            ("src/bin/shared/mod.gg", "pub fn base() int = 40\n"),
+            ("src/bin/toolbox/mod.gg", "pub fn bonus() int = 2\n"),
+        ],
+    );
+    let result = compile_library(package, input);
+    assert!(result.is_success(), "{:?}", result.diagnostics());
+    assert_eq!(
+        dependency_paths(&result),
+        [
+            "src/bin/shared/mod.gg",
+            "src/bin/toolbox/mod.gg",
+            "src/lib.gg"
+        ]
+    );
+}
+
+#[test]
+fn dependency_library_keeps_modules_when_auto_bins_is_disabled() {
+    let (package, input) = dependency("libpkg", "pub fn value() int = 42\n");
+    let input = replace_files(
+        &input,
+        &[
+            (
+                "gugu.toml",
+                "[package]\nname = \"libpkg\"\nauto-bins = false\n",
+            ),
+            ("src/main.gg", "fn broken("),
+        ],
+    );
+    let result = compile(
+        "use api.{value}\nfn main() { _ = value() }\n",
+        vec![package],
+        vec![input],
+        &[("api", 0)],
+    );
+    assert!(!result.is_success());
+    assert!(
+        result.diagnostics().items().iter().any(|diagnostic| {
+            diagnostic
+                .span()
+                .is_some_and(|span| span.path().ends_with("src/main.gg"))
+        }),
+        "{:?}",
+        result.diagnostics()
+    );
+}
+
+#[test]
+fn dependency_library_excludes_explicit_feature_gated_targets_but_keeps_shared_entries() {
+    let (package, input) = dependency(
+        "libpkg",
+        "use tools.shared.{base}\npub fn value() int = base()\n",
+    );
+    let input = replace_files(
+        &input,
+        &[
+            (
+                "gugu.toml",
+                "[package]\nname = \"libpkg\"\nauto-bins = false\n[features]\ncli = []\n[[bin]]\nname = \"cli\"\npath = \"./src/tools/./cli.gg\"\nrequired-features = [\"cli\"]\n[[bin]]\nname = \"shared\"\npath = \"src/lib.gg\"\n",
+            ),
+            ("src/tools/cli.gg", "fn broken("),
+            ("src/tools/cli/helper.gg", "fn broken("),
+            ("src/tools/shared.gg", "pub fn base() int = 42\n"),
+        ],
+    );
+    let result = compile_library(package, input);
+    assert!(result.is_success(), "{:?}", result.diagnostics());
+    assert_eq!(
+        dependency_paths(&result),
+        ["src/lib.gg", "src/tools/shared.gg"]
+    );
+}
+
+#[test]
+fn root_dependency_library_excludes_other_target_kinds() {
+    let (package, _) = dependency("libpkg", "");
+    let files = PackageFiles::new(BTreeMap::from([
+        (
+            "gugu.toml".into(),
+            b"[package]\nname = \"libpkg\"\n[lib]\npath = \"lib.gg\"\n".to_vec(),
+        ),
+        (
+            "lib.gg".into(),
+            b"use shared.{base}\npub fn value() int = base()\n".to_vec(),
+        ),
+        ("shared.gg".into(), b"pub fn base() int = 42\n".to_vec()),
+        ("tests/one.gg".into(), b"fn broken(".to_vec()),
+        ("tests/one/helper.gg".into(), b"fn broken(".to_vec()),
+        ("benches/perf/main.gg".into(), b"fn broken(".to_vec()),
+        ("benches/perf/helper.gg".into(), b"fn broken(".to_vec()),
+        ("examples/sample.gg".into(), b"fn broken(".to_vec()),
+        ("examples/sample/helper.gg".into(), b"fn broken(".to_vec()),
+        ("build.gg".into(), b"fn broken(".to_vec()),
+        ("build/helper.gg".into(), b"fn broken(".to_vec()),
+    ]))
+    .unwrap();
+    let input = DependencyInput::new(package.id.clone(), files);
+    let result = compile_library(package, input);
+    assert!(result.is_success(), "{:?}", result.diagnostics());
+    assert_eq!(dependency_paths(&result), ["lib.gg", "shared.gg"]);
+}
+
+#[test]
+fn dependency_library_can_omit_unrelated_executable_inputs() {
+    let root = tempfile::tempdir().unwrap();
+    let manifest =
+        "[package]\nname = \"libpkg\"\n[[bin]]\nname = \"tool\"\npath = \"vendor/tool.gg\"\n";
+    std::fs::create_dir(root.path().join("src")).unwrap();
+    std::fs::create_dir(root.path().join("vendor")).unwrap();
+    std::fs::write(root.path().join("gugu.toml"), manifest).unwrap();
+    std::fs::write(root.path().join("src/lib.gg"), "pub fn value() int = 42\n").unwrap();
+    std::fs::write(root.path().join("vendor/tool.gg"), "fn broken(").unwrap();
+    assert!(Project::discover(root.path()).is_ok());
+    let files = PackageFiles::from_directory(root.path()).unwrap();
+    assert!(!files.files().contains_key("vendor/tool.gg"));
+    let (package, _) = dependency("libpkg", "");
+    let input = DependencyInput::new(package.id.clone(), files);
+    let result = compile_library(package, input);
+    assert!(result.is_success(), "{:?}", result.diagnostics());
+    std::fs::remove_file(root.path().join("vendor/tool.gg")).unwrap();
+    assert!(matches!(
+        Project::discover(root.path()),
+        Err(project::ProjectError::TargetDiscovery { .. })
+    ));
+}
+
+#[test]
+fn absent_executable_metadata_does_not_change_dependency_library_validation() {
+    let (package, input) = dependency("libpkg", "pub fn value() int = 42\n");
+    let input = replace_files(
+        &input,
+        &[(
+            "gugu.toml",
+            "[package]\nname = \"libpkg\"\n[[bin]]\nname = \"invalid name\"\npath = \"src/absent.gg\"\nrequired-features = [\"invalid feature\"]\n",
+        )],
+    );
+    let result = compile_library(package, input);
+    assert!(result.is_success(), "{:?}", result.diagnostics());
+}
+
+#[test]
+fn missing_dependency_executable_entry_does_not_hide_ordinary_modules() {
+    let (package, input) = dependency("libpkg", "pub fn value() int = 42\n");
+    let input = replace_files(
+        &input,
+        &[
+            (
+                "gugu.toml",
+                "[package]\nname = \"libpkg\"\n[[bin]]\nname = \"tool\"\npath = \"src/tool.gg\"\n",
+            ),
+            ("src/tool/helper.gg", "fn broken("),
+        ],
+    );
+    let result = compile_library(package, input);
+    assert!(!result.is_success());
+    assert!(
+        result.diagnostics().items().iter().any(|diagnostic| {
+            diagnostic
+                .span()
+                .is_some_and(|span| span.path().ends_with("src/tool/helper.gg"))
+        }),
+        "{:?}",
+        result.diagnostics()
+    );
+}
+
+#[test]
+fn missing_selected_dependency_library_still_fails() {
+    let (package, input) = dependency("libpkg", "pub fn value() int = 42\n");
+    let input = replace_files(
+        &input,
+        &[(
+            "gugu.toml",
+            "[package]\nname = \"libpkg\"\n[lib]\npath = \"missing.gg\"\n",
+        )],
+    );
+    let result = compile_library(package, input);
+    assert!(!result.is_success());
+    assert!(
+        result.diagnostics().items().iter().any(|diagnostic| {
+            diagnostic
+                .message()
+                .contains("依赖 lib 入口 `missing.gg` 不存在")
+        }),
+        "{:?}",
+        result.diagnostics()
+    );
+}
+
+#[test]
+fn dependency_executable_directory_spellings_cannot_hide_source_errors() {
+    for path in ["src/tool.gg/", "src/tool.gg/."] {
+        let (package, input) = dependency("libpkg", "pub fn value() int = 42\n");
+        let input = replace_files(
+            &input,
+            &[
+                (
+                    "gugu.toml",
+                    &format!(
+                        "[package]\nname = \"libpkg\"\n[[bin]]\nname = \"tool\"\npath = \"{path}\"\n"
+                    ),
+                ),
+                ("src/tool.gg", "fn broken("),
+            ],
+        );
+        let result = compile_library(package, input);
+        assert!(
+            !result.is_success(),
+            "目录形式的入口 {path} 不能取得文件归属"
+        );
+    }
 }
 
 #[test]

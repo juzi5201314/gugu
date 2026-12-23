@@ -65,6 +65,18 @@ pub struct DependencyInput {
     package: PackageId,
     files: PackageFiles,
 }
+
+/// 已验证输入中的依赖 lib、同包 target 及 feature 声明。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LibraryConfiguration {
+    /// 本次依赖装入必须使用的 lib 入口。
+    pub library: crate::Target,
+    /// lib 与输入中存在的附属可执行 target，用于区分各自的源码归属。
+    pub targets: Vec<crate::Target>,
+    /// 该 package 声明的 feature 名，包括 default。
+    pub declared_features: Vec<String>,
+}
+
 impl DependencyInput {
     /// 创建 package 输入并校验所有逻辑路径。
     pub fn new(package: PackageId, files: PackageFiles) -> Self {
@@ -86,8 +98,8 @@ impl DependencyInput {
         self.files.checksum()
     }
 
-    /// 从已验证文件集读取 lib 入口和 feature 声明，不依赖缓存或 vendor 的物理位置。
-    pub fn library_configuration(&self) -> Result<(crate::Target, Vec<String>), CacheError> {
+    /// 从已验证文件集读取 lib、附属 target 和 feature，不依赖缓存或 vendor 的物理位置。
+    pub fn library_configuration(&self) -> Result<LibraryConfiguration, CacheError> {
         let invalid = |message: String| CacheError::Invalid {
             path: PathBuf::from(self.package.to_string()),
             message,
@@ -110,7 +122,8 @@ impl DependencyInput {
         }
         let entry = raw
             .lib
-            .and_then(|lib| lib.path)
+            .as_ref()
+            .and_then(|lib| lib.path.clone())
             .unwrap_or_else(|| PathBuf::from("src/lib.gg"));
         if entry
             .components()
@@ -134,11 +147,24 @@ impl DependencyInput {
             Vec::new(),
             true,
         );
+        let mut targets = vec![target.clone()];
+        targets.extend(
+            crate::targets::verified_executable_targets(
+                &self.files,
+                &raw,
+                Path::new(&self.package.to_string()),
+            )
+            .map_err(|error| invalid(error.to_string()))?,
+        );
         let mut features: Vec<_> = raw.features.unwrap_or_default().into_keys().collect();
         features.push("default".to_owned());
         features.sort();
         features.dedup();
-        Ok((target, features))
+        Ok(LibraryConfiguration {
+            library: target,
+            targets,
+            declared_features: features,
+        })
     }
 }
 
