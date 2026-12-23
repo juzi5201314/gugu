@@ -2,7 +2,7 @@
 use super::graph::dominates;
 use super::rewrite::{Editor, Term};
 use crate::Diagnostic;
-use crate::body::{BlockId, Condition, EdgeId, IntOp, Op, ValueId};
+use crate::body::{BlockId, Condition, EdgeId, IntOp, Op, Type, ValueId};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// 单个自然循环的规范信息。
@@ -26,6 +26,125 @@ pub struct CountedLoop {
     pub signed: bool,
     pub test_block: BlockId,
     pub latch: BlockId,
+}
+
+/// 计数循环必须按 induction 的机器整数域解释常量，而不是把补码位串当作 u64 数值。
+#[derive(Clone, Copy)]
+pub(super) struct InductionDomain {
+    bits: u32,
+    signed: bool,
+}
+
+impl InductionDomain {
+    pub(super) fn new(ty: Type, signed: bool) -> Option<Self> {
+        ty.integer().then_some(())?;
+        let bits = u32::try_from(ty.bytes()? * 8).ok()?;
+        Some(Self { bits, signed })
+    }
+
+    pub(super) fn decode(self, raw: u64) -> i128 {
+        let modulus = 1_i128 << self.bits;
+        let value = i128::from(raw) & (modulus - 1);
+        if self.signed && value >= modulus / 2 {
+            value - modulus
+        } else {
+            value
+        }
+    }
+
+    fn max(self) -> i128 {
+        (1_i128 << (self.bits - u32::from(self.signed))) - 1
+    }
+
+    /// 最后一次 induction 更新也必须可表示；否则运行时环绕可能使循环永不退出。
+    fn trips(self, initial: u64, bound: u64, step: i64, condition: Condition) -> Option<u64> {
+        if step <= 0 {
+            return None;
+        }
+        let initial = self.decode(initial);
+        let bound = self.decode(bound);
+        let step = i128::from(step);
+        let trips = match condition {
+            Condition::Lt if initial < bound => (bound - initial + step - 1) / step,
+            Condition::Le if initial <= bound => (bound - initial) / step + 1,
+            Condition::Lt | Condition::Le => 0,
+            _ => return None,
+        };
+        if initial.checked_add(trips.checked_mul(step)?)? > self.max() {
+            return None;
+        }
+        u64::try_from(trips).ok()
+    }
+
+    /// strip mining 的 chunk_limit 在所有进入内层的外层 induction 上必须不环绕。
+    pub(super) fn chunk_fits(self, bound: u64, stride: u64) -> bool {
+        let stride = i128::from(stride);
+        stride > 0 && stride <= self.max() && self.decode(bound) + stride <= self.max()
+    }
+}
+
+pub(super) fn induction_position(
+    editor: &Editor,
+    natural: &LoopInfo,
+    counted: &CountedLoop,
+) -> Option<usize> {
+    editor
+        .block(natural.header)?
+        .params
+        .iter()
+        .position(|param| param.value == counted.induction)
+}
+
+/// 只接受唯一外部入边，避免用一个入口上的常量证明其它入口。
+pub(super) fn unique_entry(editor: &Editor, natural: &LoopInfo) -> Option<EdgeId> {
+    let mut incoming = editor
+        .predecessors(natural.header)
+        .into_iter()
+        .filter(|edge| {
+            editor
+                .edge(*edge)
+                .is_some_and(|data| !natural.blocks.contains(&data.from))
+        });
+    let edge = incoming.next()?;
+    incoming.next().is_none().then_some(edge)
+}
+
+pub(super) fn constant_trip_count(
+    editor: &Editor,
+    natural: &LoopInfo,
+    counted: &CountedLoop,
+) -> Option<u64> {
+    let position = induction_position(editor, natural, counted)?;
+    let entry = editor.edge(unique_entry(editor, natural)?)?;
+    let initial = super::constants::constant_bits(editor, *entry.arguments.get(position)?)?;
+    let bound = super::constants::constant_bits(editor, counted.bound)?;
+    let domain = InductionDomain::new(editor.kind(counted.induction).ty, counted.signed)?;
+    domain.trips(initial, bound, counted.step, counted.condition)
+}
+
+/// 展开或分块会少执行原 header：这里只允许可丢弃的纯比较与常量。
+pub(super) fn header_is_pure_guard(editor: &Editor, natural: &LoopInfo) -> bool {
+    editor.block(natural.header).is_some_and(|header| {
+        header.insts.iter().all(|inst| {
+            inst.removed || matches!(inst.op, Op::IConst(_) | Op::FConst(_) | Op::Compare { .. })
+        })
+    })
+}
+
+/// 循环内值的定义块，包括 block 参数。循环外值可在由唯一入边支配的副本中复用。
+pub(super) fn loop_definition(
+    editor: &Editor,
+    natural: &LoopInfo,
+    value: ValueId,
+) -> Option<BlockId> {
+    if let Some((block, _)) = editor.defining_instruction(value) {
+        return natural.blocks.contains(&block).then_some(block);
+    }
+    natural.blocks.iter().copied().find(|block| {
+        editor
+            .block(*block)
+            .is_some_and(|data| data.params.iter().any(|param| param.value == value))
+    })
 }
 
 /// 识别全部 single-header 自然循环；顺序按 header 编号。
@@ -149,6 +268,30 @@ fn push_edge(editor: &mut Editor, from: BlockId, to: BlockId, arguments: Vec<Val
     editor.add_edge(from, to, arguments)
 }
 
+/// 条件比较的真值必须与继续迭代的边对应；false 边继续时反转比较。
+fn loop_condition(editor: &Editor, natural: &LoopInfo) -> Option<(ValueId, bool)> {
+    let inside = |edge: EdgeId| {
+        editor
+            .edge(edge)
+            .is_some_and(|data| natural.blocks.contains(&data.to))
+    };
+    let (value, yes, no) = match editor.terminator(natural.header) {
+        Term::Branch { condition, yes, no } => (*condition, *yes, *no),
+        // `while cond { .. }` 降为对布尔值的单 case `Switch`。
+        Term::Switch {
+            value,
+            cases,
+            otherwise,
+        } => match cases.as_slice() {
+            [(1, yes)] => (*value, *yes, *otherwise),
+            [(0, no)] => (*value, *otherwise, *no),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    (inside(yes) != inside(no)).then_some((value, inside(yes)))
+}
+
 /// 识别规范计数循环：header 参数 phi、latch 加法更新、header 分支比较不变量。
 fn counted_loop(editor: &Editor, natural: &LoopInfo) -> Option<CountedLoop> {
     if natural.latches.len() != 1 {
@@ -156,42 +299,30 @@ fn counted_loop(editor: &Editor, natural: &LoopInfo) -> Option<CountedLoop> {
     }
     let latch = natural.latches[0];
     let header = natural.header;
-    let condition = match editor.terminator(header).clone() {
-        Term::Branch { condition, .. } => condition,
-        // `while cond { .. }` 降为对布尔值的单 case `Switch`。
-        Term::Switch {
-            value,
-            cases,
-            otherwise,
-        } => {
-            if cases.len() != 1 || !matches!(cases[0].0, 0 | 1) {
-                return None;
-            }
-            let inside = |edge: EdgeId| {
-                editor
-                    .edge(edge)
-                    .is_some_and(|data| natural.blocks.contains(&data.to))
-            };
-            if inside(cases[0].1) == inside(otherwise) {
-                return None;
-            }
-            value
-        }
-        _ => return None,
-    };
+    let (condition, continues_on_true) = loop_condition(editor, natural)?;
     let test = editor.defining_instruction(condition)?;
     let test_instruction = editor.instruction(test);
     let Op::Compare { condition, signed } = &test_instruction.op else {
         return None;
     };
-    let (condition, signed) = (*condition, *signed);
+    let signed = *signed;
+    let condition = if continues_on_true {
+        *condition
+    } else {
+        match condition {
+            Condition::Eq => Condition::Ne,
+            Condition::Ne => Condition::Eq,
+            Condition::Lt => Condition::Ge,
+            Condition::Le => Condition::Gt,
+            Condition::Gt => Condition::Le,
+            Condition::Ge => Condition::Lt,
+        }
+    };
     let [left, right] = test_instruction.arguments.as_slice() else {
         return None;
     };
     let induction = *left;
-    if !editor.kind(induction).ty.integer() {
-        return None;
-    }
+    let domain = InductionDomain::new(editor.kind(induction).ty, signed)?;
     // induction 必须是 header 参数。
     let header_params = &editor.block(header)?.params;
     if !header_params.iter().any(|param| param.value == induction) {
@@ -210,18 +341,21 @@ fn counted_loop(editor: &Editor, natural: &LoopInfo) -> Option<CountedLoop> {
         let next = data.arguments[position];
         let at = editor.defining_instruction(next)?;
         let update = editor.instruction(at);
-        if let Op::Integer(IntOp::Add) = update.op {
-            let [base, increment] = update.arguments.as_slice() else {
-                return None;
-            };
-            if !carries_induction(editor, natural, *base, induction) {
-                return None;
-            }
-            let at = editor.defining_instruction(*increment)?;
-            if let Op::IConst(value) = editor.instruction(at).op {
-                step = Some(value as i64);
-            }
+        let Op::Integer(IntOp::Add) = update.op else {
+            return None;
+        };
+        let [base, increment] = update.arguments.as_slice() else {
+            return None;
+        };
+        if !carries_induction(editor, natural, *base, induction) {
+            return None;
         }
+        let raw = super::constants::constant_bits(editor, *increment)?;
+        let delta = i64::try_from(domain.decode(raw)).ok()?;
+        if step.is_some_and(|previous| previous != delta) {
+            return None;
+        }
+        step = Some(delta);
     }
     let step = step?;
     if step == 0 {
@@ -262,15 +396,15 @@ fn carries_induction(
         let Some(position) = data.params.iter().position(|param| param.value == value) else {
             continue;
         };
-        for edge in editor.predecessors(*block) {
-            let Some(predecessor) = editor.edge(edge) else {
-                continue;
-            };
-            if predecessor.from == natural.header
-                && predecessor.arguments.get(position) == Some(&induction)
-            {
-                return true;
-            }
+        let incoming = editor.predecessors(*block);
+        if !incoming.is_empty()
+            && incoming.into_iter().all(|edge| {
+                editor.edge(edge).is_some_and(|predecessor| {
+                    predecessor.arguments.get(position) == Some(&induction)
+                })
+            })
+        {
+            return true;
         }
     }
     false
@@ -493,4 +627,91 @@ pub fn clone_block_into(
         },
     };
     editor.set_terminator(new, term);
+}
+
+#[cfg(test)]
+mod trip_tests {
+    use super::{Condition, InductionDomain, Type};
+
+    #[test]
+    fn finite_trip_proof_respects_signed_lanes_and_wraparound() {
+        let signed64 = InductionDomain::new(Type::I64, true).unwrap();
+        let signed8 = InductionDomain::new(Type::I8, true).unwrap();
+        let unsigned8 = InductionDomain::new(Type::I8, false).unwrap();
+        let unsigned64 = InductionDomain::new(Type::I64, false).unwrap();
+        assert_eq!(
+            signed64.trips((-3_i64) as u64, 3, 1, Condition::Lt),
+            Some(6)
+        );
+        assert_eq!(
+            signed64.trips(i64::MIN as u64, i64::MAX as u64, 1, Condition::Lt),
+            Some(u64::MAX)
+        );
+        assert_eq!(
+            signed64.trips(i64::MIN as u64, i64::MAX as u64, 1, Condition::Le),
+            None
+        );
+        assert_eq!(signed8.trips(253, 3, 1, Condition::Le), Some(7));
+        assert_eq!(signed8.trips(126, 127, 1, Condition::Lt), Some(1));
+        assert_eq!(signed8.trips(126, 127, 2, Condition::Lt), None);
+        assert_eq!(signed8.trips(126, 127, 1, Condition::Le), None);
+        assert_eq!(unsigned8.trips(254, 255, 1, Condition::Lt), Some(1));
+        assert_eq!(unsigned8.trips(254, 255, 1, Condition::Le), None);
+        assert_eq!(
+            unsigned64.trips(u64::MAX - 1, u64::MAX, 2, Condition::Lt),
+            None
+        );
+        assert_eq!(unsigned64.trips(u64::MAX, 3, 1, Condition::Lt), Some(0));
+        assert_eq!(signed8.decode(255), -1);
+        assert_eq!(unsigned8.decode(255), 255);
+        assert!(signed8.chunk_fits(250, 12));
+        assert!(!signed8.chunk_fits(126, 2));
+        assert!(!unsigned8.chunk_fits(254, 2));
+        assert!(!signed64.chunk_fits(i64::MAX as u64, 1));
+    }
+
+    #[test]
+    fn finite_proofs_match_small_wrapping_execution() {
+        let boundaries = [0_u8, 1, 126, 127, 128, 129, 254, 255];
+        for signed in [false, true] {
+            let domain = InductionDomain::new(Type::I8, signed).unwrap();
+            for initial in boundaries {
+                for bound in boundaries {
+                    for step in [1_u8, 2, 3, 127] {
+                        for condition in [Condition::Lt, Condition::Le] {
+                            let Some(proven) = domain.trips(
+                                u64::from(initial),
+                                u64::from(bound),
+                                i64::from(step),
+                                condition,
+                            ) else {
+                                continue;
+                            };
+                            let number = |value: u8| {
+                                if signed {
+                                    i16::from(value as i8)
+                                } else {
+                                    i16::from(value)
+                                }
+                            };
+                            let continues = |value| match condition {
+                                Condition::Lt => number(value) < number(bound),
+                                Condition::Le => number(value) <= number(bound),
+                                _ => unreachable!(),
+                            };
+                            let mut current = initial;
+                            for _ in 0..proven {
+                                assert!(continues(current));
+                                current = current.wrapping_add(step);
+                            }
+                            assert!(
+                                !continues(current),
+                                "{signed} {initial} {bound} {step} {condition:?} {proven}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

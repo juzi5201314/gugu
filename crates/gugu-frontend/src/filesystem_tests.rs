@@ -294,6 +294,13 @@ fn interpret(
     interpret_bounded(body, arguments, memory, call, 256)
 }
 
+/// 纯标量 fixture 使用同一进程内解释器，且不得跨调用或外部存储边界。
+pub(super) fn interpret_scalar_fixture(body: &Body, arguments: &[u64]) -> Vec<u64> {
+    interpret(body, arguments, &mut Vec::new(), &mut |boundary, _, _| {
+        panic!("纯标量 fixture 不应跨外部边界：{boundary:?}")
+    })
+}
+
 fn interpret_bounded(
     body: &Body,
     arguments: &[u64],

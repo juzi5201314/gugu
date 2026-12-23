@@ -241,3 +241,70 @@ fn inserted_poll_preserves_live_initialized_root_at_boundary() {
         .any(|roots| roots.contains(&root))
     );
 }
+
+#[test]
+fn signed_counted_loop_crossing_zero_has_a_poll() {
+    let compilation = compile(
+        "#[used] fn cross() int { let i = -1000000; let total = 0; while i < 1000000 { total = total + i; i = i + 1 }; total }\n#[used] fn small_cross() int { let i = -3; let total = 0; while i < 3 { total = total + i; i = i + 1 }; total }\nfn main() {}",
+    );
+    assert!(
+        named(&compilation, "cross")
+            .instructions
+            .iter()
+            .any(|inst| matches!(inst.op, Op::SafepointPoll { .. })),
+        "有符号跨零大循环不能被当成零次迭代"
+    );
+    let small = named(&compilation, "small_cross");
+    assert!(
+        !small
+            .instructions
+            .iter()
+            .any(|inst| matches!(inst.op, Op::SafepointPoll { .. })),
+        "有限且短小的跨零循环不需要 poll"
+    );
+    assert_eq!(
+        crate::filesystem_tests::interpret_scalar_fixture(small, &[]),
+        vec![(-3_i64) as u64]
+    );
+}
+
+#[test]
+fn wrapping_counted_loops_are_not_exempt_from_poll() {
+    // 这些循环在原位宽内环绕后永不退出；只编译并检查 LIR，不执行它们。
+    let compilation = compile(
+        "#[used] fn signed_wrap() { let i = i8(126); while i <= i8(127) { i = i + i8(1) } }\n#[used] fn unsigned_wrap() { let i = byte(254); while i <= byte(255) { i = i + byte(1) } }\n#[used] fn overshoot() { let i = i8(126); while i < i8(127) { i = i + i8(2) } }\n#[used] fn negative_step() { let i = i8(0); while i <= i8(127) { i = i + i8(-1) } }\nfn main() {}",
+    );
+    for name in ["signed_wrap", "unsigned_wrap", "overshoot", "negative_step"] {
+        assert!(
+            named(&compilation, name)
+                .instructions
+                .iter()
+                .any(|inst| matches!(inst.op, Op::SafepointPoll { .. })),
+            "{name}: 环绕循环没有合法有限上界"
+        );
+    }
+}
+
+#[test]
+fn counted_loop_transforms_preserve_condition_effects() {
+    let compilation = compile(
+        "#[used] fn long_store(slot: &int) int { let i = -1000000; while { *slot = i; i < 1000000 } { i = i + 1 }; *slot }\n#[used] fn short_store() int { let last = 0; let slot = &last; let i = -3; while { *slot = i; i < 3 } { i = i + 1 }; *slot }\nfn main() {}",
+    );
+    let long = named(&compilation, "long_store");
+    assert!(
+        long.instructions
+            .iter()
+            .any(|inst| matches!(inst.op, Op::SafepointPoll { .. }))
+    );
+    assert!(
+        long.instructions
+            .iter()
+            .any(|inst| matches!(inst.op, Op::Store(_)))
+    );
+    let short = named(&compilation, "short_store");
+    // 最终为 false 的条件仍须执行一次写入；解释器限制 block 数，不执行长循环。
+    assert_eq!(
+        crate::filesystem_tests::interpret_scalar_fixture(short, &[]),
+        vec![3]
+    );
+}

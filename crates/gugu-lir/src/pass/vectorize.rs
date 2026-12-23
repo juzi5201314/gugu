@@ -39,7 +39,10 @@ fn unroll(
     else {
         return Ok(false);
     };
-    if !matches!(counted.condition, Condition::Lt | Condition::Le) || counted.step <= 0 {
+    if !matches!(counted.condition, Condition::Lt | Condition::Le)
+        || counted.step <= 0
+        || !loops::header_is_pure_guard(editor, natural)
+    {
         return Ok(false);
     }
     let body_params = editor.block(body).expect("活跃 block").params.len();
@@ -76,7 +79,7 @@ fn unroll(
     {
         return Ok(false);
     }
-    let Some(trips) = trip_count(editor, natural, counted) else {
+    let Some(trips) = loops::constant_trip_count(editor, natural, counted) else {
         return Ok(false);
     };
     if trips < factor || trips % factor != 0 {
@@ -137,87 +140,42 @@ fn unroll(
     Ok(true)
 }
 
-/// 规范计数循环的常量 trip count；无法证明有限或存在负值时返回 `None`。
-fn trip_count(editor: &Editor, natural: &LoopInfo, counted: &CountedLoop) -> Option<u64> {
-    let header = natural.header;
-    let induction = counted.induction;
-    let params = &editor.block(header)?.params;
-    let position = params.iter().position(|param| param.value == induction)?;
-    let preheader = editor
-        .predecessors(header)
-        .into_iter()
-        .filter_map(|edge| editor.edge(edge))
-        .find(|edge| !natural.blocks.contains(&edge.from))?;
-    let initial = super::constants::constant_bits(editor, preheader.arguments[position])?;
-    let bound = super::constants::constant_bits(editor, counted.bound)?;
-    let bits = editor.kind(induction).ty.bytes()? * 8;
-    let bits = u32::try_from(bits).expect("位宽适配 u32");
-    if counted.signed {
-        let negative = |value: u64| bits < 64 && (value >> (bits - 1)) & 1 == 1;
-        if negative(initial) || negative(bound) {
-            return None;
-        }
-    }
-    let step = u128::from(counted.step as u64);
-    let initial = u128::from(initial);
-    let bound = u128::from(bound);
-    let trips = match counted.condition {
-        Condition::Lt if bound > initial => (bound - initial).div_ceil(step),
-        Condition::Lt => 0,
-        Condition::Le if bound >= initial => (bound - initial) / step + 1,
-        Condition::Le => 0,
-        _ => return None,
-    };
-    u64::try_from(trips).ok()
-}
-
-/// 被复制区间的操作数必须是循环内定义、`induction` 本身或循环外定义。
+/// 各 block 独立重映射，不能把另一个副本中的值误用成原迭代的 SSA 值。
 fn supported_operands(
     editor: &Editor,
     natural: &LoopInfo,
     blocks: &[BlockId],
     induction: ValueId,
 ) -> bool {
-    let mut supported = true;
-    let mut check = |value: ValueId| {
-        if value == induction {
-            return;
-        }
-        match editor.defining_instruction(value) {
-            Some((block, _)) => {
-                if natural.blocks.contains(&block) && !blocks.contains(&block) {
-                    // 循环内、但未被复制的定义（如 header 指令）会跨迭代失效。
-                    supported = false;
-                }
-            }
-            None => {
-                let local = blocks.iter().any(|block| {
-                    editor
-                        .block(*block)
-                        .is_some_and(|data| data.params.iter().any(|p| p.value == value))
-                });
-                if !local {
-                    supported = false;
-                }
-            }
-        }
-    };
     for &block in blocks {
+        let supported = |value: ValueId| {
+            value == induction
+                || loops::loop_definition(editor, natural, value).is_none_or(|owner| owner == block)
+        };
         for index in 0..editor.instruction_count(block) {
             let instruction = editor.instruction((block, index));
             if instruction.removed {
                 continue;
             }
-            for argument in &instruction.arguments {
-                check(*argument);
+            if !instruction.arguments.iter().copied().all(supported) {
+                return false;
             }
-            if let Some(memory) = instruction.memory {
-                check(memory.input);
+            if instruction
+                .memory
+                .is_some_and(|memory| !supported(memory.input))
+            {
+                return false;
             }
         }
-        for value in editor.terminator(block).uses() {
-            check(value);
+        if !editor.terminator(block).uses().into_iter().all(supported)
+            || editor.terminator(block).edges().any(|edge| {
+                editor
+                    .edge(edge)
+                    .is_none_or(|data| !data.arguments.iter().copied().all(supported))
+            })
+        {
+            return false;
         }
     }
-    supported
+    true
 }

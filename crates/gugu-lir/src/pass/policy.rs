@@ -8,16 +8,16 @@ pub const POLL_BUDGET: u32 = 4096;
 /// 允许被分类为 poll-free 叶调用的最大成本。
 pub const POLL_FREE_LEAF_MAX_COST: u32 = 64;
 /// LIR 固定管线顺序的 revision。
-pub const PASS_PIPELINE_REVISION: u32 = 5;
+pub const PASS_PIPELINE_REVISION: u32 = 6;
 /// poll 成本表的 revision；权重来自 x64 form 表（`x64::lower::poll_cost` 的指令权重和），
 /// 因此随 backend schema 变化。
 pub const POLL_COST_REVISION: u32 = 3;
 /// 内联策略的 revision。
 pub const INLINE_POLICY_REVISION: u32 = 1;
 /// 向量化策略的 revision。
-pub const VECTOR_POLICY_REVISION: u32 = 1;
+pub const VECTOR_POLICY_REVISION: u32 = 2;
 /// strip mining 策略的 revision。
-pub const STRIP_MINING_REVISION: u32 = 1;
+pub const STRIP_MINING_REVISION: u32 = 2;
 
 /// 进入 action key 的 LIR 优化策略快照。
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

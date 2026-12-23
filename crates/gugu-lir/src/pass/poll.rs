@@ -3,7 +3,7 @@
 //! 插入规则保证：任意 poll-free 路径的饱和成本不超过 [`POLL_BUDGET`]，
 //! 且任何无界环都被 poll 或 `NoSafepoint` 边界切断；可证明有界的计数循环
 //! 允许保留为 poll-free 环（由 verifier 复核 trip count 与成本）。
-use super::loops::{self, CountedLoop, LoopInfo};
+use super::loops::{self, CountedLoop, InductionDomain, LoopInfo};
 use super::policy::{POLL_BUDGET, POLL_FREE_LEAF_MAX_COST};
 use super::rewrite::{Editor, InstRef, Term};
 use crate::Diagnostic;
@@ -993,66 +993,48 @@ fn loop_total_cost(
 }
 
 fn trip_count(editor: &Editor, natural: &LoopInfo, counted: &CountedLoop) -> Option<u64> {
-    let header = natural.header;
-    let params = &editor.block(header)?.params;
-    let position = params
-        .iter()
-        .position(|param| param.value == counted.induction)?;
-    let preheader = editor
-        .predecessors(header)
-        .into_iter()
-        .filter_map(|edge| editor.edge(edge))
-        .find(|edge| !natural.blocks.contains(&edge.from))?;
-    let Some(initial) = super::constants::constant_bits(editor, preheader.arguments[position])
-    else {
+    let position = loops::induction_position(editor, natural, counted)?;
+    let entry = editor.edge(loops::unique_entry(editor, natural)?)?;
+    if super::constants::constant_bits(editor, *entry.arguments.get(position)?).is_none() {
         // strip mining 后的内层循环由循环外的 `iv + stride` 限定每次迭代次数。
         return strip_chunk_trips(editor, natural, counted);
-    };
-    let bound = super::constants::constant_bits(editor, counted.bound)?;
-    if counted.step <= 0 {
-        return None;
     }
-    let step = u128::from(counted.step as u64);
-    let initial = u128::from(initial);
-    let bound = u128::from(bound);
-    let trips = match counted.condition {
-        Condition::Lt if bound > initial => (bound - initial).div_ceil(step),
-        Condition::Lt => 0,
-        Condition::Le if bound >= initial => (bound - initial) / step + 1,
-        Condition::Le => 0,
-        _ => return None,
-    };
-    u64::try_from(trips).ok()
+    loops::constant_trip_count(editor, natural, counted)
 }
 
 /// strip mining 后的内层循环：latch 以 `iv_next < chunk_limit` 退出，而 `chunk_limit` 在
 /// 循环外由 `iv + stride` 计算，因此每次进入内层至多迭代 `stride / step` 次。
 fn strip_chunk_trips(editor: &Editor, natural: &LoopInfo, counted: &CountedLoop) -> Option<u64> {
-    if counted.step <= 0 {
+    if counted.step <= 0 || !matches!(counted.condition, Condition::Lt | Condition::Le) {
         return None;
     }
-    let Term::Branch { condition, .. } = editor.terminator(counted.latch).clone() else {
+    let position = loops::induction_position(editor, natural, counted)?;
+    let Term::Branch { condition, yes, no } = editor.terminator(counted.latch) else {
         return None;
     };
-    let test = editor.defining_instruction(condition)?;
+    let back = editor.edge(*yes)?;
+    if back.to != natural.header || natural.blocks.contains(&editor.edge(*no)?.to) {
+        return None;
+    }
+    let test = editor.defining_instruction(*condition)?;
     let Op::Compare {
         condition: Condition::Lt,
-        ..
+        signed,
     } = editor.instruction(test).op
     else {
         return None;
     };
-    let [_iv_next, limit] = editor.instruction(test).arguments.as_slice() else {
+    let [iv_next, limit] = editor.instruction(test).arguments.as_slice() else {
         return None;
     };
+    if signed != counted.signed || back.arguments.get(position) != Some(iv_next) {
+        return None;
+    }
     let at = editor.defining_instruction(*limit)?;
     // chunk_limit 必须定义在循环外的外层 header，且由该 block 的参数与常量相加得到。
-    let outer = editor
-        .predecessors(natural.header)
-        .into_iter()
-        .filter_map(|edge| editor.edge(edge))
-        .find(|edge| !natural.blocks.contains(&edge.from))?
-        .from;
+    let entry = loops::unique_entry(editor, natural)?;
+    let entry_data = editor.edge(entry)?;
+    let outer = entry_data.from;
     if at.0 != outer {
         return None;
     }
@@ -1062,16 +1044,55 @@ fn strip_chunk_trips(editor: &Editor, natural: &LoopInfo, counted: &CountedLoop)
     let [base, stride] = editor.instruction(at).arguments.as_slice() else {
         return None;
     };
-    if !editor
-        .block(outer)?
-        .params
-        .iter()
-        .any(|param| param.value == *base)
+    if entry_data.arguments.get(position) != Some(base)
+        || !editor
+            .block(outer)?
+            .params
+            .iter()
+            .any(|param| param.value == *base)
     {
         return None;
     }
     let stride = super::constants::constant_bits(editor, *stride)?;
-    u64::try_from(u128::from(stride) / u128::from(counted.step as u64)).ok()
+    if !guarded_chunk_entry(editor, outer, entry, *base, counted) {
+        return None;
+    }
+    let bound = super::constants::constant_bits(editor, counted.bound)?;
+    let domain = InductionDomain::new(editor.kind(counted.induction).ty, counted.signed)?;
+    let step = counted.step as u64;
+    (domain.chunk_fits(bound, stride) && stride.is_multiple_of(step)).then_some(stride / step)
+}
+
+/// 只有外层进入内层的实际条件限制了 induction，才能证明 limit 的加法不环绕。
+fn guarded_chunk_entry(
+    editor: &Editor,
+    outer: BlockId,
+    entry: crate::body::EdgeId,
+    base: ValueId,
+    counted: &CountedLoop,
+) -> bool {
+    let Term::Branch { condition, yes, .. } = editor.terminator(outer) else {
+        return false;
+    };
+    if *yes != entry {
+        return false;
+    }
+    let Some(test) = editor.defining_instruction(*condition) else {
+        return false;
+    };
+    let instruction = editor.instruction(test);
+    let Op::Compare { condition, signed } = instruction.op else {
+        return false;
+    };
+    let [left, bound] = instruction.arguments.as_slice() else {
+        return false;
+    };
+    condition == counted.condition
+        && signed == counted.signed
+        && *left == base
+        && super::constants::constant_bits(editor, *bound)
+            .zip(super::constants::constant_bits(editor, counted.bound))
+            .is_some_and(|(a, b)| a == b)
 }
 
 fn overflow_site(
@@ -1182,7 +1203,10 @@ fn strip_mine(
     info: &CalleeInfo,
     costs: &mut Option<Vec<u32>>,
 ) -> Result<bool, Diagnostic> {
-    if counted.step <= 0 || !matches!(counted.condition, Condition::Lt | Condition::Le) {
+    if counted.step <= 0
+        || !matches!(counted.condition, Condition::Lt | Condition::Le)
+        || !loops::header_is_pure_guard(editor, natural)
+    {
         return Ok(false);
     }
     let header = natural.header;
@@ -1226,7 +1250,11 @@ fn strip_mine(
     let Some(bound) = super::constants::constant_bits(editor, counted.bound) else {
         return Ok(false);
     };
-    if bound.checked_add(stride).is_none() {
+    let Some(domain) = InductionDomain::new(editor.kind(counted.induction).ty, counted.signed)
+    else {
+        return Ok(false);
+    };
+    if !domain.chunk_fits(bound, stride) {
         return Ok(false);
     }
     let mut exits = editor.terminator(header).edges().filter(|edge| {
@@ -1252,6 +1280,12 @@ fn strip_mine(
         .iter()
         .map(|param| param.value)
         .collect();
+    // outer 的 false 边绕过原 header。其出口实参必须是可直接重接的参数或循环外定义。
+    if exit_values.iter().any(|value| {
+        !header_params.contains(value) && loops::loop_definition(editor, natural, *value).is_some()
+    }) {
+        return Ok(false);
+    }
     let Some(position) = header_params
         .iter()
         .position(|value| *value == counted.induction)
