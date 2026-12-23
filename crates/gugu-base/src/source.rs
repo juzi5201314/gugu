@@ -944,6 +944,11 @@ pub fn target_owns_module(entry: &str, path: &str) -> bool {
     path == entry || Path::new(path).starts_with(target_module_directory(Path::new(entry)))
 }
 
+/// 检查 ASCII Windows 盘符前缀，不依赖当前宿主的路径解析规则。
+pub fn has_windows_drive_prefix(path: &str) -> bool {
+    matches!(path.as_bytes(), [drive, b':', ..] if drive.is_ascii_alphabetic())
+}
+
 /// 把 package-relative 路径规范化为 `/` 分隔、不含 `.` 与 `..` 的逻辑路径。
 pub fn normalize_logical_path(path: &Path) -> Result<String, SourceError> {
     let original = path.to_string_lossy().into_owned();
@@ -957,7 +962,7 @@ pub fn normalize_logical_path(path: &Path) -> Result<String, SourceError> {
                 let value = value.to_str().ok_or_else(|| SourceError::InvalidPath {
                     path: original.clone(),
                 })?;
-                if value.is_empty() {
+                if value.is_empty() || (components.is_empty() && has_windows_drive_prefix(value)) {
                     return Err(SourceError::InvalidPath {
                         path: original.clone(),
                     });
@@ -1367,6 +1372,50 @@ mod tests {
                 "`{invalid}` 必须被拒绝"
             );
         }
+    }
+
+    #[test]
+    fn logical_paths_reject_drive_prefixes_during_normalization_on_every_host() {
+        for invalid in [
+            "C:main.gg",
+            "z:/main.gg",
+            "./C:main.gg",
+            "src/../z:/main.gg",
+            "C:/../main.gg",
+            "src/../C:/../main.gg",
+        ] {
+            assert_eq!(
+                normalize_logical_path(Path::new(invalid)),
+                Err(SourceError::InvalidPath {
+                    path: invalid.to_owned(),
+                }),
+                "`{invalid}` 必须在规范化过程中拒绝盘符"
+            );
+        }
+        for valid in ["version:1.gg", "docs/version:1.gg", "src/main.gg::exp1/0"] {
+            assert_eq!(
+                normalize_logical_path(Path::new(valid)).as_deref(),
+                Ok(valid)
+            );
+        }
+    }
+
+    #[test]
+    fn snapshot_constructors_reject_drive_prefixes_exposed_by_normalization() {
+        let path = "src/../C:main.gg";
+        let expected = Err(SourceError::InvalidPath {
+            path: path.to_owned(),
+        });
+        assert_eq!(SourceSnapshot::from_bytes(path, b"source"), expected);
+        assert_eq!(
+            SourceSnapshot::from_owned_bytes(path, b"source".to_vec()),
+            expected
+        );
+        assert_eq!(SourceSnapshot::from_str(path, "source"), expected);
+        assert_eq!(
+            SourceSnapshot::from_string(path, "source".to_owned()),
+            expected
+        );
     }
 
     #[test]

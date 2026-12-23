@@ -6,6 +6,7 @@ use std::{
 };
 
 use flate2::read::GzDecoder;
+use gugu_base::source::has_windows_drive_prefix;
 use sha2::{Digest, Sha256};
 use tar::Archive;
 
@@ -68,7 +69,7 @@ impl PackageFiles {
             message,
         };
         if let Some(path) = package.readme()
-            && (crate::dependencies::has_windows_drive_prefix(path) || !files.contains_key(path))
+            && (has_windows_drive_prefix(path) || !files.contains_key(path))
         {
             return Err(invalid(format!(
                 "[package].readme `{path}` 未进入当前包归档，请指定包内的普通文件"
@@ -227,7 +228,7 @@ fn collect_directory_files(
 pub(super) fn validate_file_path(path: &str) -> Result<(), CacheError> {
     if path.is_empty()
         || path.len() > MAX_CACHE_PATH_BYTES
-        || crate::dependencies::has_windows_drive_prefix(path)
+        || has_windows_drive_prefix(path)
         || path.contains('\0')
         || path.contains('\\')
         // Path::components 会消除中间的 . 和末尾分隔符，必须先检查原始分量。

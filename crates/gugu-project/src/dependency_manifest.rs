@@ -5,6 +5,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use gugu_base::source::has_windows_drive_prefix;
+
 use super::super::{
     error::ProjectError,
     manifest::{self, RawManifest, validate_feature_name},
@@ -12,7 +14,6 @@ use super::super::{
 };
 use super::{
     dependency_model::*,
-    has_windows_drive_prefix,
     semver::{Version, VersionReq},
 };
 

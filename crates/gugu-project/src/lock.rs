@@ -4,13 +4,13 @@ use std::{
     path::Path,
 };
 
+use gugu_base::source::has_windows_drive_prefix;
 use serde::{Deserialize, Serialize};
 
 use super::super::error::ProjectError;
 use super::dependency_model::{
     DependencyDomain, LockGraph, LockedDependency, LockedPackage, PackageId, PackageSource,
 };
-use super::has_windows_drive_prefix;
 use super::semver::Version;
 
 impl LockGraph {
