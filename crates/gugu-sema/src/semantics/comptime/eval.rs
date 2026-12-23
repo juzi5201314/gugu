@@ -977,6 +977,21 @@ impl Model<'_> {
                 {
                     return Err(self.fail(module, expression, "整数字面量超出目标类型范围"));
                 }
+                let operand_ty = if !negative_literal && matches!(op, UnOp::Neg | UnOp::BitNot) {
+                    hint.unary_operand(self, module, expr, state)
+                } else {
+                    None
+                };
+                // char 也以 Int 承载值，不能据此获得整数一元运算能力。
+                match (op, &operand_ty) {
+                    (UnOp::Neg, Some(Ty::Int { signed: false, .. } | Ty::Char)) => {
+                        return Err(self.fail(module, expression, "负号要求有符号整数或浮点数"));
+                    }
+                    (UnOp::BitNot, Some(Ty::Char)) => {
+                        return Err(self.fail(module, expression, "一元运算符与操作数类型不兼容"));
+                    }
+                    _ => {}
+                }
                 let operand_hint = if negative_literal { Hint::None } else { hint };
                 let inner = self.hinted_value(module, expr, state, operand_hint)?;
                 match (op, inner) {
@@ -986,34 +1001,28 @@ impl Model<'_> {
                     (UnOp::Neg, ConstantValue::Int(i128::MIN)) if negative_literal => {
                         Ok(ConstantValue::Int(i128::MIN))
                     }
-                    (UnOp::Neg, ConstantValue::Int(i128::MIN))
-                        if matches!(
-                            Hint::Operand(expr).resolve(self, module, state),
-                            Some(Ty::Int { signed: false, .. })
-                        ) =>
-                    {
-                        Err(self.fail(module, expression, "负号要求有符号整数或浮点数"))
-                    }
                     (UnOp::Neg, ConstantValue::Int(value)) => {
-                        if value < 0 && value.unsigned_abs().is_power_of_two() {
-                            let expected = if hint::untyped(self, module, expr) {
-                                hint.resolve(self, module, state)
-                            } else {
-                                None
-                            };
-                            if let Some(Ty::Int { signed: true, bits }) = expected
+                        if value < 0
+                            && value.unsigned_abs().is_power_of_two()
+                            && let Some(Ty::Int { signed: true, bits }) = operand_ty
                                 .or_else(|| Hint::Operand(expr).resolve(self, module, state))
-                                && value == i128::MIN >> (128 - bits)
-                            {
-                                return Err(integer_overflow(Some(span.clone())).into());
-                            }
+                            && value == i128::MIN >> (128 - bits)
+                        {
+                            return Err(integer_overflow(Some(span.clone())).into());
                         }
                         value
                             .checked_neg()
                             .map(ConstantValue::Int)
                             .ok_or_else(|| integer_overflow(Some(span.clone())).into())
                     }
-                    (UnOp::BitNot, ConstantValue::Int(value)) => Ok(ConstantValue::Int(!value)),
+                    (UnOp::BitNot, ConstantValue::Int(value)) => {
+                        let value = ConstantValue::Int(!value);
+                        Ok(if let Some(ty @ Ty::Int { .. }) = operand_ty {
+                            in_type(value, &ty)
+                        } else {
+                            value
+                        })
+                    }
                     (UnOp::Neg, ConstantValue::Float(bits)) => {
                         Ok(ConstantValue::Float((-f64::from_bits(bits)).to_bits()))
                     }

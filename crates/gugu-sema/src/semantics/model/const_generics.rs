@@ -52,7 +52,7 @@ impl Model<'_> {
         expected: Option<&Ty>,
     ) -> Result<ArrayLength, Diagnostic> {
         use crate::array_length::ConstOp;
-        use crate::semantics::comptime::eval::shift::Width;
+        use crate::semantics::comptime::eval::{in_type, shift::Width};
         let expression = self.unparenthesized_expression(module, expression);
         let node = &self.modules[module].arena.exprs[expression.0 as usize];
         let ty = self.contextual_integer_type(module, expression, expected)?;
@@ -60,13 +60,16 @@ impl Model<'_> {
             unreachable!("已校验整数类型")
         };
         let width = Width { signed, bits };
+        let constant = |value| {
+            u64::try_from(value)
+                .map(ArrayLength::Known)
+                .unwrap_or(ArrayLength::Constant(value))
+        };
         if !self.has_const_parameter(module, expression, params) {
             let ConstantValue::Int(value) = self.eval_early_const(module, expression, &ty)? else {
                 return Err(self.error_at(&node.span, "需要整数常量"));
             };
-            return Ok(u64::try_from(value)
-                .map(ArrayLength::Known)
-                .unwrap_or(ArrayLength::Constant(value)));
+            return Ok(constant(value));
         }
         match node.kind {
             ExprKind::Path(path) => {
@@ -100,11 +103,34 @@ impl Model<'_> {
                 op: UnOp::Neg,
                 expr,
             } => {
+                if !signed {
+                    return Err(Diagnostic::error(
+                        DiagnosticCode::InvalidExpression,
+                        "负号要求有符号整数或浮点数",
+                        Some(node.span.clone()),
+                    ));
+                }
                 return Ok(ArrayLength::Arithmetic(
                     ConstOp::Sub(width),
                     Box::new((
                         ArrayLength::Known(0),
                         self.contextual_const_arithmetic(module, expr, params, Some(&ty))?,
+                    )),
+                ));
+            }
+            ExprKind::Unary {
+                op: UnOp::BitNot,
+                expr,
+            } => {
+                // 取反等价于与操作数类型的全 1 位型异或；无需扩展符号运算编码。
+                let ConstantValue::Int(mask) = in_type(ConstantValue::Int(-1), &ty) else {
+                    unreachable!("已校验整数类型")
+                };
+                return Ok(ArrayLength::Arithmetic(
+                    ConstOp::BitXor,
+                    Box::new((
+                        self.contextual_const_arithmetic(module, expr, params, Some(&ty))?,
+                        constant(mask),
                     )),
                 ));
             }

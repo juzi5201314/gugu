@@ -1,6 +1,243 @@
 use super::{CompileRequest, Compiler, TargetName, run_stdout};
 
 #[test]
+fn const_generic_unary_complement_preserves_integer_width() {
+    for (expression, expected) in [
+        ("(~n) & 7", "7\n"),
+        ("~(byte(0) >> n)", "255\n"),
+        ("(~(byte(0) >> n)) >> 1", "127\n"),
+        ("(~(i8(0) >> n)) + i8(2)", "1\n"),
+        ("(~(u128(0) >> n)) & u128(7)", "7\n"),
+        ("(~(u128(0) >> n)) >> 127", "1\n"),
+        ("(~(u64(0) >> n)) >> 1", "9223372036854775807\n"),
+        ("(byte(0) >> n) | ~(0 << n)", "255\n"),
+        ("~~n", "0\n"),
+        ("-(~n)", "1\n"),
+    ] {
+        let source = include_str!("../fixtures/const_generic_arithmetic_value.gg")
+            .replace("EXPRESSION", expression);
+        let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+            "main.gg",
+            source,
+            TargetName::X86_64Linux,
+        ));
+        assert!(
+            compiled.is_success(),
+            "{expression}: {:?}",
+            compiled.diagnostics().items()
+        );
+        assert_eq!(
+            run_stdout(&compiled, "main"),
+            expected.as_bytes(),
+            "{expression}"
+        );
+    }
+}
+
+#[test]
+fn const_generic_unary_negation_rejects_unsigned_operands() {
+    for expression in [
+        "-(byte(0) >> n)",
+        "-(u128(0) >> n)",
+        "-(byte(1) >> n)",
+        "-(u128(1) >> n)",
+    ] {
+        let source = include_str!("../fixtures/const_generic_arithmetic_invalid.gg")
+            .replace("EXPRESSION", expression);
+        let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+            "main.gg",
+            source,
+            TargetName::X86_64Linux,
+        ));
+        assert!(!compiled.is_success(), "{expression}");
+        assert!(
+            compiled.diagnostics().items().iter().any(|diagnostic| {
+                diagnostic.code() == crate::DiagnosticCode::InvalidExpression
+                    && diagnostic.message().contains("负号要求有符号整数或浮点数")
+            }),
+            "{expression}: {:?}",
+            compiled.diagnostics().items()
+        );
+    }
+}
+
+#[test]
+fn const_generic_unary_negation_rejects_unsigned_constant_children() {
+    for expression in [
+        "(byte(0) >> n) + (-(byte(0)))",
+        "(byte(0) >> n) + (-(byte(0)) + byte(1))",
+        "(u128(0) >> n) + (-(u128(0)))",
+        "(byte(0) >> n) + (-(byte(1)))",
+        "(byte(0) >> n) + (-(1 - 1))",
+    ] {
+        let source = include_str!("../fixtures/const_generic_arithmetic_invalid.gg")
+            .replace("EXPRESSION", expression);
+        let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+            "main.gg",
+            source,
+            TargetName::X86_64Linux,
+        ));
+        assert!(!compiled.is_success(), "{expression}");
+        assert!(
+            compiled.diagnostics().items().iter().any(|diagnostic| {
+                diagnostic.code() == crate::DiagnosticCode::InvalidExpression
+                    && diagnostic.message().contains("负号要求有符号整数或浮点数")
+            }),
+            "{expression}: {:?}",
+            compiled.diagnostics().items()
+        );
+    }
+}
+
+#[test]
+fn const_generic_unary_complement_constant_child_preserves_width_before_conversion() {
+    for (expression, expected) in [
+        ("n + int(~byte(0))", "255\n"),
+        ("n + int(~byte(255))", "0\n"),
+        ("n + int(~i8(-2))", "1\n"),
+        ("(byte(0) >> n) + ~0", "255\n"),
+        ("n + int(-float(1)) + 2", "1\n"),
+        ("n + int('a')", "97\n"),
+    ] {
+        let source = include_str!("../fixtures/const_generic_arithmetic_value.gg")
+            .replace("EXPRESSION", expression);
+        let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+            "main.gg",
+            source,
+            TargetName::X86_64Linux,
+        ));
+        assert!(
+            compiled.is_success(),
+            "{expression}: {:?}",
+            compiled.diagnostics().items()
+        );
+        assert_eq!(
+            run_stdout(&compiled, "main"),
+            expected.as_bytes(),
+            "{expression}"
+        );
+    }
+}
+
+#[test]
+fn const_generic_unary_rejects_out_of_range_final_values() {
+    for expression in ["~(u64(0) >> n)", "u64(1) << (n + 63)"] {
+        let source = include_str!("../fixtures/const_generic_arithmetic_invalid.gg")
+            .replace("EXPRESSION", expression);
+        let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+            "main.gg",
+            source,
+            TargetName::X86_64Linux,
+        ));
+        assert!(!compiled.is_success(), "{expression}");
+        assert!(
+            compiled.diagnostics().items().iter().any(|diagnostic| {
+                diagnostic.code() == crate::DiagnosticCode::InvalidType
+                    && diagnostic.message().contains("必须是非负整数")
+                    && diagnostic.message().contains("int")
+                    && diagnostic
+                        .span()
+                        .is_some_and(|span| span.path().ends_with("main.gg"))
+            }),
+            "{expression}: {:?}",
+            compiled.diagnostics().items()
+        );
+    }
+}
+
+#[test]
+fn const_generic_unary_final_negative_diagnostic_uses_call_source() {
+    let source =
+        include_str!("../fixtures/const_generic_arithmetic_invalid.gg").replace("EXPRESSION", "~n");
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        source,
+        TargetName::X86_64Linux,
+    ));
+    assert!(!compiled.is_success());
+    assert!(
+        compiled.diagnostics().items().iter().any(|diagnostic| {
+            diagnostic.code() == crate::DiagnosticCode::InvalidType
+                && diagnostic.message().contains("必须是非负整数")
+                && diagnostic
+                    .span()
+                    .is_some_and(|span| span.path().ends_with("main.gg"))
+        }),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+}
+
+#[test]
+fn const_generic_unary_complement_rejects_character_constant_child() {
+    let source = include_str!("../fixtures/const_generic_arithmetic_invalid.gg")
+        .replace("EXPRESSION", "n + int(~'a') + 99");
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        source,
+        TargetName::X86_64Linux,
+    ));
+    assert!(!compiled.is_success());
+    assert!(
+        compiled.diagnostics().items().iter().any(|diagnostic| {
+            diagnostic.code() == crate::DiagnosticCode::InvalidExpression
+                && diagnostic
+                    .message()
+                    .contains("一元运算符与操作数类型不兼容")
+        }),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+}
+
+#[test]
+fn const_generic_unary_negation_rejects_character_constant_child() {
+    let source = include_str!("../fixtures/const_generic_arithmetic_invalid.gg")
+        .replace("EXPRESSION", "n + int(-'a') + 98");
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        source,
+        TargetName::X86_64Linux,
+    ));
+    assert!(!compiled.is_success());
+    assert!(
+        compiled.diagnostics().items().iter().any(|diagnostic| {
+            diagnostic.code() == crate::DiagnosticCode::InvalidExpression
+                && diagnostic.message().contains("负号要求有符号整数或浮点数")
+        }),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+}
+
+#[test]
+fn const_generic_unary_operators_preserve_checked_failures() {
+    use crate::DiagnosticCode::{ComptimePanic, InvalidType};
+    for (expression, message, code) in [
+        ("~n", "必须是非负整数", InvalidType),
+        ("~(n / 0)", "整数除零", ComptimePanic),
+        ("(~(byte(0) >> n)) + 1", "整数运算溢出", ComptimePanic),
+        ("-(i8(-128) >> n)", "整数运算溢出", ComptimePanic),
+    ] {
+        let source = include_str!("../fixtures/const_generic_arithmetic_invalid.gg")
+            .replace("EXPRESSION", expression);
+        let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+            "main.gg",
+            source,
+            TargetName::X86_64Linux,
+        ));
+        assert!(!compiled.is_success(), "{expression}");
+        assert!(
+            compiled.diagnostics().items().iter().any(|diagnostic| {
+                diagnostic.code() == code && diagnostic.message().contains(message)
+            }),
+            "{expression}: {:?}",
+            compiled.diagnostics().items()
+        );
+    }
+}
+
+#[test]
 fn const_generic_arithmetic_rejects_literals_outside_operand_context() {
     for expression in [
         "(byte(0) >> n) + 256",
@@ -200,26 +437,29 @@ fn const_generic_arithmetic_checks_constant_children_in_operand_context() {
 #[test]
 fn typed_const_generic_arithmetic_matches_across_cold_and_warm_queries() {
     let compiler = Compiler::new();
-    let source = include_str!("../fixtures/const_generic_arithmetic_value.gg").replace(
-        "EXPRESSION",
+    for expression in [
         "(u128(170141183460469231731687303715884105727) + (u128(1) >> n)) - u128(170141183460469231731687303715884105727)",
-    );
-    let mut fingerprints = Vec::new();
-    for _ in 0..2 {
-        let compiled = compiler.compile_to_lir(CompileRequest::single_file(
-            "main.gg",
-            source.clone(),
-            TargetName::X86_64Linux,
-        ));
-        assert!(
-            compiled.is_success(),
-            "{:?}",
-            compiled.diagnostics().items()
-        );
-        assert_eq!(run_stdout(&compiled, "main"), b"1\n");
-        fingerprints.push(compiled.mono_graph_fingerprint().unwrap());
+        "(~(u128(0) >> n)) >> 127",
+    ] {
+        let source = include_str!("../fixtures/const_generic_arithmetic_value.gg")
+            .replace("EXPRESSION", expression);
+        let mut fingerprints = Vec::new();
+        for _ in 0..2 {
+            let compiled = compiler.compile_to_lir(CompileRequest::single_file(
+                "main.gg",
+                source.clone(),
+                TargetName::X86_64Linux,
+            ));
+            assert!(
+                compiled.is_success(),
+                "{expression}: {:?}",
+                compiled.diagnostics().items()
+            );
+            assert_eq!(run_stdout(&compiled, "main"), b"1\n", "{expression}");
+            fingerprints.push(compiled.mono_graph_fingerprint().unwrap());
+        }
+        assert_eq!(fingerprints[0], fingerprints[1], "{expression}");
     }
-    assert_eq!(fingerprints[0], fingerprints[1]);
 }
 
 #[test]

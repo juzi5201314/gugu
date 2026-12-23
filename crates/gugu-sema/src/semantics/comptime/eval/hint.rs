@@ -57,6 +57,22 @@ impl Hint<'_> {
         }
     }
 
+    /// 未定型的一元操作数继承上下文，已定型的操作数保持自身位宽。
+    pub(super) fn unary_operand(
+        self,
+        model: &Model<'_>,
+        module: usize,
+        expr: ExprId,
+        state: &EvalState,
+    ) -> Option<Ty> {
+        let hint = if untyped(model, module, expr) {
+            self
+        } else {
+            Self::Operand(expr)
+        };
+        hint.resolve(model, module, state)
+    }
+
     // 先投影元组或数组，再询问当前元素有没有确定类型。未约束的整数不能
     // 仅因默认值为 int，就被当成有符号上下文拒绝一个合法的 u128 字面量。
     fn evidence(self, model: &Model<'_>, module: usize, state: &EvalState) -> Option<Evidence> {

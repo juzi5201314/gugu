@@ -1,7 +1,7 @@
 use super::super::super::ast::{ItemKind, Visibility};
 use super::super::model::{CallableId, Model, Ty, substitute};
 use super::{Implementation, Member, MemberKind, Method, Obligation, TraitRef};
-use crate::Diagnostic;
+use crate::{Diagnostic, DiagnosticCode};
 use std::collections::BTreeMap;
 
 mod arguments;
@@ -541,13 +541,19 @@ impl Model<'_> {
     ) -> Result<Ty, Diagnostic> {
         let recur = |ty: &Ty, stack: &mut ProofStack| self.normalize_inner(ty, assumptions, stack);
         Ok(match ty {
-            Ty::Const(
-                value @ (super::super::model::ArrayLength::Arithmetic(..)
-                | super::super::model::ArrayLength::Constant(_)),
-            ) => match value.evaluate().map_err(|error| error.diagnostic())? {
+            // 这里只规范化最终泛型实参；宽中间位型仍由 ArrayLength 自身表示和求值。
+            Ty::Const(value) => match value.evaluate().map_err(|error| error.diagnostic())? {
                 Some(value) => Ty::Const(super::super::model::ArrayLength::Known(
                     u64::try_from(value)
-                        .map_err(|_| self.error(0, "comptime 泛型实参必须是非负整数"))?,
+                        .ok()
+                        .filter(|&value| value <= i64::MAX as u64)
+                        .ok_or_else(|| {
+                            Diagnostic::error(
+                                DiagnosticCode::InvalidType,
+                                "comptime 泛型实参必须是非负整数且在 int 范围内",
+                                None,
+                            )
+                        })?,
                 )),
                 None => ty.clone(),
             },
