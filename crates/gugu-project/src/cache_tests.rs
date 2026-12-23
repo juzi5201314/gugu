@@ -123,6 +123,20 @@ fn logical_package_paths_reject_noncanonical_components() {
     assert_eq!(PackageFiles::new(valid.clone()).unwrap().files(), &valid);
 }
 
+#[test]
+fn logical_package_paths_reject_drive_prefixes_on_every_host() {
+    for path in ["C:lib.gg", "C:/lib.gg", "z:lib.gg", "z:/src/lib.gg"] {
+        let error = PackageFiles::new(BTreeMap::from([(path.to_owned(), Vec::new())]))
+            .expect_err("包内逻辑路径不能带 Windows 盘符");
+        assert!(matches!(error, CacheError::Invalid { .. }), "{path}");
+    }
+    let valid = BTreeMap::from([
+        ("version:1.txt".to_owned(), Vec::new()),
+        ("docs/version:1.txt".to_owned(), Vec::new()),
+    ]);
+    assert_eq!(PackageFiles::new(valid.clone()).unwrap().files(), &valid);
+}
+
 fn archive_with_raw_path(path: &str, entry_type: tar::EntryType) -> Vec<u8> {
     let encoder = GzEncoder::new(Vec::new(), Compression::default());
     let mut builder = Builder::new(encoder);
@@ -146,6 +160,28 @@ fn archive_rejects_noncanonical_file_paths_before_cache_publish() {
         let error = cache
             .store_archive(registry_id(), &"0".repeat(64), &encoded)
             .expect_err("非规范归档路径必须在 checksum 与发布之前拒绝");
+        assert!(
+            matches!(error, CacheError::Invalid { .. }),
+            "{path}: {error}"
+        );
+        assert!(!root.path().join("dependencies/v1/packages").exists());
+    }
+}
+
+#[test]
+fn archive_rejects_drive_prefixed_paths_before_cache_publish() {
+    let root = TempDir::new().unwrap();
+    let cache = DependencyCache::new(root.path());
+    for (path, entry_type) in [
+        ("C:lib.gg", tar::EntryType::Regular),
+        ("c:/src/lib.gg", tar::EntryType::Regular),
+        ("Z:src", tar::EntryType::Directory),
+        ("z:/src/", tar::EntryType::Directory),
+    ] {
+        let encoded = archive_with_raw_path(path, entry_type);
+        let error = cache
+            .store_archive(registry_id(), &"0".repeat(64), &encoded)
+            .expect_err("盘符路径必须在 checksum 与缓存发布之前拒绝");
         assert!(
             matches!(error, CacheError::Invalid { .. }),
             "{path}: {error}"
@@ -186,6 +222,20 @@ fn archive_directory_marker_separator_counts_toward_path_limit() {
         } else {
             assert!(matches!(result, Err(CacheError::Invalid { .. })));
         }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn directory_files_reject_drive_prefixed_names() {
+    for path in ["C:lib.gg", "z:/lib.gg"] {
+        let root = TempDir::new().unwrap();
+        let file = root.path().join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, b"fn value() {}\n").unwrap();
+        let error = PackageFiles::from_directory(root.path())
+            .expect_err("Unix 文件名也不能成为带盘符的逻辑路径");
+        assert!(matches!(error, CacheError::Invalid { .. }), "{path}");
     }
 }
 

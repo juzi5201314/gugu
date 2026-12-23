@@ -227,6 +227,7 @@ fn collect_directory_files(
 pub(super) fn validate_file_path(path: &str) -> Result<(), CacheError> {
     if path.is_empty()
         || path.len() > MAX_CACHE_PATH_BYTES
+        || crate::dependencies::has_windows_drive_prefix(path)
         || path.contains('\0')
         || path.contains('\\')
         // Path::components 会消除中间的 . 和末尾分隔符，必须先检查原始分量。
