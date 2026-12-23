@@ -74,7 +74,7 @@ impl Model<'_> {
                     self.path_value(module, expression, path, state)?
                 }
             };
-            if matches!(value, ConstantValue::Int(value) if value >= 0 && value <= i128::from(i64::MAX))
+            if matches!(value, ConstantValue::Int(value) if numeric::nonnegative_int(value).is_some())
             {
                 Ok(value)
             } else {

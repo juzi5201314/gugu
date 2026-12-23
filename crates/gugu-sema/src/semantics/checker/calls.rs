@@ -1,5 +1,6 @@
 //! 调用目标、实参物化与参数包共享一条签名检查路径。
 use super::*;
+use crate::semantics::numeric::nonnegative_int;
 
 impl Checker<'_, '_> {
     // 前置返回约束、实参推断后的复核和外层表达式都要参与推断。
@@ -541,12 +542,20 @@ impl Checker<'_, '_> {
                 .map(|length| Ok(Ty::Const(length)))
                 .unwrap_or_else(|| {
                     self.model
-                        .eval_early_const_with_bindings(self.module, arg, &Ty::int(), &unavailable)
+                        .eval_early_const_raw_with_context(
+                            self.module,
+                            arg,
+                            &Ty::int(),
+                            &unavailable,
+                            &[],
+                        )
                         .map(|value| match value {
-                            super::super::model::ConstantValue::Int(value)
-                                if value >= 0 && value <= i128::from(i64::MAX) =>
-                            {
-                                Ty::Const(super::super::model::ArrayLength::Known(value as u64))
+                            super::super::model::ConstantValue::Int(value) => {
+                                nonnegative_int(value)
+                                    .map(|value| {
+                                        Ty::Const(super::super::model::ArrayLength::Known(value))
+                                    })
+                                    .unwrap_or(Ty::Error)
                             }
                             _ => Ty::Error,
                         })

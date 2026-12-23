@@ -473,15 +473,15 @@ impl Model<'_> {
             Some(value) => value,
             None => self.constant_int_with_context(module, expression, stack)?,
         };
-        u64::try_from(value)
+        crate::semantics::numeric::nonnegative_int(value)
             .map(|length| {
                 self.constant_types.remember(module, expression, value);
                 ArrayLength::Known(length)
             })
-            .map_err(|_| {
+            .ok_or_else(|| {
                 self.error_at(
                     &arena.exprs[expression.0 as usize].span,
-                    "comptime 泛型实参或数组长度必须非负且不超过 u64",
+                    "comptime 泛型实参或数组长度必须非负且在 int 范围内",
                 )
             })
     }

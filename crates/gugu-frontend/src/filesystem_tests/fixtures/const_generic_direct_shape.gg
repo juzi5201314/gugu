@@ -1,0 +1,6 @@
+use std.io.{println}
+
+fn main() {
+    DECLARATION
+    println(data.len())
+}

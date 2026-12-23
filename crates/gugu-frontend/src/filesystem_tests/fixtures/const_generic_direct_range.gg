@@ -1,0 +1,8 @@
+use std.io.{println}
+
+const WIDE: u128 = u128(1) << 64
+const NEGATIVE: i128 = -(i128(1) << 64)
+fn wide() u128 { WIDE }
+fn negative() i128 { NEGATIVE }
+fn number[comptime n: int]() int { n }
+fn main() { println(number::[EXPRESSION]()) }

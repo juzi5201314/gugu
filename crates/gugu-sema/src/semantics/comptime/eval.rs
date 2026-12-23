@@ -776,7 +776,7 @@ impl Model<'_> {
         expression: ExprId,
         const_stack: &[DefRef],
     ) -> Result<i128, Diagnostic> {
-        match self.eval_early_const_with_context(
+        match self.eval_early_const_raw_with_context(
             module,
             expression,
             &Ty::int(),
@@ -828,6 +828,19 @@ impl Model<'_> {
         bindings: &BTreeMap<String, Option<ConstantValue>>,
         const_stack: &[DefRef],
     ) -> Result<ConstantValue, Diagnostic> {
+        self.eval_early_const_raw_with_context(module, expression, ty, bindings, const_stack)
+            .map(|value| in_type(value, ty))
+    }
+
+    /// 类型提示仍约束未定型的表达式，但形状/实参边界必须先检查实际值，不能隐式窄化。
+    pub(in crate::semantics) fn eval_early_const_raw_with_context(
+        &self,
+        module: usize,
+        expression: ExprId,
+        ty: &Ty,
+        bindings: &BTreeMap<String, Option<ConstantValue>>,
+        const_stack: &[DefRef],
+    ) -> Result<ConstantValue, Diagnostic> {
         if self.depends_on_late_with_stack(module, expression, const_stack) {
             return Err(Diagnostic::error(
                 DiagnosticCode::LateComptime,
@@ -857,12 +870,10 @@ impl Model<'_> {
                 }
             }
         }
-        let value = self
-            .hinted_value(module, expression, &mut state, Hint::Known(ty))
+        self.hinted_value(module, expression, &mut state, Hint::Known(ty))
             .map_err(|error| {
                 error.diagnostic(&self.modules[module].arena.exprs[expression.0 as usize].span)
-            })?;
-        Ok(in_type(value, ty))
+            })
     }
 
     /// 在 SourceExpand 域执行一个源码宏脚本，返回脚本终值与资源用量。

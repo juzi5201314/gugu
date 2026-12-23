@@ -93,7 +93,7 @@ fn type_diagnostics_point_to_the_innermost_invalid_source() {
         ("别名实参数量不符", "Alias[int, bool]"),
         ("类型与 comptime 泛型实参种类不符", "Cell[3]"),
         ("未解析名称 `Missing`", "Missing"),
-        ("comptime 泛型实参或数组长度必须非负且不超过 u64", "-1"),
+        ("comptime 泛型实参或数组长度必须非负且在 int 范围内", "-1"),
         ("comptime 泛型参数目前必须声明为 int", "bool"),
         ("`Missing` 不是 trait", "Missing"),
         ("trait 实参数量不符", "Mark"),

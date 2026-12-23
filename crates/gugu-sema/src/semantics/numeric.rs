@@ -2,6 +2,11 @@
 use super::super::ast::{AstArena, LitKind};
 use super::model::Ty;
 
+/// 编译期形状与 `comptime int` 实参的共同值域；宽中间位型不在这里截断。
+pub(super) fn nonnegative_int(value: i128) -> Option<u64> {
+    u64::try_from(i64::try_from(value).ok()?).ok()
+}
+
 pub(super) fn magnitude(arena: &AstArena, literal: LitKind) -> Option<u128> {
     let LitKind::Int { limbs, .. } = literal else {
         return None;
