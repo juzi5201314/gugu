@@ -64,6 +64,15 @@ pub(crate) fn discover_targets(
     Ok(targets)
 }
 
+/// 校验已验证输入中的文件入口写法；叶文件的存在性和扩展名由调用方检查。
+pub(crate) fn verified_entry_path(
+    files: &PackageFiles,
+    path: &Path,
+    manifest: &Path,
+) -> Result<String, ProjectError> {
+    TargetInput::verified(files, manifest).logical_entry(path)
+}
+
 pub(crate) fn verified_executable_targets(
     files: &PackageFiles,
     raw: &RawManifest,

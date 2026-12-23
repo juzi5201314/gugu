@@ -437,6 +437,39 @@ fn dependency_executable_directory_spellings_cannot_hide_source_errors() {
 }
 
 #[test]
+fn dependency_library_requires_a_file_entry_from_verified_inputs() {
+    for (path, ancestor_file) in [
+        ("src/lib.gg/", false),
+        ("src/lib.gg/.", false),
+        ("src/lib.gg", true),
+        (r"src\lib.gg", false),
+    ] {
+        let (package, input) = dependency("libpkg", "pub fn value() int = 42\n");
+        let manifest = format!("[package]\nname = 'libpkg'\n[lib]\npath = '{path}'\n");
+        let mut additions = vec![("gugu.toml", manifest.as_str())];
+        if ancestor_file {
+            additions.push(("src", "ordinary file"));
+        }
+        let result = compile_library(package, replace_files(&input, &additions));
+        assert!(!result.is_success(), "无效 lib 文件入口被接受：{path}");
+        let message = if path.contains('\\') {
+            "不是 package 内相对路径"
+        } else {
+            "不是文件路径"
+        };
+        assert!(
+            result
+                .diagnostics()
+                .items()
+                .iter()
+                .any(|diagnostic| diagnostic.message().contains(message)),
+            "{path}: {:?}",
+            result.diagnostics()
+        );
+    }
+}
+
+#[test]
 fn imported_generic_constructors_and_patterns_keep_their_definition_through_reexports() {
     let (base, base_input) = dependency(
         "base",

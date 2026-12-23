@@ -41,6 +41,102 @@ fn lock_for(input: &DependencyInput) -> LockGraph {
     }
 }
 
+fn library_input(path: &str, additions: &[(&str, &str)]) -> DependencyInput {
+    let mut contents = files().files().clone();
+    contents.insert(
+        "gugu.toml".into(),
+        format!("[package]\nname = 'data'\n[lib]\npath = '{path}'\n").into_bytes(),
+    );
+    for (path, content) in additions {
+        contents.insert((*path).into(), content.as_bytes().to_vec());
+    }
+    DependencyInput::new(registry_id(), PackageFiles::new(contents).unwrap())
+}
+
+#[test]
+fn library_configuration_rejects_directory_form_entries() {
+    for path in ["src/lib.gg/", "src/lib.gg/.", "./src/./lib.gg/."] {
+        let error = library_input(path, &[])
+            .library_configuration()
+            .expect_err("目录形式不能解析为 lib 文件");
+        assert!(error.to_string().contains("不是文件路径"), "{error}");
+    }
+}
+
+#[test]
+fn library_configuration_rejects_file_ancestors() {
+    for path in ["src/lib.gg", "./src/./lib.gg"] {
+        let error = library_input(path, &[("src", "ordinary file")])
+            .library_configuration()
+            .expect_err("普通文件不能成为 lib 的祖先目录");
+        assert!(error.to_string().contains("不是文件路径"), "{error}");
+    }
+    let input = library_input(
+        "src/lib.gg",
+        &[
+            ("src", "ordinary file"),
+            ("gugu.toml", "[package]\nname = 'data'\n"),
+        ],
+    );
+    let error = input.library_configuration().unwrap_err();
+    assert!(error.to_string().contains("不是文件路径"), "{error}");
+}
+
+#[test]
+fn library_configuration_rejects_manifest_backslashes_on_every_host() {
+    assert!(matches!(
+        library_input(r"src\lib.gg", &[]).library_configuration(),
+        Err(CacheError::Invalid { .. })
+    ));
+}
+
+#[test]
+fn library_configuration_preserves_relative_file_aliases_and_source_roots() {
+    for (path, canonical, root) in [
+        ("./src/./lib.gg", "src/lib.gg", "src"),
+        ("src//lib.gg", "src/lib.gg", "src"),
+        ("./api/./mod.gg", "api/mod.gg", "api"),
+        ("./.api/./mod.gg", ".api/mod.gg", ".api"),
+        ("./lib.gg", "lib.gg", ""),
+    ] {
+        let input = library_input(path, &[(canonical, "fn value() {}\n")]);
+        let configuration = input.library_configuration().unwrap();
+        assert_eq!(configuration.library.entry(), Path::new(canonical));
+        assert_eq!(configuration.library.source_root(), Path::new(root));
+        assert_eq!(configuration.targets, [configuration.library]);
+        assert_eq!(configuration.declared_features, ["default"]);
+    }
+}
+
+#[test]
+fn library_configuration_checks_selected_entry_before_sibling_targets() {
+    for (path, message) in [
+        (
+            "missing.gg",
+            "依赖 lib 入口 `missing.gg` 不存在或不是 .gg 源码",
+        ),
+        (
+            "src/lib.txt",
+            "依赖 lib 入口 `src/lib.txt` 不存在或不是 .gg 源码",
+        ),
+        ("../src/lib.gg", "依赖 lib 入口不能包含父目录分量"),
+    ] {
+        let manifest = format!(
+            "[package]\nname = 'data'\n[lib]\npath = '{path}'\n[[bin]]\nname = 'invalid name'\npath = 'src/main.gg'\n"
+        );
+        let input = library_input(
+            path,
+            &[
+                ("gugu.toml", &manifest),
+                ("src/main.gg", "fn main() {}\n"),
+                ("src/lib.txt", "fn value() {}\n"),
+            ],
+        );
+        let error = input.library_configuration().unwrap_err();
+        assert!(error.to_string().contains(message), "{error}");
+    }
+}
+
 #[test]
 fn package_checksum_uses_sorted_canonical_content_stream() {
     let package = files();

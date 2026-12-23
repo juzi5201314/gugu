@@ -131,8 +131,12 @@ impl DependencyInput {
         {
             return Err(invalid("依赖 lib 入口不能包含父目录分量".to_owned()));
         }
-        let logical = gugu_base::source::normalize_logical_path(&entry)
-            .map_err(|error| invalid(error.to_string()))?;
+        let logical = crate::targets::verified_entry_path(
+            &self.files,
+            &entry,
+            Path::new(&self.package.to_string()),
+        )
+        .map_err(|error| invalid(error.to_string()))?;
         if !self.files.files().contains_key(&logical) || !logical.ends_with(".gg") {
             return Err(invalid(format!(
                 "依赖 lib 入口 `{logical}` 不存在或不是 .gg 源码"

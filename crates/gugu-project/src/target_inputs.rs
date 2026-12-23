@@ -102,7 +102,7 @@ impl<'a> TargetInput<'a> {
         Ok(PathBuf::from(logical))
     }
 
-    fn logical_entry(&self, path: &Path) -> Result<String, ProjectError> {
+    pub(super) fn logical_entry(&self, path: &Path) -> Result<String, ProjectError> {
         super::validate_entry_path(path, self.manifest)?;
         let not_file = || ProjectError::TargetDiscovery {
             package: self.manifest.to_owned(),
