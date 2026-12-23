@@ -181,6 +181,23 @@ fn runtime_transactions_defer_poll_but_user_loop_keeps_scheduler_entry() {
     let machine = filesystem.x64_fragments().unwrap();
     let runtime = super::super::runtime_body(&filesystem, "fs_platform", "service_pool");
     let fragment = machine.find(&mangle::mangle_function(runtime)).unwrap();
+    assert_runtime_call_cuts(&filesystem, runtime);
+    assert!(
+        !fragment
+            .relocations
+            .iter()
+            .any(|r| r.target == mangle::mangle_runtime("safepoint_slow"))
+    );
+    // service_pool 的每轮调用已经有 StackCheck，不要求冗余的本地 poll。
+    // 根快照扩容包含无调用的动态纯循环，必须真实生成 poll 并将它延后。
+    let runtime = super::super::runtime_body(&filesystem, "collect", "gc_snapshot_roots");
+    assert!(
+        runtime
+            .instructions
+            .iter()
+            .any(|inst| matches!(inst.op, Op::SafepointPoll { .. }))
+    );
+    let fragment = machine.find(&mangle::mangle_function(runtime)).unwrap();
     assert!(
         fragment
             .relocations
@@ -193,6 +210,30 @@ fn runtime_transactions_defer_poll_but_user_loop_keeps_scheduler_entry() {
             .iter()
             .any(|r| r.target == mangle::mangle_runtime("safepoint_slow"))
     );
+}
+
+fn assert_runtime_call_cuts(output: &Compilation, body: &Body) {
+    use crate::lir::body::Terminator;
+    use crate::lir::pass::{policy::POLL_BUDGET, poll};
+    let bodies = output.lir.as_ref().unwrap().bodies();
+    let mut invokes = 0;
+    for block in &body.blocks {
+        if let Terminator::Invoke { call, .. } = &block.terminator
+            && let CallTarget::Instance(key) = call.target
+        {
+            let callee = bodies.iter().find(|callee| callee.instance == key).unwrap();
+            assert!(
+                callee.poll_summary.entry_stack_check,
+                "切断路径的调用必须实际检查入口: {}",
+                callee.name
+            );
+            invokes += 1;
+        }
+    }
+    assert!(invokes > 0);
+    let oracle = crate::backend::x64::oracle::X64Oracle::new(crate::target::CpuBaseline::X86_64V1);
+    assert!(poll::body_poll_free_cost(body, &oracle) <= POLL_BUDGET);
+    assert!(poll::body_clean_cycle(body, &oracle).is_none());
 }
 
 #[test]

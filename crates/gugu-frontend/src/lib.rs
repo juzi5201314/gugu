@@ -25,6 +25,9 @@ mod lir_tests;
 mod materialize;
 #[cfg(all(test, feature = "slow-tests"))]
 mod numbering_tests;
+#[cfg(test)]
+#[path = "lir_tests/poll_budget.rs"]
+mod poll_budget_tests;
 mod project_sources;
 mod raw_model;
 mod runtime;

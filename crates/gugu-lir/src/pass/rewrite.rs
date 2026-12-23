@@ -11,7 +11,8 @@ use super::super::invalid;
 use crate::Diagnostic;
 use crate::gir::body::{NoSafepointReason, SourceInfo, SourceScope};
 use crate::hir::Assembly;
-use std::ops::Range;
+use std::num::NonZeroU32;
+use std::ops::{Range, RangeInclusive};
 
 /// 一条可寻址指令；`index` 在 `finish` 前稳定，删除只打墓碑。
 pub type InstRef = (BlockId, usize);
@@ -171,6 +172,9 @@ pub struct Editor {
     /// 每个 block 的指令原始 `InstId`；被合并的 block 保留自己的记录，
     /// 供 `finish` 重映射栈槽寿命点。
     block_origins: Vec<Vec<Option<InstId>>>,
+    /// 新 poll 的事件锚点与独立 Mem 定义；不能借用 Store 的 origin 映射。
+    poll_event_anchors: Vec<(BlockId, RangeInclusive<u32>, ValueId)>,
+    entry_constants_placed: bool,
     instruction_count: usize,
     entry: BlockId,
     pub revision: u32,
@@ -282,6 +286,8 @@ impl Editor {
             use_counts: vec![0; body.values.len()],
             definitions: vec![None; body.values.len()],
             block_origins,
+            poll_event_anchors: Vec::new(),
+            entry_constants_placed: false,
             instruction_count,
             entry: body.entry,
             revision: body.revision,
@@ -621,6 +627,7 @@ impl Editor {
 
     /// 暂存常量到入口末尾以保持 pass 内的 InstRef 稳定；finish 在重建 arena 前将其置于入口头部。
     pub fn constant(&mut self, value: u64, ty: super::super::body::Type) -> ValueId {
+        self.entry_constants_placed = false;
         self.emit(
             self.entry,
             Op::IConst(value),
@@ -630,6 +637,14 @@ impl Editor {
         .into_iter()
         .next()
         .expect("常量产生一个结果")
+    }
+
+    /// poll 预算必须看到 finish 时实际的入口常量顺序。
+    pub(super) fn place_entry_constants(&mut self) {
+        let entry = self.blocks[self.entry.index()].as_mut().expect("活跃入口");
+        place_entry_constants(entry);
+        self.entry_constants_placed = true;
+        self.recount_definitions();
     }
 
     /// 删除一条指令；结果必须无使用，内存指令先把 Mem 输出接到输入。
@@ -822,6 +837,73 @@ impl Editor {
         );
         self.recount_definitions();
         (result_values, output)
+    }
+
+    /// 在已证明合法的指令边界插入 poll，并维持该位置的 Mem 链和根事件。
+    pub fn insert_budget_poll(&mut self, at: InstRef, interval: NonZeroU32) {
+        let (block, position) = at;
+        let body = self.block(block).expect("活跃 block");
+        let next = body.insts[position..]
+            .iter()
+            .position(|inst| !inst.removed && inst.memory.is_some())
+            .map(|index| position + index);
+        let input = next
+            .and_then(|index| body.insts[index].memory.map(|mem| mem.input))
+            .or_else(|| self.terminator_memory(block))
+            .or_else(|| {
+                body.insts[..position].iter().rev().find_map(|inst| {
+                    (!inst.removed)
+                        .then_some(inst.memory)
+                        .flatten()
+                        .map(|mem| mem.output)
+                })
+            })
+            .unwrap_or(body.params[0].value);
+        let origins = &self.block_origins[block.index()];
+        let original_position = |inst: &MInst| {
+            (!inst.removed)
+                .then_some(inst.origin)
+                .flatten()
+                .and_then(|origin| {
+                    let first = origins.first().copied().flatten()?;
+                    let index = origin.0.checked_sub(first.0)? as usize;
+                    (origins.get(index) == Some(&Some(origin))).then_some(id(index))
+                })
+        };
+        let start = body.insts[..position]
+            .iter()
+            .rev()
+            .find_map(original_position)
+            .map_or(0, |index| index + 1);
+        let end = body.insts[position..]
+            .iter()
+            .find_map(original_position)
+            .unwrap_or(id(origins.len()));
+        let source = body.insts[position..]
+            .iter()
+            .find(|inst| !inst.removed)
+            .map_or_else(|| body.source.clone(), |inst| inst.source.clone());
+        let (_, output) = self.insert_memory(at, Op::SafepointPoll { interval }, &[], &[], input);
+        self.blocks[block.index()]
+            .as_mut()
+            .expect("活跃 block")
+            .insts[position]
+            .source = source;
+        self.poll_event_anchors.push((block, start..=end, output));
+        if let Some(next) = next {
+            self.set_memory_input((block, next + 1), output);
+        } else if self.terminator_memory(block).is_some() {
+            self.set_terminator_memory(block, output);
+        } else {
+            let edges: smallvec::SmallVec<[EdgeId; 2]> = self.terminator(block).edges().collect();
+            for edge in edges {
+                let data = self.edge(edge).expect("活跃边");
+                let to = data.to;
+                let mut arguments = data.arguments.clone();
+                arguments[0] = output;
+                self.redirect_edge(edge, to, arguments);
+            }
+        }
     }
 
     /// 改写一条内存指令的 Mem 输入并维护 use 计数。
@@ -1069,6 +1151,8 @@ impl Editor {
             use_counts: _,
             definitions: _,
             block_origins,
+            poll_event_anchors,
+            entry_constants_placed,
             instruction_count,
             entry,
             revision,
@@ -1097,22 +1181,9 @@ impl Editor {
         let entry_block = blocks[entry.index()]
             .as_mut()
             .ok_or_else(|| invalid("入口 block 被删除"))?;
-        let constants: Vec<_> = entry_block
-            .insts
-            .extract_if(.., |instruction| {
-                instruction.origin.is_none()
-                    && !instruction.removed
-                    && matches!(instruction.op, Op::IConst(_) | Op::FConst(_))
-            })
-            .collect();
-        let start = entry_block
-            .insts
-            .iter()
-            .position(|instruction| {
-                !instruction.removed && matches!(instruction.op, Op::StackCheck)
-            })
-            .map_or(0, |index| index + 1);
-        entry_block.insts.splice(start..start, constants);
+        if !entry_constants_placed {
+            place_entry_constants(entry_block);
+        }
 
         let mut block_map = vec![None; blocks.len()];
         let mut live_blocks = Vec::with_capacity(blocks.len());
@@ -1409,17 +1480,48 @@ impl Editor {
             };
             Some((new_block, new_position))
         }
-        let mut out_lifetimes: Vec<Lifetime> = Vec::new();
-        for lifetime in lifetimes {
-            let Some((block, position)) = map_anchor(
-                lifetime.block,
-                lifetime.position,
+        let mut poll_anchors = std::collections::BTreeMap::<BlockId, Vec<_>>::new();
+        for (block, positions, output) in poll_event_anchors {
+            let Some(value) = value_map[output.index()] else {
+                continue;
+            };
+            let Definition::Instruction { instruction, .. } = out_values[value.index()].definition
+            else {
+                continue;
+            };
+            poll_anchors
+                .entry(block)
+                .or_default()
+                .push((positions, instruction));
+        }
+        let map_event = |block, position| {
+            if let Some(instruction) = poll_anchors
+                .get(&block)
+                .into_iter()
+                .flatten()
+                .filter(|(positions, _)| positions.contains(&position))
+                .map(|(_, instruction)| *instruction)
+                .min()
+            {
+                let block = out_inst_blocks[instruction.index()];
+                return Some((
+                    block,
+                    instruction.0 - out_blocks[block.index()].instructions.start,
+                ));
+            }
+            map_anchor(
+                block,
+                position,
                 &block_origins,
                 &inst_map,
                 &out_inst_blocks,
                 &block_map,
                 &out_blocks,
-            ) else {
+            )
+        };
+        let mut out_lifetimes: Vec<Lifetime> = Vec::new();
+        for lifetime in lifetimes {
+            let Some((block, position)) = map_event(lifetime.block, lifetime.position) else {
                 continue;
             };
             out_lifetimes.push(Lifetime {
@@ -1431,15 +1533,7 @@ impl Editor {
         }
         let mut out_root_inits: Vec<RootInit> = Vec::new();
         for root in root_inits {
-            let Some((block, position)) = map_anchor(
-                root.block,
-                root.position,
-                &block_origins,
-                &inst_map,
-                &out_inst_blocks,
-                &block_map,
-                &out_blocks,
-            ) else {
+            let Some((block, position)) = map_event(root.block, root.position) else {
                 continue;
             };
             out_root_inits.push(RootInit {
@@ -1483,6 +1577,23 @@ impl Editor {
         super::super::uses::rebuild(&mut body);
         Ok(body)
     }
+}
+
+fn place_entry_constants(entry: &mut MBlock) {
+    let constants: Vec<_> = entry
+        .insts
+        .extract_if(.., |instruction| {
+            instruction.origin.is_none()
+                && !instruction.removed
+                && matches!(instruction.op, Op::IConst(_) | Op::FConst(_))
+        })
+        .collect();
+    let start = entry
+        .insts
+        .iter()
+        .position(|instruction| !instruction.removed && matches!(instruction.op, Op::StackCheck))
+        .map_or(0, |index| index + 1);
+    entry.insts.splice(start..start, constants);
 }
 
 fn resolve_value(replaced: &[Option<ValueId>], mut value: ValueId) -> ValueId {

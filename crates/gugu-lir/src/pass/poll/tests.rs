@@ -1,14 +1,72 @@
 use super::{BlockId, BlockTransfer, POLL_BUDGET, propagate};
 
+struct CostOracle;
+
+impl crate::target::TargetOracle for CostOracle {
+    fn poll_cost(&self, _: &crate::body::Op) -> u32 {
+        64
+    }
+
+    fn legalize(
+        &self,
+        _: &crate::body::Op,
+        _: &[crate::body::ValueId],
+        _: &[crate::body::ValueId],
+        _: &dyn Fn(crate::body::ValueId) -> crate::body::ValueType,
+        _: &crate::gir::body::SourceInfo,
+    ) -> Result<(), crate::target::LegalizeError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn poll_cost_propagation_detects_peak_hidden_by_later_cut() {
+    use crate::body::{IntOp, Op};
+    let info = super::CalleeInfo::new(&CostOracle);
+    let add_op = Op::Integer(IntOp::Add);
+    let point = Op::StackCheck;
+    let prefix =
+        super::block_transfer(std::iter::repeat_n(&add_op, 64).chain([&point]), &[], &info);
+    let internal = super::block_transfer(
+        [&point]
+            .into_iter()
+            .chain(std::iter::repeat_n(&add_op, 65))
+            .chain([&point]),
+        &[],
+        &info,
+    );
+    assert_eq!(
+        propagate_graph(&[add(1), prefix], &[&[1], &[]], &[0, 1]).1,
+        POLL_BUDGET + 1
+    );
+    assert_eq!(
+        propagate_graph(&[internal], &[&[]], &[0]).1,
+        POLL_BUDGET + 1
+    );
+    // 有界循环证明还须覆盖跨迭代的分支组合，不能只乘最后一个区段。
+    assert_eq!(prefix.work, POLL_BUDGET);
+    assert_eq!(internal.work, POLL_BUDGET + 1);
+    let split = super::block_transfer([&add_op, &point, &add_op], &[], &info);
+    assert_eq!(split.work, 128);
+}
+
 fn add(cost: u32) -> BlockTransfer {
     BlockTransfer {
         resets: false,
         cost,
+        work: cost,
+        ..BlockTransfer::default()
     }
 }
 
 fn cut(cost: u32) -> BlockTransfer {
-    BlockTransfer { resets: true, cost }
+    BlockTransfer {
+        resets: true,
+        cost,
+        peak_after_cut: cost,
+        prefix: 0,
+        work: cost,
+    }
 }
 
 fn propagate_graph(
@@ -17,13 +75,14 @@ fn propagate_graph(
     order: &[u32],
 ) -> (Vec<u32>, u32) {
     let order: Vec<_> = order.iter().copied().map(BlockId).collect();
-    propagate(
+    let (_, outgoing, peak) = propagate(
         transfers.len(),
         order[0],
         &order,
         |block| edges[block.index()].iter().copied().map(BlockId),
         |block| transfers[block.index()],
-    )
+    );
+    (outgoing, peak)
 }
 
 /// 原整轮算法作为独立参照；不复用待测的 transfer.apply 或环饱和逻辑。
@@ -45,7 +104,15 @@ fn reference(transfers: &[BlockTransfer], edges: &[&[u32]], order: &[u32]) -> (V
             };
             changed |= outgoing[block] != current;
             outgoing[block] = current;
-            maximum = maximum.max(current).max(incoming[block]);
+            let peak = if transfer.resets {
+                incoming[block]
+                    .saturating_add(transfer.prefix)
+                    .min(POLL_BUDGET + 1)
+                    .max(transfer.peak_after_cut)
+            } else {
+                current
+            };
+            maximum = maximum.max(peak);
             for &successor in edges[block] {
                 let input = &mut incoming[successor as usize];
                 if *input < current {
