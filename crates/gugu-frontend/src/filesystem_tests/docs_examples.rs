@@ -21,7 +21,7 @@ mod extract;
 
 use std::{collections::BTreeSet, fs, ops::RangeInclusive, path::PathBuf};
 
-use self::extract::{Block, Mode, blocks};
+use self::extract::{Block, Mode, blocks, fenced_bodies};
 use super::{harness::Harness, printing::capture};
 use crate::{
     Compilation, CompileRequest, Compiler, DependencyDomain, DependencyInput, PackageFiles,
@@ -310,15 +310,10 @@ fn guide_default_source_feature() {
     let page = fs::read_to_string(docs_root().join(DEFAULT_FEATURE_GUIDE.0)).unwrap();
     let section = page.split_once("{#default-source-feature}").unwrap().1;
     let section = section.split("\n## ").next().unwrap();
-    let fenced = |open: &str| {
-        section
-            .rsplit_once(open)
-            .and_then(|(_, rest)| rest.split_once("```"))
-            .map(|(body, _)| body)
-            .expect("feature 指南缺少围栏")
-    };
-    let manifest = fenced("```toml\n");
-    let detailed = fenced("```text\n");
+    let manifests = fenced_bodies(section, "toml");
+    let manifest = manifests.last().expect("feature 指南缺少清单围栏");
+    let outputs = fenced_bodies(section, "text");
+    let detailed = outputs.last().expect("feature 指南缺少输出围栏").as_str();
     let programs = blocks(section);
     let [example] = programs.as_slice() else {
         panic!("必须有一个 feature 示例");
@@ -361,11 +356,8 @@ fn guide_custom_test_harness() {
     let page = fs::read_to_string(docs_root().join(CUSTOM_HARNESS_GUIDE.0)).unwrap();
     let section = page.split_once("{#custom-test-harness}").unwrap().1;
     let section = section.split("\n## ").next().unwrap();
-    let manifest = section
-        .split_once("```toml\n")
-        .and_then(|(_, rest)| rest.split_once("```"))
-        .map(|(body, _)| body)
-        .expect("自定义测试指南缺少清单围栏");
+    let manifests = fenced_bodies(section, "toml");
+    let manifest = manifests.first().expect("自定义测试指南缺少清单围栏");
     let programs = blocks(section);
     let [example] = programs.as_slice() else {
         panic!("必须有一个自定义测试入口示例");
@@ -533,8 +525,8 @@ fn guide_default_run_distinguishes_the_two_discovered_bins() {
     let page = fs::read_to_string(docs_root().join(file)).unwrap();
     let (_, section) = page.split_once("{#multiple-bin-default}").unwrap();
     let section = section.split("\n## ").next().unwrap();
-    let (_, config) = section.split_once("```toml\n").unwrap();
-    let (config, _) = config.split_once("```").unwrap();
+    let configs = fenced_bodies(section, "toml");
+    let config = configs.first().expect("默认入口指南缺少清单围栏");
     let programs = blocks(&page);
     let [daily, archive] = &programs[start - 1..end] else {
         panic!("默认入口指南必须有两个源码块");
@@ -571,7 +563,7 @@ fn guide_default_run_distinguishes_the_two_discovered_bins() {
             .iter()
             .find(|target| target.name() == name && target.kind() == TargetKind::Bin)
             .expect("自动发现命名 bin");
-        assert_eq!(target.entry(), root.path().join(path));
+        assert_eq!(target.entry(), package.root().join(path));
         let request = CompileRequest::project_target(
             package,
             target,

@@ -27,23 +27,59 @@ pub(super) struct Block {
 
 const MARKER: &str = "<!-- docs-example:";
 
+struct Fence<'a> {
+    info: &'a str,
+    open: usize,
+    end: usize,
+}
+
+impl Fence<'_> {
+    fn body(&self, lines: &[&str]) -> String {
+        lines[self.open + 1..self.end]
+            .iter()
+            .flat_map(|line| [*line, "\n"])
+            .collect()
+    }
+}
+
+fn fences<'a>(lines: &'a [&'a str]) -> impl Iterator<Item = Fence<'a>> {
+    let mut index = 0;
+    std::iter::from_fn(move || {
+        while index < lines.len() {
+            let open = index;
+            index += 1;
+            let Some(info) = lines[open].trim_start().strip_prefix("```") else {
+                continue;
+            };
+            let end = closing(lines, open);
+            index = end + 1;
+            return Some(Fence {
+                info: info.trim(),
+                open,
+                end,
+            });
+        }
+        None
+    })
+}
+
+/// 配套清单与预期输出共享源码围栏的扫描规则，正文统一使用 LF。
+pub(super) fn fenced_bodies(text: &str, info: &str) -> Vec<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    fences(&lines)
+        .filter(|fence| fence.info == info)
+        .map(|fence| fence.body(&lines))
+        .collect()
+}
+
 pub(super) fn blocks(text: &str) -> Vec<Block> {
     let lines: Vec<&str> = text.lines().collect();
     let mut blocks: Vec<Block> = Vec::new();
-    let mut index = 0;
-    while index < lines.len() {
-        let info = lines[index].trim_start().strip_prefix("```");
-        let Some(info) = info.map(str::trim) else {
-            index += 1;
-            continue;
-        };
+    for fence in fences(&lines) {
+        let index = fence.open;
         let (marker, label) = context(&lines[..index]);
-        let end = closing(&lines, index);
-        let code: String = lines[index + 1..end]
-            .iter()
-            .flat_map(|line| [*line, "\n"])
-            .collect();
-        match info {
+        let code = fence.body(&lines);
+        match fence.info {
             "gugu" | "gugu-test" => blocks.push(Block {
                 ordinal: blocks.len() + 1,
                 line: index + 1,
@@ -72,7 +108,6 @@ pub(super) fn blocks(text: &str) -> Vec<Block> {
                 index + 1
             ),
         }
-        index = end + 1;
     }
     blocks
 }
@@ -136,11 +171,35 @@ fn mode(marker: Option<&str>, index: usize) -> Mode {
 
 #[cfg(test)]
 mod tests {
-    use super::blocks;
+    use super::{blocks, fenced_bodies};
 
     const PROGRAM: &str = "```gugu\nfn main() {}\n```\n";
     const HELPER: &str = "```gugu\npub fn value() int = 42\n```\n";
     const OUTPUT: &str = "\n<!-- docs-example: output -->\n```text\n42\n```\n";
+
+    #[test]
+    fn guide_fences_preserve_order_and_body_under_lf_and_crlf() {
+        let markdown = format!(
+            "```toml\nfirst = true\n```\n{PROGRAM}{OUTPUT}\n\
+             ```toml\nsecond = true\n```\n```text\ndetailed\n\noutput\n```\n"
+        );
+        for page in [markdown.clone(), markdown.replace('\n', "\r\n")] {
+            assert_eq!(
+                fenced_bodies(&page, "toml"),
+                ["first = true\n", "second = true\n"]
+            );
+            assert_eq!(
+                fenced_bodies(&page, "text"),
+                ["42\n", "detailed\n\noutput\n"]
+            );
+            let programs = blocks(&page);
+            let [program] = programs.as_slice() else {
+                panic!("必须保留唯一的完整程序");
+            };
+            assert_eq!(program.code, "fn main() {}\n");
+            assert_eq!(program.output.as_deref(), Some("42\n"));
+        }
+    }
 
     #[test]
     fn output_requires_runnable_program() {
