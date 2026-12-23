@@ -4,7 +4,7 @@ from contextlib import redirect_stdout
 import errno
 import hashlib
 import io
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import subprocess
 import tempfile
 import unittest
@@ -225,11 +225,17 @@ class CrashArtifactTests(unittest.TestCase):
             self.assertIn(b"lldb not found", output)
 
     def test_diagnostic_output_is_bounded_and_paths_sanitized(self):
-        executable = Path("/private/tmp/gugu-e2e-test/fixture")
-        output = (str(executable).encode() + b"\xff" + b"x" * (run.CRASH_OUTPUT_LIMIT * 2)
-                  + str(Path.home()).encode() + b"/file")
-        text = run.crash_output(output, executable)
-        self.assertIn("<scratch>/fixture", text)
-        self.assertIn("<home>/file", text)
-        self.assertIn("truncated", text)
-        self.assertLess(len(text), run.CRASH_OUTPUT_LIMIT + 100)
+        for path_type, root in ((PurePosixPath, "/private/tmp"), (PureWindowsPath, "C:/temp")):
+            with self.subTest(path_type=path_type):
+                executable = path_type(root) / "gugu-e2e-test" / "fixture"
+                home = path_type(root) / "home"
+                output = (str(executable).encode() + b"\xff" + b"x" * (run.CRASH_OUTPUT_LIMIT * 2)
+                          + str(home / "file").encode())
+                with patch.object(Path, "home", return_value=home):
+                    text = run.crash_output(output, executable)
+                self.assertIn(str(path_type("<scratch>") / "fixture"), text)
+                self.assertIn(str(path_type("<home>") / "file"), text)
+                self.assertNotIn(str(executable.parent), text)
+                self.assertNotIn(str(home), text)
+                self.assertIn("truncated", text)
+                self.assertLess(len(text), run.CRASH_OUTPUT_LIMIT + 100)
