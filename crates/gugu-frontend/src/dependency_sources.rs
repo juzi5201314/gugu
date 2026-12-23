@@ -167,7 +167,12 @@ fn install_library(
         format!("{root}/")
     };
     for (path, bytes) in library.input.files().files() {
-        if path.starts_with(&prefix) && path.ends_with(".gg") {
+        if let Some(relative) = path.strip_prefix(&prefix)
+            && relative.ends_with(".gg")
+            && !relative
+                .split('/')
+                .any(project_sources::ignored_source_name)
+        {
             snapshots.push(
                 SourceSnapshot::from_bytes(format!("{logical_root}/{path}"), bytes)
                     .map_err(LoadInputError::Snapshot)?,

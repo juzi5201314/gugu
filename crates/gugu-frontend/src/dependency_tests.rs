@@ -118,6 +118,74 @@ fn replace_files(input: &DependencyInput, additions: &[(&str, &str)]) -> Depende
 }
 
 #[test]
+fn dependency_sources_ignore_hidden_and_output_tree_modules_but_keep_assets() {
+    let source = "use target.{base}\nconst data: [byte; 3] = std.mem.embed_file(\".scratch/data.txt\")\npub fn value() int = base() + int(data[0])\n";
+    for root in ["src", ".api"] {
+        let (package, input) = dependency("libpkg", source);
+        let input = replace_files(
+            &input,
+            &[
+                (
+                    "gugu.toml",
+                    &format!(
+                        "[package]\nname = \"libpkg\"\nversion = \"1.0.0\"\n[lib]\npath = \"{root}/lib.gg\"\n"
+                    ),
+                ),
+                (&format!("{root}/lib.gg"), source),
+                (&format!("{root}/target.gg"), "pub fn base() int = 1\n"),
+                (&format!("{root}/.scratch/data.txt"), "abc"),
+                (&format!("{root}/.scratch/broken.gg"), "fn broken("),
+                (&format!("{root}/.draft.gg"), "fn broken("),
+                (&format!("{root}/target/broken.gg"), "fn broken("),
+                (&format!("{root}/nested/.scratch/broken.gg"), "fn broken("),
+                (&format!("{root}/nested/target/broken.gg"), "fn broken("),
+            ],
+        );
+        let result = compile(
+            "use api.{value}\nfn main() { _ = value() }\n",
+            vec![package],
+            vec![input],
+            &[("api", 0)],
+        );
+        assert!(result.is_success(), "{:?}", result.diagnostics());
+        let paths: Vec<_> = result
+            .source_map()
+            .snapshots()
+            .iter()
+            .filter_map(|source| {
+                source
+                    .logical_path()
+                    .strip_prefix("__packages/")?
+                    .split_once('/')
+                    .map(|(_, path)| path)
+            })
+            .collect();
+        assert_eq!(
+            paths,
+            [format!("{root}/lib.gg"), format!("{root}/target.gg")]
+        );
+    }
+}
+
+#[test]
+fn dependency_sources_still_diagnose_visible_malformed_modules() {
+    let (package, input) = dependency("libpkg", "pub fn value() int = 42\n");
+    let input = replace_files(&input, &[("src/broken.gg", "fn broken(")]);
+    let result = compile(
+        "use api.{value}\nfn main() { _ = value() }\n",
+        vec![package],
+        vec![input],
+        &[("api", 0)],
+    );
+    assert!(!result.is_success());
+    assert!(result.diagnostics().items().iter().any(|diagnostic| {
+        diagnostic
+            .span()
+            .is_some_and(|span| span.path().ends_with("src/broken.gg"))
+    }));
+}
+
+#[test]
 fn imported_generic_constructors_and_patterns_keep_their_definition_through_reexports() {
     let (base, base_input) = dependency(
         "base",

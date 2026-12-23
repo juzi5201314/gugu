@@ -69,6 +69,10 @@ fn other_target_paths(package: &Package, selected: &Target) -> BTreeSet<PathBuf>
     excluded
 }
 
+pub(super) fn ignored_source_name(name: &str) -> bool {
+    name.starts_with('.') || name == "target"
+}
+
 fn collect_source_paths(directory: &Path, paths: &mut Vec<PathBuf>) -> Result<(), LoadInputError> {
     let mut entries = fs::read_dir(directory)
         .map_err(|error| LoadInputError::Read {
@@ -84,7 +88,7 @@ fn collect_source_paths(directory: &Path, paths: &mut Vec<PathBuf>) -> Result<()
     for entry in entries {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if name.starts_with('.') || name == "target" {
+        if ignored_source_name(&name) {
             continue;
         }
         let kind = entry.file_type().map_err(|error| LoadInputError::Read {
