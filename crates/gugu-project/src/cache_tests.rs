@@ -101,6 +101,94 @@ fn logical_package_paths_reject_backslashes() {
     assert!(matches!(error, CacheError::Invalid { .. }));
 }
 
+#[test]
+fn logical_package_paths_reject_noncanonical_components() {
+    for path in [
+        "src/./lib.gg",
+        "src/lib.gg/.",
+        "src/lib.gg/",
+        "./src/lib.gg",
+        "src//lib.gg",
+        "src/../lib.gg",
+    ] {
+        let error = PackageFiles::new(BTreeMap::from([(path.to_owned(), Vec::new())]))
+            .expect_err("逻辑路径不能包含被宿主路径解析器消除的分量");
+        assert!(matches!(error, CacheError::Invalid { .. }), "{path}");
+    }
+    let valid = BTreeMap::from([
+        (".gitignore".to_owned(), Vec::new()),
+        ("src/..name.gg".to_owned(), Vec::new()),
+        ("src/name..gg".to_owned(), Vec::new()),
+    ]);
+    assert_eq!(PackageFiles::new(valid.clone()).unwrap().files(), &valid);
+}
+
+fn archive_with_raw_path(path: &str, entry_type: tar::EntryType) -> Vec<u8> {
+    let encoder = GzEncoder::new(Vec::new(), Compression::default());
+    let mut builder = Builder::new(encoder);
+    let mut header = tar::Header::new_gnu();
+    // append_data 会规范化路径；直接填充 header，保留待校验的原始文本。
+    header.as_mut_bytes()[..path.len()].copy_from_slice(path.as_bytes());
+    header.set_entry_type(entry_type);
+    header.set_mode(0o644);
+    header.set_size(0);
+    header.set_cksum();
+    builder.append(&header, &[][..]).unwrap();
+    builder.into_inner().unwrap().finish().unwrap()
+}
+
+#[test]
+fn archive_rejects_noncanonical_file_paths_before_cache_publish() {
+    let root = TempDir::new().unwrap();
+    let cache = DependencyCache::new(root.path());
+    for path in ["src/./lib.gg", "src/lib.gg/.", "src/lib.gg/"] {
+        let encoded = archive_with_raw_path(path, tar::EntryType::Regular);
+        let error = cache
+            .store_archive(registry_id(), &"0".repeat(64), &encoded)
+            .expect_err("非规范归档路径必须在 checksum 与发布之前拒绝");
+        assert!(
+            matches!(error, CacheError::Invalid { .. }),
+            "{path}: {error}"
+        );
+        assert!(!root.path().join("dependencies/v1/packages").exists());
+    }
+}
+
+#[test]
+fn archive_directory_markers_allow_only_one_trailing_separator() {
+    for path in ["src", "src/", "src/nested/"] {
+        let encoded = archive_with_raw_path(path, tar::EntryType::Directory);
+        let files = parse_archive(&encoded).expect("合法目录标记不进入文件集合");
+        assert!(files.files().is_empty(), "{path}");
+    }
+    for path in ["src/./", "src//", "src/../", "./", "/", ""] {
+        let encoded = archive_with_raw_path(path, tar::EntryType::Directory);
+        let error = parse_archive(&encoded).expect_err("目录标记也必须是规范路径");
+        assert!(matches!(error, CacheError::Invalid { .. }), "{path}");
+    }
+}
+
+#[test]
+fn archive_directory_marker_separator_counts_toward_path_limit() {
+    for length in [MAX_CACHE_PATH_BYTES - 1, MAX_CACHE_PATH_BYTES] {
+        let path = format!("{}/", "a".repeat(length));
+        let encoder = GzEncoder::new(Vec::new(), Compression::default());
+        let mut builder = Builder::new(encoder);
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(tar::EntryType::Directory);
+        header.set_mode(0o755);
+        header.set_size(0);
+        builder.append_data(&mut header, &path, &[][..]).unwrap();
+        let encoded = builder.into_inner().unwrap().finish().unwrap();
+        let result = parse_archive(&encoded);
+        if path.len() <= MAX_CACHE_PATH_BYTES {
+            assert!(result.unwrap().files().is_empty());
+        } else {
+            assert!(matches!(result, Err(CacheError::Invalid { .. })));
+        }
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn directory_files_reject_literal_backslashes() {

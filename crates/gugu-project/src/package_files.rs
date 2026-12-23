@@ -127,10 +127,14 @@ pub(super) fn parse_archive(bytes: &[u8]) -> Result<PackageFiles, CacheError> {
         let path = std::str::from_utf8(&path_bytes)
             .map_err(|_| invalid_error(Path::new("<archive>"), "归档路径不是 UTF-8"))?
             .to_owned();
-        validate_file_path(&path)?;
         if entry.header().entry_type().is_dir() {
+            if path.len() > MAX_CACHE_PATH_BYTES {
+                return Err(invalid_error(Path::new(&path), "路径不是规范相对路径"));
+            }
+            validate_file_path(path.strip_suffix('/').unwrap_or(&path))?;
             continue;
         }
+        validate_file_path(&path)?;
         if !entry.header().entry_type().is_file() {
             return Err(invalid_error(Path::new("<archive>"), "归档包含非普通文件"));
         }
@@ -223,18 +227,20 @@ fn collect_directory_files(
 pub(super) fn validate_file_path(path: &str) -> Result<(), CacheError> {
     if path.is_empty()
         || path.len() > MAX_CACHE_PATH_BYTES
-        || path.starts_with('/')
         || path.contains('\0')
         || path.contains('\\')
-        || path.contains("//")
+        // Path::components 会消除中间的 . 和末尾分隔符，必须先检查原始分量。
+        || path
+            .split('/')
+            .any(|component| matches!(component, "" | "." | ".."))
     {
         return Err(invalid_error(Path::new(path), "路径不是规范相对路径"));
     }
     let path = Path::new(path);
-    if path.components().any(|component| {
-        matches!(component, Component::CurDir | Component::ParentDir)
-            || !matches!(component, Component::Normal(_))
-    }) {
+    if path
+        .components()
+        .any(|component| !matches!(component, Component::Normal(_)))
+    {
         return Err(invalid_error(path, "路径包含非法分量"));
     }
     Ok(())
