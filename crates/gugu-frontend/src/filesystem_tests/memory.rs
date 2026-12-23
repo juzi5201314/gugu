@@ -66,7 +66,7 @@ fn embed_file_failure_updates(program: &str) {
 fn embed_file_updates(program: &str, expected: [u64; 2], target: TargetName) {
     let root = tempfile::Builder::new().prefix("embed_").tempdir().unwrap();
     let source = root.path().join("main.gg");
-    let module = crate::logical_input_path(&source);
+    let module = crate::logical_input_path(&source).expect("合法的嵌入文件示例路径");
     std::fs::write(&source, program).unwrap();
     let mut previous = None;
     for (bytes, expected) in [

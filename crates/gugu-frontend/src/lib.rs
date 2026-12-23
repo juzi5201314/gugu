@@ -1811,8 +1811,9 @@ fn load_input(input: CompileInput, target: TargetName) -> Result<LoadedInput, Lo
             test,
             bench,
         } => {
-            let snapshot = SourceSnapshot::from_string(logical_input_path(&path), source)
-                .map_err(LoadInputError::Snapshot)?;
+            let logical = logical_input_path(&path).map_err(LoadInputError::Snapshot)?;
+            let snapshot =
+                SourceSnapshot::from_string(logical, source).map_err(LoadInputError::Snapshot)?;
             loaded_single(snapshot, target, true, None, test, bench)
         }
         CompileInput::File {
@@ -1824,7 +1825,10 @@ fn load_input(input: CompileInput, target: TargetName) -> Result<LoadedInput, Lo
                 path: path.clone(),
                 error,
             })?;
-            let logical = logical_path.unwrap_or_else(|| logical_input_path(&path));
+            let logical = match logical_path {
+                Some(logical) => logical,
+                None => logical_input_path(&path).map_err(LoadInputError::Snapshot)?,
+            };
             // 输入根即文件所在目录；裸文件名的空父路径表示当前目录。
             let root = path
                 .parent()
@@ -2077,7 +2081,7 @@ fn project_logical_path(package_root: &Path, path: &Path) -> Result<String, Load
     crate::source::normalize_logical_path(Path::new(&logical)).map_err(LoadInputError::Snapshot)
 }
 
-fn logical_input_path(path: &std::path::Path) -> PathBuf {
+fn logical_input_path(path: &Path) -> Result<PathBuf, SourceError> {
     let relative = if !path.is_absolute() {
         path.to_path_buf()
     } else {
@@ -2091,28 +2095,8 @@ fn logical_input_path(path: &std::path::Path) -> PathBuf {
             .or_else(|| trailing_components(path))
             .unwrap_or_default()
     };
-    // 无论宿主平台路径分隔符为何（如 Windows 下为反斜杠），
-    // 逻辑输入路径均统一归一为以 `/` 分隔的规范形态。
-    PathBuf::from(path_to_logical_string(&relative))
-}
-
-fn path_to_logical_string(path: &std::path::Path) -> String {
-    let mut components = Vec::new();
-    for component in path.components() {
-        match component {
-            std::path::Component::Normal(value) => {
-                if let Some(s) = value.to_str() {
-                    components.push(s);
-                }
-            }
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                components.push("..");
-            }
-            _ => {}
-        }
-    }
-    components.join("/")
+    // 保留原生分量直到统一校验，不能跳过非 UTF-8 名称或抹掉相对输入的根前缀。
+    crate::source::normalize_logical_path(&relative).map(PathBuf::from)
 }
 
 /// 取出绝对路径末尾两个普通分量作为逻辑名，方便诊断定位且与工作目录无关。
@@ -2120,16 +2104,19 @@ fn trailing_components(path: &std::path::Path) -> Option<PathBuf> {
     let names = path
         .components()
         .filter_map(|component| match component {
-            std::path::Component::Normal(value) => value.to_str().map(str::to_owned),
+            std::path::Component::Normal(value) => Some(value),
             _ => None,
         })
         .rev()
         .take(2)
         .collect::<Vec<_>>();
-    if names.is_empty() {
-        return None;
+    let mut names = names.into_iter().rev();
+    let mut logical = names.next()?.to_os_string();
+    for name in names {
+        // 拼接原始分量，避免 PathBuf::push 把内部形似盘符的文件名重解释为前缀。
+        logical.push("/");
+        logical.push(name);
     }
-    let logical = names.into_iter().rev().collect::<Vec<_>>().join("/");
     Some(PathBuf::from(logical))
 }
 
@@ -4766,16 +4753,129 @@ mod tests {
         assert!(super::generated_logical_path("src", "9x").is_err());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn single_file_paths_reject_unix_invalid_components() {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+        let invalid = OsStr::from_bytes(b"bad-\xff.gg");
+        for path in [
+            Path::new("src").join(invalid),
+            Path::new("src").join(invalid).join("main.gg"),
+            Path::new("/src").join(invalid),
+            Path::new("/").join(invalid).join("main.gg"),
+        ] {
+            let request =
+                CompileRequest::single_file(&path, "fn main() {}\n", TargetName::X86_64Linux);
+            assert!(
+                matches!(
+                    super::load_input(request.input, request.target),
+                    Err(super::LoadInputError::Snapshot(
+                        super::SourceError::InvalidPath { .. }
+                    ))
+                ),
+                "{path:?} 不能丢弃非 UTF-8 分量后接受"
+            );
+        }
+        let discarded_ancestor = Path::new("/").join(invalid).join("src/main.gg");
+        assert_eq!(
+            super::trailing_components(&discarded_ancestor),
+            Some(PathBuf::from("src/main.gg"))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn single_file_physical_paths_preserve_overrides_and_read_error_precedence() {
+        use std::ffi::OsStr;
+        #[cfg(target_os = "linux")]
+        use std::os::unix::ffi::OsStrExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let names = [
+            OsStr::new("bad\\name.gg"),
+            // APFS 仅允许创建有效 UTF-8 文件名；非 UTF-8 落盘回归在 Linux 上验证。
+            #[cfg(target_os = "linux")]
+            OsStr::from_bytes(b"bad-\xff.gg"),
+        ];
+        for name in names {
+            let path = root.path().join(name);
+            std::fs::write(&path, "fn main() {}\n").unwrap();
+            let input = |logical_path| super::CompileInput::File {
+                path: path.clone(),
+                logical_path,
+                require_main: true,
+            };
+            let loaded = super::load_input(
+                input(Some(PathBuf::from("src/main.gg"))),
+                TargetName::X86_64Linux,
+            )
+            .expect("显式逻辑路径与物理文件名独立");
+            assert_eq!(
+                loaded.source_map.snapshots()[0].logical_path(),
+                "src/main.gg"
+            );
+            assert!(matches!(
+                super::load_input(input(None), TargetName::X86_64Linux),
+                Err(super::LoadInputError::Snapshot(
+                    super::SourceError::InvalidPath { .. }
+                ))
+            ));
+            std::fs::remove_file(&path).unwrap();
+            assert!(matches!(
+                super::load_input(input(None), TargetName::X86_64Linux),
+                Err(super::LoadInputError::Read { .. })
+            ));
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn single_file_paths_reject_windows_invalid_components() {
+        use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+
+        let invalid = OsString::from_wide(&[0xd800]);
+        for path in [
+            Path::new("src").join(&invalid),
+            Path::new("src").join(&invalid).join("main.gg"),
+            Path::new("C:\\src").join(&invalid),
+            Path::new("C:\\").join(&invalid).join("main.gg"),
+            PathBuf::from("C:main.gg"),
+            PathBuf::from("\\src\\main.gg"),
+        ] {
+            let request =
+                CompileRequest::single_file(&path, "fn main() {}\n", TargetName::X86_64Windows);
+            assert!(
+                matches!(
+                    super::load_input(request.input, request.target),
+                    Err(super::LoadInputError::Snapshot(
+                        super::SourceError::InvalidPath { .. }
+                    ))
+                ),
+                "{path:?} 不能丢弃无效分量或根前缀后接受"
+            );
+        }
+        let discarded_ancestor = Path::new("C:\\").join(&invalid).join("src/main.gg");
+        assert_eq!(
+            super::trailing_components(&discarded_ancestor),
+            Some(PathBuf::from("src/main.gg"))
+        );
+    }
+
     #[test]
     fn logical_input_path_normalizes_to_forward_slashes() {
-        assert_eq!(
-            logical_input_path(Path::new("src/main.gg")),
-            PathBuf::from("src/main.gg")
-        );
-        assert_eq!(
-            logical_input_path(Path::new("./src/main.gg")),
-            PathBuf::from("src/main.gg")
-        );
+        for (path, expected) in [
+            (Path::new("src").join("main.gg"), "src/main.gg"),
+            (PathBuf::from("./src/./nested/../main.gg"), "src/main.gg"),
+            (PathBuf::from("version:1.gg"), "version:1.gg"),
+            (PathBuf::from("src/main.gg::exp1/0"), "src/main.gg::exp1/0"),
+        ] {
+            assert_eq!(logical_input_path(&path), Ok(PathBuf::from(expected)));
+            let request =
+                CompileRequest::single_file(path, "fn main() {}\n", TargetName::X86_64Linux);
+            let loaded = super::load_input(request.input, request.target).unwrap();
+            assert_eq!(loaded.source_map.snapshots()[0].logical_path(), expected);
+        }
     }
 
     #[test]
