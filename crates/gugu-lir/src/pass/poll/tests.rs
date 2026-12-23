@@ -1,4 +1,4 @@
-use super::{BlockId, BlockTransfer, POLL_BUDGET, propagate};
+use super::{BlockId, BlockTransfer, Bounds, POLL_BUDGET, bounds::HeaderCredit, propagate};
 
 struct CostOracle;
 
@@ -74,6 +74,15 @@ fn propagate_graph(
     edges: &[&[u32]],
     order: &[u32],
 ) -> (Vec<u32>, u32) {
+    propagate_bounded_graph(transfers, edges, order, &Bounds::default())
+}
+
+fn propagate_bounded_graph(
+    transfers: &[BlockTransfer],
+    edges: &[&[u32]],
+    order: &[u32],
+    bounds: &Bounds,
+) -> (Vec<u32>, u32) {
     let order: Vec<_> = order.iter().copied().map(BlockId).collect();
     let (_, outgoing, peak) = propagate(
         transfers.len(),
@@ -81,8 +90,76 @@ fn propagate_graph(
         &order,
         |block| edges[block.index()].iter().copied().map(BlockId),
         |block| transfers[block.index()],
+        bounds,
     );
     (outgoing, peak)
+}
+
+fn bounded_header(
+    bounds: &mut Bounds,
+    header: u32,
+    continuing: u32,
+    latch: u32,
+    trips: u32,
+    cost: u32,
+) {
+    bounds.headers.insert(
+        BlockId(header),
+        HeaderCredit {
+            continuing: BlockId(continuing),
+            preheader: BlockId(0),
+            latch: BlockId(latch),
+            before_body: trips.saturating_sub(1) * cost,
+            before_exit: trips * cost,
+        },
+    );
+    bounds.back_edges.insert((BlockId(latch), BlockId(header)));
+}
+
+#[test]
+fn finite_loop_history_reaches_body_and_exit_with_final_guard() {
+    let mut bounds = Bounds::default();
+    bounded_header(&mut bounds, 1, 2, 2, 21, 192);
+    for entry in [0, 1] {
+        let (outgoing, peak) = propagate_bounded_graph(
+            &[add(entry), add(64), add(128), add(0)],
+            &[&[1], &[2, 3], &[1], &[]],
+            &[0, 1, 2, 3],
+            &bounds,
+        );
+        assert_eq!(
+            outgoing,
+            vec![entry, 4096 + entry, 4032 + entry, 4096 + entry]
+        );
+        assert_eq!(peak, POLL_BUDGET + entry);
+    }
+    // 单次循环和尾部都不足预算，只有真实连续路径的累计值越界。
+    bounded_header(&mut bounds, 1, 2, 2, 16, 192);
+    assert_eq!(
+        propagate_bounded_graph(
+            &[add(0), add(64), add(128), add(1536)],
+            &[&[1], &[2, 3], &[1], &[]],
+            &[0, 1, 2, 3],
+            &bounds,
+        )
+        .1,
+        POLL_BUDGET + 1
+    );
+}
+
+#[test]
+fn nested_bounded_history_composes_and_real_cuts_reset_it() {
+    let mut bounds = Bounds::default();
+    // 内层总工作量 = 10*(1+3)+1 = 41；外层每次 1+41+2 = 44。
+    bounded_header(&mut bounds, 1, 2, 4, 3, 44);
+    bounded_header(&mut bounds, 2, 3, 3, 10, 4);
+    let transfers = [add(0), add(1), add(1), add(3), add(2), add(16), cut(5)];
+    let edges: &[&[u32]] = &[&[1], &[2, 5], &[3, 4], &[2], &[1], &[6], &[]];
+    for order in [[0, 1, 2, 3, 4, 5, 6], [6, 5, 4, 3, 2, 1, 0]] {
+        let (out, peak) = propagate_bounded_graph(&transfers, edges, &order, &bounds);
+        assert_eq!(out, vec![0, 133, 130, 129, 132, 149, 5]);
+        assert_eq!(peak, 149);
+    }
 }
 
 /// 原整轮算法作为独立参照；不复用待测的 transfer.apply 或环饱和逻辑。

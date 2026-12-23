@@ -308,3 +308,102 @@ fn counted_loop_transforms_preserve_condition_effects() {
         vec![3]
     );
 }
+
+#[test]
+fn bounded_loop_cost_carries_into_straight_line_suffix() {
+    use crate::lir::target::TargetOracle;
+    let add = ORACLE.poll_cost(&Op::Integer(body::IntOp::Add));
+    let step = ORACLE.poll_cost(&Op::Integer(body::IntOp::Shl)) + add;
+    let guard = ORACLE.poll_cost(&Op::Compare {
+        condition: body::Condition::Lt,
+        signed: false,
+    });
+    let trips = (POLL_BUDGET * 3 / 4) / (step + add + guard);
+    let suffix = (POLL_BUDGET / 2) / step;
+    let mut source = String::new();
+    for (name, prefix, repetitions) in [
+        ("combined", 0, suffix),
+        ("short_suffix", 0, 1),
+        ("prefix_combined", suffix, 0),
+    ] {
+        source.push_str(&format!(
+            "#[used] fn {name}(x: uint, shift: uint) uint {{\n let i=uint(0); let result=x\n"
+        ));
+        for _ in 0..prefix {
+            source.push_str(" result=(result<<shift)+x\n");
+        }
+        source.push_str(&format!(
+            " while i<uint({trips}) {{ result=(result<<shift)+x; i=i+uint(1) }}\n"
+        ));
+        for _ in 0..repetitions {
+            source.push_str(" result=(result<<shift)+x\n");
+        }
+        source.push_str(" result\n}\n");
+    }
+    source.push_str("fn main() {}\n");
+    let compilation = compile(&source);
+    let has_poll = |name| {
+        named(&compilation, name)
+            .instructions
+            .iter()
+            .any(|inst| matches!(inst.op, Op::SafepointPoll { .. }))
+    };
+    assert!(
+        !has_poll("short_suffix"),
+        "循环及短尾部合计仍在预算内，不应增加 poll"
+    );
+    assert!(has_poll("combined"), "有界循环不能在退出后丢失已累计的成本");
+    assert_eq!(
+        named(&compilation, "prefix_combined")
+            .instructions
+            .iter()
+            .filter(|inst| matches!(inst.op, Op::SafepointPoll { .. }))
+            .count(),
+        1,
+        "直线前缀与有界循环的组合超限应切断一次真实入口成本"
+    );
+}
+
+#[test]
+fn nested_counted_loops_charge_complete_inner_iterations() {
+    use crate::lir::target::TargetOracle;
+    let add = ORACLE.poll_cost(&Op::Integer(body::IntOp::Add));
+    let step = ORACLE.poll_cost(&Op::Integer(body::IntOp::Shl)) + add;
+    let guard = ORACLE.poll_cost(&Op::Compare {
+        condition: body::Condition::Lt,
+        signed: false,
+    });
+    let inner_trips = (POLL_BUDGET * 3 / 4) / (8 * (step + add + guard));
+    let suffix = (POLL_BUDGET / 2) / step;
+    let mut source = String::new();
+    for (name, repetitions) in [("nested_combined", suffix), ("nested_short", 1)] {
+        source.push_str(&format!(
+            "#[used] fn {name}(x:uint, shift:uint) uint {{\n let i=uint(0); let result=x; while i<uint(8) {{ let j=uint(0); while j<uint({inner_trips}) {{ result=(result<<shift)+x; j=j+uint(1) }}; i=i+uint(1) }}\n"
+        ));
+        for _ in 0..repetitions {
+            source.push_str(" result=(result<<shift)+x\n");
+        }
+        source.push_str(" result\n}\n");
+    }
+    let naive_trips = (POLL_BUDGET * 3 / 4) / (step + add + guard);
+    source.push_str(&format!(
+        "#[used] fn lagged(x:uint, shift:uint) uint {{ let i=uint(0); let previous=uint(0); let result=x; while i<uint({naive_trips}) {{ result=(result<<shift)+x; let next=previous+uint(1); previous=i; i=next }}; result }}\n"
+    ));
+    source.push_str("fn main() {}\n");
+    let compilation = compile(&source);
+    let has_poll = |name| {
+        named(&compilation, name)
+            .instructions
+            .iter()
+            .any(|inst| matches!(inst.op, Op::SafepointPoll { .. }))
+    };
+    assert!(!has_poll("nested_short"), "短小嵌套循环仍可证明有界");
+    assert!(
+        has_poll("nested_combined"),
+        "外层每次必须累计完整内层工作量"
+    );
+    assert!(
+        has_poll("lagged"),
+        "上一次迭代的 phi 不能证明本次 induction 更新"
+    );
+}

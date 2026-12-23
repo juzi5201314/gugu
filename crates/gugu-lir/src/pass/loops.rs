@@ -379,7 +379,8 @@ fn counted_loop(editor: &Editor, natural: &LoopInfo) -> Option<CountedLoop> {
     })
 }
 
-/// `value` 是否在循环入口携带 induction：自身，或循环内由 header 入边传进 induction 的块参数副本。
+/// `value` 是否携带本次迭代的 induction。内层循环可以通过多个块参数原样转发，
+/// 但不能把外层 header 的其它参数（可能携带上一次迭代的值）当成本次 induction。
 fn carries_induction(
     editor: &Editor,
     natural: &LoopInfo,
@@ -389,25 +390,49 @@ fn carries_induction(
     if value == induction {
         return true;
     }
-    for block in &natural.blocks {
-        let Some(data) = editor.block(*block) else {
+    let parameters: BTreeMap<_, _> = natural
+        .blocks
+        .iter()
+        .copied()
+        .filter(|block| *block != natural.header)
+        .filter_map(|block| editor.block(block).map(|data| (block, data)))
+        .flat_map(|(block, data)| {
+            data.params
+                .iter()
+                .enumerate()
+                .map(move |(position, param)| (param.value, (block, position)))
+        })
+        .collect();
+    let mut pending = vec![value];
+    let mut seen = BTreeSet::new();
+    let mut grounded = false;
+    while let Some(value) = pending.pop() {
+        if value == induction {
+            grounded = true;
             continue;
-        };
-        let Some(position) = data.params.iter().position(|param| param.value == value) else {
+        }
+        if !seen.insert(value) {
             continue;
+        }
+        let Some(&(block, position)) = parameters.get(&value) else {
+            return false;
         };
-        let incoming = editor.predecessors(*block);
-        if !incoming.is_empty()
-            && incoming.into_iter().all(|edge| {
-                editor.edge(edge).is_some_and(|predecessor| {
-                    predecessor.arguments.get(position) == Some(&induction)
-                })
-            })
-        {
-            return true;
+        let incoming = editor.predecessors(block);
+        if incoming.is_empty() {
+            return false;
+        }
+        for edge in incoming {
+            let Some(argument) = editor
+                .edge(edge)
+                .and_then(|edge| edge.arguments.get(position))
+            else {
+                return false;
+            };
+            pending.push(*argument);
         }
     }
-    false
+    // 允许内层 phi 的原样转发环，但所有叶都必须是本次迭代的 induction。
+    grounded
 }
 
 /// 被复制区间不得含 effect fence。
