@@ -2,7 +2,9 @@
 use super::graph::dominates;
 use super::rewrite::{Editor, Term};
 use crate::Diagnostic;
-use crate::body::{BlockId, Condition, EdgeId, IntOp, Op, Type, ValueId};
+use crate::body::{
+    AliasClass, BlockId, Condition, EdgeId, IntOp, Memory, Op, Origin, Type, ValueId,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// 单个自然循环的规范信息。
@@ -437,11 +439,31 @@ fn carries_induction(
 
 /// 被复制区间不得含 effect fence。
 pub fn effect_free(editor: &Editor, natural: &LoopInfo) -> bool {
+    // 复制路径尚不复制原始指令锚定的逐根初始化/寿命事件。
+    if editor
+        .lifetimes
+        .iter()
+        .any(|event| natural.blocks.contains(&event.block))
+        || editor
+            .root_inits
+            .iter()
+            .any(|event| natural.blocks.contains(&event.block))
+    {
+        return false;
+    }
     for &block in &natural.blocks {
         for index in 0..editor.instruction_count(block) {
-            let op = &editor.instruction((block, index)).op;
-            let allowed = matches!(op, Op::Load(_) | Op::Store(_))
-                || !op.has_memory() && op.safepoint_kind().is_none();
+            let instruction = editor.instruction((block, index));
+            if instruction.removed {
+                continue;
+            }
+            let allowed = match &instruction.op {
+                Op::Load(access) | Op::Store(access) => {
+                    !access.volatile
+                        && !matches!(access.alias, AliasClass::Atomic | AliasClass::Volatile)
+                }
+                op => !op.has_memory() && op.safepoint_kind().is_none(),
+            };
             if !allowed {
                 return false;
             }
@@ -471,10 +493,16 @@ pub fn clone_subgraph(editor: &mut Editor, blocks: &[BlockId]) -> BTreeMap<Block
         let new = editor.add_block(params, source, cleanup);
         block_map.insert(old, new);
     }
-    let empty = BTreeMap::new();
+    // 所有定义先统一分配，后复制指令及边，才能使不同 block 的 SSA 使用
+    // 与 Derived 来源一起指向当前副本，而不是仍引用原循环。
+    let mut values = BTreeMap::new();
+    for &old in blocks {
+        values.extend(allocate_clone_values(editor, old, block_map[&old]));
+    }
+    remap_clone_origins(editor, &values, &values);
     for &old in blocks {
         let new = block_map[&old];
-        clone_block_into(editor, old, new, &block_map, &empty);
+        clone_mapped_block(editor, old, new, &block_map, &values);
     }
     block_map
 }
@@ -490,7 +518,78 @@ pub fn clone_block_into(
     block_map: &BTreeMap<BlockId, BlockId>,
     substitutions: &BTreeMap<ValueId, ValueId>,
 ) {
-    use crate::body::{Memory, Origin, Type, ValueType};
+    let owned = allocate_clone_values(editor, old, new);
+    let mut values: BTreeMap<_, _> = substitutions
+        .iter()
+        .map(|(&old, &new)| (editor.resolve(old), new))
+        .collect();
+    debug_assert!(
+        owned.keys().all(|value| !values.contains_key(value)),
+        "集合外 substitution 不能覆盖副本自身定义"
+    );
+    values.extend(owned.iter().map(|(&old, &new)| (old, new)));
+    remap_clone_origins(editor, &owned, &values);
+    clone_mapped_block(editor, old, new, block_map, &values);
+}
+
+/// block 自身的全部定义（包括不在 defining_instruction 表中的 Mem 与 Invoke）。
+fn block_definitions(editor: &Editor, block: BlockId) -> Vec<ValueId> {
+    let data = editor.block(block).expect("活跃 block");
+    let mut values: Vec<_> = data.params.iter().map(|param| param.value).collect();
+    for instruction in data.insts.iter().filter(|inst| !inst.removed) {
+        values.extend(instruction.results.iter().copied());
+        values.extend(instruction.memory.map(|memory| memory.output));
+    }
+    if let Term::Invoke {
+        results, memory, ..
+    } = &data.term
+    {
+        values.extend(results.iter().copied());
+        values.push(memory.output);
+    }
+    values
+}
+
+/// 整段版本化后，循环外使用必须经出口边的 block 参数合流。
+/// 原循环定义不能直接支配另一个版本的出口。
+pub(super) fn exits_via_edges(editor: &Editor, natural: &LoopInfo) -> bool {
+    let locals: BTreeSet<_> = natural
+        .blocks
+        .iter()
+        .flat_map(|&block| block_definitions(editor, block))
+        .map(|value| editor.resolve(value))
+        .collect();
+    let local = |value| locals.contains(&editor.resolve(value));
+    for block in editor
+        .live_blocks()
+        .into_iter()
+        .filter(|block| !natural.blocks.contains(block))
+    {
+        let data = editor.block(block).expect("活跃 block");
+        if data.insts.iter().filter(|inst| !inst.removed).any(|inst| {
+            inst.arguments.iter().copied().any(local)
+                || inst.memory.is_some_and(|memory| local(memory.input))
+        }) || data.term.uses().into_iter().any(local)
+            || data.term.edges().any(|edge| {
+                editor
+                    .edge(edge)
+                    .is_none_or(|edge| edge.arguments.iter().copied().any(local))
+            })
+            || block_definitions(editor, block)
+                .into_iter()
+                .any(|value| matches!(editor.origin(value), Origin::Derived(base) if local(*base)))
+        {
+            return false;
+        }
+    }
+    true
+}
+
+fn allocate_clone_values(
+    editor: &mut Editor,
+    old: BlockId,
+    new: BlockId,
+) -> BTreeMap<ValueId, ValueId> {
     let old_params: Vec<ValueId> = editor
         .block(old)
         .expect("活跃 block")
@@ -505,94 +604,87 @@ pub fn clone_block_into(
         .iter()
         .map(|param| param.value)
         .collect();
+    debug_assert_eq!(old_params.len(), new_params.len());
     let mut value_map: BTreeMap<ValueId, ValueId> = old_params
         .iter()
         .zip(&new_params)
         .map(|(old, new)| (*old, *new))
         .collect();
-    value_map.extend(substitutions.iter().map(|(old, new)| (*old, *new)));
-    for index in 0..editor.instruction_count(old) {
-        let instruction = editor.instruction((old, index)).clone();
-        if instruction.removed {
-            continue;
-        }
-        for result in instruction.results {
-            let kind = editor.kind(result);
-            let origin = editor.origin(result).clone();
-            let fresh = editor.fresh_value(kind, origin);
-            value_map.insert(result, fresh);
-        }
-        if let Some(memory) = instruction.memory {
-            let fresh = editor.fresh_value(
-                ValueType {
-                    ty: Type::Mem,
-                    provenance: None,
-                },
-                Origin::None,
-            );
-            value_map.insert(memory.output, fresh);
-        }
-    }
-    if let Term::Invoke {
-        results, memory, ..
-    } = editor.terminator(old).clone()
+    for value in block_definitions(editor, old)
+        .into_iter()
+        .skip(old_params.len())
     {
-        for result in results {
-            let kind = editor.kind(result);
-            let origin = editor.origin(result).clone();
-            let fresh = editor.fresh_value(kind, origin);
-            value_map.insert(result, fresh);
-        }
-        let fresh = editor.fresh_value(
-            ValueType {
-                ty: Type::Mem,
-                provenance: None,
-            },
-            Origin::None,
-        );
-        value_map.insert(memory.output, fresh);
+        let fresh = editor.fresh_value(editor.kind(value), Origin::None);
+        value_map.insert(value, fresh);
     }
-    let map = |value: ValueId| value_map.get(&value).copied().unwrap_or(value);
+    value_map
+}
+
+fn mapped_value(editor: &Editor, values: &BTreeMap<ValueId, ValueId>, value: ValueId) -> ValueId {
+    let value = editor.resolve(value);
+    values.get(&value).copied().unwrap_or(value)
+}
+
+fn remap_clone_origins(
+    editor: &mut Editor,
+    owned: &BTreeMap<ValueId, ValueId>,
+    values: &BTreeMap<ValueId, ValueId>,
+) {
+    for (&old, &new) in owned {
+        editor.values[new.index()].origin = match editor.origin(old) {
+            Origin::Derived(base) => Origin::Derived(mapped_value(editor, values, *base)),
+            origin => origin.clone(),
+        };
+    }
+}
+
+fn clone_mapped_block(
+    editor: &mut Editor,
+    old: BlockId,
+    new: BlockId,
+    block_map: &BTreeMap<BlockId, BlockId>,
+    values: &BTreeMap<ValueId, ValueId>,
+) {
+    let map = |editor: &Editor, value: ValueId| mapped_value(editor, values, value);
     for index in 0..editor.instruction_count(old) {
-        let instruction = editor.instruction((old, index)).clone();
+        let mut instruction = editor.instruction((old, index)).clone();
         if instruction.removed {
             continue;
         }
-        let arguments = instruction
+        instruction.arguments = instruction
             .arguments
             .iter()
-            .map(|value| map(*value))
+            .map(|value| map(editor, *value))
             .collect();
-        let results = instruction
+        instruction.results = instruction
             .results
             .iter()
-            .map(|value| map(*value))
+            .map(|value| values[value])
             .collect();
-        let memory = instruction.memory.map(|memory| Memory {
-            input: map(memory.input),
-            output: map(memory.output),
+        instruction.memory = instruction.memory.map(|memory| Memory {
+            input: map(editor, memory.input),
+            output: values[&memory.output],
         });
-        editor.emit_raw(
-            new,
-            instruction.op.clone(),
-            arguments,
-            results,
-            memory,
-            instruction.safepoint,
-        );
+        // 保留具体 SourceInfo，但新指令不能冒用原 InstId 的事件锚点。
+        instruction.origin = None;
+        editor.emit_raw(new, instruction);
     }
     let term = editor.terminator(old).clone();
     let remap_edge = |editor: &mut Editor, edge: EdgeId| -> EdgeId {
         let data = editor.edge(edge).expect("活跃边");
         let to = block_map.get(&data.to).copied().unwrap_or(data.to);
-        let arguments = data.arguments.iter().map(|value| map(*value)).collect();
+        let arguments = data
+            .arguments
+            .iter()
+            .map(|value| map(editor, *value))
+            .collect();
         let unwind = data.unwind;
         editor.add_edge_unwind(new, to, arguments, unwind)
     };
     let term = match term {
         Term::Jump(edge) => Term::Jump(remap_edge(editor, edge)),
         Term::Branch { condition, yes, no } => Term::Branch {
-            condition: map(condition),
+            condition: map(editor, condition),
             yes: remap_edge(editor, yes),
             no: remap_edge(editor, no),
         },
@@ -601,7 +693,7 @@ pub fn clone_block_into(
             cases,
             otherwise,
         } => Term::Switch {
-            value: map(value),
+            value: map(editor, value),
             cases: cases
                 .into_iter()
                 .map(|(case, edge)| (case, remap_edge(editor, edge)))
@@ -618,22 +710,22 @@ pub fn clone_block_into(
             safepoint,
         } => Term::Invoke {
             call,
-            arguments: arguments.iter().map(|value| map(*value)).collect(),
-            results: results.iter().map(|value| map(*value)).collect(),
+            arguments: arguments.iter().map(|value| map(editor, *value)).collect(),
+            results: results.iter().map(|value| values[value]).collect(),
             memory: Memory {
-                input: map(memory.input),
-                output: map(memory.output),
+                input: map(editor, memory.input),
+                output: values[&memory.output],
             },
             normal: remap_edge(editor, normal),
             unwind: remap_edge(editor, unwind),
             safepoint,
         },
         Term::Return { values, memory } => Term::Return {
-            values: values.iter().map(|value| map(*value)).collect(),
-            memory: map(memory),
+            values: values.iter().map(|value| map(editor, *value)).collect(),
+            memory: map(editor, memory),
         },
         Term::ResumePanic { memory } => Term::ResumePanic {
-            memory: map(memory),
+            memory: map(editor, memory),
         },
         Term::TailCall {
             call,
@@ -641,14 +733,14 @@ pub fn clone_block_into(
             memory,
         } => Term::TailCall {
             call,
-            arguments: arguments.iter().map(|value| map(*value)).collect(),
-            memory: map(memory),
+            arguments: arguments.iter().map(|value| map(editor, *value)).collect(),
+            memory: map(editor, memory),
         },
         Term::Trap { memory } => Term::Trap {
-            memory: map(memory),
+            memory: map(editor, memory),
         },
         Term::Unreachable { memory } => Term::Unreachable {
-            memory: map(memory),
+            memory: map(editor, memory),
         },
     };
     editor.set_terminator(new, term);

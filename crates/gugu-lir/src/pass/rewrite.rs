@@ -496,7 +496,7 @@ impl Editor {
         self.use_count(value) != 0
     }
 
-    fn resolve(&self, mut value: ValueId) -> ValueId {
+    pub(super) fn resolve(&self, mut value: ValueId) -> ValueId {
         for _ in 0..self.replaced.len() {
             match self.replaced[value.index()] {
                 Some(next) if next != value => value = next,
@@ -1000,35 +1000,23 @@ impl Editor {
     }
 
     /// 以预先分配的 result 值追加一条指令（用于子图克隆）。
-    pub fn emit_raw(
-        &mut self,
-        block: BlockId,
-        op: Op,
-        arguments: Vec<ValueId>,
-        results: Vec<ValueId>,
-        memory: Option<Memory>,
-        safepoint: Option<SafepointKind>,
-    ) {
-        debug_assert_eq!(op.has_memory(), memory.is_some(), "内存属性与 Mem 必须一致");
-        self.add_uses(&arguments);
-        if let Some(memory) = memory {
+    pub(super) fn emit_raw(&mut self, block: BlockId, instruction: MInst) {
+        debug_assert!(!instruction.removed && instruction.origin.is_none());
+        debug_assert_eq!(
+            instruction.op.has_memory(),
+            instruction.memory.is_some(),
+            "内存属性与 Mem 必须一致"
+        );
+        self.add_uses(&instruction.arguments);
+        if let Some(memory) = instruction.memory {
             self.add_uses(&[memory.input]);
         }
         let block_ref = self.blocks[block.index()].as_mut().expect("活跃 block");
         let index = block_ref.insts.len();
-        block_ref.insts.push(MInst {
-            op,
-            arguments,
-            results: results.clone(),
-            memory,
-            safepoint,
-            source: block_ref.source.clone(),
-            origin: None,
-            removed: false,
-        });
-        for value in &results {
+        for value in &instruction.results {
             self.definitions[value.index()] = Some((block, index));
         }
+        block_ref.insts.push(instruction);
     }
 
     /// 合并 `a` 与它唯一后继 `b`。

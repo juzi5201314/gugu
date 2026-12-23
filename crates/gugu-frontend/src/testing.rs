@@ -3,6 +3,7 @@
 pub(crate) use gugu_gir::testing::{provider, resources};
 
 use crate::Compilation;
+use crate::lir::body::{self, Body, Op, Terminator, range};
 
 /// GIR dump 的 owner 是短名；同名时不应依赖内建库与用户函数的排列顺序。
 pub(crate) fn gir_body_named<'a>(dump: &'a str, owner: &str) -> &'a str {
@@ -95,4 +96,90 @@ pub(crate) fn expansions_from<'a>(
             selected[generated]
         })
         .collect()
+}
+
+/// 仅解释 fixture 中的整数 SSA 子集，检验循环回边与合流的可观察结果。
+pub(crate) fn interpret(body: &Body, arguments: &[u64]) -> Vec<u64> {
+    let mut values = vec![0u64; body.values.len()];
+    let mut block = body.entry;
+    for (parameter, value) in body.params(block).iter().skip(1).zip(arguments) {
+        values[parameter.value.index()] = *value;
+    }
+    for _ in 0..256 {
+        for instruction in &body.instructions[range(&body.blocks[block.index()].instructions)] {
+            let args: Vec<_> = body
+                .args(&instruction.arguments)
+                .iter()
+                .map(|value| values[value.index()])
+                .collect();
+            let value = match instruction.op {
+                Op::StackCheck
+                | Op::SafepointPoll { .. }
+                | Op::NoSafepointBegin(_)
+                | Op::NoSafepointEnd(_) => continue,
+                Op::IConst(value) => value,
+                Op::Integer(body::IntOp::Add) => args[0].wrapping_add(args[1]),
+                Op::Integer(body::IntOp::Sub) => args[0].wrapping_sub(args[1]),
+                Op::Integer(body::IntOp::Shl) => {
+                    // 语言语义：移位量按操作数位宽取模（64 位操作数 → mod 64）。
+                    args[0].wrapping_shl(u32::try_from(args[1] % 64).expect("取模结果小于 64"))
+                }
+                Op::Compare { condition, signed } => {
+                    let ordering = if signed {
+                        i64::from_le_bytes(args[0].to_le_bytes())
+                            .cmp(&i64::from_le_bytes(args[1].to_le_bytes()))
+                    } else {
+                        args[0].cmp(&args[1])
+                    };
+                    u64::from(match condition {
+                        body::Condition::Eq => ordering.is_eq(),
+                        body::Condition::Ne => !ordering.is_eq(),
+                        body::Condition::Lt => ordering.is_lt(),
+                        body::Condition::Le => !ordering.is_gt(),
+                        body::Condition::Gt => ordering.is_gt(),
+                        body::Condition::Ge => !ordering.is_lt(),
+                    })
+                }
+                ref op => panic!("fixture 解释器遇到未登记操作：{op:?}"),
+            };
+            values[usize::try_from(instruction.results.start).unwrap()] = value;
+        }
+        let edge = match &body.blocks[block.index()].terminator {
+            Terminator::Jump(edge) => *edge,
+            Terminator::Branch { condition, yes, no } => {
+                if values[condition.index()] != 0 {
+                    *yes
+                } else {
+                    *no
+                }
+            }
+            Terminator::Switch {
+                value,
+                cases,
+                otherwise,
+            } => body.switch_cases[range(cases)]
+                .iter()
+                .find(|(case, _)| *case == values[value.index()])
+                .map_or(*otherwise, |(_, edge)| *edge),
+            Terminator::Return { values: output, .. } => {
+                return body
+                    .args(output)
+                    .iter()
+                    .map(|value| values[value.index()])
+                    .collect();
+            }
+            terminator => panic!("fixture 解释器遇到未登记终结符：{terminator:?}"),
+        };
+        let edge = &body.edges[edge.index()];
+        let incoming: Vec<_> = body
+            .args(&edge.arguments)
+            .iter()
+            .map(|value| values[value.index()])
+            .collect();
+        for (parameter, value) in body.params(edge.to).iter().zip(incoming) {
+            values[parameter.value.index()] = value;
+        }
+        block = edge.to;
+    }
+    panic!("固定有界 fixture 的 LIR 没有终止")
 }

@@ -567,6 +567,8 @@ LIR 不直接依赖 backend：`gugu_lir` crate 只依赖 `gugu-base`、`gugu-run
 
 `CanonicalizeLoops` 只把可证明有限 trip count、单 latch、固定非零 step和可比较终点的 natural loop标为 counted loop。任何 loop pass都不得把 backedge引入 `NoSafepointRegion`、复制 region marker或把 operation移入/移出 region。`LoopVersioningAndUnswitching` 与 `LoopVectorizationAndUnrolling` 在 compiler budget poll尚不存在时完成其它会改变循环 trip count、CFG cycle、vector factor或 unroll factor的变换；只有依赖、alias、panic/effect顺序与整数/浮点语义都证明等价时才能变换，浮点归约不能为向量化重关联。vectorizer使用目标 cost model拒绝保守 legalized单次迭代可能超过 `POLL_BUDGET` 的 factor组合。
 
+复制 CFG 子图先为全部 block 参数、指令结果、Mem 与 Invoke 结果分配新定义，再统一重映射普通操作数、边实参及 `Origin::Derived` 基址，并保留每条指令的源码位置。复制不能借用原指令的事件锚点。去开关只改写唯一无条件入口，循环外的值使用必须经出口参数合流；带块内寿命或逐根初始化事件、volatile/atomic 访问等尚不能安全复制的循环保持原状。
+
 budget poll放置后，除 `LowerPollFastPaths`、critical-edge split和不跨 poll的局部 instruction selection外，后续 pass不得再改变循环覆盖范围或把用户操作移过 poll。mandatory statepoint和用户显式 `safepoint_poll()`保持原语义位置；compiler budget poll不是用户可观察事件，放置 pass可以 hoist、sink、合并或替换为 outer-chunk poll，但必须保持下面的路径预算、stack map和 effect边界不变量。
 
 ### `PollSummary` 与预算化插点

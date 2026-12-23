@@ -1,0 +1,310 @@
+//! 循环复制必须维护跨块 SSA 与指针来源；从真实编译的函数构造精确 CFG。
+use crate::lir::body::{
+    BlockId, Body, Condition, Conversion, IntOp, Op, Origin, Provenance, Type, ValueId, ValueType,
+};
+use crate::lir::pass::{
+    loops,
+    rewrite::{Editor, Term},
+    versioning,
+};
+use crate::lir::verify;
+use crate::testing::interpret;
+use crate::{Compilation, CompileRequest, Compiler, TargetName};
+use std::collections::BTreeMap;
+
+fn seed() -> Compilation {
+    let compilation = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        "#[used] fn identity(n: int) int { n }\nfn main() {}",
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compilation.is_success(),
+        "{:?}",
+        compilation.diagnostics().items()
+    );
+    compilation
+}
+
+fn identity(compilation: &Compilation) -> &Body {
+    let module = compilation.hir.as_ref().unwrap().module();
+    let bodies = compilation.lir.as_ref().unwrap().bodies();
+    module
+        .definitions
+        .iter()
+        .filter(|definition| definition.name == "identity")
+        .find_map(|definition| bodies.iter().find(|body| body.owner == definition.key))
+        .expect("真实编译的 identity 必须保留")
+}
+
+fn params(editor: &Editor, block: BlockId) -> Vec<ValueId> {
+    editor
+        .block(block)
+        .unwrap()
+        .params
+        .iter()
+        .map(|param| param.value)
+        .collect()
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Shape {
+    Closed,
+    DirectEscape,
+    ConditionalEntry,
+    LifetimeEvent,
+}
+
+/// 两条迭代路径都直接使用外层 header 的 SSA 值，而不是经各块参数转发。
+fn versioned_fixture(body: &Body, shape: Shape) -> Body {
+    let mut editor = Editor::new(body.clone());
+    let entry = editor.entry();
+    let input = params(&editor, entry);
+    let source = editor.block(entry).unwrap().source.clone();
+    let mem = (ValueType::scalar(Type::Mem), None);
+    let int = ValueType::scalar(Type::I64);
+    let local = (int, Some((1, 0)));
+    let result = (int, Origin::None);
+    let header = editor.add_block(vec![mem, local, (int, Some((2, 0)))], source.clone(), false);
+    let split = editor.add_block(vec![mem], source.clone(), false);
+    let plus = editor.add_block(vec![mem], source.clone(), false);
+    let minus = editor.add_block(vec![mem], source.clone(), false);
+    let latch = editor.add_block(vec![mem, local], source.clone(), false);
+    let exit = editor.add_block(vec![mem, local], source, false);
+    let hp = params(&editor, header);
+    let sp = params(&editor, split);
+    let pp = params(&editor, plus);
+    let mp = params(&editor, minus);
+    let lp = params(&editor, latch);
+    let ep = params(&editor, exit);
+    let zero = editor.constant(0, Type::I64);
+    let one = editor.constant(1, Type::I64);
+    let four = editor.constant(4, Type::I64);
+    let bool_result = [(ValueType::scalar(Type::I8), Origin::None)];
+    let invariant = editor.emit(
+        entry,
+        Op::Compare {
+            condition: Condition::Eq,
+            signed: true,
+        },
+        &[input[1], zero],
+        &bool_result,
+    )[0];
+    let enter = editor.add_edge(entry, header, vec![input[0], zero, input[1]]);
+    if matches!(shape, Shape::ConditionalEntry) {
+        let skip = editor.add_edge(entry, exit, vec![input[0], input[1]]);
+        editor.set_terminator(
+            entry,
+            Term::Branch {
+                condition: invariant,
+                yes: enter,
+                no: skip,
+            },
+        );
+    } else {
+        editor.set_terminator(entry, Term::Jump(enter));
+    }
+    let guard = editor.emit(
+        header,
+        Op::Compare {
+            condition: Condition::Lt,
+            signed: true,
+        },
+        &[hp[1], four],
+        &bool_result,
+    )[0];
+    let run = editor.add_edge(header, split, vec![hp[0]]);
+    let done = editor.add_edge(header, exit, vec![hp[0], hp[2]]);
+    editor.set_terminator(
+        header,
+        Term::Branch {
+            condition: guard,
+            yes: run,
+            no: done,
+        },
+    );
+    let yes = editor.add_edge(split, plus, vec![sp[0]]);
+    let no = editor.add_edge(split, minus, vec![sp[0]]);
+    editor.set_terminator(
+        split,
+        Term::Branch {
+            condition: invariant,
+            yes,
+            no,
+        },
+    );
+    for (block, memory, operation) in [(plus, pp[0], IntOp::Add), (minus, mp[0], IntOp::Sub)] {
+        let value = editor.emit(
+            block,
+            Op::Integer(operation),
+            &[hp[2], hp[1]],
+            std::slice::from_ref(&result),
+        )[0];
+        let edge = editor.add_edge(block, latch, vec![memory, value]);
+        editor.set_terminator(block, Term::Jump(edge));
+    }
+    let next = editor.emit(latch, Op::Integer(IntOp::Add), &[hp[1], one], &[result])[0];
+    let again = editor.add_edge(latch, header, vec![lp[0], next, lp[1]]);
+    editor.set_terminator(latch, Term::Jump(again));
+    editor.set_terminator(
+        exit,
+        Term::Return {
+            values: vec![if matches!(shape, Shape::DirectEscape) {
+                hp[2]
+            } else {
+                ep[1]
+            }],
+            memory: ep[0],
+        },
+    );
+    let mut body = editor.finish().unwrap();
+    if matches!(shape, Shape::LifetimeEvent) {
+        let slot = crate::lir::body::SlotId(crate::lir::body::id(body.stack_slots.len()));
+        body.stack_slots.push(crate::lir::body::StackSlot {
+            local: 1,
+            bytes: 8,
+            align: 8,
+            descriptor: [0; 32],
+            roots: Vec::new(),
+        });
+        // 正常的临时槽在 plus 分支内每次建立并销毁，复制时不能丢掉生命周期事件。
+        let block = &body.blocks[plus.index()];
+        body.lifetimes.extend([
+            crate::lir::body::Lifetime {
+                slot,
+                block: plus,
+                position: 0,
+                live: true,
+            },
+            crate::lir::body::Lifetime {
+                slot,
+                block: plus,
+                position: block.instructions.end - block.instructions.start,
+                live: false,
+            },
+        ]);
+    }
+    body
+}
+
+#[test]
+fn versioning_remaps_cross_block_ssa() {
+    let compilation = seed();
+    let module = compilation.hir.as_ref().unwrap().module();
+    let baseline = versioned_fixture(identity(&compilation), Shape::Closed);
+    verify::verify_structure(&baseline, module).expect("合法的原始循环 CFG");
+    assert_eq!(interpret(&baseline, &[0]), vec![6]);
+    assert_eq!(interpret(&baseline, &[10]), vec![4]);
+    let mut editor = Editor::new(baseline);
+    assert!(
+        versioning::run(&mut editor).unwrap(),
+        "夹具必须实际触发循环去开关"
+    );
+    let cloned = editor.finish().unwrap();
+    verify::verify_structure(&cloned, module).expect("循环副本的跨块引用必须来自对应副本");
+    assert_eq!(interpret(&cloned, &[0]), vec![6]);
+    assert_eq!(interpret(&cloned, &[10]), vec![4]);
+}
+
+#[test]
+fn versioning_declines_unsupported_control_flow_and_events() {
+    let compilation = seed();
+    let module = compilation.hir.as_ref().unwrap().module();
+    for shape in [
+        Shape::DirectEscape,
+        Shape::ConditionalEntry,
+        Shape::LifetimeEvent,
+    ] {
+        let baseline = versioned_fixture(identity(&compilation), shape);
+        verify::verify_structure(&baseline, module)
+            .unwrap_or_else(|error| panic!("{shape:?} 原始 CFG 不合法: {error:?}"));
+        let mut editor = Editor::new(baseline.clone());
+        assert!(
+            !versioning::run(&mut editor).unwrap(),
+            "{shape:?} 不满足安全版本化前提"
+        );
+        assert_eq!(
+            editor.finish().unwrap(),
+            baseline,
+            "拒绝版本化不得修改 {shape:?} 的 CFG"
+        );
+    }
+}
+
+#[test]
+fn block_clone_remaps_derived_pointer_origin() {
+    let compilation = seed();
+    let module = compilation.hir.as_ref().unwrap().module();
+    let mut editor = Editor::new(identity(&compilation).clone());
+    let entry = editor.entry();
+    let input = params(&editor, entry);
+    let source = editor.block(entry).unwrap().source.clone();
+    let mem = (ValueType::scalar(Type::Mem), None);
+    let block = editor.add_block(vec![mem], source.clone(), false);
+    let memory = params(&editor, block)[0];
+    let raw = ValueType::pointer(Provenance::Raw);
+    let int = ValueType::scalar(Type::I64);
+    let one = editor.constant(1, Type::I64);
+    let base = editor.emit(
+        block,
+        Op::Convert(Conversion::IntToPointer),
+        &[input[1]],
+        &[(raw, Origin::None)],
+    )[0];
+    let pointer = editor.emit(
+        block,
+        Op::PtrOffset,
+        &[base, one],
+        &[(raw, Origin::Derived(base))],
+    )[0];
+    let value = editor.emit(
+        block,
+        Op::Convert(Conversion::PointerToInt),
+        &[pointer],
+        &[(int, Origin::None)],
+    )[0];
+    let enter = editor.add_edge(entry, block, vec![input[0]]);
+    editor.set_terminator(entry, Term::Jump(enter));
+    editor.set_terminator(
+        block,
+        Term::Return {
+            values: vec![value],
+            memory,
+        },
+    );
+    let baseline = editor.finish().unwrap();
+    verify::verify_structure(&baseline, module).expect("原指针来源合法");
+
+    let mut editor = Editor::new(baseline);
+    let entry = editor.entry();
+    let input = params(&editor, entry);
+    let Term::Jump(enter) = *editor.terminator(entry) else {
+        panic!("夹具必须跳转")
+    };
+    let block = editor.edge(enter).unwrap().to;
+    let one = editor.constant(1, Type::I64);
+    let copy = editor.add_block(vec![mem], source, false);
+    loops::clone_block_into(&mut editor, block, copy, &BTreeMap::new(), &BTreeMap::new());
+    let predicate = editor.emit(
+        entry,
+        Op::Compare {
+            condition: Condition::Eq,
+            signed: true,
+        },
+        &[input[1], one],
+        &[(ValueType::scalar(Type::I8), Origin::None)],
+    )[0];
+    let yes = editor.add_edge(entry, block, vec![input[0]]);
+    let no = editor.add_edge(entry, copy, vec![input[0]]);
+    editor.remove_edge(enter);
+    editor.set_terminator(
+        entry,
+        Term::Branch {
+            condition: predicate,
+            yes,
+            no,
+        },
+    );
+    let cloned = editor.finish().unwrap();
+    verify::verify_structure(&cloned, module).expect("复制的 Derived 来源必须指向新基址");
+}

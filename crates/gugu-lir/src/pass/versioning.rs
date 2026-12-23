@@ -35,6 +35,9 @@ fn unswitch(editor: &mut Editor, natural: &LoopInfo) -> Result<bool, Diagnostic>
     let Some(preheader) = editor.edge(preheader_edge).map(|edge| edge.from) else {
         return Ok(false);
     };
+    if !matches!(editor.terminator(preheader), Term::Jump(edge) if *edge == preheader_edge) {
+        return Ok(false);
+    }
     let Some(dominators) = editor.dominators() else {
         return Ok(false);
     };
@@ -58,7 +61,7 @@ fn unswitch(editor: &mut Editor, natural: &LoopInfo) -> Result<bool, Diagnostic>
     let Some((branch_block, condition, yes, no)) = candidate else {
         return Ok(false);
     };
-    if !loops::effect_free(editor, natural) {
+    if !loops::effect_free(editor, natural) || !loops::exits_via_edges(editor, natural) {
         return Ok(false);
     }
     let blocks: Vec<_> = natural.blocks.iter().copied().collect();
