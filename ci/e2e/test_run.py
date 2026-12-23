@@ -1,9 +1,12 @@
 """用进程替身验证 E2E 执行器的判定，不启动编译器或生成程序。"""
 
 from contextlib import redirect_stdout
+import errno
+import hashlib
 import io
 from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
@@ -22,8 +25,9 @@ class RunCaseTests(unittest.TestCase):
             subprocess.CompletedProcess([], 0, stdout=b"ok\n"),
         ]
 
-    def run_case(self, target="x86_64-linux", status=0, inputs=((),)):
-        run.run_case(Path("gugu"), target, Path("scratch with spaces"), "hello", status, inputs)
+    def run_case(self, target="x86_64-linux", status=0, inputs=((),), **options):
+        run.run_case(Path("gugu"), target, Path("scratch with spaces"), "hello", status, inputs,
+                     **options)
 
     def test_all_targets_select_their_executable(self):
         for target in run.TARGETS:
@@ -50,6 +54,89 @@ class RunCaseTests(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "退出码"):
             self.run_case(status=7)
         self.assertEqual(run.sys.stderr.buffer.getvalue(), b"ok\n")
+
+    def test_darwin_signal_diagnoses_same_image_and_still_fails(self):
+        self.enterContext(patch.object(run.sys, "platform", "darwin"))
+        self.enterContext(patch.object(Path, "open", return_value=io.BytesIO(b"image")))
+        self.process.side_effect = [
+            subprocess.CompletedProcess([], 0),
+            subprocess.CompletedProcess([], -10, stdout=b"original\r\n"),
+            subprocess.CompletedProcess([], 0, stdout=b"debugger exited normally\n"),
+        ]
+        args = (Path("path with spaces"), "--fixture-argument")
+        environment = {"GUGU_RUNTIME_PROCS": "2"}
+        with self.assertRaisesRegex(SystemExit, "预期退出码 0，实际为 -10"):
+            self.run_case("aarch64-macos", inputs=(args,), env=environment)
+        _, execute, debugger = self.process.call_args_list
+        command = debugger.args[0]
+        self.assertEqual(command[command.index("--") + 1:], execute.args[0])
+        self.assertIn("--no-lldbinit", command)
+        self.assertIn("--batch", command)
+        self.assertIn("register read pc sp x29 x30 x27 x28", command)
+        self.assertIn("image list -o", command)
+        self.assertIn("disassemble --pc --count 16", command)
+        self.assertIn("thread backtrace -c 16", command)
+        self.assertEqual(debugger.kwargs["env"], environment)
+        self.assertEqual(debugger.kwargs["timeout"], run.CRASH_TIMEOUT)
+        self.assertEqual(execute.kwargs["timeout"], 30)
+        output = run.sys.stderr.buffer.getvalue()
+        self.assertTrue(output.startswith(b"original\r\n"))
+        self.assertIn(b"debugger exited normally", output)
+        self.assertIn(hashlib.sha256(b"image").hexdigest().encode(), output)
+
+    def test_diagnostic_errors_do_not_replace_original_signal_failure(self):
+        self.enterContext(patch.object(run.sys, "platform", "darwin"))
+        for failure, expected in (
+            (FileNotFoundError(errno.ENOENT, "lldb not found"), b"lldb not found"),
+            (subprocess.TimeoutExpired("lldb", run.CRASH_TIMEOUT, output=b"partial"), b"partial"),
+        ):
+            with self.subTest(failure=failure):
+                with patch.object(Path, "open", return_value=io.BytesIO(b"image")):
+                    self.process.side_effect = [
+                        subprocess.CompletedProcess([], 0),
+                        subprocess.CompletedProcess([], -10, stdout=b"original\xff"),
+                        failure,
+                    ]
+                    with self.assertRaisesRegex(SystemExit, "预期退出码 0，实际为 -10"):
+                        self.run_case("aarch64-macos")
+                output = run.sys.stderr.buffer.getvalue()
+                self.assertTrue(output.startswith(b"original\xff"))
+                self.assertIn(expected, output)
+                run.sys.stderr.buffer.seek(0)
+                run.sys.stderr.buffer.truncate()
+
+    def test_only_unexpected_native_darwin_signals_launch_debugger(self):
+        for platform, target, status, expected in (
+            ("linux", "aarch64-macos", -10, 0),
+            ("darwin", "aarch64-linux", -10, 0),
+            ("darwin", "aarch64-macos", 1, 0),
+            ("darwin", "aarch64-macos", 0, 0),
+            ("darwin", "aarch64-macos", -10, -10),
+        ):
+            with self.subTest(platform=platform, target=target, status=status, expected=expected):
+                self.process.reset_mock()
+                self.process.side_effect = [
+                    subprocess.CompletedProcess([], 0),
+                    subprocess.CompletedProcess([], status, stdout=b"ok\n"),
+                ]
+                with patch.object(run.sys, "platform", platform):
+                    if status != expected:
+                        with self.assertRaisesRegex(SystemExit, "退出码"):
+                            self.run_case(target, status=expected)
+                    else:
+                        self.run_case(target, status=expected)
+                self.assertEqual(self.process.call_count, 2)
+
+    def test_diagnostic_output_error_does_not_replace_original_signal(self):
+        self.enterContext(patch.object(run.sys, "platform", "darwin"))
+        self.enterContext(patch.object(run, "diagnose_darwin_crash", side_effect=OSError("log")))
+        self.process.side_effect = [
+            subprocess.CompletedProcess([], 0),
+            subprocess.CompletedProcess([], -10, stdout=b"original\n"),
+        ]
+        with self.assertRaisesRegex(SystemExit, "预期退出码 0，实际为 -10"):
+            self.run_case("aarch64-macos")
+        self.assertEqual(run.sys.stderr.buffer.getvalue(), b"original\n")
 
     def test_output_comparison_preserves_line_endings(self):
         self.expected.return_value = b"ok\r\n"
@@ -113,3 +200,36 @@ class CompileFailureTests(unittest.TestCase):
         self.image_exists.return_value = True
         with self.assertRaisesRegex(SystemExit, "不应生成可执行镜像"):
             self.run_case()
+
+
+class CrashArtifactTests(unittest.TestCase):
+    def test_exact_image_retained_before_debugger_even_if_unavailable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            executable = root / "fixture"
+            crash_dir = root / "diagnostics"
+            image = b"\x00\xffexact generated image"
+            executable.write_bytes(image)
+
+            def unavailable(*args, **kwargs):
+                self.assertEqual([path.read_bytes() for path in crash_dir.glob("*/image")], [image])
+                raise FileNotFoundError(errno.ENOENT, "lldb not found")
+
+            with patch.object(run.subprocess, "run", side_effect=unavailable), \
+                    patch.object(run.sys, "stderr", Mock(buffer=io.BytesIO())):
+                run.diagnose_darwin_crash(executable, (), None, -10, crash_dir)
+                output = run.sys.stderr.buffer.getvalue()
+            self.assertEqual([path.read_bytes() for path in crash_dir.glob("*/diagnostic.txt")],
+                             [output])
+            self.assertIn(hashlib.sha256(image).hexdigest().encode(), output)
+            self.assertIn(b"lldb not found", output)
+
+    def test_diagnostic_output_is_bounded_and_paths_sanitized(self):
+        executable = Path("/private/tmp/gugu-e2e-test/fixture")
+        output = (str(executable).encode() + b"\xff" + b"x" * (run.CRASH_OUTPUT_LIMIT * 2)
+                  + str(Path.home()).encode() + b"/file")
+        text = run.crash_output(output, executable)
+        self.assertIn("<scratch>/fixture", text)
+        self.assertIn("<home>/file", text)
+        self.assertIn("truncated", text)
+        self.assertLess(len(text), run.CRASH_OUTPUT_LIMIT + 100)

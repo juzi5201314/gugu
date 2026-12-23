@@ -134,4 +134,13 @@ jobs:
       - uses: mozilla-actions/sccache-action@v0.0.11
       - uses: Swatinem/rust-cache@v2
       - run: cargo build -p gugu-cli --bin gugu
-      - run: python ci/e2e/run.py --target ${{ matrix.target }}
+      - run: >-
+          python ci/e2e/run.py --target ${{ matrix.target }}
+          --crash-dir "${{ runner.temp }}/gugu-e2e-crash"
+      - if: failure() && matrix.target == 'aarch64-macos'
+        uses: actions/upload-artifact@v7
+        with:
+          name: gugu-e2e-crash-${{ matrix.target }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gugu-e2e-crash/
+          if-no-files-found: ignore
+          retention-days: 7
