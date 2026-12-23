@@ -822,6 +822,8 @@ A64 预编译机器层只保存 world 装配所需的代码、逻辑重定位和
 不改写，因此 select 的 default 标志、逻辑根和 Allocation 站点身份均保留。x64 仅开放
 既有 pointer-provenance ABI 比较器的 crate 内可见性，算法和生成物不变。
 
+A64 入口栈预留与调用返回 map 独立：runtime catalog 从冻结 body 的 `PollInterface` 一次收集实际无检查叶实例；分配阶段同时检查普通调用、`Invoke` 和 `TailCall` 的直接目标，已省略入口检查的叶必须由 caller 额外预留 4096 字节，不因调用保留 CallReturn/unwind 而漏计。具有入口检查的非叶直接目标不额外预留。无 catalog 的隔离调用继续以已有 leaf 证明为准；函数句柄与 vtable 通过 checked 适配器进入。现算与内建录制使用同一规则，A64 `ALLOCATION_REVISION = 2` 使旧预留策略的片段失效。
+
 非分配隐含调用复用既有 implied_glue 目录，检查 source prototype 后发普通 A64 call；
 帧、调用破坏、spill 和返回点复用现有路径。最多八个整数参数，额外传出栈参数尚明确拒绝。
 region publish/reset/promote/transfer 合成真实 plan/export 车道；无 map 的入口还必须拥有

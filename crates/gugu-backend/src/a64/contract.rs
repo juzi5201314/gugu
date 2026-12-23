@@ -9,7 +9,7 @@ pub const ENCODER_REVISION: u32 = 6;
 /// 动态派发只从接收者车道取表，不能借用其它 dyn 参数的表。
 /// 间接调用的代码入口固定在可选 sret 后，函数实参中的代码照常传递。
 pub const LOWERING_REVISION: u32 = 3;
-pub const ALLOCATION_REVISION: u32 = 1;
+pub const ALLOCATION_REVISION: u32 = 2;
 pub const METADATA_REVISION: u32 = 1;
 
 pub fn catalog() -> &'static [Form] {

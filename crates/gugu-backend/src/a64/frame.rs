@@ -192,28 +192,50 @@ pub fn layout(body: &Body, allocation: &Allocation) -> Result<Frame, Error> {
 
 pub const POLL_FREE_LEAF_RESERVE: u32 = 4096;
 
-pub(crate) fn runtime_policy(body: &Body, frame: &mut Frame) -> Result<(), Error> {
+pub(crate) fn runtime_policy(
+    body: &Body,
+    frame: &mut Frame,
+    catalog: Option<&super::runtime::Catalog<'_>>,
+) -> Result<(), Error> {
     let implicit_calls = body
         .instructions
         .iter()
         .any(|inst| super::runtime::implicit_call(&inst.op));
     if body.poll_interface.leaf {
-        if implicit_calls || body.instructions.iter().any(|inst| matches!(inst.op, crate::lir::body::Op::StackCheck | crate::lir::body::Op::SafepointPoll { .. } | crate::lir::body::Op::Call(_) | crate::lir::body::Op::ForeignCall(_))) || !body.safepoints.is_empty() {
-            return Err(super::error("poll-free leaf interface contains a checked entry or runtime call/poll"));
+        if implicit_calls
+            || body.instructions.iter().any(|inst| {
+                matches!(
+                    inst.op,
+                    crate::lir::body::Op::StackCheck
+                        | crate::lir::body::Op::SafepointPoll { .. }
+                        | crate::lir::body::Op::Call(_)
+                        | crate::lir::body::Op::ForeignCall(_)
+                )
+            })
+            || !body.safepoints.is_empty()
+        {
+            return Err(super::error(
+                "poll-free leaf interface contains a checked entry or runtime call/poll",
+            ));
         }
         if frame.size > POLL_FREE_LEAF_RESERVE {
-            return Err(super::error("poll-free leaf frame exceeds the 4096-byte caller reserve"));
+            return Err(super::error(
+                "poll-free leaf frame exceeds the 4096-byte caller reserve",
+            ));
         }
         frame.unchecked_leaf = true;
-    } else if implicit_calls
-        || body.instructions.iter().any(|inst| {
-            matches!(&inst.op, crate::lir::body::Op::Call(call) if call.kind == crate::gir::body::CallKind::Managed && call.poll_free_leaf)
-        })
-    {
+    } else if implicit_calls {
         frame.max_leaf_reserve = POLL_FREE_LEAF_RESERVE;
     }
-    // direct `ForeignLeaf { stack }` 调用的声明预算取最大；间接目标不计（与 x64 同口径）。
+    // managed 直接叶看实际冻结接口，而不是把 CallReturn 与入口 StackCheck 混为一谈。
+    // direct `ForeignLeaf { stack }` 调用的声明预算仍取最大；间接目标不计（与 x64 同口径）。
     let mut consider = |call: &crate::lir::body::Call| -> Result<(), Error> {
+        if call.kind == crate::gir::body::CallKind::Managed
+            && (call.poll_free_leaf
+                || catalog.is_some_and(|catalog| catalog.call_target_is_unchecked_leaf(call)))
+        {
+            frame.max_leaf_reserve = frame.max_leaf_reserve.max(POLL_FREE_LEAF_RESERVE);
+        }
         if matches!(call.target, crate::lir::body::CallTarget::Indirect) {
             return Ok(());
         }

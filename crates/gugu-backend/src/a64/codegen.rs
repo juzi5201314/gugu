@@ -197,7 +197,7 @@ fn compile(
         };
         let mut frame = frame::layout(body, &allocation)?;
         if bindings.is_some() {
-            frame::runtime_policy(body, &mut frame)?;
+            frame::runtime_policy(body, &mut frame, runtime_catalog)?;
         }
         let (rewritten, anchors) =
             super::rewrite::rewrite_runtime(&selected, &allocation, &frame, bindings)?;

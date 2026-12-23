@@ -15,6 +15,8 @@ use crate::{
 pub struct Catalog<'a> {
     bodies: &'a [Body],
     functions: BTreeMap<&'static str, &'a Body>,
+    /// 独立于调用点 map 标志的实际无入口检查实例，避免每个调用再扫描整世界。
+    unchecked_leaves: Vec<[u8; 32]>,
 }
 
 impl<'a> Catalog<'a> {
@@ -43,7 +45,21 @@ impl<'a> Catalog<'a> {
         Ok(Self {
             bodies: lir.bodies(),
             functions,
+            unchecked_leaves: unchecked_leaves(lir.bodies()),
         })
+    }
+
+    /// 普通 Invoke 可以保留 CallReturn，而真实被调者仍是已省略检查的叶。
+    pub(crate) fn call_target_is_unchecked_leaf(&self, call: &Call) -> bool {
+        match call.target {
+            CallTarget::Instance(key) => self.unchecked_leaves.binary_search(&key).is_ok(),
+            CallTarget::Runtime(runtime) => self
+                .functions
+                .get(mangle::runtime_call_name(runtime))
+                .is_some_and(|body| body.poll_interface.leaf),
+            // 函数句柄与 vtable 通过带入口检查的适配器调用，不是直接叶入口。
+            _ => false,
+        }
     }
 
     pub(crate) fn validate_bodies(&self, bodies: &[Body]) -> Result<(), Error> {
@@ -207,8 +223,20 @@ impl<'a> Catalog<'a> {
                     )
                 })
                 .collect(),
+            unchecked_leaves: unchecked_leaves(bodies),
         }
     }
+}
+
+fn unchecked_leaves(bodies: &[Body]) -> Vec<[u8; 32]> {
+    let mut leaves: Vec<_> = bodies
+        .iter()
+        .filter(|body| body.poll_interface.leaf)
+        .map(|body| body.instance)
+        .collect();
+    leaves.sort_unstable();
+    leaves.dedup();
+    leaves
 }
 
 /// 机器片段绑定的 op：`RuntimeMachineCall` 用 `machine.name()`，`PlatformCall` 用 `platform_*`。
