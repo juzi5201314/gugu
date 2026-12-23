@@ -1,6 +1,144 @@
 use super::Model;
 use crate::{Diagnostic, DiagnosticCode, SourceMap, TargetName, source::SourceSnapshot};
 
+#[test]
+fn const_parameter_occurrence_index_matches_full_arena_lookup() {
+    use super::{ArrayLength, Ty};
+    use crate::ast::{ExprId, ExprKind};
+    use std::collections::BTreeMap;
+
+    let source = include_str!("fixtures/const_parameter_occurrences.gg");
+    let sources =
+        SourceMap::new(vec![SourceSnapshot::from_str("main.gg", source).unwrap()]).unwrap();
+    let cfg = crate::cfg::CfgContext::target_only(TargetName::X86_64Linux);
+    let modules = crate::modules::parse_modules(&sources, "", &cfg, &Default::default()).unwrap();
+    let names = crate::names::analyze_with_prefix(
+        "tests/const-parameter-occurrences@1",
+        &Default::default(),
+        &modules,
+        None,
+    )
+    .unwrap();
+    let model = Model::new(&modules, &names, &Default::default()).unwrap();
+    let arena = &modules[0].arena;
+    let constant = Ty::Const(ArrayLength::Known(1));
+    let maps = [
+        BTreeMap::new(),
+        BTreeMap::from([("n".to_owned(), Ty::Param("T".into()))]),
+        BTreeMap::from([
+            ("n".to_owned(), constant.clone()),
+            ("m".to_owned(), Ty::Param("T".into())),
+        ]),
+        BTreeMap::from([
+            ("m".to_owned(), constant.clone()),
+            ("n".to_owned(), Ty::Param("T".into())),
+        ]),
+        BTreeMap::from([
+            ("n".to_owned(), constant.clone()),
+            ("m".to_owned(), constant.clone()),
+        ]),
+        BTreeMap::from([("ordinary".to_owned(), constant.clone())]),
+        BTreeMap::from([("nonmatching".to_owned(), constant)]),
+    ];
+    assert!(model.const_path_occurrences[0].get().is_none());
+    for (map_index, params) in maps.iter().enumerate() {
+        for (index, expr) in arena.exprs.iter().enumerate() {
+            let expected = arena.exprs.iter().any(|candidate| {
+                expr.span.contains(&candidate.span)
+                    && matches!(candidate.kind, ExprKind::Path(path)
+                        if matches!(model.path(0, path).as_slice(), [name]
+                            if matches!(params.get(*name), Some(Ty::Const(_)))))
+            });
+            assert_eq!(
+                model.has_const_parameter(0, ExprId(index as u32), params),
+                expected,
+                "map {map_index}, expression {index}"
+            );
+        }
+        assert_eq!(
+            model.const_path_occurrences[0].get().is_some(),
+            map_index >= 2
+        );
+    }
+}
+
+#[test]
+fn const_parameter_occurrence_index_preserves_expansion_and_span_boundaries() {
+    use super::const_generics::SinglePathOccurrences;
+    use crate::{ExpansionId, SourceFileId, Span, ast::ExprKind};
+
+    let source = include_str!("fixtures/const_parameter_occurrences.gg");
+    let sources =
+        SourceMap::new(vec![SourceSnapshot::from_str("main.gg", source).unwrap()]).unwrap();
+    let cfg = crate::cfg::CfgContext::target_only(TargetName::X86_64Linux);
+    let mut modules =
+        crate::modules::parse_modules(&sources, "", &cfg, &Default::default()).unwrap();
+    let arena = &mut modules[0].arena;
+    let paths: Vec<_> = arena
+        .exprs
+        .iter()
+        .enumerate()
+        .filter_map(|(index, expr)| {
+            let ExprKind::Path(path) = expr.kind else {
+                return None;
+            };
+            let [segment] = arena.paths[path.0 as usize]
+                .segments
+                .as_slice(&arena.segments)
+            else {
+                return None;
+            };
+            Some((index, segment.name))
+        })
+        .collect();
+    let synthetic = |file, expansion, start, end| {
+        Span::from_persistent(
+            SourceFileId::new(file),
+            start,
+            end,
+            ExpansionId::new(expansion),
+        )
+    };
+    let boundaries = [
+        synthetic(1, 1, 10, 20),
+        synthetic(1, 1, 10, 20),
+        synthetic(1, 2, 10, 20),
+        synthetic(2, 1, 10, 20),
+        synthetic(1, 1, 20, 20),
+        synthetic(1, 1, 19, 30),
+        synthetic(1, 1, u32::MAX, u32::MAX),
+    ];
+    assert!(paths.len() >= boundaries.len());
+    // 只向纯位置索引提供合成范围，不把它们送入 Model 或编译器的源码校验。
+    for ((id, _), span) in paths.iter().zip(boundaries) {
+        arena.exprs[*id].span = span;
+    }
+    let lookup = SinglePathOccurrences::new(arena);
+    for query in [
+        synthetic(1, 1, 10, 20),
+        synthetic(1, 1, 11, 19),
+        synthetic(1, 1, 20, 20),
+        synthetic(1, 1, 19, 20),
+        synthetic(1, 1, 19, 30),
+        synthetic(1, 2, 10, 20),
+        synthetic(2, 1, 10, 20),
+        synthetic(2, 2, 10, 20),
+        synthetic(1, 1, u32::MAX, u32::MAX),
+        synthetic(0, 0, 0, u32::MAX),
+    ] {
+        for (_, symbol) in &paths {
+            let expected = paths
+                .iter()
+                .any(|(id, name)| name == symbol && query.contains(&arena.exprs[*id].span));
+            assert_eq!(
+                lookup.contains(arena, &query, |name| name == *symbol),
+                expected,
+                "{query:?}, {symbol:?}"
+            );
+        }
+    }
+}
+
 fn diagnostics(source: &str) -> Vec<Diagnostic> {
     let sources =
         SourceMap::new(vec![SourceSnapshot::from_str("main.gg", source).unwrap()]).unwrap();

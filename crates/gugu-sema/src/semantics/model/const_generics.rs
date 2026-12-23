@@ -1,5 +1,56 @@
 use super::*;
 
+/// 单段路径按来源、展开上下文和起始位置排序。只判断范围内是否存在匹配引用，
+/// 不提前改变 cfg、遮蔽或当前参数绑定的含义。
+pub(super) struct SinglePathOccurrences(Vec<(ExprId, Symbol)>);
+
+impl SinglePathOccurrences {
+    pub(super) fn new(arena: &AstArena) -> Self {
+        let mut paths: Vec<_> = arena
+            .exprs
+            .iter()
+            .enumerate()
+            .filter_map(|(index, expr)| {
+                let ExprKind::Path(path) = expr.kind else {
+                    return None;
+                };
+                let [segment] = arena.paths[path.0 as usize]
+                    .segments
+                    .as_slice(&arena.segments)
+                else {
+                    return None;
+                };
+                Some((
+                    ExprId(u32::try_from(index).expect("表达式编号不超过 u32")),
+                    segment.name,
+                ))
+            })
+            .collect();
+        paths.sort_unstable_by_key(|(id, _)| Self::start(&arena.exprs[id.0 as usize].span));
+        Self(paths)
+    }
+
+    fn start(span: &crate::Span) -> (crate::SourceFileId, crate::ExpansionId, u32) {
+        (span.file(), span.expansion(), span.start())
+    }
+
+    pub(super) fn contains(
+        &self,
+        arena: &AstArena,
+        span: &crate::Span,
+        mut matches: impl FnMut(Symbol) -> bool,
+    ) -> bool {
+        let start = Self::start(span);
+        let end = (span.file(), span.expansion(), span.end());
+        let key = |id: ExprId| Self::start(&arena.exprs[id.0 as usize].span);
+        let first = self.0.partition_point(|(id, _)| key(*id) < start);
+        self.0[first..]
+            .iter()
+            .take_while(|(id, _)| key(*id) <= end)
+            .any(|(id, name)| span.contains(&arena.exprs[id.0 as usize].span) && matches(*name))
+    }
+}
+
 impl ArrayLength {
     pub(in super::super) fn inferred(id: u32) -> Self {
         Self::Param(format!("$const-var:{id}"))
@@ -497,12 +548,11 @@ impl Model<'_> {
         }
         let arena = &self.modules[module].arena;
         let span = &arena.exprs[expression.0 as usize].span;
-        arena.exprs.iter().any(|expr| {
-            span.contains(&expr.span)
-                && matches!(expr.kind, ExprKind::Path(path)
-                    if matches!(self.path(module, path).as_slice(), [name]
-                        if matches!(params.get(*name), Some(Ty::Const(_)))))
-        })
+        self.const_path_occurrences[module]
+            .get_or_init(|| SinglePathOccurrences::new(arena))
+            .contains(arena, span, |name| {
+                matches!(params.get(self.name(module, name)), Some(Ty::Const(_)))
+            })
     }
 
     pub(in super::super) fn generic_binding(

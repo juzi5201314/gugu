@@ -1,0 +1,6 @@
+fn probe[comptime n: int, comptime m: int](ordinary: int) int {
+    #[cfg(false)] let inactive = m
+    #[cfg(false)] let qualified = Other::n
+    n + (m + ordinary) + n + (m + ordinary) + n
+}
+fn main() {}

@@ -375,6 +375,35 @@ Git SHA；该二进制对应此前前端优化后的工作树。
 `cargo bench -p gugu-compiler --features test-support --profile test --bench pipeline_baseline`；
 历史基线的精确 Git revision 无法从二进制元数据复原。
 
+### Comptime 参数路径范围索引实测
+
+2026-12-23 以 `33313dc1` 为基线，在同一 Linux x86_64 云执行环境以 O3 `test` profile
+构建同一份 `pipeline_baseline` workload。每侧每个用例单独启动一个 bench 进程，连续 7 轮、每轮新建
+`Compiler`；下表取后 6 轮共享进程基底的新会话中位数，RSS 是该进程的峰值（KiB）。未将 Rust
+构建计入时间，两侧分组而非交替运行，单次进程冷启动与小幅变化不作稳定收益承诺。
+
+`symbolic-const` 将无关普通标量语句分到小函数，将符号实参调用分到转发函数，`number` 的
+具体实参限制为 16 种；从而独立改变模块规模和参数查询次数，而不扩大数组或集中成巨型基本块。
+此前集中 4096 条普通语句的单函数试验在基线上触发 LIR poll 插入未收敛，未计入下表；正式
+workload 在基线和索引版本中使用同一源码生成方式。
+
+| 用例（普通语句 / 符号调用，输入 B） | 热会话前 → 后（µs） | 降低 | 峰值 RSS 前 → 后（KiB） | 两侧相同 LIR 指纹前缀 / 镜像 B |
+| --- | ---: | ---: | ---: | --- |
+| `symbolic-const` 4096 / 256，71406 B | 342462 → 322244 | 5.9% | 515872 → 516320 | `70409e97eadd4061` / 1040384 |
+| `symbolic-const` 4096 / 32，61642 B | 328052 → 314752 | 4.1% | 509604 → 512560 | `bf10b45d86c62f28` / 1028096 |
+| `symbolic-const` 256 / 32，5266 B | 310699 → 303768 | 2.2% | 495060 → 492476 | `06831a2a05a6a9e5` / 1028096 |
+| `minimal-main`，13 B | 288593 → 286914 | 0.6% | 487956 → 488184 | `1644373600ab9459` / 1024000 |
+
+每个用例的全部轮次在两侧均成功且各自 LIR 指纹和镜像字节数不变。没有 comptime 参数查询的模块
+不建立索引；有查询的模块一次遍历及排序，后续二分并只检查候选范围内的单段路径。测试用
+完整 arena 顺序扫描作参照，另覆盖同偏移不同展开、重复和边界范围；不把重叠的大范围查询
+宣称为线性。最小程序未见可分辨的热会话回退，RSS 变化不足 0.6%，这些样本不代表全部项目。
+
+复现：`GUGU_PIPELINE_CASE=symbolic-const`、`GUGU_PIPELINE_CONST_FILLER=4096`、
+`GUGU_PIPELINE_CONST_CALLS=256`（或上表其它规模）、`GUGU_PIPELINE_REPEATS=7`，执行
+`cargo bench -p gugu-compiler --features test-support --profile test --bench pipeline_baseline`；
+最小控制使用 `GUGU_PIPELINE_CASE=minimal-main`。峰值由独立进程资源统计取得，不计 Rust 构建。
+
 ### 寄存器活跃性算法实测
 
 2026-12-06 以 `ee79d69` 为基线，保留优化前后的同配置 integration 二进制，固定到同一

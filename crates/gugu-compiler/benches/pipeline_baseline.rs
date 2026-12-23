@@ -5,10 +5,12 @@
 //! 小程序。每轮都新建 `Compiler`，仅共享生产路径允许跨会话复用的内建数据。
 //!
 //! 不进默认测试套件；`cargo bench -p gugu-compiler --features test-support --profile test --bench pipeline_baseline` 手工验收。
-//! `GUGU_PIPELINE_CASE` 可选 `pipeline-floor`、`minimal-main`、`std-collections-io`，
+//! `GUGU_PIPELINE_CASE` 可选 `pipeline-floor`、`minimal-main`、`std-collections-io`、`symbolic-const`，
 //! 单选后在新进程运行，首轮包含进程级惰性初始化，后续轮次测量热共享基底的新会话。
 //! `GUGU_PIPELINE_REPEATS` 控制轮次；默认 2。分配采样单独用 heaptrack，避免污染正常计时。
+//! `GUGU_PIPELINE_CONST_FILLER` / `GUGU_PIPELINE_CONST_CALLS` 分别控制无关普通语句数和符号实参调用点数。
 
+use std::fmt::Write as _;
 use std::time::Instant;
 
 use gugu_compiler::{CompileRequest, Compiler, EMBEDDED_ARTIFACTS, TargetName};
@@ -30,6 +32,45 @@ fn probe(map: HashMap[int, string], tree: BTreeMap[string, int]) Option[int] {
 
 fn main() {}
 ";
+
+/// 扩大同一模块的无关表达式与符号实参调用点；number 的具体实参始终限制在 16 种。
+fn symbolic_const_user(filler: usize, calls: usize) -> String {
+    let mut source = String::from("//! 符号泛型调用与普通标量辅助函数的编译 workload。\n");
+    for start in (0..filler).step_by(32) {
+        writeln!(source, "fn filler_{start}(x: int) int {{ let result = x")
+            .expect("生成源码到 String");
+        for _ in start..filler.min(start + 32) {
+            source.push_str(" result += 1\n");
+        }
+        source.push_str(" result\n}\n");
+    }
+    source.push_str("fn number[comptime n: int]() int { n }\n");
+    for start in (0..calls).step_by(16) {
+        writeln!(
+            source,
+            "fn forward_{start}[comptime n: int]() int {{ let result = 0"
+        )
+        .expect("生成源码到 String");
+        for index in start..calls.min(start + 16) {
+            writeln!(source, " result += number::[(n + {index}) & 15]()")
+                .expect("生成源码到 String");
+        }
+        source.push_str(" result\n}\n");
+    }
+    source.push_str("fn main() { let result = 0\n");
+    for start in (0..calls).step_by(16) {
+        writeln!(source, " result += forward_{start}::[0]()").expect("生成源码到 String");
+    }
+    source.push_str(" _ = filler_0(result)\n}\n");
+    source
+}
+
+fn scale(name: &str, default: usize) -> usize {
+    let value =
+        std::env::var(name).map_or(default, |value| value.parse().expect("规模必须是正整数"));
+    assert!(value > 0, "规模必须是正整数");
+    value
+}
 
 fn hex_prefix(bytes: &[u8; 32]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -89,10 +130,15 @@ fn main() {
     let repeats = std::env::var("GUGU_PIPELINE_REPEATS")
         .map_or(2, |value| value.parse().expect("轮次必须是正整数"));
     assert!(repeats > 0, "轮次必须是正整数");
+    let symbolic = symbolic_const_user(
+        scale("GUGU_PIPELINE_CONST_FILLER", 2048),
+        scale("GUGU_PIPELINE_CONST_CALLS", 256),
+    );
     let cases = [
         ("pipeline-floor", None),
         ("minimal-main", Some(MINIMAL)),
         ("std-collections-io", Some(LIBRARY_USER)),
+        ("symbolic-const", Some(symbolic.as_str())),
     ];
     assert!(
         selected

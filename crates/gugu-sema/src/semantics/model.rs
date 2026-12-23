@@ -6,6 +6,7 @@ use super::super::{
     names::{NameResolution, Namespace, ResolvedTarget},
 };
 use crate::{Diagnostic, DiagnosticCode};
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 mod attributes;
@@ -73,6 +74,8 @@ pub struct Model<'a> {
     param_fns: Vec<Vec<ParamFnSpan>>,
     /// 每个模块中所有 comptime 泛型参数与 comptime 值形参的名字集合。
     comptime_param_names: Vec<HashSet<&'a str>>,
+    /// 仅在模块实际查询 comptime 参数依赖时，登记单段路径的源码位置索引。
+    const_path_occurrences: Vec<OnceCell<const_generics::SinglePathOccurrences>>,
     local_items_by_name: Vec<HashMap<&'a str, Vec<ItemId>>>,
     imports_by_alias: Vec<HashMap<&'a str, Vec<usize>>>,
     module_path_index: HashMap<&'a str, usize>,
@@ -348,6 +351,7 @@ impl<'a> Model<'a> {
                     names
                 })
                 .collect(),
+            const_path_occurrences: modules.iter().map(|_| OnceCell::new()).collect(),
             local_items_by_name,
             imports_by_alias,
             module_path_index,
