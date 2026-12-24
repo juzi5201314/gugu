@@ -1,4 +1,9 @@
+use std.iter.{Once}
+
 impl[T] Option[T] {
+    /// 保存当前外层可选值，返回至多产生一个载荷的独立游标。
+    pub fn iter(self: &Self) Once[T] = (*self).into_iter()
+
     /// 返回当前可选值并将原槽写为 None。
     pub fn take(self: &Self) Self {
         let previous = *self

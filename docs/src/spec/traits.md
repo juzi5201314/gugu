@@ -88,6 +88,8 @@ trait Iter {
 
 `std.iter.empty::[T]()` 创建 `Empty[T]`，不产生任何元素。`std.iter.once(value)` 创建 `Once[T]`，首次 `next()` 返回 `Some(value)`，以后返回 `None`。若传入的值本身是 `None`，首次结果为 `Some(None)`，不是耗尽。两者都实现 `Iter` 和 `IntoIter`，无需先创建集合，也不要求元素实现 `Clone` 或 `Default`。复制游标后两份各自从复制时的位置继续；耗尽后的副本也不再产生元素。
 
+`Option[T]` 实现 `IntoIter` 而不是 `Iter`；`into_iter()` 和固有的 `iter()` 均复用 `Once[T]` 游标，保存当前外层可选值的语义副本。`None` 立即耗尽，`Some(value)` 只产生一次 `value`；复制游标各自推进，原 Option 槽不会因为直接 `for` 遍历而被清空。`Some(None)` 仍产生一个实际元素。可在所得游标上使用 `IterExt`，不要求载荷实现额外接口。
+
 `std.iter.IterExt[T]` 为所有 `Iter::Item = T` 的迭代器提供以下方法，用户自定义迭代器也自动获得这些方法。适配和消费从当前游标开始，按值传入迭代器，不改变原迭代器的值游标；底层共享状态仍遵守该迭代器自身的语义。
 
 - `map(fn(T) U)` 与 `filter(fn(T) bool)` 返回同时实现 `Iter` 和 `IntoIter` 的惰性适配器；创建时不调用回调，不提前遍历。

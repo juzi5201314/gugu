@@ -1,0 +1,112 @@
+//! 可选值只产生零或一项，游标保存外层变体的语义副本。
+use std.iter.{Once}
+use std.io.{println}
+use std.test.{assert}
+
+fn first[I: IntoIter](value: I) Option[I::Item] {
+    let cursor = value.into_iter()
+    cursor.next()
+}
+
+#[used]
+fn scalar_iter() bool {
+    let slot: Option[int] = Some(3)
+    let cursor: Once[int] = slot.iter()
+    let copied = cursor
+    if slot.take() != Some(3) || slot.is_some() { return false }
+    if cursor.next() != Some(3) || cursor.next() != None { return false }
+    if copied.next() != Some(3) || copied.next() != None { return false }
+    let exhausted = cursor
+    if exhausted.next().is_some() { return false }
+    let absent: Option[int] = None
+    let empty: Once[int] = absent.iter()
+    if empty.next().is_some() || empty.next().is_some() || first(absent).is_some() { return false }
+    let ready = Some(8)
+    let direct: Once[int] = ready.into_iter()
+    if direct.next() != Some(8) || direct.next().is_some() || ready != Some(8) || first(ready) != Some(8) { return false }
+    let total = 0
+    for value in ready { total += value }
+    for value in absent { total += value }
+    if total != 8 || ready != Some(8) { return false }
+    let limited = ready.iter().take(1)
+    if limited.next() != Some(8) || limited.next().is_some() { return false }
+    ready.take() == Some(8) && ready.is_none()
+}
+
+#[used]
+fn nested_iter() bool {
+    let value: Option[Option[int]] = Some(None)
+    let cursor: Once[Option[int]] = value.iter()
+    if cursor.next() != Some(None) || cursor.next() != None { return false }
+    if first(value) != Some(None) { return false }
+    let count = 0
+    for item in value {
+        if item.is_some() { return false }
+        count += 1
+    }
+    let unit: Option[()] = Some(())
+    let unit_cursor = unit.into_iter()
+    count == 1 && value == Some(None) && unit_cursor.next().is_some() && unit_cursor.next().is_none()
+}
+
+struct Plain { number: int }
+struct Tracked { number: int, clones: &int }
+impl Clone for Tracked {
+    fn clone(self: &Self) Self {
+        *self.clones += 1
+        Self { number: -self.number, clones: self.clones }
+    }
+}
+
+fn snapshot[T](value: &Option[T]) Once[T] = value.iter()
+
+#[used]
+fn payload_iter() bool {
+    let source = Some(Plain { number: 4 })
+    let cursor = snapshot(&source)
+    let copied = cursor
+    _ = source.replace(Plain { number: 9 })
+    let Some(old) = cursor.next() else { return false }
+    let Some(other) = copied.next() else { return false }
+    let Some(live) = first(source) else { return false }
+    if old.number != 4 || other.number != 4 || live.number != 9 || cursor.next().is_some() || copied.next().is_some() { return false }
+    let clones = 0
+    let tracked = Some(Tracked { number: 17, clones: &clones })
+    let iterator = snapshot(&tracked)
+    let Some(tracked_item) = iterator.next() else { return false }
+    if tracked_item.number != 17 || clones != 0 || iterator.next().is_some() { return false }
+    let shared = Vec[int]::new()
+    shared.push(31)
+    let wrapper = Some(shared)
+    let handle = wrapper.iter()
+    let handle_copy = handle
+    _ = wrapper.take()
+    shared.push(37)
+    let Some(taken) = handle.next() else { return false }
+    taken.push(41)
+    let Some(saved) = handle_copy.next() else { return false }
+    shared.len() == 3 && saved.get(2) == Some(41) && wrapper.is_none() && handle.next().is_none() && handle_copy.next().is_none()
+}
+
+#[used]
+fn adapter_iter() bool {
+    let input: [Option[Option[int]]; 4] = [Some(Some(5)), None, Some(None), Some(Some(7))]
+    let rows = Vec[Option[Option[int]]]::from_slice(&input)
+    let calls = 0
+    let cursor = rows.iter().flat_map(fn(value: Option[Option[int]]) Once[Option[int]] {
+        calls += 1
+        value.iter()
+    })
+    if calls != 0 || cursor.next() != Some(Some(5)) || calls != 1 { return false }
+    if cursor.next() != Some(None) || calls != 3 { return false }
+    if cursor.next() != Some(Some(7)) || calls != 4 { return false }
+    cursor.next() == None && cursor.next() == None && calls == 4 && rows.len() == 4
+}
+
+fn main() {
+    assert(scalar_iter())
+    assert(nested_iter())
+    assert(payload_iter())
+    assert(adapter_iter())
+    println("option iter ok")
+}

@@ -99,6 +99,8 @@ trait Error {
 
 `Option[T].take()` 和 `replace(value: T)` 接收 `&Self` 并返回 `Option[T]`，即写入前原槽中可选值的语义副本。`take()` 将原槽写为 `None`；`replace` 将原槽写为 `Some(value)`。两者只操作最外层变体，因此 `Some(None)` 仍是有值的可选值，不会被展开。`replace` 的实参和调用接收者按普通方法调用规则求值，方法体在实参求值完成后才读取原槽。这两个操作不要求载荷实现 `Clone`、`Default` 或比较，也不调用 `clone`。引用原槽的别名观察到写入后的值；此前复制的 Option 容器仍保留自己的变体，载荷内部的共享身份遵循普通值传递规则。
 
+`Option[T]` 实现 `IntoIter`，其 `Item` 为 `T`、`Iter` 为 `std.iter.Once[T]`；`iter(self: &Self)` 同样返回 `Once[T]`。`None` 不产生元素，`Some(value)` 只产生一次 `value`，包括 `Some(None)` 中的内层 `None`。创建和复制游标遵循普通按值传递，不改变原 Option 槽，也不要求载荷额外的 trait。原槽后续 `take`、`replace` 或重新绑定不改变已有游标的外层变体；载荷内部的共享身份保持其普通语义。Option 自身不是 `Iter`，因此 `Option.take()` 仍是槽操作，`iter().take(n)` 是迭代适配器。
+
 若还要检查载荷，可用下面的固有方法。它们按值接收容器。谓词实参与普通调用一样求值；只有外层变体匹配时才调用一次谓词，不展开嵌套容器。
 
 | 接收者 | 方法 | 匹配的变体 | 不匹配时 |
