@@ -1,0 +1,106 @@
+//! 原生路径键按不可变的原始序列比较，而不是按 backing 或 lossy 文本。
+
+use std.collections.{BTreeMap}
+use std.path.{OsString, Path}
+use std.text.{ByteBuffer, Bytes}
+
+fn digest[T: Hash](key: T) uint {
+    let h = Hasher::with_seed(31)
+    key.hash(&h)
+    h.finish()
+}
+
+fn check_keys[T: Eq + Ord + Hash + StableHash + StableOrd](
+    sorted: [T; 4], same: T, changed: T, buffer: &ByteBuffer,
+) bool {
+    if sorted[3] != same || sorted[3].cmp(&same) != 0 { return false }
+    if !(sorted[0] < sorted[1] && sorted[1] < sorted[2] && sorted[2] < sorted[3]) {
+        return false
+    }
+    if digest(sorted[3]) != digest(same) { return false }
+    let map = HashMap[T, int]::new()
+    let tree = BTreeMap[T, int]::new()
+    for i in [3, 1, 0, 2] {
+        _ = map.insert(sorted[i], i)
+        _ = tree.insert(sorted[i], i)
+    }
+    buffer.set(2, byte(1))
+    if map.get(&same) != Some(3) || tree.get(&same) != Some(3) { return false }
+    if map.get(&changed).is_some() || tree.get(&changed).is_some() { return false }
+    if map.insert(same, 3) != Some(3) || tree.insert(same, 3) != Some(3) { return false }
+    if map.len() != 4 || tree.len() != 4 { return false }
+    let order = 0
+    for (key, rank) in tree {
+        if key != sorted[order] || rank != order { return false }
+        order += 1
+    }
+    order == 4
+}
+
+fn raw_keys(buffer: &ByteBuffer) [OsString; 4] {
+    let prefix = [byte(128)]
+    let lower = [byte(128), byte(254)]
+    [
+        OsString::from_bytes(Bytes::new()),
+        OsString::from_bytes(Bytes::copy_from(&prefix)),
+        OsString::from_bytes(Bytes::copy_from(&lower)),
+        OsString::from_bytes(buffer.freeze().slice(1..3)),
+    ]
+}
+
+fn same_key() OsString {
+    let raw = [byte(128), byte(255)]
+    OsString::from_bytes(Bytes::copy_from(&raw))
+}
+
+fn changed_key() OsString {
+    let raw = [byte(128), byte(1)]
+    OsString::from_bytes(Bytes::copy_from(&raw))
+}
+
+fn source_buffer() ByteBuffer {
+    let raw = [byte(7), byte(128), byte(255), byte(8)]
+    Bytes::copy_from(&raw).thaw()
+}
+
+fn os_keys() bool {
+    let buffer = source_buffer()
+    let keys = raw_keys(&buffer)
+    let same = same_key()
+    if keys[2].to_string_lossy() != keys[3].to_string_lossy() { return false }
+    if digest(keys[3]) != digest(same.to_bytes()) { return false }
+    check_keys(keys, same, changed_key(), &buffer) &&
+        OsString::from_bytes(buffer.freeze().slice(1..3)) == changed_key() &&
+        keys[3] == same
+}
+
+fn path_keys() bool {
+    let buffer = source_buffer()
+    let os = raw_keys(&buffer)
+    let keys = [Path::from_os(os[0]), Path::from_os(os[1]), Path::from_os(os[2]), Path::from_os(os[3])]
+    let same = Path::from_os(same_key())
+    let changed = Path::from_os(changed_key())
+    if digest(keys[3]) != digest(same.as_os().to_bytes()) { return false }
+    check_keys(keys, same, changed, &buffer) &&
+        Path::from_os(OsString::from_bytes(buffer.freeze().slice(1..3))) == changed &&
+        keys[3] == same
+}
+
+fn lexical_keys() bool {
+    let path = Path::from_string("a/b")
+    let equal = Path::from_os(Path::from_string("a/b").as_os())
+    let variants = [Path::from_string("A/b"), Path::from_string("a\\b"),
+        Path::from_string("a//b"), Path::from_string("a/./b"), Path::from_string("a/b/")]
+    if path != equal || digest(path) != digest(equal) { return false }
+    let os = path.as_os()
+    let raw = os.to_bytes()
+    for other in variants {
+        let other_os = other.as_os()
+        if other == path || other_os == os { return false }
+        if other.cmp(&path) != other_os.to_bytes().cmp(&raw) { return false }
+        if other_os.cmp(&os) != other.cmp(&path) { return false }
+    }
+    true
+}
+
+fn main() { _ = os_keys(); _ = path_keys(); _ = lexical_keys() }

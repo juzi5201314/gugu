@@ -38,6 +38,39 @@ fn path_collections_preserve_native_units_and_empty_components_macos() {
     assert_path_collections(TargetName::Aarch64Macos);
 }
 
+fn assert_unix_path_keys(target: TargetName) {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/unix_path_keys.gg"),
+        target,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{target}: {:?}",
+        compiled.diagnostics().items()
+    );
+    let mut harness = Harness::new(&compiled);
+    let mut memory = vec![0; 262144];
+    for entry in ["os_keys", "path_keys", "lexical_keys"] {
+        harness.reset_for_next_call(&mut memory);
+        assert_eq!(
+            harness.invoke("main.gg", entry, &[], &mut memory),
+            [1],
+            "{target}: {entry}"
+        );
+    }
+}
+
+#[test]
+fn unix_path_keys_compare_native_snapshots_on_linux() {
+    assert_unix_path_keys(TargetName::X86_64Linux);
+}
+
+#[test]
+fn unix_path_keys_compare_native_snapshots_on_macos() {
+    assert_unix_path_keys(TargetName::Aarch64Macos);
+}
+
 #[test]
 fn windows_generated_paths_normalize_separators_at_native_boundary() {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(

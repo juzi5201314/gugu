@@ -1,10 +1,51 @@
 use std.text.{Bytes, alloc_bytes}
 use std.collections.{Vec}
+use std.hash.{Hasher}
 use std.io as io
 
-// Linux 保存任意原始字节；Windows 保存严格 UTF-8，native 边界无损转为 UTF-16。
+// Linux/macOS 保存任意原始字节；Windows 保存严格 UTF-8，native 边界无损转为 UTF-16。
 pub struct OsString { bytes: Bytes }
 pub struct Path { value: OsString }
+
+#[cfg(any(os = "linux", os = "macos"))]
+impl Eq for OsString {
+    fn eq(self: &Self, other: &Self) bool = self.bytes == other.bytes
+}
+
+#[cfg(any(os = "linux", os = "macos"))]
+impl Ord for OsString {
+    fn cmp(self: &Self, other: &Self) int = self.bytes.cmp(&other.bytes)
+}
+
+#[cfg(any(os = "linux", os = "macos"))]
+impl Hash for OsString {
+    fn hash(self: &Self, hasher: &Hasher) { self.bytes.hash(hasher) }
+}
+
+#[cfg(any(os = "linux", os = "macos"))]
+impl Eq for Path {
+    fn eq(self: &Self, other: &Self) bool = self.value == other.value
+}
+
+#[cfg(any(os = "linux", os = "macos"))]
+impl Ord for Path {
+    fn cmp(self: &Self, other: &Self) int = self.value.cmp(&other.value)
+}
+
+#[cfg(any(os = "linux", os = "macos"))]
+impl Hash for Path {
+    fn hash(self: &Self, hasher: &Hasher) { self.value.hash(hasher) }
+}
+
+// OsString 与 Path 只封装不可变 Bytes 快照，稳定键继承其 backing 契约。
+#[cfg(any(os = "linux", os = "macos"))]
+unsafe impl StableHash for OsString {}
+#[cfg(any(os = "linux", os = "macos"))]
+unsafe impl StableOrd for OsString {}
+#[cfg(any(os = "linux", os = "macos"))]
+unsafe impl StableHash for Path {}
+#[cfg(any(os = "linux", os = "macos"))]
+unsafe impl StableOrd for Path {}
 
 pub struct UnicodeError {
     pub offset: int,

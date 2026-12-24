@@ -884,7 +884,7 @@ impl Hasher {
 
 `with_keys` 对相同输入与密钥产生确定的 SipHash 1-3 输出；`secure` 从 OS CSPRNG 获取两个 64 位密钥。三种构造共享相同的字段馈送编码，`finish` 使用构造时选定的算法且不改变状态；显式种子或密钥构造不会自动增加系统熵。
 
-`std.hash.Hash` 规定值向 hasher 馈送字段的语义顺序，并要求 `a == b` 蕴含 hash 输入相同。HashMap、SecureHashMap 及对应 Set 进一步要求键实现 `StableHash`：键的 Eq 与 Hash 可观察结果不能被任何外部别名改变。BTreeMap/BTreeSet 对称地要求 `Ord + StableOrd`，比较顺序不能被外部别名改变。string、Bytes、Path、标量以及字段全部满足同一稳定约束的值类型由编译器提供或安全派生这些 marker；插入 COW 键会封存其 backing。Vec、Map、resource 等可变身份句柄不能安全派生。用户只能用 `unsafe impl StableHash` / `unsafe impl StableOrd` 手写其余实现，并承担该类型的稳定性证明，见[接口](traits.md)与[unsafe](unsafe.md)。
+`std.hash.Hash` 规定值向 hasher 馈送字段的语义顺序，并要求 `a == b` 蕴含 hash 输入相同。HashMap、SecureHashMap 及对应 Set 进一步要求键实现 `StableHash`：键的 Eq 与 Hash 可观察结果不能被任何外部别名改变。BTreeMap/BTreeSet 对称地要求 `Ord + StableOrd`，比较顺序不能被外部别名改变。string、Bytes、Linux/macOS 的 Path 与 OsString、标量以及字段全部满足同一稳定约束的值类型由编译器或标准库提供或安全派生这些 marker；插入 COW 键会封存其 backing。Vec、Map、resource 等可变身份句柄不能安全派生。用户只能用 `unsafe impl StableHash` / `unsafe impl StableOrd` 手写其余实现，并承担该类型的稳定性证明，见[接口](traits.md)与[unsafe](unsafe.md)。
 
 默认 FoldHash 与 SipHash 输出都不是持久格式。`std.hash.XxHash3_64` 与 `XxHash3_128` 是算法命名的稳定非密码 hash；相同 byte 输入跨进程与工具链产生相同结果。它们只用于缓存键、测试、分片和非对抗内容摘要，不用于认证、签名或密码存储。
 
@@ -1100,7 +1100,9 @@ Windows 原生序列是 UTF-16 code unit，分隔符是 `0x005C` 与 `0x002F`。
 
 替换只改变选中组件内的字节，保留原有前缀、重复分隔符和尾部分隔符。例如把 `dir.old//茶.🍊.gg//` 的扩展名改为 `txt`，得到 `dir.old//茶.🍊.txt//`，其词干仍是 `茶.🍊`。Linux 与 macOS 上这些操作也原样保留未替换部分中的非 UTF-8 字节。
 
-相等、`Ord` 与 hash 使用原生 code unit 序列。Linux 与 macOS 按 byte 区分大小写与斜杠；Windows 分隔符比较前都规范化为 `\`，盘符与路径体按 UTF-16 code unit 做不区分大小写比较，不调用文件系统。不含 U+0000 的 string 在已登记目标上都能无损构造 Path。非 Unicode 路径的 `to_string` 返回错误；日志和 UI 可以显式使用 `to_string_lossy`。
+相等、`Ord` 与 hash 使用原生 code unit 序列。Linux 与 macOS 的 `Path` 和 `OsString` 实现 `Eq`、`Ord`、`Hash`、`StableHash` 与 `StableOrd`，可以直接作为哈希集合与有序集合的键。相等逐 byte 比较，排序按无符号 byte 的词典序且严格前缀排在其扩展前，hash 馈送与原始 `Bytes` 区间相同的序列。比较区分大小写与斜杠，不删除空组件、`.`、`..` 或尾分隔符，也不解码或修复非法 UTF-8。由不同 backing 得到的相同字节区间相等；外部更新由该区间 thaw 得到的 ByteBuffer 不改变已有路径键。
+
+Windows 的路径比较契约是先把分隔符都规范化为 `\`，盘符与路径体按 UTF-16 code unit 做不区分大小写比较，不调用文件系统；Windows 的路径稳定键 trait 实现仍待补齐。不含 U+0000 的 string 在已登记目标上都能无损构造 Path。非 Unicode 路径的 `to_string` 返回错误；日志和 UI 可以显式使用 `to_string_lossy`。
 
 ## 文件系统
 
