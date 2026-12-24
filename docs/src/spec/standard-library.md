@@ -1016,7 +1016,7 @@ fn Buffered.read(self: &Self, destination: &[byte]) Result[int, Error]
 
 `Read.read` 成功返回写入 destination 的 byte 数；返回 0 表示 EOF，不能用 EOF error 同时返回部分数据。`read_buffer` 向 ByteBuffer 末尾直接追加至多 limit byte，负 limit panic，并允许实现写入 unique spare capacity；返回 0 同样表示 EOF。`Write.write` 可以成功写入短于 source 的前缀，返回 0 且 source 非空是 WriteZero。已经传输的 byte 不因后续错误回滚。取消发生在操作线性化完成前时返回 `Cancelled`；已经提交给对端或文件系统的 byte 仍然生效。
 
-File、TcpStream、进程 pipe 和内存缓冲实现适用 trait。`print` / `println` 在格式化后写 stdout；它们不改变 `Print`/格式 trait 为纯文本构建能力的事实。
+File、TcpStream、进程 pipe 和内存缓冲实现适用 trait。 `ByteBuffer` 实现 `Write`，可以直接交给 `write_all`、`write_buffer` 和 `copy` 作为写入目标。一次非空写入以 `extend` 将完整 source 追加至当前尾部，返回追加字节数，不改变源 Bytes 或已经冻结的快照；以同一 ByteBuffer 作为 `write_buffer` 的源和目标时，追加的是调用时冻结的内容。普通和可取消的空写入均立即返回 0，不修改缓冲或检查 token。可取消的非空内存写入在开始追加前检查 token，已取消时返回 `Cancelled` 且不修改缓冲；一旦通过检查而开始追加，即保留该次写入的成功结果，不因稍后的取消回滚。它不改变 ByteBuffer 的原有 COW、容量或线程共享契约。`print` / `println` 在格式化后写 stdout；它们不改变 `Print`/格式 trait 为纯文本构建能力的事实。
 
 `print[Ts: Print...](...args: Ts)`、`println`、`eprint` 和 `eprintln` 均返回 `()`。它们按参数顺序用 `Print` 向一个 `Formatter` 追加文本，不插入分隔符；`println` / `eprintln` 最后追加一个 `\n`，所以空参数调用仍写出换行。`print` / `println` 写 fd 1（stdout），`eprint` / `eprintln` 写 fd 2（stderr）。空的 `print()` / `eprint()` 不发起写入。
 

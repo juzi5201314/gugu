@@ -1,0 +1,59 @@
+//! ByteBuffer 实现真实 Write；复用确定性内存 Reader，不访问 OS。
+fn generic_write[W: Write](writer: &W, source: Bytes) int = ok(writer.write(source))
+
+fn compose_writer() bool {
+    let output = ByteBuffer::with_capacity(16)
+    output.extend(Bytes::from_string("!"))
+    let before = output.freeze()
+    let source = Bytes::from_string("ab")
+    if generic_write(&output, source) != 2 { return false }
+    ok(io.write_all(&output, Bytes::from_string("cd")))
+    let input = ByteBuffer::new()
+    input.extend(Bytes::from_string("ef"))
+    let input_snapshot = input.freeze()
+    if ok(io.write_buffer(&output, &input)) != 2 { return false }
+    input.set(0, byte(120))
+    let same = output.freeze()
+    if same != Bytes::from_string("!abcdef") || ok(io.write_buffer(&output, &output)) != 7 { return false }
+    let capacity = output.cap()
+    if generic_write(&output, Bytes::new()) != 0 || output.cap() != capacity { return false }
+    output.freeze() == Bytes::from_string("!abcdef!abcdef") && before == Bytes::from_string("!") &&
+        same == Bytes::from_string("!abcdef") && source == Bytes::from_string("ab") &&
+        input_snapshot == Bytes::from_string("ef") && input.freeze() == Bytes::from_string("xf")
+}
+
+fn copy_writer() bool {
+    let output = ByteBuffer::new()
+    output.extend(Bytes::from_string("!"))
+    let before = output.freeze()
+    let upstream = reader("abcde", 2)
+    if ok(io.copy(&upstream, &output)) != 5 || upstream.offset != 5 || upstream.reads != 4 ||
+        upstream.cancel_reads != 0 { return false }
+    let copied = output.freeze()
+    let failure = reader("unused", 2)
+    failure.fail_next = true
+    interrupted(io.copy(&failure, &output)) && failure.offset == 0 && failure.reads == 1 &&
+        before == Bytes::from_string("!") && copied == Bytes::from_string("!abcde") &&
+        output.freeze() == copied
+}
+
+fn cancel_writer() bool {
+    let output = ByteBuffer::with_capacity(16)
+    output.extend(Bytes::from_string("old"))
+    let before = output.freeze()
+    let capacity = output.cap()
+    let fired = CancelSource::new()
+    let token = fired.token()
+    fired.cancel()
+    if !was_cancelled(output.write_cancel(Bytes::from_string("lost"), &token)) { return false }
+    if output.len() != 3 || output.cap() != capacity || output.freeze() != before { return false }
+    if ok(output.write_cancel(Bytes::new(), &token)) != 0 || output.cap() != capacity ||
+        output.freeze() != before { return false }
+    let active = CancelSource::new()
+    let live = active.token()
+    let result = output.write_cancel(Bytes::from_string("!"), &live)
+    active.cancel()
+    ok(result) == 1 && output.freeze() == Bytes::from_string("old!") && before == Bytes::from_string("old")
+}
+
+fn main() { _ = compose_writer(); _ = copy_writer(); _ = cancel_writer() }

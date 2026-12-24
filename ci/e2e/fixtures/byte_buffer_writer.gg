@@ -1,0 +1,33 @@
+//! 原生镜像通过 Write 向内存追加，并验证自追加和取消不破坏快照。
+use std.io as io
+use std.io.{println}
+use std.sync.{CancelSource}
+use std.test.{assert}
+use std.text.{ByteBuffer, Bytes}
+
+fn ok[T](result: Result[T, io.Error]) T {
+    match result { Ok(value) => value, Err(_) => panic("unexpected memory write error") }
+}
+
+fn main() {
+    let output = ByteBuffer::with_capacity(16)
+    output.extend(Bytes::from_string("茶"))
+    let before = output.freeze()
+    ok(io.write_all(&output, Bytes::from_string("叶")))
+    let snapshot = output.freeze()
+    assert(ok(io.write_buffer(&output, &output)) == 6 &&
+        output.freeze() == Bytes::from_string("茶叶茶叶") && snapshot == Bytes::from_string("茶叶") &&
+        before == Bytes::from_string("茶"))
+    let source = CancelSource::new()
+    let token = source.token()
+    assert(ok(output.write_cancel(Bytes::from_string("!"), &token)) == 1)
+    source.cancel()
+    let saved = output.freeze()
+    match output.write_cancel(Bytes::from_string("lost"), &token) {
+        Err(io.Error::Cancelled) => {},
+        _ => panic("missing cancelled write"),
+    }
+    assert(ok(output.write_cancel(Bytes::new(), &token)) == 0 &&
+        output.freeze() == saved && saved == Bytes::from_string("茶叶茶叶!"))
+    println("byte buffer writer ok")
+}

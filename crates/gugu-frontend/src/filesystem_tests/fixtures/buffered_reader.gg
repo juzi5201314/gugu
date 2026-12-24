@@ -1,3 +1,4 @@
+//! 确定性的内存 Reader 与共享 I/O 测试助手。
 use std.io as io
 use std.sync.{CancelSource, CancelToken}
 use std.text.{ByteBuffer, Bytes}

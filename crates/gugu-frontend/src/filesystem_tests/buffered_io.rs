@@ -6,7 +6,7 @@ use super::{
 
 const READER: &str = include_str!("fixtures/buffered_reader.gg");
 
-fn check(target: TargetName, cases: &str, entries: &[&str], panics: &[&str]) {
+fn check(target: TargetName, cases: &str, entries: &[&str], panics: &[&str]) -> super::Compilation {
     let source = format!("{READER}\n{cases}");
     let compiled =
         Compiler::shared().compile_to_lir(CompileRequest::single_file("main.gg", source, target));
@@ -46,6 +46,7 @@ fn check(target: TargetName, cases: &str, entries: &[&str], panics: &[&str]) {
             "{target}: {entry}: {message}"
         );
     }
+    compiled
 }
 
 #[test]
@@ -81,4 +82,32 @@ fn buffered_traits_compose_and_preserve_cached_reads_on_x64() {
 #[test]
 fn buffered_traits_compose_and_preserve_cached_reads_on_a64() {
     check_traits(TargetName::Aarch64Linux);
+}
+
+fn check_writer(target: TargetName) {
+    let compiled = check(
+        target,
+        include_str!("fixtures/byte_buffer_writer.gg"),
+        &["compose_writer", "copy_writer", "cancel_writer"],
+        &[],
+    );
+    assert!(
+        compiled
+            .diagnostics()
+            .items()
+            .iter()
+            .all(|diagnostic| diagnostic.severity() != crate::Severity::Warning),
+        "{target}: {:?}",
+        compiled.diagnostics().items()
+    );
+}
+
+#[test]
+fn byte_buffer_writer_composes_on_x64() {
+    check_writer(TargetName::X86_64Linux);
+}
+
+#[test]
+fn byte_buffer_writer_composes_on_a64() {
+    check_writer(TargetName::Aarch64Linux);
 }

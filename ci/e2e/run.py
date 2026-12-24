@@ -180,6 +180,7 @@ def main():
             ("symbolic_rest", 0),
             ("projected_concat", 0),
             ("net_address_keys", 0),
+            ("byte_buffer_writer", 0),
             ("formatting", 0),
             ("channel_negative_capacity", 1),
             ("channel_double_close", 1),

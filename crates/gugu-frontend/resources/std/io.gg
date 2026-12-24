@@ -52,6 +52,20 @@ pub trait Write {
     fn write_cancel(self: &Self, source: Bytes, cancel: &CancelToken) Result[int, Error]
 }
 
+// 内存写入沿用 ByteBuffer 的 COW 追加路径；不需要外部资源或游标。
+impl Write for ByteBuffer {
+    fn write(self: &Self, source: Bytes) Result[int, Error] {
+        let count = source.len()
+        self.extend(source)
+        Ok(count)
+    }
+    fn write_cancel(self: &Self, source: Bytes, cancel: &CancelToken) Result[int, Error] {
+        if source.is_empty() { return Ok(0) }
+        if cancel.is_cancelled() { return Err(Error::Cancelled) }
+        self.write(source)
+    }
+}
+
 pub trait Seek {
     fn seek(self: &Self, from: SeekFrom) Result[uint, Error]
 }
