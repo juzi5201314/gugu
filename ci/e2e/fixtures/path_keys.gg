@@ -1,0 +1,26 @@
+//! 所有 native 目标的路径稳定键，Windows 使用 Unicode17 简单码元折叠。
+use std.io.{println}
+use std.collections.{HashMap, BTreeMap}
+use std.path.{Path, OsString}
+use std.test.{assert}
+
+#[cfg(os = "windows")]
+fn equivalent_path() Path = Path::from_string("c:\\éςß😀")
+#[cfg(any(os = "linux", os = "macos"))]
+fn equivalent_path() Path = Path::from_string("C:/ÉΣẞ😀")
+
+fn main() {
+    let original = Path::from_string("C:/ÉΣẞ😀")
+    let same = equivalent_path()
+    let map = HashMap[Path, int]::new()
+    let tree = BTreeMap[OsString, int]::new()
+    _ = map.insert(original, 7)
+    _ = tree.insert(original.as_os(), 8)
+    assert(original == same && original.cmp(&same) == 0)
+    assert(map.get(&same) == Some(7))
+    let same_os = same.as_os()
+    assert(tree.get(&same_os) == Some(8))
+    assert(original.to_string_lossy() == "C:/ÉΣẞ😀")
+    assert(Path::from_string("a/b") != Path::from_string("a//b"))
+    println("path keys ok")
+}

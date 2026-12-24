@@ -72,6 +72,36 @@ fn unix_path_keys_compare_native_snapshots_on_macos() {
 }
 
 #[test]
+fn windows_path_keys_follow_folded_utf16_and_preserve_snapshots() {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("fixtures/windows_path_keys.gg"),
+        TargetName::X86_64Windows,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+    let mut harness = Harness::new(&compiled);
+    let mut memory = vec![0; 262144];
+    for entry in [
+        "folding",
+        "distinct",
+        "ordering",
+        "os_snapshot",
+        "path_snapshot",
+    ] {
+        harness.reset_for_next_call(&mut memory);
+        assert_eq!(
+            harness.invoke("main.gg", entry, &[], &mut memory),
+            [1],
+            "{entry}"
+        );
+    }
+}
+
+#[test]
 fn windows_generated_paths_normalize_separators_at_native_boundary() {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",

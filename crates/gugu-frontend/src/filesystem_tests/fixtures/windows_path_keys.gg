@@ -1,0 +1,124 @@
+//! Windows 原生键：只折叠比较用的 UTF-16 码元，不改变路径快照。
+
+use std.collections.{BTreeMap}
+use std.path.{OsString, Path}
+use std.text.{ByteBuffer, Bytes}
+
+fn digest[T: Hash](key: T) uint {
+    let h = Hasher::with_seed(31)
+    key.hash(&h)
+    h.finish()
+}
+
+fn equivalent(left: string, right: string) bool {
+    let a = Path::from_string(left)
+    let b = Path::from_string(right)
+    let x = a.as_os()
+    let y = b.as_os()
+    a == b && a.cmp(&b) == 0 && digest(a) == digest(b) &&
+        x == y && x.cmp(&y) == 0 && digest(x) == digest(y) &&
+        a.to_string_lossy() == left && b.to_string_lossy() == right
+}
+
+fn folding() bool {
+    for (left, right) in [
+        ("C:/ÉΣẞ😀", "c:\\éςß😀"),
+        ("Σσς", "σσσ"),
+        ("K", "k"),
+        ("", ""),
+    ] {
+        if !equivalent(left, right) { return false };
+    }
+    // 长度前缀和内容必须与规范折叠的 UTF-16LE Bytes 完全相同。
+    let raw: [byte; 16] = [99, 0, 58, 0, 92, 0, 233, 0, 195, 3, 223, 0, 61, 216, 0, 222]
+    let key = Path::from_string("C:/ÉΣẞ😀")
+    if digest(key) != digest(Bytes::copy_from(&raw)) ||
+        digest(key.as_os()) != digest(Bytes::copy_from(&raw)) ||
+        digest(Path::from_string("")) != digest(Bytes::new()) { return false }
+    let units = key.as_os().to_units()
+    if units.len() != 8 || units[0] != 67 || units[2] != 47 || units[3] != 201 || units[5] != 7838 { return false }
+    units[0] = 1
+    key.as_os().to_units()[0] == 67
+}
+
+fn distinct() bool {
+    for (left, right) in [
+        ("ß", "SS"), ("İ", "i"), ("ı", "I"), ("𐐀", "𐐨"),
+        ("\u{a7dd}", "\u{277}"), ("é", "e\u{301}"),
+        ("a/b", "a//b"), ("a/b", "a/./b"), ("a/b", "a/../b"), ("a/b", "a/b/"),
+    ] {
+        let a = Path::from_string(left)
+        let b = Path::from_string(right)
+        let x = a.as_os()
+        let y = b.as_os()
+        if a == b || x == y || a.cmp(&b) == 0 || x.cmp(&y) == 0 { return false };
+    }
+    true
+}
+
+fn ordering() bool {
+    // U+10000 的首个 UTF-16 码元为 D800，必须先于 E000，不能按 UTF-8/标量序。
+    let order = ["", "A", "a/", "a/b", "B", "\u{d7ff}", "\u{10000}", "\u{10001}", "\u{e000}"]
+    for i in 1..order.len() {
+        let a = Path::from_string(order[i - 1])
+        let b = Path::from_string(order[i])
+        let x = a.as_os()
+        let y = b.as_os()
+        if !(a < b && b > a && x < y && y > x) { return false };
+    }
+    true
+}
+
+fn check_keys[T: Eq + Ord + Hash + StableHash + StableOrd](
+    ordered: [T; 4], same: T, changed: T, buffer: &ByteBuffer,
+) bool {
+    let map = HashMap[T, int]::new()
+    let tree = BTreeMap[T, int]::new()
+    for i in [3, 1, 0, 2] {
+        _ = map.insert(ordered[i], i)
+        _ = tree.insert(ordered[i], i)
+    }
+    buffer.set(1, byte(122))
+    if map.get(&same) != Some(2) || tree.get(&same) != Some(2) { return false }
+    if map.get(&changed).is_some() || tree.get(&changed).is_some() { return false }
+    if map.insert(same, 2) != Some(2) || tree.insert(same, 2) != Some(2) { return false }
+    if map.len() != 4 || tree.len() != 4 { return false }
+    let order = 0
+    for (key, rank) in tree {
+        if key != ordered[order] || rank != order { return false };
+        order += 1
+    }
+    order == 4
+}
+
+fn os_snapshot() bool {
+    let buffer = Bytes::from_string("xA/by").thaw()
+    let original = match OsString::from_bytes(buffer.freeze().slice(1..4)) {
+        Ok(value) => value, Err(_) => return false,
+    }
+    let same = Path::from_string("a\\B").as_os()
+    let changed = Path::from_string("z/b").as_os()
+    let ordered = [Path::from_string("").as_os(), Path::from_string("a").as_os(),
+        original, Path::from_string("B").as_os()]
+    check_keys(ordered, same, changed, &buffer) &&
+        buffer.freeze().to_string_lossy() == "xz/by" &&
+        original.to_string_lossy() == "A/b" && original == same
+}
+
+fn path_snapshot() bool {
+    let buffer = Bytes::from_string("xA/by").thaw()
+    let text = match OsString::from_bytes(buffer.freeze().slice(1..4)) {
+        Ok(value) => value, Err(_) => return false,
+    }
+    let original = Path::from_os(text)
+    let same = Path::from_string("a\\B")
+    let changed = Path::from_string("z/b")
+    let ordered = [Path::from_string(""), Path::from_string("a"), original, Path::from_string("B")]
+    check_keys(ordered, same, changed, &buffer) &&
+        buffer.freeze().to_string_lossy() == "xz/by" &&
+        original.to_string_lossy() == "A/b" && original == same
+}
+
+fn main() {
+    _ = folding(); _ = distinct(); _ = ordering(); _ = os_snapshot(); _ = path_snapshot()
+}

@@ -2,6 +2,8 @@ use std.text.{Bytes, alloc_bytes}
 use std.collections.{Vec}
 use std.hash.{Hasher}
 use std.io as io
+#[cfg(os = "windows")]
+use std.text.unicode.{simple_fold_unit}
 
 // Linux/macOS 保存任意原始字节；Windows 保存严格 UTF-8，native 边界无损转为 UTF-16。
 pub struct OsString { bytes: Bytes }
@@ -22,29 +24,86 @@ impl Hash for OsString {
     fn hash(self: &Self, hasher: &Hasher) { self.bytes.hash(hasher) }
 }
 
-#[cfg(any(os = "linux", os = "macos"))]
+#[cfg(os = "windows")]
+impl Eq for OsString {
+    fn eq(self: &Self, other: &Self) bool = self.cmp(other) == 0
+}
+
+#[cfg(os = "windows")]
+impl Ord for OsString {
+    fn cmp(self: &Self, other: &Self) int {
+        let left = unsafe { self.bytes.as_slice() }
+        let right = unsafe { other.bytes.as_slice() }
+        let a = 0
+        let b = 0
+        while a < left.len() && b < right.len() {
+            let aw = encoded_width(left[a])
+            let bw = encoded_width(right[b])
+            let x = windows_order_key(decode_scalar(left, a, aw))
+            let y = windows_order_key(decode_scalar(right, b, bw))
+            if x < y { return -1 }
+            if x > y { return 1 }
+            a += aw
+            b += bw
+        }
+        if a < left.len() { return 1 }
+        if b < right.len() { return -1 }
+        0
+    }
+}
+
+#[cfg(os = "windows")]
+impl Hash for OsString {
+    fn hash(self: &Self, hasher: &Hasher) {
+        let source = unsafe { self.bytes.as_slice() }
+        let output = unsafe { alloc_bytes(self.len() * 2) }
+        let index = 0
+        let out = 0
+        while index < source.len() {
+            let width = encoded_width(source[index])
+            let key = windows_order_key(decode_scalar(source, index, width))
+            output[out] = byte(key >> 16)
+            output[out + 1] = byte(key >> 24)
+            out += 2
+            if width == 4 {
+                output[out] = byte(key)
+                output[out + 1] = byte(key >> 8)
+                out += 2
+            }
+            index += width
+        }
+        hasher.write_bytes(unsafe { Bytes::from_owned(output) })
+    }
+}
+
+// 合法 UTF-8 标量的首 UTF-16 码元是普通 BMP 码元或高代理项，二者不会相同。
+// 以首码元为高 16 位、低代理项为低 16 位，标量逐个比较等价于原生码元词典序。
+#[cfg(os = "windows")]
+fn windows_order_key(scalar: uint) uint {
+    if scalar < 65536 {
+        let unit = if scalar == 47 { uint(92) } else { simple_fold_unit(scalar) }
+        return unit << 16
+    }
+    let pair = scalar - 65536
+    ((55296 + (pair >> 10)) << 16) | (56320 + (pair & 1023))
+}
+
 impl Eq for Path {
     fn eq(self: &Self, other: &Self) bool = self.value == other.value
 }
 
-#[cfg(any(os = "linux", os = "macos"))]
 impl Ord for Path {
     fn cmp(self: &Self, other: &Self) int = self.value.cmp(&other.value)
 }
 
-#[cfg(any(os = "linux", os = "macos"))]
 impl Hash for Path {
     fn hash(self: &Self, hasher: &Hasher) { self.value.hash(hasher) }
 }
 
 // OsString 与 Path 只封装不可变 Bytes 快照，稳定键继承其 backing 契约。
-#[cfg(any(os = "linux", os = "macos"))]
 unsafe impl StableHash for OsString {}
-#[cfg(any(os = "linux", os = "macos"))]
 unsafe impl StableOrd for OsString {}
-#[cfg(any(os = "linux", os = "macos"))]
 unsafe impl StableHash for Path {}
-#[cfg(any(os = "linux", os = "macos"))]
 unsafe impl StableOrd for Path {}
 
 pub struct UnicodeError {

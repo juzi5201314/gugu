@@ -175,6 +175,7 @@ def main():
             ("uint_high_bit", 0),
             ("sum", 7),
             ("collections", 0),
+            ("path_keys", 0),
             ("formatting", 0),
             ("channel_negative_capacity", 1),
             ("channel_double_close", 1),

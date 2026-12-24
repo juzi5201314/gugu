@@ -77,14 +77,31 @@ fn casing(output: &mut String) {
         }
     }
     let mut fold = BTreeMap::new();
+    let mut simple_units = BTreeMap::new();
     for row in rows(&input("CaseFolding.txt")) {
+        let scalar = hex(row[0]);
         if matches!(row[1], "C" | "F") {
-            fold.insert(hex(row[0]), sequence(row[2]));
+            fold.insert(scalar, sequence(row[2]));
+        }
+        // Windows 路径键逐个 UTF-16 码元做默认简单折叠，不折叠代理项对。
+        if scalar < 0x1_0000 && matches!(row[1], "C" | "S") {
+            let mapped = sequence(row[2]);
+            assert_eq!(mapped.len(), 1);
+            assert!(char::from_u32(scalar).is_some());
+            assert!(mapped[0] < 0x1_0000 && char::from_u32(mapped[0]).is_some());
+            assert!(simple_units.insert(scalar, mapped[0]).is_none());
         }
     }
     mappings(output, "lower", lower);
     mappings(output, "upper", upper);
     mappings(output, "fold", fold);
+    let mut units = Vec::with_capacity(simple_units.len() * 6);
+    for (&scalar, &mapped) in &simple_units {
+        assert_eq!(simple_units.get(&mapped).copied().unwrap_or(mapped), mapped);
+        number(&mut units, scalar);
+        number(&mut units, mapped);
+    }
+    table(output, "simple_fold_units", &units);
 }
 
 fn ranges(output: &mut String, name: &str, input: &str, properties: &[&str]) {

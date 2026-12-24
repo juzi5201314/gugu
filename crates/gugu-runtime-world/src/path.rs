@@ -3,12 +3,14 @@
 //! Linux 只保存原始字节，Windows 只保存 UTF-16 code unit。非法 UTF-8 与 lone
 //! surrogate 都不会被提前替换。所有操作返回新值，不读取目录、不解析 `.` / `..`。
 
+use std::{collections::BTreeMap, sync::LazyLock};
+
 use super::hash::Hasher;
 use super::io::{self, IoError};
 use super::text::{utf8_decode, utf16_decode};
 
 /// 路径比较与分隔符规则所属的目标。
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum PathTarget {
     Linux,
     Windows,
@@ -21,7 +23,7 @@ pub struct UnicodeError {
 }
 
 /// 无损的原生字符串。Linux 填 `linux_bytes`，Windows 填 `units`。
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct OsString {
     units: Vec<u16>,
     linux_bytes: Option<Vec<u8>>,
@@ -29,7 +31,7 @@ pub struct OsString {
 }
 
 /// 不可变路径值。变换只产生新值。
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct PathValue {
     text: OsString,
 }
@@ -135,7 +137,7 @@ impl OsString {
         self.target
     }
 
-    /// 按原生序列做长度前缀馈送。Windows 喂 UTF-16LE 字节。
+    /// 按比较用的原生序列做长度前缀馈送。Windows 喂折叠后的 UTF-16LE 字节。
     pub fn feed(&self, hasher: &mut Hasher) {
         match self.target {
             PathTarget::Linux => {
@@ -144,7 +146,7 @@ impl OsString {
             PathTarget::Windows => {
                 let mut bytes = Vec::with_capacity(self.units.len().saturating_mul(2));
                 for unit in &self.units {
-                    bytes.extend_from_slice(&unit.to_le_bytes());
+                    bytes.extend_from_slice(&folded_unit(*unit).to_le_bytes());
                 }
                 hasher.write_bytes(&bytes);
             }
@@ -168,6 +170,14 @@ impl OsString {
     }
 }
 
+impl PartialEq for OsString {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl Eq for OsString {}
+
 impl PartialOrd for OsString {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp(other))
@@ -176,14 +186,20 @@ impl PartialOrd for OsString {
 
 impl Ord for OsString {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        debug_assert_eq!(self.target, other.target, "只比较同一目标的原生序列");
-        match self.target {
-            PathTarget::Linux => self
-                .linux_bytes
-                .as_deref()
-                .cmp(&other.linux_bytes.as_deref()),
-            PathTarget::Windows => folded_units(&self.units).cmp(&folded_units(&other.units)),
-        }
+        self.target
+            .cmp(&other.target)
+            .then_with(|| match self.target {
+                PathTarget::Linux => self
+                    .linux_bytes
+                    .as_deref()
+                    .cmp(&other.linux_bytes.as_deref()),
+                PathTarget::Windows => self
+                    .units
+                    .iter()
+                    .copied()
+                    .map(folded_unit)
+                    .cmp(other.units.iter().copied().map(folded_unit)),
+            })
     }
 }
 
@@ -555,17 +571,38 @@ fn concat_units(left: &[u16], right: &[u16]) -> Vec<u16> {
     units
 }
 
-fn folded_units(units: &[u16]) -> Vec<u16> {
+// 与 runtime-builder 使用同一固定 UCD 版本，而不是随宿主 Unicode 版本变化。
+static SIMPLE_FOLD_UNITS: LazyLock<BTreeMap<u16, u16>> = LazyLock::new(|| {
+    let mut units = BTreeMap::new();
+    for line in include_str!("../../gugu-frontend/resources/unicode/17.0.0/CaseFolding.txt").lines()
+    {
+        let fields: Vec<_> = line
+            .split('#')
+            .next()
+            .unwrap_or_default()
+            .split(';')
+            .map(str::trim)
+            .collect();
+        if fields.len() < 3 || !matches!(fields[1], "C" | "S") {
+            continue;
+        }
+        let Ok(unit) = u16::from_str_radix(fields[0], 16) else {
+            continue;
+        };
+        let mapped = u16::from_str_radix(fields[2], 16).expect("单个 BMP 码元");
+        assert!(!is_high_surrogate(unit) && !is_low_surrogate(unit));
+        assert!(!is_high_surrogate(mapped) && !is_low_surrogate(mapped));
+        assert!(units.insert(unit, mapped).is_none());
+    }
     units
-        .iter()
-        .map(|unit| {
-            if WINDOWS_SEPARATORS.contains(unit) {
-                u16::from(b'\\')
-            } else if (0x20..0x7F).contains(unit) {
-                u16::from((*unit as u8).to_ascii_lowercase())
-            } else {
-                *unit
-            }
-        })
-        .collect()
+});
+
+fn folded_unit(unit: u16) -> u16 {
+    if WINDOWS_SEPARATORS.contains(&unit) {
+        u16::from(b'\\')
+    } else if unit < 128 {
+        u16::from((unit as u8).to_ascii_lowercase())
+    } else {
+        SIMPLE_FOLD_UNITS.get(&unit).copied().unwrap_or(unit)
+    }
 }

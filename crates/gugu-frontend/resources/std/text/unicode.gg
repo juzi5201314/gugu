@@ -26,6 +26,24 @@ pub fn write_utf8_scalar(data: &[byte], start: int, code: uint, length: int) {
 fn read21(data: &[byte], offset: int) uint =
     uint(data[offset]) | (uint(data[offset + 1]) << 7) | (uint(data[offset + 2]) << 14)
 
+// 固定 Unicode 数据的默认简单折叠只为 Windows 路径键提供一对一码元映射。
+#[cfg(os = "windows")]
+pub fn simple_fold_unit(unit: uint) uint {
+    if unit < 128 { return if unit >= 65 && unit <= 90 { unit + 32 } else { unit } }
+    let data = bytes(tables.simple_fold_units())
+    let low = 0
+    let high = data.len() / 6
+    while low < high {
+        let middle = low + (high - low) / 2
+        let at = middle * 6
+        let source = read21(data, at)
+        if unit < source { high = middle }
+        else if unit > source { low = middle + 1 }
+        else { return read21(data, at + 3) }
+    }
+    unit
+}
+
 fn property(data: &[byte], scalar: uint) int {
     let low = 0
     let high = data.len() / 7

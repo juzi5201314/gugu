@@ -87,3 +87,69 @@ fn components_keep_empty_and_dot_segments() {
         .collect::<Vec<_>>();
     assert_eq!(text, ["a", "", ".", ".."]);
 }
+
+#[test]
+fn windows_equivalent_native_keys_share_equality_order_and_hash() {
+    let first = windows("C:/ÉΣẞ😀");
+    let second = windows(r"c:\éςß😀");
+    let a = first.as_os();
+    let b = second.as_os();
+    let mut ah = Hasher::new();
+    let mut bh = Hasher::new();
+    a.feed(&mut ah);
+    b.feed(&mut bh);
+    assert_eq!(a, b);
+    assert_eq!(first, second);
+    assert_eq!(a.cmp(&b), std::cmp::Ordering::Equal);
+    let mut expected = Hasher::new();
+    expected.write_bytes(&[99, 0, 58, 0, 92, 0, 233, 0, 195, 3, 223, 0, 61, 216, 0, 222]);
+    assert_eq!(ah.input(), expected.input());
+    assert_eq!(bh.input(), expected.input());
+    assert_eq!(a.to_string_lossy(), "C:/ÉΣẞ😀");
+    assert_eq!(b.to_string_lossy(), r"c:\éςß😀");
+}
+
+#[test]
+fn windows_keys_fold_only_one_bmp_unit_without_locale_or_path_resolution() {
+    for (a, b) in [("Σσς", "σσσ"), ("K", "k"), ("É", "é"), ("ẞ", "ß")] {
+        let a = windows(a).as_os();
+        let b = windows(b).as_os();
+        assert_eq!(a.cmp(&b), std::cmp::Ordering::Equal);
+        assert_eq!(a, b);
+    }
+    for (a, b) in [
+        ("ß", "SS"),
+        ("İ", "i"),
+        ("ı", "I"),
+        ("𐐀", "𐐨"),
+        ("\u{a7dd}", "\u{277}"),
+        ("é", "e\u{301}"),
+        ("a/b", "a//b"),
+        ("a/b", "a/./b"),
+        ("a/b", "a/../b"),
+        ("a/b", "a/b/"),
+    ] {
+        let a = windows(a).as_os();
+        let b = windows(b).as_os();
+        assert_ne!(a.cmp(&b), std::cmp::Ordering::Equal);
+        assert_ne!(a, b);
+    }
+}
+
+#[test]
+fn windows_key_order_is_lexicographic_utf16_not_utf8_or_scalar_order() {
+    for (a, b) in [
+        ("", "A"),
+        ("A", "a/"),
+        ("a/", "a/b"),
+        ("a/b", "B"),
+        ("B", "\u{d7ff}"),
+        ("\u{d7ff}", "\u{10000}"),
+        ("\u{10000}", "\u{10001}"),
+        ("\u{10001}", "\u{e000}"),
+    ] {
+        let a = windows(a).as_os();
+        let b = windows(b).as_os();
+        assert!(a < b && b > a, "{a:?}, {b:?}");
+    }
+}
