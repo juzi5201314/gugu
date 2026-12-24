@@ -187,6 +187,7 @@ def main():
             ("duration_keys", 0),
             ("option_slot", 0),
             ("option_iter", 0),
+            ("result_iter", 0),
             ("formatting", 0),
             ("channel_negative_capacity", 1),
             ("channel_double_close", 1),

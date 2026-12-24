@@ -101,6 +101,8 @@ trait Error {
 
 `Option[T]` 实现 `IntoIter`，其 `Item` 为 `T`、`Iter` 为 `std.iter.Once[T]`；`iter(self: &Self)` 同样返回 `Once[T]`。`None` 不产生元素，`Some(value)` 只产生一次 `value`，包括 `Some(None)` 中的内层 `None`。创建和复制游标遵循普通按值传递，不改变原 Option 槽，也不要求载荷额外的 trait。原槽后续 `take`、`replace` 或重新绑定不改变已有游标的外层变体；载荷内部的共享身份保持其普通语义。Option 自身不是 `Iter`，因此 `Option.take()` 仍是槽操作，`iter().take(n)` 是迭代适配器。
 
+`Result[T, E]` 同样实现 `IntoIter`，其 `Item` 为 `T`、`Iter` 为 `std.iter.Once[T]`；固有的 `iter(self: &Self)` 返回相同游标。显式迭代等价于先取 `ok()` 再遍历所得 Option，`Ok(value)` 产生一次 `value`（包括 `Ok(None)`），`Err(error)` 不产生元素。这不是隐式错误转换或 `?` 传播；原 Result 槽仍保留自己的变体和载荷，错误可由 `err()` 或匹配读取。创建和复制游标不要求 `T`、`E` 实现额外 trait，原槽重新绑定不改变已有游标；载荷内部共享身份遵守普通传值规则。Result 自身不是 `Iter`。
+
 若还要检查载荷，可用下面的固有方法。它们按值接收容器。谓词实参与普通调用一样求值；只有外层变体匹配时才调用一次谓词，不展开嵌套容器。
 
 | 接收者 | 方法 | 匹配的变体 | 不匹配时 |

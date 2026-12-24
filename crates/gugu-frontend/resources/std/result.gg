@@ -1,4 +1,9 @@
+use std.iter.{Once}
+
 impl[T, E] Result[T, E] {
+    /// 保存当前成功值，返回至多产生一项的游标；Err 返回空游标。
+    pub fn iter(self: &Self) Once[T] = (*self).into_iter()
+
     /// 返回 Ok 的值或已求值的默认值。
     pub fn unwrap_or(self: Self, fallback: T) T {
         match self { Ok(value) => value, Err(_) => fallback }

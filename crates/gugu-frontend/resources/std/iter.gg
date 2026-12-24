@@ -41,6 +41,12 @@ impl[T] IntoIter for Option[T] {
     fn into_iter(self: Self) Once[T] = Once[T] { pending: self }
 }
 
+impl[T, E] IntoIter for Result[T, E] {
+    type Item = T
+    type Iter = Once[T]
+    fn into_iter(self: Self) Once[T] = self.ok().into_iter()
+}
+
 struct Counter {}
 
 impl Iter for Counter {

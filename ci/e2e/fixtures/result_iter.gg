@@ -1,0 +1,128 @@
+//! Result 的显式迭代只产生成功值，错误仍保存在原 Result 中。
+use std.iter.{Once}
+use std.io.{println}
+use std.test.{assert}
+
+fn first[I: IntoIter](value: I) Option[I::Item] {
+    let cursor = value.into_iter()
+    cursor.next()
+}
+
+#[used]
+fn scalar_iter() bool {
+    let source: Result[int, string] = Ok(3)
+    let cursor: Once[int] = source.iter()
+    let copied = cursor
+    source = Err("after")
+    if cursor.next() != Some(3) || cursor.next() != None || copied.next() != Some(3) || copied.next() != None { return false }
+    let exhausted = cursor
+    if exhausted.next().is_some() || source.err() != Some("after") { return false }
+    let failed: Once[int] = source.iter()
+    if failed.next().is_some() || failed.next().is_some() || first(source).is_some() { return false }
+    source = Ok(8)
+    if failed.next().is_some() || first(source) != Some(8) { return false }
+    let ready: Result[int, string] = Ok(11)
+    let rejected: Result[int, string] = Err("missing")
+    let direct: Once[int] = ready.into_iter()
+    if direct.next() != Some(11) || direct.next().is_some() || ready != Ok(11) || first(rejected).is_some() { return false }
+    let total = 0
+    for value in ready { total += value }
+    for value in rejected { total += value }
+    if total != 11 || ready != Ok(11) || rejected.err() != Some("missing") { return false }
+    let limited = ready.iter().take(1)
+    limited.next() == Some(11) && limited.next().is_none() && ready.ok() == Some(11)
+}
+
+#[used]
+fn nested_iter() bool {
+    let present: Result[Option[int], Option[int]] = Ok(None)
+    let absent: Result[Option[int], Option[int]] = Err(None)
+    let cursor: Once[Option[int]] = present.iter()
+    if cursor.next() != Some(None) || cursor.next() != None || first(present) != Some(None) { return false }
+    if first(absent).is_some() || absent.err() != Some(None) { return false }
+    let count = 0
+    for item in present {
+        if item.is_some() { return false }
+        count += 1
+    }
+    for item in absent { _ = item; return false }
+    let unit: Result[(), string] = Ok(())
+    let unit_cursor = unit.into_iter()
+    count == 1 && present == Ok(None) && absent == Err(None) && unit_cursor.next().is_some() && unit_cursor.next().is_none()
+}
+
+struct Plain { number: int }
+struct Failure { code: int }
+struct Tracked { number: int, clones: &int }
+impl Clone for Tracked {
+    fn clone(self: &Self) Self {
+        *self.clones += 1
+        Self { number: -self.number, clones: self.clones }
+    }
+}
+
+fn snapshot[T, E](value: &Result[T, E]) Once[T] = value.iter()
+
+#[used]
+fn payload_iter() bool {
+    let source: Result[Plain, Failure] = Ok(Plain { number: 4 })
+    let cursor = snapshot(&source)
+    let copied = cursor
+    source = Err(Failure { code: 19 })
+    let failed = snapshot(&source)
+    let Some(old) = cursor.next() else { return false }
+    let Some(other) = copied.next() else { return false }
+    let Some(error) = source.err() else { return false }
+    if old.number != 4 || other.number != 4 || error.code != 19 || failed.next().is_some() || cursor.next().is_some() || copied.next().is_some() { return false }
+    source = Ok(Plain { number: 9 })
+    if failed.next().is_some() { return false }
+    let Some(live) = first(source) else { return false }
+    if live.number != 9 { return false }
+
+    let clones = 0
+    let tracked: Result[Tracked, Tracked] = Ok(Tracked { number: 17, clones: &clones })
+    let iterator = snapshot(&tracked)
+    let Some(tracked_item) = iterator.next() else { return false }
+    let error_source: Result[Tracked, Tracked] = Err(Tracked { number: 23, clones: &clones })
+    let empty = error_source.into_iter()
+    let Some(original_error) = error_source.err() else { return false }
+    if tracked_item.number != 17 || original_error.number != 23 || clones != 0 || iterator.next().is_some() || empty.next().is_some() { return false }
+
+    let shared = Vec[int]::new()
+    shared.push(31)
+    let wrapper: Result[Vec[int], string] = Ok(shared)
+    let handle = wrapper.iter()
+    let handle_copy = handle
+    wrapper = Err("kept")
+    shared.push(37)
+    let Some(taken) = handle.next() else { return false }
+    taken.push(41)
+    let Some(saved) = handle_copy.next() else { return false }
+    shared.len() == 3 && saved.get(2) == Some(41) && wrapper.err() == Some("kept") && handle.next().is_none() && handle_copy.next().is_none()
+}
+
+#[used]
+fn adapter_iter() bool {
+    let rows = Vec[Result[Option[int], int]]::new()
+    rows.push(Ok(Some(5)))
+    rows.push(Err(11))
+    rows.push(Ok(None))
+    rows.push(Ok(Some(7)))
+    let calls = 0
+    let cursor = rows.iter().flat_map(fn(value: Result[Option[int], int]) Once[Option[int]] {
+        calls += 1
+        value.iter()
+    })
+    if calls != 0 || cursor.next() != Some(Some(5)) || calls != 1 { return false }
+    if cursor.next() != Some(None) || calls != 3 { return false }
+    if cursor.next() != Some(Some(7)) || calls != 4 { return false }
+    cursor.next() == None && cursor.next() == None && calls == 4 && rows.len() == 4 && rows.get(1) == Some(Err(11))
+}
+
+fn main() {
+    assert(scalar_iter())
+    assert(nested_iter())
+    assert(payload_iter())
+    assert(adapter_iter())
+    println("result iter ok")
+}

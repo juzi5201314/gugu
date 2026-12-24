@@ -192,7 +192,7 @@ fn option_slot_a64() {
     check_option_slots(TargetName::Aarch64Linux);
 }
 
-fn compile_option_iterator_probe(source: &str) -> super::Compilation {
+fn compile_iterator_probe(source: &str) -> super::Compilation {
     Compiler::shared().compile_sema_for_test(CompileRequest::single_file(
         "main.gg",
         source,
@@ -202,7 +202,7 @@ fn compile_option_iterator_probe(source: &str) -> super::Compilation {
 
 #[test]
 fn option_iter_returns_existing_once_cursor() {
-    let compiled = compile_option_iterator_probe(
+    let compiled = compile_iterator_probe(
         "use std.iter.{Once}\nfn main() { let source = Some(1); let cursor: Once[int] = source.iter(); _ = cursor }",
     );
     assert!(
@@ -214,7 +214,7 @@ fn option_iter_returns_existing_once_cursor() {
 
 #[test]
 fn option_into_iter_supports_direct_for() {
-    let compiled = compile_option_iterator_probe(
+    let compiled = compile_iterator_probe(
         "fn main() { let source = Some(1); for value in source { _ = value } }",
     );
     assert!(
@@ -226,7 +226,7 @@ fn option_into_iter_supports_direct_for() {
 
 #[test]
 fn option_iter_keeps_the_value_distinct_from_its_cursor() {
-    let compiled = compile_option_iterator_probe(
+    let compiled = compile_iterator_probe(
         "fn require[T: Iter](value: &T) {}\nfn main() { let source = Some(1); require(&source) }",
     );
     assert!(!compiled.is_success());
@@ -241,12 +241,9 @@ fn option_iter_keeps_the_value_distinct_from_its_cursor() {
     );
 }
 
-fn check_option_iterators(target: TargetName) {
-    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
-        "main.gg",
-        include_str!("../../../../ci/e2e/fixtures/option_iter.gg"),
-        target,
-    ));
+fn check_value_iterators(source: &str, target: TargetName) {
+    let compiled =
+        Compiler::shared().compile_to_lir(CompileRequest::single_file("main.gg", source, target));
     assert!(
         compiled.is_success()
             && compiled
@@ -271,12 +268,75 @@ fn check_option_iterators(target: TargetName) {
 
 #[test]
 fn option_iter_x64() {
-    check_option_iterators(TargetName::X86_64Linux);
+    check_value_iterators(
+        include_str!("../../../../ci/e2e/fixtures/option_iter.gg"),
+        TargetName::X86_64Linux,
+    );
 }
 
 #[test]
 fn option_iter_a64() {
-    check_option_iterators(TargetName::Aarch64Linux);
+    check_value_iterators(
+        include_str!("../../../../ci/e2e/fixtures/option_iter.gg"),
+        TargetName::Aarch64Linux,
+    );
+}
+
+#[test]
+fn result_iter_returns_existing_once_cursor() {
+    let compiled = compile_iterator_probe(
+        "use std.iter.{Once}\nfn main() { let source: Result[int, string] = Ok(1); let cursor: Once[int] = source.iter(); _ = cursor }",
+    );
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+}
+
+#[test]
+fn result_into_iter_supports_direct_for() {
+    let compiled = compile_iterator_probe(
+        "fn main() { let source: Result[int, string] = Ok(1); for value in source { _ = value } }",
+    );
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+}
+
+#[test]
+fn result_iter_keeps_the_value_distinct_from_its_cursor() {
+    let compiled = compile_iterator_probe(
+        "fn require[T: Iter](value: &T) {}\nfn main() { let source: Result[int, string] = Ok(1); require(&source) }",
+    );
+    assert!(!compiled.is_success());
+    assert!(
+        compiled.diagnostics().items().iter().any(|diagnostic| {
+            diagnostic.code() == crate::DiagnosticCode::InvalidType
+                && diagnostic.message().contains("Result[int, string]")
+                && diagnostic.message().contains("trait Iter")
+        }),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+}
+
+#[test]
+fn result_iter_x64() {
+    check_value_iterators(
+        include_str!("../../../../ci/e2e/fixtures/result_iter.gg"),
+        TargetName::X86_64Linux,
+    );
+}
+
+#[test]
+fn result_iter_a64() {
+    check_value_iterators(
+        include_str!("../../../../ci/e2e/fixtures/result_iter.gg"),
+        TargetName::Aarch64Linux,
+    );
 }
 
 #[test]

@@ -90,6 +90,8 @@ trait Iter {
 
 `Option[T]` 实现 `IntoIter` 而不是 `Iter`；`into_iter()` 和固有的 `iter()` 均复用 `Once[T]` 游标，保存当前外层可选值的语义副本。`None` 立即耗尽，`Some(value)` 只产生一次 `value`；复制游标各自推进，原 Option 槽不会因为直接 `for` 遍历而被清空。`Some(None)` 仍产生一个实际元素。可在所得游标上使用 `IterExt`，不要求载荷实现额外接口。
 
+`Result[T, E]` 也实现 `IntoIter` 而不是 `Iter`。通过 `into_iter()`、`iter()` 或直接 `for` 显式遍历时，复用 `Once[T]` 保存 `ok()` 得到的可选成功值，`Ok(value)` 至多产生一次该值，`Err(error)` 立即耗尽；`Ok(None)` 仍为实际元素。此操作不传播错误、不修改原 Result 槽，也不要求成功值或错误载荷实现额外接口。
+
 `std.iter.IterExt[T]` 为所有 `Iter::Item = T` 的迭代器提供以下方法，用户自定义迭代器也自动获得这些方法。适配和消费从当前游标开始，按值传入迭代器，不改变原迭代器的值游标；底层共享状态仍遵守该迭代器自身的语义。
 
 - `map(fn(T) U)` 与 `filter(fn(T) bool)` 返回同时实现 `Iter` 和 `IntoIter` 的惰性适配器；创建时不调用回调，不提前遍历。
