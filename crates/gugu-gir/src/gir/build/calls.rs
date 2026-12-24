@@ -91,7 +91,7 @@ impl Builder<'_> {
         let end = fixed
             .checked_add(count)
             .filter(|&end| end <= args.len())
-            .ok_or_else(&invalid)?;
+            .ok_or_else(invalid)?;
         // 只打包源码尾部；#[track_caller] 的隐藏位置实参保留在包之后。
         let operands = args.drain(fixed..end).collect();
         let is_array = matches!(kind, AggregateKind::Array(_));
