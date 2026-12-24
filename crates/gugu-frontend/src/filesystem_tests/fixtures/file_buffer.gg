@@ -1,0 +1,23 @@
+use std.fs.{File}
+use std.io as io
+use std.sync.{CancelToken}
+use std.text.{ByteBuffer, Bytes}
+
+// expected: 成功字节数，或 -1 PermissionDenied / -2 Cancelled / -3 Closed。
+#[used]
+fn read_buffer(file: &File, token: &CancelToken, limit: int, cancellable: bool, expected: int) bool {
+    let output = ByteBuffer::new()
+    output.push(byte(33))
+    let snapshot = output.freeze()
+    let result = if cancellable { file.read_buffer_cancel(&output, limit, token) }
+                 else { file.read_buffer(&output, limit) }
+    let correct = match result {
+        Ok(count) => expected >= 0 && count == expected && output.freeze() == Bytes::from_string("!abc").slice(0..count + 1),
+        Err(io.Error::PermissionDenied) => expected == -1 && output.freeze() == snapshot,
+        Err(io.Error::Cancelled) => expected == -2 && output.freeze() == snapshot,
+        Err(io.Error::Closed) => expected == -3 && output.freeze() == snapshot,
+        _ => false,
+    }
+    correct && snapshot == Bytes::from_string("!")
+}
+fn main() {}

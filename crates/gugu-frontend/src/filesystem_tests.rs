@@ -23,6 +23,7 @@ mod docs_examples;
 mod duration;
 mod dyn_erasure;
 mod enum_discriminants;
+mod file_buffer;
 mod float_arithmetic;
 mod float_formatting;
 mod for_continue;

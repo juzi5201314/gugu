@@ -134,6 +134,8 @@ pub fn open(path: Path, options: OpenOptions) Result[File, Error] {
     let handle = path_call(0, path, bits, 438)?
     Ok(File { cell: create(handle, 1) })
 }
+fn read_capacity(limit: int) int = if limit > 65536 { 65536 } else { limit }
+
 impl File {
     pub fn close(self: &Self) Result[(), Error] {
         let error = close(&self.cell)
@@ -172,7 +174,7 @@ impl File {
         let handle = begin(&self.cell)
         if handle == ~uint(0) { return Err(Error::Closed) }
         defer { end(&self.cell) }
-        let capacity = if destination.len() > 65536 { 65536 } else { destination.len() }
+        let capacity = read_capacity(destination.len())
         let raw = raw_allocate(uint(capacity) + 1)
         defer { raw_free(raw, uint(capacity) + 1) }
         let result = call_cancel(2, handle, raw, uint(capacity), 0, 0, 0, cancel)
@@ -181,6 +183,13 @@ impl File {
             for index in 0..int(result.value) { destination[index] = unsafe { std.ptr.read_unaligned[byte](std.mem.transmute[uint, *byte](raw + uint(index))) } }
         }
         Ok(int(checked(result)?))
+    }
+    fn read_buffer_inner(self: &Self, destination: &ByteBuffer, limit: int, cancel: uint) Result[int, Error] {
+        if limit < 0 { panic("negative read limit") }
+        let data = unsafe { alloc_bytes(read_capacity(limit)) }
+        let count = self.read_inner(data, cancel)?
+        destination.extend(unsafe { Bytes::from_owned(data[..count]) })
+        Ok(count)
     }
     fn write_inner(self: &Self, source: Bytes, cancel: uint) Result[int, Error] {
         let handle = begin(&self.cell)
@@ -197,20 +206,8 @@ impl File {
 impl Read for File {
     fn read(self: &Self, destination: &[byte]) Result[int, Error] = self.read_inner(destination, 0)
     fn read_cancel(self: &Self, destination: &[byte], cancel: &CancelToken) Result[int, Error] = self.read_inner(destination, unsafe { cancel.raw_control() })
-    fn read_buffer(self: &Self, destination: &ByteBuffer, limit: int) Result[int, Error] {
-        if limit < 0 { panic("negative read limit") }
-        let data = unsafe { alloc_bytes(limit) }
-        let count = self.read(data)?
-        destination.extend(unsafe { Bytes::from_owned(data[..count]) })
-        Ok(count)
-    }
-    fn read_buffer_cancel(self: &Self, destination: &ByteBuffer, limit: int, cancel: &CancelToken) Result[int, Error] {
-        if limit < 0 { panic("negative read limit") }
-        let data = unsafe { alloc_bytes(limit) }
-        let count = self.read_cancel(data, cancel)?
-        destination.extend(unsafe { Bytes::from_owned(data[..count]) })
-        Ok(count)
-    }
+    fn read_buffer(self: &Self, destination: &ByteBuffer, limit: int) Result[int, Error] = self.read_buffer_inner(destination, limit, 0)
+    fn read_buffer_cancel(self: &Self, destination: &ByteBuffer, limit: int, cancel: &CancelToken) Result[int, Error] = self.read_buffer_inner(destination, limit, unsafe { cancel.raw_control() })
 }
 impl Write for File {
     fn write(self: &Self, source: Bytes) Result[int, Error] = self.write_inner(source, 0)
