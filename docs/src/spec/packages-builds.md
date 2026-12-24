@@ -313,6 +313,7 @@ workspace 使用根目录的一个 `gugu.lock`。普通解析命令采用 Cargo 
 节点按 package ID 排序。同一节点的依赖边按域（normal、test、build）、alias、被依赖的 package ID 稳定排序；排序键相同时保留边的原有相对顺序。节点的三个 feature 域都要编码，缺失的域写为空列表，各域中的 feature 名称排序并去重。依赖边记录的 feature 请求不应用节点 feature 域的排序和去重规则。
 
 锁不记录编译器版本、宿主绝对路径、workspace path 内容哈希、构建缓存位置或 strip 状态。Path source 写 workspace 相对规范路径；移出 workspace 的 path 写相对当前 package 的规范路径，不能写机器绝对路径。
+从真实规范化路径生成 path source 时，实际写入锁文件的目标路径分量必须是 UTF-8。不可编码的分量须报告依赖解析错误，不能删除、替换或折叠成另一条路径；共有祖先及生成 `..` 所替代的宿主目录名不进入锁文本，因此这一限制不影响可以无损表示的相对路径。
 
 锁内容与清单、package checksum、Git tree 或 package 自身清单不一致时是解析错误。工具不能在 `--locked` 下悄悄改正。
 锁边的 `target` 条件在读取与写入锁图时均按清单的 `cfg(...)` 语法和允许的键校验；非法条件须报告所属 package、依赖别名与原因，不能等到从锁图恢复候选声明时才失败。合法条件文本保持原样；校验失败不替换现有锁文件。

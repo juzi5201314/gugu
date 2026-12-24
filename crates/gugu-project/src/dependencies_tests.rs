@@ -739,6 +739,98 @@ fn resolves_path_registry_alias_features_and_domains_deterministically() {
     );
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn path_dependency_rejects_unrepresentable_canonical_source_instead_of_decoy() {
+    use std::{
+        ffi::OsString,
+        os::unix::{ffi::OsStringExt, fs::symlink},
+    };
+
+    let root = TempDir::new().unwrap();
+    let app = package(
+        &root,
+        "app",
+        "[package]\nname = 'app'\n[dependencies]\ncore = { path = '../dep-link' }\n",
+        &[("src/lib.gg", "")],
+    );
+    package(
+        &root,
+        "staging/core",
+        "[package]\nname = 'core'\nversion = '1.0.0'\n",
+        &[("src/lib.gg", "")],
+    );
+    let invalid = root.path().join(OsString::from_vec(b"bad\xff".to_vec()));
+    std::fs::rename(root.path().join("staging"), &invalid).unwrap();
+    symlink(invalid.join("core"), root.path().join("dep-link")).unwrap();
+    // 丢失 bad\xff 分量的锁路径 ../core 恰好指向另一个版本的真实 package。
+    package(
+        &root,
+        "core",
+        "[package]\nname = 'core'\nversion = '9.0.0'\n",
+        &[("src/lib.gg", "")],
+    );
+    let project = Project::discover(app).unwrap();
+    let specs = project.dependency_specs();
+    let resolution = project.resolve_dependencies(ResolveOptions::default());
+    for error in [specs.as_ref().err(), resolution.as_ref().err()] {
+        assert!(
+            matches!(error, Some(crate::ProjectError::DependencyResolution { package, message })
+            if package == "core" && message.contains("path source") && message.contains("UTF-8")),
+            "不可表示的真实路径不得产生指向诱饵的锁身份：specs={specs:?}, resolution={resolution:?}"
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn path_dependency_keeps_valid_relative_identity_under_shared_non_utf8_root() {
+    use std::{
+        ffi::OsString,
+        os::unix::{ffi::OsStringExt, fs::symlink},
+    };
+
+    let root = TempDir::new().unwrap();
+    package(
+        &root,
+        "staging/app",
+        "[package]\nname = 'app'\n[dependencies]\ncore = { path = '../dep-link' }\n",
+        &[("src/lib.gg", "")],
+    );
+    package(
+        &root,
+        "staging/core",
+        "[package]\nname = 'core'\nversion = '1.0.0'\n",
+        &[("src/lib.gg", "")],
+    );
+    symlink("core", root.path().join("staging/dep-link")).unwrap();
+    let shared = root.path().join(OsString::from_vec(b"shared\xff".to_vec()));
+    std::fs::rename(root.path().join("staging"), &shared).unwrap();
+    let project = Project::discover(shared.join("app")).unwrap();
+    assert_eq!(project.dependency_specs().unwrap().len(), 1);
+    let graph = project
+        .resolve_dependencies(ResolveOptions::default())
+        .unwrap();
+    assert_eq!(graph.packages.len(), 2);
+    for (name, expected) in [("app", "."), ("core", "../core")] {
+        let package = graph.packages.iter().find(|p| p.id.name() == name).unwrap();
+        assert_eq!(
+            package.id.source(),
+            &PackageSource::Path {
+                path: expected.into()
+            }
+        );
+    }
+    let serialized = graph.to_toml().unwrap();
+    assert_eq!(
+        LockGraph::from_toml(&serialized)
+            .unwrap()
+            .to_toml()
+            .unwrap(),
+        serialized
+    );
+}
+
 #[test]
 fn optional_dependency_alias_is_a_selectable_feature_until_hidden() {
     let root = TempDir::new().unwrap();

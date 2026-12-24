@@ -25,13 +25,17 @@ pub(super) fn package_metadata(
     let raw = manifest::read_manifest(package.manifest())?;
     let version = Version::parse(package.version())
         .map_err(|message| invalid_manifest(package.manifest(), message))?;
-    let id = PackageId::new(
-        package.package_name(),
-        version,
-        PackageSource::Path {
-            path: relative_path(workspace_root, package.root()),
-        },
-    );
+    let name = package.package_name();
+    let path = relative_path(workspace_root, package.root()).ok_or_else(|| {
+        dependency_error(
+            &name,
+            format!(
+                "path source `{}` 的规范相对路径包含非 UTF-8 分量",
+                package.root().display()
+            ),
+        )
+    })?;
+    let id = PackageId::new(name, version, PackageSource::Path { path });
     parse_manifest_metadata(package.manifest(), &raw, id, workspace_dependencies)
 }
 
@@ -597,7 +601,7 @@ pub(super) fn canonical_path(
     })
 }
 
-fn relative_path(root: &Path, path: &Path) -> String {
+fn relative_path(root: &Path, path: &Path) -> Option<String> {
     let root = root.components().collect::<Vec<_>>();
     let path = path.components().collect::<Vec<_>>();
     let common = root
@@ -607,16 +611,41 @@ fn relative_path(root: &Path, path: &Path) -> String {
         .count();
     let mut result = Vec::new();
     result.extend(std::iter::repeat_n("..", root.len() - common));
-    result.extend(
-        path[common..]
-            .iter()
-            .filter_map(|component| component.as_os_str().to_str()),
-    );
-    if result.is_empty() {
+    // 只有实际写入锁文件的目标后缀必须可编码；共有祖先与替换成 `..`
+    // 的起点分量可以是任意宿主文件名。绝不能丢失不可编码的目标分量。
+    for component in &path[common..] {
+        result.push(component.as_os_str().to_str()?);
+    }
+    Some(if result.is_empty() {
         ".".to_owned()
     } else {
         result.join("/")
-    }
+    })
+}
+
+#[cfg(unix)]
+#[test]
+fn relative_path_only_requires_utf8_for_emitted_target_suffix() {
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+
+    let shared = Path::new("/workspace").join(OsString::from_vec(b"bad\xff".to_vec()));
+    let app = shared.join("app");
+    let core = shared.join("core");
+    assert_eq!(relative_path(&app, &app).as_deref(), Some("."));
+    assert_eq!(relative_path(&app, &core).as_deref(), Some("../core"));
+    assert_eq!(
+        relative_path(&app, Path::new("/workspace/core")).as_deref(),
+        Some("../../core")
+    );
+    assert_eq!(relative_path(Path::new("/workspace/app"), &core), None);
+    assert_eq!(
+        relative_path(
+            Path::new("/workspace/app"),
+            Path::new("/workspace/文档/core")
+        )
+        .as_deref(),
+        Some("../文档/core")
+    );
 }
 
 pub(super) fn dependency_error(package: &str, message: impl Into<String>) -> ProjectError {
