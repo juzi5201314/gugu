@@ -1,6 +1,100 @@
 use super::{CompileRequest, Compiler, TargetName, harness::Harness};
 use crate::lir::body::{CallTarget, RuntimeCall};
 
+fn check_slot_function(function: &str, call: &str) {
+    let source = format!("use std.mem.{{{function}}}\nfn main() {{ {call} }}");
+    let compiled = Compiler::shared().compile_sema_for_test(CompileRequest::single_file(
+        "main.gg",
+        source,
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+}
+
+#[test]
+fn memory_slot_swap_exists_without_trait_bounds() {
+    check_slot_function("swap", "let left = 1; let right = 2; swap(&left, &right)");
+}
+
+#[test]
+fn memory_slot_replace_exists_without_trait_bounds() {
+    check_slot_function("replace", "let value = 1; _ = replace(&value, 2)");
+}
+
+#[test]
+fn memory_slot_take_exists_for_default_values() {
+    check_slot_function("take", "let value = 1; _ = take(&value)");
+}
+
+#[test]
+fn memory_slot_take_requires_default() {
+    let source = "use std.mem.{take}\nstruct Missing { number: int }\nfn main() { let value = Missing { number: 1 }; _ = take(&value) }";
+    let compiled = Compiler::shared().compile_sema_for_test(CompileRequest::single_file(
+        "main.gg",
+        source,
+        TargetName::X86_64Linux,
+    ));
+    assert!(!compiled.is_success());
+    assert!(
+        compiled.diagnostics().items().iter().any(|diagnostic| {
+            diagnostic.code() == crate::DiagnosticCode::InvalidType
+                && diagnostic
+                    .message()
+                    .contains("Missing 不满足 trait Default")
+        }),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+}
+
+fn check_memory_slots(target: TargetName) {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("../../../../ci/e2e/fixtures/memory_slots.gg"),
+        target,
+    ));
+    assert!(
+        compiled.is_success()
+            && compiled
+                .diagnostics()
+                .items()
+                .iter()
+                .all(|diagnostic| { diagnostic.severity() != crate::Severity::Warning }),
+        "{target}: {:?}",
+        compiled.diagnostics().items()
+    );
+    let mut harness = Harness::new(&compiled);
+    let mut memory = vec![0; 262144];
+    for entry in [
+        "scalar_slots",
+        "argument_order",
+        "ordinary_payloads",
+        "cow_slots",
+        "default_order",
+    ] {
+        harness.reset_for_next_call(&mut memory);
+        assert_eq!(
+            harness.invoke("main.gg", entry, &[], &mut memory),
+            [1],
+            "{target}: {entry}"
+        );
+    }
+}
+
+#[test]
+fn memory_slot_values_x64() {
+    check_memory_slots(TargetName::X86_64Linux);
+}
+
+#[test]
+fn memory_slot_values_a64() {
+    check_memory_slots(TargetName::Aarch64Linux);
+}
+
 #[test]
 fn imported_embed_file_folds_constants_statics_and_tracks_content() {
     embed_file_updates(

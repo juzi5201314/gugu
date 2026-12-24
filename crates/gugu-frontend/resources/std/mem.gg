@@ -1,6 +1,26 @@
 use std.runtime.pinning.{pin_prepare, pin_acquire, pin_release}
 use std.runtime.heap.{gc_arena_local_reset, gc_arena_local_destroy, gc_arena_shared_reset, gc_arena_shared_destroy}
 
+/// 交换两个槽的值，遵守普通赋值的复制、COW 与资源租约语义。
+pub fn swap[T](left: &T, right: &T) {
+    let saved = *left
+    *left = *right
+    *right = saved
+}
+
+/// 写入新值并返回原槽的语义副本，不要求 Clone。
+pub fn replace[T](slot: &T, value: T) T {
+    let previous = *slot
+    *slot = value
+    previous
+}
+
+/// 先构造一次默认值，再替换原槽并返回旧值。
+pub fn take[T: Default](slot: &T) T {
+    let value: T = Default::default()
+    replace(slot, value)
+}
+
 impl Default for () { fn default() Self = () }
 impl Default for bool { fn default() Self = false }
 impl Default for char { fn default() Self = '\0' }

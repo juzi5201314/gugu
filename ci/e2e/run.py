@@ -189,6 +189,7 @@ def main():
             ("option_iter", 0),
             ("result_iter", 0),
             ("bitset_traits", 0),
+            ("memory_slots", 0),
             ("formatting", 0),
             ("channel_negative_capacity", 1),
             ("channel_double_close", 1),

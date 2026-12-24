@@ -1,0 +1,155 @@
+//! 安全槽操作采用普通值传递，不调用 Clone，也不改变句柄的值类别。
+use std.mem.{swap, replace, take}
+use std.text.{ByteBuffer, Bytes}
+use std.io.{println}
+use std.test.{assert}
+
+fn swap_at[T](left: &T, right: &T) { swap(left, right) }
+fn replace_at[T](slot: &T, value: T) T = replace(slot, value)
+fn take_at[T: Default](slot: &T) T = take(slot)
+
+#[used]
+fn scalar_slots() bool {
+    let left = 3
+    let right = 7
+    let alias = &left
+    swap_at(alias, &right)
+    if *alias != 7 || right != 3 { return false }
+    swap(alias, &left)
+    if left != 7 || replace_at(alias, 11) != 7 || left != 11 { return false }
+    if take_at(alias) != 11 || take(&left) != 0 || left != 0 { return false }
+    let values = [13, 17]
+    let pair = (19, 23)
+    let cell = &values[1]
+    swap(&pair.0, cell)
+    if pair.0 != 17 || values[1] != 19 || values[0] != 13 || pair.1 != 23 { return false }
+    if replace(&pair.1, 29) != 23 || take(cell) != 19 || pair.1 != 29 || values[1] != 0 { return false }
+    let unit = ()
+    swap(&unit, &unit)
+    _ = replace(&unit, ())
+    _ = take(&unit)
+    true
+}
+
+fn left_arg(slot: &int, order: &int) &int {
+    *order = *order * 10 + 1
+    slot
+}
+
+#[used]
+fn argument_order() bool {
+    let left = 1
+    let right = 2
+    let order = 0
+    let right_arg = fn() &int {
+        order = order * 10 + 2
+        left = 7
+        &right
+    }
+    swap(left_arg(&left, &order), right_arg())
+    if order != 12 || left != 2 || right != 7 { return false }
+    order = 0
+    let value_arg = fn() int {
+        order = order * 10 + 2
+        left = 11
+        13
+    }
+    replace(left_arg(&left, &order), value_arg()) == 11 && left == 13 && right == 7 && order == 12
+}
+
+struct Plain { number: int }
+struct Tracked { number: int, clones: &int }
+impl Clone for Tracked {
+    fn clone(self: &Self) Self {
+        *self.clones += 1
+        Self { number: -self.number, clones: self.clones }
+    }
+}
+
+#[used]
+fn ordinary_payloads() bool {
+    let first = Plain { number: 17 }
+    let second = Plain { number: 19 }
+    swap_at(&first, &second)
+    let previous = replace_at(&first, Plain { number: 23 })
+    if previous.number != 19 || first.number != 23 || second.number != 17 { return false }
+    let nested: Option[Option[int]] = Some(None)
+    if take(&nested) != Some(None) || nested.is_some() { return false }
+    let clones = 0
+    let tracked = Tracked { number: 29, clones: &clones }
+    let other = Tracked { number: 31, clones: &clones }
+    swap(&tracked, &other)
+    let old = replace(&tracked, Tracked { number: 37, clones: &clones })
+    if old.number != 31 || tracked.number != 37 || other.number != 29 || clones != 0 { return false }
+    let left = Vec[int]::new()
+    left.push(41)
+    let right = Vec[int]::new()
+    right.push(43)
+    let a = left
+    let b = right
+    swap(&a, &b)
+    a.push(47)
+    if right.len() != 2 || left.len() != 1 || b.get(0) != Some(41) { return false }
+    let taken = take(&a)
+    a.push(53)
+    if taken.get(1) != Some(47) || right.len() != 2 || a.get(0) != Some(53) || a.len() != 1 { return false }
+    let saved = replace(&b, a)
+    saved.push(59)
+    b.push(61)
+    left.get(1) == Some(59) && a.get(1) == Some(61) && right.len() == 2
+}
+
+#[used]
+fn cow_slots() bool {
+    let left = "一二三四五六七八九十茶"
+    let right = "咖啡"
+    let original = left
+    swap(&left, &right)
+    right.push('叶')
+    let previous = replace(&left, "橘子")
+    if original != "一二三四五六七八九十茶" || right != "一二三四五六七八九十茶叶" || previous != "咖啡" || take(&left) != "橘子" || left != "" { return false }
+    let a = ByteBuffer::with_capacity(16)
+    a.extend(Bytes::from_string("茶"))
+    let b = ByteBuffer::with_capacity(16)
+    b.extend(Bytes::from_string("橘"))
+    let a_copy = a
+    let b_copy = b
+    swap(&a, &b)
+    a.extend(Bytes::from_string("子"))
+    b.extend(Bytes::from_string("叶"))
+    let result = replace(&a, b)
+    a.extend(Bytes::from_string("!"))
+    result.freeze() == Bytes::from_string("橘子") && a.freeze() == Bytes::from_string("茶叶!") &&
+        b.freeze() == Bytes::from_string("茶叶") && a_copy.freeze() == Bytes::from_string("茶") && b_copy.freeze() == Bytes::from_string("橘")
+}
+
+struct Ticket { number: int }
+static LIVE: Ticket = Ticket { number: 9 }
+static CALLS: int = 0
+impl Default for Ticket {
+    fn default() Self {
+        CALLS += 1
+        LIVE.number = 70 + CALLS
+        Ticket { number: 100 + CALLS }
+    }
+}
+
+#[used]
+fn default_order() bool {
+    LIVE = Ticket { number: 9 }
+    CALLS = 0
+    let alias = &LIVE
+    let first = take_at(alias)
+    if first.number != 71 || LIVE.number != 101 || CALLS != 1 { return false }
+    let second = take(alias)
+    second.number == 72 && LIVE.number == 102 && first.number == 71 && CALLS == 2
+}
+
+fn main() {
+    assert(scalar_slots())
+    assert(argument_order())
+    assert(ordinary_payloads())
+    assert(cow_slots())
+    assert(default_order())
+    println("memory slots ok")
+}

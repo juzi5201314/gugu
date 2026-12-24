@@ -64,6 +64,12 @@ Read Write HashMap HashSet Path Duration
 
 `Seek`、`BufRead`、`File`、socket、进程类型、其它集合和其它标准库项必须显式 `use`。Prelude 是封闭兼容面；标准库新增公开类型不会自动进入 Prelude。预导入名保留给 `std` 自己的定义：只有工具链随 compiler 注入的内建源单元可以声明它们（例如 `std.collections` 声明 `HashMap` 与 `HashSet`），用户源码声明同名项仍是 `E0031`。
 
+## 普通槽操作
+
+`std.mem` 提供 `swap[T](left: &T, right: &T)`、`replace[T](slot: &T, value: T) T` 和 `take[T: Default](slot: &T) T`，不加入 Prelude。`swap` 保存左槽的语义副本，再依次将右槽的值写入左槽、将保存值写入右槽；两引用指向同一槽时值不变。`replace` 在实参求值完成后读取原槽，写入新值并返回原值的语义副本。`take` 先调用一次 `T` 的 `Default` 构造新值，再执行 `replace`；默认构造通过别名造成的槽变更会反映在随后读取的原值中。若默认构造 panic，本函数不继续替换原槽，但不撤销构造器自身的副作用。
+
+这些操作不要求 `Clone`，不引入 move、原子交换、原始内存重解释或额外所有权规则，并遵守[值、句柄与传递](passing.md)的普通赋值语义。
+
 ## 按全序选择两个值
 
 `std.cmp` 提供 `min[T: Ord](left: T, right: T) T`、`max[T: Ord](left: T, right: T) T` 和 `min_max[T: Ord](left: T, right: T) (T, T)`。三者都只比较一次，不要求 `Clone` 或 `StableOrd`，不加入 Prelude。
