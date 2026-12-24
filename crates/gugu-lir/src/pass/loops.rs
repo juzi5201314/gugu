@@ -124,8 +124,19 @@ pub(super) fn constant_trip_count(
     domain.trips(initial, bound, counted.step, counted.condition)
 }
 
-/// 展开或分块会少执行原 header：这里只允许可丢弃的纯比较与常量。
+/// 展开或分块会少执行原 header：只能绕过无事件锚点的纯比较与常量。
 pub(super) fn header_is_pure_guard(editor: &Editor, natural: &LoopInfo) -> bool {
+    if editor
+        .lifetimes
+        .iter()
+        .any(|event| event.block == natural.header)
+        || editor
+            .root_inits
+            .iter()
+            .any(|event| event.block == natural.header)
+    {
+        return false;
+    }
     editor.block(natural.header).is_some_and(|header| {
         header.insts.iter().all(|inst| {
             inst.removed || matches!(inst.op, Op::IConst(_) | Op::FConst(_) | Op::Compare { .. })
@@ -550,8 +561,8 @@ fn block_definitions(editor: &Editor, block: BlockId) -> Vec<ValueId> {
     values
 }
 
-/// 整段版本化后，循环外使用必须经出口边的 block 参数合流。
-/// 原循环定义不能直接支配另一个版本的出口。
+/// 版本化或增加绕过原 header 的边后，循环外使用必须经出口边的 block 参数合流。
+/// 原循环定义不再保证支配新增路径的出口。
 pub(super) fn exits_via_edges(editor: &Editor, natural: &LoopInfo) -> bool {
     let locals: BTreeSet<_> = natural
         .blocks

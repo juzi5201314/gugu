@@ -1,10 +1,12 @@
 //! 循环复制必须维护跨块 SSA 与指针来源；从真实编译的函数构造精确 CFG。
 use crate::lir::body::{
     Access, AliasClass, BlockId, Body, Condition, Conversion, IntOp, Lifetime, Op, Origin,
-    Provenance, SlotId, StackSlot, Type, ValueId, ValueType,
+    Provenance, RootInit, SlotId, StackSlot, Type, ValueId, ValueType,
 };
 use crate::lir::pass::{
     loops,
+    policy::POLL_BUDGET,
+    poll,
     rewrite::{Editor, Term},
     versioning,
 };
@@ -453,4 +455,189 @@ fn loop_preheader_keeps_stack_phi_provenance() {
     let canonical = editor.finish().unwrap();
     verify::verify_structure(&canonical, module).expect("转发 block 参数必须保留栈槽来源");
     assert_eq!(origins, [Origin::None, Origin::Merge, Origin::Merge]);
+}
+
+const POLL_ORACLE: crate::backend::x64::oracle::X64Oracle =
+    crate::backend::x64::oracle::X64Oracle::new(crate::target::CpuBaseline::X86_64V1);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum StripShape {
+    Closed,
+    DirectEscape,
+    HeaderLifetime,
+    HeaderRootInit,
+}
+
+/// 32 次小循环，单次真实机器成本足以让总量越过预算但仍可执行多个完整 chunk。
+fn strip_fixture(body: &Body, shape: StripShape) -> (Body, u64) {
+    use crate::lir::target::TargetOracle;
+    let mut editor = Editor::new(body.clone());
+    let entry = editor.entry();
+    let input = params(&editor, entry);
+    let source = editor.block(entry).unwrap().source.clone();
+    let mem = (ValueType::scalar(Type::Mem), None);
+    let int = ValueType::scalar(Type::I64);
+    let local = (int, Some((1, 0)));
+    let header = editor.add_block(vec![mem, local, (int, Some((2, 0)))], source.clone(), false);
+    let latch = editor.add_block(vec![mem], source.clone(), false);
+    let exit = editor.add_block(vec![mem, local], source, false);
+    let hp = params(&editor, header);
+    let lp = params(&editor, latch);
+    let ep = params(&editor, exit);
+    let zero = editor.constant(0, Type::I64);
+    let one = editor.constant(1, Type::I64);
+    let bound = editor.constant(32, Type::I64);
+    let enter = editor.add_edge(entry, header, vec![input[0], zero, input[1]]);
+    editor.set_terminator(entry, Term::Jump(enter));
+    let guard = editor.emit(
+        header,
+        Op::Compare {
+            condition: Condition::Lt,
+            signed: true,
+        },
+        &[hp[1], bound],
+        &[(ValueType::scalar(Type::I8), Origin::None)],
+    )[0];
+    let run = editor.add_edge(header, latch, vec![hp[0]]);
+    let done = editor.add_edge(header, exit, vec![hp[0], hp[2]]);
+    editor.set_terminator(
+        header,
+        Term::Branch {
+            condition: guard,
+            yes: run,
+            no: done,
+        },
+    );
+    let repetitions = POLL_BUDGET / 16 / POLL_ORACLE.poll_cost(&Op::Integer(IntOp::Add)) + 1;
+    let mut total = hp[2];
+    for _ in 0..repetitions {
+        total = editor.emit(
+            latch,
+            Op::Integer(IntOp::Add),
+            &[total, one],
+            &[(int, Origin::None)],
+        )[0];
+    }
+    let next = editor.emit(
+        latch,
+        Op::Integer(IntOp::Add),
+        &[hp[1], one],
+        &[(int, Origin::None)],
+    )[0];
+    let again = editor.add_edge(latch, header, vec![lp[0], next, total]);
+    editor.set_terminator(latch, Term::Jump(again));
+    editor.set_terminator(
+        exit,
+        Term::Return {
+            values: vec![if shape == StripShape::DirectEscape {
+                hp[2]
+            } else {
+                ep[1]
+            }],
+            memory: ep[0],
+        },
+    );
+    let mut body = editor.finish().unwrap();
+    if matches!(
+        shape,
+        StripShape::HeaderLifetime | StripShape::HeaderRootInit
+    ) {
+        let slot = SlotId(crate::lir::body::id(body.stack_slots.len()));
+        let root = shape == StripShape::HeaderRootInit;
+        body.stack_slots.push(StackSlot {
+            local: 3,
+            bytes: 8,
+            align: 8,
+            descriptor: [0; 32],
+            roots: if root {
+                vec![(0, Provenance::GcHeap)]
+            } else {
+                Vec::new()
+            },
+        });
+        if root {
+            // 该槽保持活跃且根位未初始化；header 有独立的逐根复位事件。
+            body.lifetimes.push(Lifetime {
+                slot,
+                block: entry,
+                position: 0,
+                live: true,
+            });
+            body.root_inits.push(RootInit {
+                slot,
+                block: header,
+                position: 0,
+                bit: 0,
+                initialized: false,
+            });
+        } else {
+            let block = &body.blocks[header.index()];
+            body.lifetimes.extend([
+                Lifetime {
+                    slot,
+                    block: header,
+                    position: 0,
+                    live: true,
+                },
+                Lifetime {
+                    slot,
+                    block: header,
+                    position: block.instructions.end - block.instructions.start,
+                    live: false,
+                },
+            ]);
+        }
+    }
+    (body, 32 * u64::from(repetitions))
+}
+
+fn check_strip_shape(shape: StripShape) {
+    let compilation = seed();
+    let module = compilation.hir.as_ref().unwrap().module();
+    let (baseline, delta) = strip_fixture(identity(&compilation), shape);
+    verify::verify_structure(&baseline, module).expect("合法原循环");
+    assert_eq!(interpret(&baseline, &[7]), vec![7 + delta]);
+    let mut bodies = vec![baseline];
+    poll::run_world(&mut bodies, &[false], module, &POLL_ORACLE)
+        .unwrap_or_else(|error| panic!("{shape:?} 的预算插点不得破坏结构: {error:?}"));
+    let optimized = &bodies[0];
+    verify::verify(optimized, module, &POLL_ORACLE).expect("预算和结构必须同时成立");
+    assert_eq!(interpret(optimized, &[7]), vec![7 + delta]);
+    let natural = loops::analyze(&Editor::new(optimized.clone()));
+    assert_eq!(
+        natural.len(),
+        if shape == StripShape::Closed { 2 } else { 1 },
+        "{shape:?}: 仅无逃逸/无 header 事件的循环允许分块"
+    );
+    assert!(
+        optimized
+            .instructions
+            .iter()
+            .any(|inst| matches!(inst.op, Op::SafepointPoll { .. }))
+    );
+    if shape == StripShape::HeaderLifetime {
+        assert_eq!(optimized.lifetimes.len(), 2);
+    } else if shape == StripShape::HeaderRootInit {
+        assert_eq!(optimized.root_inits.len(), 1);
+    }
+}
+
+#[test]
+fn strip_mining_preserves_directly_used_exit_values() {
+    check_strip_shape(StripShape::DirectEscape);
+}
+
+#[test]
+fn strip_mining_preserves_header_lifetime_events() {
+    check_strip_shape(StripShape::HeaderLifetime);
+}
+
+#[test]
+fn strip_mining_preserves_header_root_events() {
+    check_strip_shape(StripShape::HeaderRootInit);
+}
+
+#[test]
+fn strip_mining_still_chunks_closed_pure_header() {
+    check_strip_shape(StripShape::Closed);
 }

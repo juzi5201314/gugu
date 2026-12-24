@@ -1291,10 +1291,12 @@ fn strip_mine(
         .iter()
         .map(|param| param.value)
         .collect();
-    // outer 的 false 边绕过原 header。其出口实参必须是可直接重接的参数或循环外定义。
+    // outer 的 false 边绕过原 header。其出口实参必须是可直接重接的参数或循环外定义，
+    // 且循环外的使用必须经出口参数合流，不能直接依赖原循环内的支配关系。
     if exit_values.iter().any(|value| {
         !header_params.contains(value) && loops::loop_definition(editor, natural, *value).is_some()
-    }) {
+    }) || !loops::exits_via_edges(editor, natural)
+    {
         return Ok(false);
     }
     let Some(position) = header_params
