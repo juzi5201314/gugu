@@ -1,0 +1,27 @@
+fn inherent() bool {
+    let input = reader("abcdef", 3)
+    let buffered = ok(io.buffered(&input, 4))
+    let first = ok(buffered.fill())
+    if first.to_string_lossy() != "abc" || ok(buffered.fill()) != first || input.reads != 1 { return false }
+    buffered.consume(1)
+    let out: [byte; 1] = [0]
+    if ok(buffered.read(&out)) != 1 || out[0] != 98 || input.reads != 1 { return false }
+    if ok(buffered.fill()).to_string_lossy() != "c" { return false }
+    buffered.consume(1)
+    ok(buffered.fill()).to_string_lossy() == "def" && input.reads == 2 &&
+        first.to_string_lossy() == "abc"
+}
+
+fn zero_capacity() bool {
+    let input = reader("abc", 3)
+    match io.buffered(&input, -1) { Err(io.Error::InvalidInput) => {}, _ => return false }
+    let buffered = ok(io.buffered(&input, 0))
+    let empty: [byte; 0] = []
+    if ok(buffered.read(&empty)) != 0 || input.reads != 0 { return false }
+    if !ok(buffered.fill()).is_empty() || input.reads != 1 { return false }
+    if !ok(buffered.fill()).is_empty() || input.reads != 2 { return false }
+    let out = [byte(7)]
+    ok(buffered.read(&out)) == 0 && input.reads == 3 && input.offset == 0 && out[0] == 7
+}
+
+fn main() { _ = inherent(); _ = zero_capacity() }

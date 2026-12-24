@@ -262,27 +262,63 @@ pub fn buffered[R: Read](reader: &R, capacity: int) Result[Buffered[R], Error] {
 }
 
 impl[R: Read] Buffered[R] {
-    pub fn fill(self: &Self) Result[Bytes, Error] {
+    // 有缓存时不调用底层 Reader。新读的数据成功返回后才替换快照；
+    // 此时读取已经完成，不再用稍后观察到的取消覆盖结果。
+    fn fill_inner(self: &Self, cancel: Option[&CancelToken]) Result[Bytes, Error] {
+        if let Some(token) = cancel {
+            if token.is_cancelled() { return Err(Error::Cancelled) }
+        }
         if self.offset == self.bytes.len() {
             let data = unsafe { alloc_bytes(self.capacity) }
-            let count = self.reader.read(data)?
+            let count = match cancel {
+                Some(token) => self.reader.read_cancel(data, token)?,
+                None => self.reader.read(data)?,
+            }
             self.bytes = unsafe { Bytes::from_owned(data[..count]) }
             self.offset = 0
         }
         let (_, tail) = self.bytes.split_at(self.offset)
         Ok(tail)
     }
-    pub fn consume(self: &Self, count: int) {
+    fn consume_inner(self: &Self, count: int) {
         if count < 0 || count > self.bytes.len() - self.offset { panic("consume out of range") }
         self.offset = self.offset + count
     }
-    pub fn read(self: &Self, destination: &[byte]) Result[int, Error] {
+    fn read_inner(self: &Self, destination: &[byte], cancel: Option[&CancelToken]) Result[int, Error] {
         if destination.len() == 0 { return Ok(0) }
-        let bytes = self.fill()?
+        let bytes = self.fill_inner(cancel)?
         let count = bytes.copy_to(destination)
-        self.consume(count)
+        self.consume_inner(count)
         Ok(count)
     }
+    fn read_buffer_inner(self: &Self, destination: &ByteBuffer, limit: int, cancel: Option[&CancelToken]) Result[int, Error] {
+        if limit < 0 { panic("negative read limit") }
+        if limit == 0 { return Ok(0) }
+        let bytes = self.fill_inner(cancel)?
+        let count = if bytes.len() < limit { bytes.len() } else { limit }
+        if count != 0 { destination.extend(bytes.slice(0..count)) }
+        self.consume_inner(count)
+        Ok(count)
+    }
+
+    pub fn fill(self: &Self) Result[Bytes, Error] = self.fill_inner(None)
+    pub fn consume(self: &Self, count: int) { self.consume_inner(count) }
+    pub fn read(self: &Self, destination: &[byte]) Result[int, Error] = self.read_inner(destination, None)
+}
+
+impl[R: Read] BufRead for Buffered[R] {
+    fn fill(self: &Self) Result[Bytes, Error] = self.fill_inner(None)
+    fn consume(self: &Self, count: int) { self.consume_inner(count) }
+}
+
+impl[R: Read] Read for Buffered[R] {
+    fn read(self: &Self, destination: &[byte]) Result[int, Error] = self.read_inner(destination, None)
+    fn read_cancel(self: &Self, destination: &[byte], cancel: &CancelToken) Result[int, Error] =
+        self.read_inner(destination, Some(cancel))
+    fn read_buffer(self: &Self, destination: &ByteBuffer, limit: int) Result[int, Error] =
+        self.read_buffer_inner(destination, limit, None)
+    fn read_buffer_cancel(self: &Self, destination: &ByteBuffer, limit: int, cancel: &CancelToken) Result[int, Error] =
+        self.read_buffer_inner(destination, limit, Some(cancel))
 }
 
 #[cfg(os = "linux")]

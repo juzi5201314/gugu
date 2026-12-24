@@ -1,0 +1,113 @@
+fn peek_and_consume[B: io.BufRead](buffered: &B) (Bytes, Bytes) {
+    let first = ok(buffered.fill())
+    buffered.consume(1)
+    (first, ok(buffered.fill()))
+}
+
+fn compose() bool {
+    let input = reader("abcdefghi", 3)
+    let buffered = ok(io.buffered(&input, 4))
+    let (first, tail) = peek_and_consume(&buffered)
+    if first.to_string_lossy() != "abc" || tail.to_string_lossy() != "bc" || input.reads != 1 { return false }
+    let out: [byte; 4] = [0; 4]
+    ok(io.read_exact(&buffered, &out))
+    if Bytes::copy_from(&out).to_string_lossy() != "bcde" || input.reads != 2 { return false }
+    let remaining = ok(io.read_to_end(&buffered))
+    remaining.to_string_lossy() == "fghi" && input.reads == 4 &&
+        first.to_string_lossy() == "abc" && tail.to_string_lossy() == "bc"
+}
+
+fn append() bool {
+    let input = reader("abcdef", 4)
+    let buffered = ok(io.buffered(&input, 4))
+    let out = Bytes::from_string("!").thaw()
+    if ok(buffered.read_buffer(&out, 0)) != 0 || input.reads != 0 { return false }
+    if ok(buffered.read_buffer(&out, 2)) != 2 || out.freeze().to_string_lossy() != "!ab" || input.reads != 1 { return false }
+    let snapshot = out.freeze()
+    if ok(buffered.read_buffer(&out, 100)) != 2 || out.freeze().to_string_lossy() != "!abcd" || input.reads != 1 { return false }
+    input.fail_next = true
+    if !interrupted(buffered.read_buffer(&out, 3)) || out.freeze().to_string_lossy() != "!abcd" || input.reads != 2 { return false }
+    if ok(buffered.read_buffer(&out, 3)) != 2 || input.reads != 3 { return false }
+    ok(buffered.read_buffer(&out, 3)) == 0 && input.reads == 4 &&
+        out.freeze().to_string_lossy() == "!abcdef" && snapshot.to_string_lossy() == "!ab"
+}
+
+fn cancelled() bool {
+    let input = reader("abcdef", 3)
+    let buffered = ok(io.buffered(&input, 4))
+    let source = CancelSource::new()
+    let token = source.token()
+    let first: [byte; 1] = [0]
+    if ok(buffered.read_cancel(&first, &token)) != 1 || first[0] != 97 ||
+        input.reads != 0 || input.cancel_reads != 1 { return false }
+    source.cancel()
+    let out: [byte; 2] = [7; 2]
+    let bytes = Bytes::from_string("!").thaw()
+    if !was_cancelled(buffered.read_cancel(&out, &token)) || out[0] != 7 || out[1] != 7 { return false }
+    if !was_cancelled(buffered.read_buffer_cancel(&bytes, 2, &token)) ||
+        bytes.freeze().to_string_lossy() != "!" || input.cancel_reads != 1 { return false }
+    let empty: [byte; 0] = []
+    if ok(buffered.read_cancel(&empty, &token)) != 0 ||
+        ok(buffered.read_buffer_cancel(&bytes, 0, &token)) != 0 || input.cancel_reads != 1 { return false }
+    let live = CancelSource::new().token()
+    if ok(buffered.read_buffer_cancel(&bytes, 0, &live)) != 0 || input.cancel_reads != 1 { return false }
+    if ok(buffered.read_buffer_cancel(&bytes, 2, &live)) != 2 || input.cancel_reads != 1 { return false }
+    if !was_cancelled(buffered.read_cancel(&out, &token)) || input.cancel_reads != 1 { return false }
+    input.fail_next = true
+    if !interrupted(buffered.read_buffer_cancel(&bytes, 2, &live)) ||
+        input.cancel_reads != 2 || bytes.freeze().to_string_lossy() != "!bc" { return false }
+    if ok(buffered.read_buffer_cancel(&bytes, 2, &live)) != 2 || input.cancel_reads != 3 { return false }
+    bytes.freeze().to_string_lossy() == "!bcde" && input.reads == 0
+}
+
+fn completed_before_cancel() bool {
+    let input = reader("abcdef", 3)
+    let buffered = ok(io.buffered(&input, 4))
+    let source = CancelSource::new()
+    let token = source.token()
+    input.cancel_after = Some(source)
+    let out: [byte; 1] = [0]
+    if ok(buffered.read_cancel(&out, &token)) != 1 || out[0] != 97 ||
+        input.cancel_reads != 1 || !token.is_cancelled() { return false }
+    let bytes = Bytes::from_string("!").thaw()
+    if !was_cancelled(buffered.read_buffer_cancel(&bytes, 2, &token)) || input.cancel_reads != 1 { return false }
+    if ok(buffered.read_buffer(&bytes, 2)) != 2 || input.reads != 0 { return false }
+    let fresh = CancelSource::new()
+    let live = fresh.token()
+    input.cancel_after = Some(fresh)
+    if ok(buffered.read_buffer_cancel(&bytes, 1, &live)) != 1 || input.cancel_reads != 2 ||
+        !live.is_cancelled() { return false }
+    ok(buffered.read_buffer(&bytes, 4)) == 2 && input.reads == 0 &&
+        bytes.freeze().to_string_lossy() == "!bcdef"
+}
+
+fn nested() bool {
+    let input = reader("abcdef", 3)
+    let inner = ok(io.buffered(&input, 4))
+    let outer = ok(io.buffered(&inner, 2))
+    let first = ok(outer.fill())
+    let value = ok(io.read_to_end(&outer))
+    first.to_string_lossy() == "ab" && value.to_string_lossy() == "abcdef" && input.reads == 3
+}
+
+#[used]
+fn negative_limit() {
+    let input = reader("abc", 3)
+    let buffered = ok(io.buffered(&input, 4))
+    let out = ByteBuffer::new()
+    _ = buffered.read_buffer(&out, -1)
+}
+#[used]
+fn negative_cancel_limit() {
+    let input = reader("abc", 3)
+    let buffered = ok(io.buffered(&input, 4))
+    let out = ByteBuffer::new()
+    let source = CancelSource::new()
+    source.cancel()
+    let token = source.token()
+    _ = buffered.read_buffer_cancel(&out, -1, &token)
+}
+
+fn main() {
+    _ = compose(); _ = append(); _ = cancelled(); _ = completed_before_cancel(); _ = nested()
+}

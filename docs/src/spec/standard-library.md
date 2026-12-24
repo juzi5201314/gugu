@@ -1000,7 +1000,7 @@ fn write_buffer[W: Write](writer: &W, source: &ByteBuffer) Result[int, Error]
 
 `read_exact` 循环 `read`，直到 destination 被填满。中途 `Ok(0)` 返回 `UnexpectedEof`；其它 `Err` 原样返回。已写入 destination 的前缀保留。`write_all` 循环 `write`，每次只把尚未写出的后缀再交给 `write`。`source` 非空且返回 `Ok(0)` 时返回 `WriteZero`；空 `source` 直接成功且不调用 `write`。`copy` 使用 8192 字节内部缓冲，返回成功写出的累计字节。读到 `Ok(0)` 正常结束；写到 `Ok(0)` 且仍有待写字节时返回 `WriteZero`。`read_to_end` 以 8192 为块调用 `read_buffer`，直到 `Ok(0)`，返回 `ByteBuffer.freeze()`。`read_to_string` 调用 `read_to_end` 后做严格 UTF-8 解码。非法序列返回 `InvalidData`，不使用 `with_source`；已读字节不回滚，但失败结果不返回部分 string。`fill_buffer` 把 `read_buffer` 的结果 `freeze` 成 `Bytes`。`limit < 0` panic，`limit == 0` 返回空 `Bytes` 且不调用 `read_buffer`。`write_buffer` 把 `ByteBuffer.freeze()` 交给一次 `write`，因此一次调用只写一个前缀。
 
-`BufRead` 的默认适配也是自由函数，不改 trait 本体：
+`BufRead` 的默认适配也是自由函数，不改 trait 本体。返回的 `Buffered[R]` 实现 `BufRead` 与完整的 `Read`，可以作为泛型实参交给 `read_exact`、`read_to_end`、`copy` 等组合函数：
 
 ```text
 fn buffered[R: Read](reader: &R, capacity: int) Result[Buffered[R], Error]
@@ -1010,7 +1010,9 @@ fn Buffered.consume(self: &Self, count: int)
 fn Buffered.read(self: &Self, destination: &[byte]) Result[int, Error]
 ```
 
-`capacity < 0` 返回 `InvalidInput`；`capacity == 0` 合法，`fill` 每次直接向内部空缓冲读 0 字节并返回空 `Bytes`。`consume` 的 `count < 0` 或大于当前缓冲长度时 panic。`Buffered.read` 先消耗已有缓冲，缓冲空时 `fill`；底层 `Ok(0)` 才向调用方返回 0。
+`capacity < 0` 返回 `InvalidInput`；`capacity == 0` 合法，`fill` 每次直接向内部空缓冲读 0 字节并返回空 `Bytes`。`consume` 的 `count < 0` 或大于当前缓冲长度时 panic。`Buffered.read` 先消耗已有缓冲，缓冲空时 `fill`；底层 `Ok(0)` 才向非空目标返回 0。重复 `fill` 不消耗字节、不再次读取底层，先前返回的 `Bytes` 在后续 consume 或补充缓冲后仍保留原快照。
+
+`Buffered.read_buffer` 和 `read_buffer_cancel` 从同一缓冲游标向目标 ByteBuffer 末尾追加至多 limit 字节，最多进行一次底层补充，不为已有缓存另建中间缓冲；负 limit panic，零 limit 立即返回 0，不消耗缓存、不读取底层。空切片的 read 和 read_cancel 同样立即返回 0。非空的取消变体在开始读之前观察 token，已取消时不修改目标、缓存或游标；缓存为空时调用底层的 `read_cancel`，不使用不可取消的 read。底层成功后保留本次读的结果，即使随后观察到取消；底层错误原样返回，不追加未成功读取的字节。所有固有方法及 trait 调用共享同一缓冲状态。
 
 `Read.read` 成功返回写入 destination 的 byte 数；返回 0 表示 EOF，不能用 EOF error 同时返回部分数据。`read_buffer` 向 ByteBuffer 末尾直接追加至多 limit byte，负 limit panic，并允许实现写入 unique spare capacity；返回 0 同样表示 EOF。`Write.write` 可以成功写入短于 source 的前缀，返回 0 且 source 非空是 WriteZero。已经传输的 byte 不因后续错误回滚。取消发生在操作线性化完成前时返回 `Cancelled`；已经提交给对端或文件系统的 byte 仍然生效。
 

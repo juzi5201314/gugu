@@ -1,0 +1,68 @@
+use std.io as io
+use std.sync.{CancelSource, CancelToken}
+use std.text.{ByteBuffer, Bytes}
+
+struct ScriptedReader {
+    bytes: Bytes,
+    offset: int,
+    chunk: int,
+    reads: int,
+    cancel_reads: int,
+    fail_next: bool,
+    cancel_after: Option[CancelSource],
+}
+
+fn reader(value: string, chunk: int) ScriptedReader = ScriptedReader {
+    bytes: Bytes::from_string(value), offset: 0, chunk: chunk, reads: 0, cancel_reads: 0,
+    fail_next: false, cancel_after: None,
+}
+
+impl ScriptedReader {
+    fn transfer(self: &Self, destination: &[byte]) Result[int, io.Error] {
+        if self.fail_next {
+            self.fail_next = false
+            return Err(io.Error::Interrupted)
+        }
+        let tail = self.bytes.slice(self.offset..self.bytes.len())
+        let limit = if destination.len() < self.chunk { destination.len() } else { self.chunk }
+        let count = tail.copy_to(destination[..limit])
+        self.offset += count
+        Ok(count)
+    }
+}
+
+impl Read for ScriptedReader {
+    fn read(self: &Self, destination: &[byte]) Result[int, io.Error] {
+        self.reads += 1
+        self.transfer(destination)
+    }
+    fn read_cancel(self: &Self, destination: &[byte], cancel: &CancelToken) Result[int, io.Error] {
+        self.cancel_reads += 1
+        if cancel.is_cancelled() { return Err(io.Error::Cancelled) }
+        let count = self.transfer(destination)?
+        if let Some(source) = self.cancel_after {
+            self.cancel_after = None
+            source.cancel()
+        }
+        Ok(count)
+    }
+    fn read_buffer(self: &Self, destination: &ByteBuffer, limit: int) Result[int, io.Error] {
+        _ = self; _ = destination; _ = limit
+        panic("buffered refill must use read")
+    }
+    fn read_buffer_cancel(self: &Self, destination: &ByteBuffer, limit: int, cancel: &CancelToken) Result[int, io.Error] {
+        _ = self; _ = destination; _ = limit; _ = cancel
+        panic("buffered refill must use read_cancel")
+    }
+}
+
+fn ok[T](value: Result[T, io.Error]) T {
+    match value { Ok(value) => value, Err(_) => panic("unexpected scripted I/O error") }
+}
+
+fn interrupted[T](value: Result[T, io.Error]) bool {
+    match value { Err(io.Error::Interrupted) => true, _ => false }
+}
+fn was_cancelled[T](value: Result[T, io.Error]) bool {
+    match value { Err(io.Error::Cancelled) => true, _ => false }
+}

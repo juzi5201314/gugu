@@ -1,0 +1,59 @@
+//! 在原生镜像中验证缓冲适配器组合与缓存取消，不访问外部 I/O。
+use std.io as io
+use std.io.{println}
+use std.sync.{CancelSource, CancelToken}
+use std.test.{assert}
+use std.text.{Bytes, ByteBuffer}
+
+struct Cursor { unread: Bytes, calls: int }
+impl Read for Cursor {
+    fn read(self: &Self, destination: &[byte]) Result[int, io.Error] {
+        self.calls += 1
+        let count = self.unread.copy_to(destination)
+        self.unread = self.unread.slice(count..self.unread.len())
+        Ok(count)
+    }
+    fn read_cancel(self: &Self, destination: &[byte], cancel: &CancelToken) Result[int, io.Error] {
+        if cancel.is_cancelled() { return Err(io.Error::Cancelled) }
+        self.read(destination)
+    }
+    fn read_buffer(self: &Self, destination: &ByteBuffer, limit: int) Result[int, io.Error] {
+        _ = self; _ = destination; _ = limit
+        panic("unexpected direct read_buffer")
+    }
+    fn read_buffer_cancel(self: &Self, destination: &ByteBuffer, limit: int, cancel: &CancelToken) Result[int, io.Error] {
+        _ = self; _ = destination; _ = limit; _ = cancel
+        panic("unexpected direct read_buffer_cancel")
+    }
+}
+
+fn ok[T](value: Result[T, io.Error]) T =
+    match value { Ok(value) => value, Err(_) => panic("buffered I/O failed") }
+
+fn peek[B: io.BufRead](buffer: &B) Bytes {
+    let bytes = ok(buffer.fill())
+    buffer.consume(1)
+    bytes
+}
+
+fn main() {
+    let input = Cursor { unread: Bytes::from_string("abcdefghi"), calls: 0 }
+    let buffer = ok(io.buffered(&input, 3))
+    let first = peek(&buffer)
+    assert(first.to_string_lossy() == "abc" && input.calls == 1)
+    let source = CancelSource::new()
+    let token = source.token()
+    source.cancel()
+    let out = Bytes::from_string("!").thaw()
+    match buffer.read_buffer_cancel(&out, 2, &token) {
+        Err(io.Error::Cancelled) => {},
+        _ => panic("pre-cancelled cached read succeeded"),
+    }
+    assert(out.freeze().to_string_lossy() == "!" && input.calls == 1)
+    let prefix: [byte; 3] = [0; 3]
+    ok(io.read_exact(&buffer, &prefix))
+    assert(Bytes::copy_from(&prefix).to_string_lossy() == "bcd" && input.calls == 2)
+    assert(ok(io.read_to_end(&buffer)).to_string_lossy() == "efghi" && input.calls == 4)
+    assert(first.to_string_lossy() == "abc")
+    println("buffered io ok")
+}

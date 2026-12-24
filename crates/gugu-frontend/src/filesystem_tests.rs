@@ -6,6 +6,7 @@ mod allocation_boundaries;
 mod array_init;
 mod atomic;
 mod bench;
+mod buffered_io;
 mod collections;
 mod concurrency;
 mod const_generics;
