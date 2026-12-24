@@ -164,7 +164,7 @@ fn default_normal() -> String {
 }
 
 /// 解析稀疏索引响应（NDJSON）：每行一个版本记录，校验 schema、名称、
-/// 版本、checksum 与重复版本。
+/// 版本、checksum、重复版本及同声明域/目标条件下的重复依赖别名。
 pub fn parse_index(body: &str, expected_name: &str) -> Result<Vec<IndexRecord>, RegistryError> {
     let mut records = Vec::new();
     for (number, line) in body.lines().enumerate() {
@@ -207,7 +207,7 @@ pub fn parse_index(body: &str, expected_name: &str) -> Result<Vec<IndexRecord>, 
                 target: dep.target.clone(),
             })
             .collect();
-        records.push(IndexRecord {
+        let record = IndexRecord {
             name: raw.name,
             vers: raw.vers,
             yanked: raw.yanked,
@@ -215,7 +215,9 @@ pub fn parse_index(body: &str, expected_name: &str) -> Result<Vec<IndexRecord>, 
             deps,
             features: raw.features,
             signatures: raw.signatures,
-        });
+        };
+        record.validate_dependency_aliases()?;
+        records.push(record);
     }
     records.sort_by(|left, right| left.vers.cmp(&right.vers));
     let mut previous: Option<&str> = None;
@@ -240,8 +242,32 @@ fn validate_checksum(cksum: &str) -> Result<(), RegistryError> {
 }
 
 impl IndexRecord {
+    /// 同一声明域和条件内的源码别名必须唯一，即使依赖未激活。
+    fn validate_dependency_aliases(&self) -> Result<(), RegistryError> {
+        let mut aliases = BTreeMap::new();
+        for dep in &self.deps {
+            // kind 到 DependencyDomain 一一对应；TargetCondition 按 trim 后的
+            // 原表达式和派生 AST 比较。不改变其它字段的既有校验时机。
+            let target = dep.target.as_deref().map(str::trim);
+            let scope = (dep.kind.as_str(), target, dep.name.as_str());
+            if let Some(previous) = aliases.insert(scope, dep.package.as_str()) {
+                return Err(protocol(format!(
+                    "索引记录 `{}@{}` 的 `{previous}` 与 `{}` 在 {} 域的 `{}` 条件下重复使用依赖别名 `{}`",
+                    self.name,
+                    self.vers,
+                    dep.package,
+                    dep.kind,
+                    target.unwrap_or("无条件"),
+                    dep.name,
+                )));
+            }
+        }
+        Ok(())
+    }
+
     /// 转换为 resolver 候选元数据；registry identity 必须是规范 URL。
     pub fn to_metadata(&self, identity: &str) -> Result<PackageMetadata, RegistryError> {
+        self.validate_dependency_aliases()?;
         let version = Version::parse(&self.vers)
             .map_err(|message| protocol(format!("索引记录版本非法：{message}")))?;
         let id = PackageId::new(
@@ -353,6 +379,113 @@ mod tests {
         assert_eq!(records[0].vers, "1.0.0");
         assert!(records[0].yanked);
         assert_eq!(records[1].vers, "1.2.0");
+    }
+
+    fn record_json(deps: &str) -> String {
+        format!(
+            r#"{{"schema":1,"name":"pub/foo","vers":"1.0.0","cksum":"{}","deps":{deps}}}"#,
+            "a".repeat(64),
+            deps = deps.replace('\n', ""),
+        )
+    }
+
+    #[test]
+    fn index_rejects_duplicate_dependency_aliases_in_both_input_orders() {
+        let first = r#"{"name":"core","package":"acme/core","req":"1"}"#;
+        let second = r#"{"name":"core","package":"other/core","req":"1","kind":"normal"}"#;
+        for (left, right) in [(first, second), (second, first)] {
+            let body = record_json(&format!("[{left},{right}]"));
+            let error = parse_index(&body, "pub/foo").unwrap_err();
+            assert_eq!(error.code(), "registry-protocol");
+            let message = error.to_string();
+            for fragment in [
+                "pub/foo",
+                "1.0.0",
+                "core",
+                "normal",
+                "acme/core",
+                "other/core",
+            ] {
+                assert!(message.contains(fragment), "{message}");
+            }
+        }
+    }
+
+    #[test]
+    fn index_rejects_duplicate_inactive_dependency_alias_with_trimmed_condition() {
+        let body = record_json(
+            r#"[{"name":"core","package":"acme/core","req":"1","optional":true,"target":"cfg(false)"},
+                {"name":"core","package":"other/core","req":"1","optional":true,"target":"  cfg(false)  "}]"#,
+        );
+        let error = parse_index(&body, "pub/foo").unwrap_err();
+        assert_eq!(error.code(), "registry-protocol");
+        let message = error.to_string();
+        assert!(
+            message.contains("cfg(false)") && message.contains("core"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn metadata_conversion_rejects_duplicate_dependency_alias() {
+        let body = record_json(
+            r#"[{"name":"core","package":"acme/core","req":"1"},
+                {"name":"other_core","package":"other/core","req":"1"}]"#,
+        );
+        let mut record = parse_index(&body, "pub/foo").unwrap().pop().unwrap();
+        // IndexRecord 的公开字段可以由调用者直接构造或修改，不能绕过入口校验。
+        record.deps[1].name = "core".to_owned();
+        let error = record.to_metadata(IDENTITY).unwrap_err();
+        assert_eq!(error.code(), "registry-protocol");
+        let message = error.to_string();
+        assert!(
+            message.contains("acme/core") && message.contains("other/core"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn index_keeps_renamed_and_distinct_dependency_scopes() {
+        let body = record_json(
+            r#"[{"name":"core","package":"acme/core","req":"1"},
+                {"name":"other_core","package":"other/core","req":"1"},
+                {"name":"core","package":"build/core","req":"1","kind":"build"},
+                {"name":"core","package":"test/core","req":"1","kind":"test"},
+                {"name":"core","package":"linux/core","req":"1","target":"cfg(target_os = \"linux\")"},
+                {"name":"core","package":"windows/core","req":"1","target":"cfg(target_os = \"windows\")"}]"#,
+        );
+        let records = parse_index(&body, "pub/foo").unwrap();
+        let metadata = records[0].to_metadata(IDENTITY).unwrap();
+        let dependencies = metadata.dependencies;
+        assert_eq!(dependencies.len(), 6);
+        for (alias, package, domain, condition) in [
+            ("core", "acme/core", DependencyDomain::Normal, None),
+            ("other_core", "other/core", DependencyDomain::Normal, None),
+            ("core", "build/core", DependencyDomain::Build, None),
+            ("core", "test/core", DependencyDomain::Test, None),
+            (
+                "core",
+                "linux/core",
+                DependencyDomain::Normal,
+                Some(r#"cfg(target_os = "linux")"#),
+            ),
+            (
+                "core",
+                "windows/core",
+                DependencyDomain::Normal,
+                Some(r#"cfg(target_os = "windows")"#),
+            ),
+        ] {
+            assert!(
+                dependencies.iter().any(|dep| {
+                    dep.alias == alias
+                        && dep.package == package
+                        && dep.domain == domain
+                        && dep.target.as_ref().map(TargetCondition::expression) == condition
+                }),
+                "missing {package}"
+            );
+        }
     }
 
     #[test]

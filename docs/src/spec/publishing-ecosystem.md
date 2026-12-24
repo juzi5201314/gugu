@@ -145,7 +145,7 @@ GET <index>/<owner>/<name>
 - `vers` 必须是合法 SemVer；同一 `name` 的规范版本文本只能出现一次。build metadata 保留在版本显示中，但不参与版本优先级比较；具有相同优先级的候选按规范版本文本稳定排序。
 - `yanked` 是布尔值。它可以随授权的 yank/unyank 操作变化，不能导致其它字段变化。
 - `cksum` 是 64 个小写十六进制字符，表示[package checksum](#package-sha-256)。发布后不可改变。
-- `deps` 的每个字段按[依赖声明与别名](packages-builds.md)解释；`kind` 只能是 `normal`、`test` 或 `build`，发布归档中的依赖边不得引用本地绝对路径。`target` 为空表示所有目标，否则是规范 `cfg` 表达式文本。
+- `deps` 的每个字段按[依赖声明与别名](packages-builds.md)解释；`kind` 只能是 `normal`、`test` 或 `build`，发布归档中的依赖边不得引用本地绝对路径。`target` 为空表示所有目标，否则是规范 `cfg` 表达式文本。`name` 是规范源码别名。同一记录中，`kind` 与 `target`（去掉首尾空白，缺省为无条件）均相同的依赖不得重复使用同一别名；即使当前条件不匹配或可选依赖未激活，也必须在索引校验时报告协议错误，不得在解析时合并或丢弃其中一项。不同声明域或不同目标条件仍各自解析。
 - `features` 的键和值按清单 feature 规则解释；记录不能声明归档中不存在的 feature。
 - `metadata` 只包含发布元数据，不参与依赖解析或 package checksum；服务端不得把 token、私钥、宿主路径或未声明环境写入其中。
 - `signatures` 是可选签名列表，默认不会改变解析；格式见[可选签名](#optional-signatures)。
