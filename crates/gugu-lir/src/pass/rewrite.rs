@@ -465,19 +465,15 @@ impl Editor {
             .filter_map(move |edge| self.edge(edge).map(|edge| edge.to))
     }
 
-    /// 迭代式支配树；存在不可达 block 时返回 `None`。
+    /// 迭代式支配树；存在不可达的活跃 block 时返回 `None`，删除块的空位不参与求解。
     pub fn dominators(&self) -> Option<Vec<BlockId>> {
         // 支配迭代只读 CFG；稠密 block ID 上缓存前驱，避免每轮按块重扫全部边。
         let mut incoming = vec![Vec::new(); self.blocks.len()];
         for (_, edge) in self.edges() {
             incoming[edge.to.index()].push(edge.from);
         }
-        super::graph::dominators(
-            self.blocks.len(),
-            self.entry,
-            |block| self.successors(block),
-            &incoming,
-        )
+        let live: Vec<_> = self.blocks.iter().map(Option::is_some).collect();
+        super::graph::dominators(&live, self.entry, |block| self.successors(block), &incoming)
     }
 
     /// 逆后序。

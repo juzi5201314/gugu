@@ -145,16 +145,23 @@ pub fn reverse_postorder_from<I: IntoIterator<Item = BlockId>>(
     postorder
 }
 
-/// 迭代式支配树；存在不可达 block 时返回 `None`。
+/// 迭代式支配树；存在不可达的活跃 block 时返回 `None`。
+/// Editor 删除块会留下 arena 空位；空位不参加支配关系求解，只在返回表中自指。
 pub fn dominators<I: IntoIterator<Item = BlockId>>(
-    count: usize,
+    live: &[bool],
     entry: BlockId,
     successors: impl Fn(BlockId) -> I,
     predecessors: &[Vec<BlockId>],
 ) -> Option<Vec<BlockId>> {
+    let count = live.len();
     debug_assert_eq!(predecessors.len(), count, "前驱表覆盖全部稠密 block ID");
+    if !live[entry.index()] {
+        return None;
+    }
     let postorder = reverse_postorder_from(count, entry, &successors);
-    if postorder.len() != count {
+    if postorder.len() != live.iter().filter(|&&active| active).count()
+        || postorder.iter().any(|block| !live[block.index()])
+    {
         return None;
     }
     let mut rank = vec![0usize; count];
@@ -185,7 +192,17 @@ pub fn dominators<I: IntoIterator<Item = BlockId>>(
             break;
         }
     }
-    dominators.into_iter().collect()
+    dominators
+        .into_iter()
+        .enumerate()
+        .map(|(index, dominator)| {
+            if live[index] {
+                dominator
+            } else {
+                Some(BlockId(id(index)))
+            }
+        })
+        .collect()
 }
 
 /// 支配关系查询；`dominators` 来自 [`dominators`]。

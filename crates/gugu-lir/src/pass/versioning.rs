@@ -8,10 +8,20 @@ use super::rewrite::{Editor, Term};
 use crate::Diagnostic;
 
 pub fn run(editor: &mut Editor) -> Result<bool, Diagnostic> {
+    let mut naturals = loops::analyze(editor);
+    // 每个原始 header 至多尝试一次。复制的新 header 不加入本轮；剪枝后
+    // 只使用当前图中仍存在的循环，不能沿用旧的 block、latch 与 exit 集合。
+    let headers: Vec<_> = naturals.iter().map(|natural| natural.header).collect();
     let mut changed = false;
-    for natural in loops::analyze(editor) {
-        if unswitch(editor, &natural)? {
+    for (position, header) in headers.iter().enumerate() {
+        let Ok(index) = naturals.binary_search_by_key(header, |natural| natural.header) else {
+            continue;
+        };
+        if unswitch(editor, &naturals[index])? {
             changed = true;
+            if position + 1 < headers.len() {
+                naturals = loops::analyze(editor);
+            }
         }
     }
     Ok(changed)

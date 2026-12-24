@@ -235,6 +235,229 @@ fn versioning_declines_unsupported_control_flow_and_events() {
 }
 
 #[test]
+fn editor_dominators_distinguish_deleted_and_unreachable_blocks() {
+    let compilation = seed();
+    let mut editor = Editor::new(identity(&compilation).clone());
+    let entry = editor.entry();
+    let source = editor.block(entry).unwrap().source.clone();
+    let mem = (ValueType::scalar(Type::Mem), None);
+    let dead = editor.add_block(vec![mem], source.clone(), false);
+    assert!(editor.dominators().is_none(), "活跃的不可达块必须拒绝");
+    editor.remove_block(dead).unwrap();
+    assert!(
+        editor.dominators().is_some(),
+        "已删除的 arena 空位不是不可达块"
+    );
+    let tail = editor.add_block(vec![mem], source.clone(), false);
+    let input = params(&editor, entry);
+    let enter = editor.add_edge(entry, tail, vec![input[0]]);
+    editor.set_terminator(entry, Term::Jump(enter));
+    editor.set_terminator(
+        tail,
+        Term::Return {
+            values: vec![input[1]],
+            memory: params(&editor, tail)[0],
+        },
+    );
+    let dominators = editor
+        .dominators()
+        .expect("空位之后的活跃块也应参与支配分析");
+    assert_eq!(dominators[tail.index()], entry);
+    assert!(crate::lir::pass::graph::dominates(&dominators, entry, tail));
+    assert!(!crate::lir::pass::graph::dominates(&dominators, dead, tail));
+    let _unreachable = editor.add_block(vec![mem], source, false);
+    assert!(
+        editor.dominators().is_none(),
+        "空位不能掩盖新的活跃不可达块"
+    );
+}
+
+/// 在 preheader 后追加一个执行 4 次、按外部不变量选择加减的闭合循环。
+fn append_diamond(
+    editor: &mut Editor,
+    preheader: BlockId,
+    input: ValueId,
+    invariant: ValueId,
+) -> BlockId {
+    let source = editor.block(preheader).unwrap().source.clone();
+    let mem = (ValueType::scalar(Type::Mem), None);
+    let int = ValueType::scalar(Type::I64);
+    let local = (int, Some((1, 0)));
+    let carried = (int, Some((2, 0)));
+    let header = editor.add_block(vec![mem, local, carried], source.clone(), false);
+    let split = editor.add_block(vec![mem], source.clone(), false);
+    let plus = editor.add_block(vec![mem], source.clone(), false);
+    let minus = editor.add_block(vec![mem], source.clone(), false);
+    let latch = editor.add_block(vec![mem, carried], source.clone(), false);
+    let exit = editor.add_block(vec![mem, carried], source, false);
+    let hp = params(editor, header);
+    let lp = params(editor, latch);
+    let zero = editor.constant(0, Type::I64);
+    let one = editor.constant(1, Type::I64);
+    let four = editor.constant(4, Type::I64);
+    let enter = editor.add_edge(
+        preheader,
+        header,
+        vec![params(editor, preheader)[0], zero, input],
+    );
+    editor.set_terminator(preheader, Term::Jump(enter));
+    let guard = editor.emit(
+        header,
+        Op::Compare {
+            condition: Condition::Lt,
+            signed: true,
+        },
+        &[hp[1], four],
+        &[(ValueType::scalar(Type::I8), Origin::None)],
+    )[0];
+    let run = editor.add_edge(header, split, vec![hp[0]]);
+    let done = editor.add_edge(header, exit, vec![hp[0], hp[2]]);
+    editor.set_terminator(
+        header,
+        Term::Branch {
+            condition: guard,
+            yes: run,
+            no: done,
+        },
+    );
+    let split_mem = params(editor, split)[0];
+    let yes = editor.add_edge(split, plus, vec![split_mem]);
+    let no = editor.add_edge(split, minus, vec![split_mem]);
+    editor.set_terminator(
+        split,
+        Term::Branch {
+            condition: invariant,
+            yes,
+            no,
+        },
+    );
+    for (block, op) in [(plus, IntOp::Add), (minus, IntOp::Sub)] {
+        let value = editor.emit(
+            block,
+            Op::Integer(op),
+            &[hp[2], hp[1]],
+            &[(int, Origin::None)],
+        )[0];
+        let edge = editor.add_edge(block, latch, vec![params(editor, block)[0], value]);
+        editor.set_terminator(block, Term::Jump(edge));
+    }
+    let next = editor.emit(
+        latch,
+        Op::Integer(IntOp::Add),
+        &[hp[1], one],
+        &[(int, Origin::None)],
+    )[0];
+    let again = editor.add_edge(latch, header, vec![lp[0], next, lp[1]]);
+    editor.set_terminator(latch, Term::Jump(again));
+    exit
+}
+
+fn multi_loop_fixture(body: &Body, nested: bool) -> Body {
+    let mut editor = Editor::new(body.clone());
+    let entry = editor.entry();
+    let input = params(&editor, entry);
+    let zero = editor.constant(0, Type::I64);
+    let invariant = editor.emit(
+        entry,
+        Op::Compare {
+            condition: Condition::Eq,
+            signed: true,
+        },
+        &[input[1], zero],
+        &[(ValueType::scalar(Type::I8), Origin::None)],
+    )[0];
+    let exit = if nested {
+        let source = editor.block(entry).unwrap().source.clone();
+        let mem = (ValueType::scalar(Type::Mem), None);
+        let int = ValueType::scalar(Type::I64);
+        let local = (int, Some((3, 0)));
+        let carried = (int, Some((4, 0)));
+        let header = editor.add_block(vec![mem, local, carried], source.clone(), false);
+        let preheader = editor.add_block(vec![mem], source.clone(), false);
+        let exit = editor.add_block(vec![mem, carried], source, false);
+        let hp = params(&editor, header);
+        let two = editor.constant(2, Type::I64);
+        let one = editor.constant(1, Type::I64);
+        let enter = editor.add_edge(entry, header, vec![input[0], zero, input[1]]);
+        editor.set_terminator(entry, Term::Jump(enter));
+        let guard = editor.emit(
+            header,
+            Op::Compare {
+                condition: Condition::Lt,
+                signed: true,
+            },
+            &[hp[1], two],
+            &[(ValueType::scalar(Type::I8), Origin::None)],
+        )[0];
+        let run = editor.add_edge(header, preheader, vec![hp[0]]);
+        let done = editor.add_edge(header, exit, vec![hp[0], hp[2]]);
+        editor.set_terminator(
+            header,
+            Term::Branch {
+                condition: guard,
+                yes: run,
+                no: done,
+            },
+        );
+        let latch = append_diamond(&mut editor, preheader, hp[2], invariant);
+        let lp = params(&editor, latch);
+        let next = editor.emit(
+            latch,
+            Op::Integer(IntOp::Add),
+            &[hp[1], one],
+            &[(int, Origin::None)],
+        )[0];
+        let again = editor.add_edge(latch, header, vec![lp[0], next, lp[1]]);
+        editor.set_terminator(latch, Term::Jump(again));
+        exit
+    } else {
+        let middle = append_diamond(&mut editor, entry, input[1], invariant);
+        let subtotal = params(&editor, middle)[1];
+        append_diamond(&mut editor, middle, subtotal, invariant)
+    };
+    let ep = params(&editor, exit);
+    editor.set_terminator(
+        exit,
+        Term::Return {
+            values: vec![ep[1]],
+            memory: ep[0],
+        },
+    );
+    editor.finish().unwrap()
+}
+
+fn check_multiple_loops(nested: bool) {
+    let compilation = seed();
+    let module = compilation.hir.as_ref().unwrap().module();
+    let baseline = multi_loop_fixture(identity(&compilation), nested);
+    verify::verify_structure(&baseline, module).expect("合法的双循环 CFG");
+    assert_eq!(interpret(&baseline, &[0]), vec![12]);
+    assert_eq!(interpret(&baseline, &[20]), vec![8]);
+    let mut editor = Editor::new(baseline);
+    assert_eq!(loops::analyze(&editor).len(), 2);
+    assert!(versioning::run(&mut editor).unwrap());
+    let optimized = editor.finish().unwrap();
+    verify::verify_structure(&optimized, module).expect("剪枝后的循环分析必须有效");
+    assert_eq!(interpret(&optimized, &[0]), vec![12]);
+    assert_eq!(interpret(&optimized, &[20]), vec![8]);
+    assert_eq!(
+        loops::analyze(&Editor::new(optimized)).len(),
+        4,
+        "两独立循环各版本化一次，或外层循环及其嵌套循环一起复制"
+    );
+}
+
+#[test]
+fn versioning_continues_after_pruning_an_independent_loop() {
+    check_multiple_loops(false);
+}
+
+#[test]
+fn versioning_refreshes_nested_loops_after_outer_pruning() {
+    check_multiple_loops(true);
+}
+
+#[test]
 fn block_clone_remaps_derived_pointer_origin() {
     let compilation = seed();
     let module = compilation.hir.as_ref().unwrap().module();

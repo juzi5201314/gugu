@@ -571,6 +571,8 @@ LIR 不直接依赖 backend：`gugu_lir` crate 只依赖 `gugu-base`、`gugu-run
 
 复制 CFG 子图先为全部 block 参数、指令结果、Mem 与 Invoke 结果分配新定义，再统一重映射普通操作数、边实参及 `Origin::Derived` 基址，并保留每条指令的源码位置。复制不能借用原指令的事件锚点。去开关只改写唯一无条件入口，循环外的值使用必须经出口参数合流；带块内寿命或逐根初始化事件、volatile/atomic 访问等尚不能安全复制的循环保持原状。
 
+工作 CFG 的支配树只求解活跃 block；删除块留下的 arena 空位不属于不可达代码，活跃的不可达块仍使分析失败。空位在返回表中只以自指占位维持 `BlockId` 索引。去开关按本轮开始时的原始 header 顺序各尝试一次；成功改写并剪枝后重新分析当前自然循环，跳过已经消失的 header，不把新复制的 header 加入本轮。后续独立循环仍可优化，嵌套循环不再引用已删除的块（LIR pipeline revision 11）。
+
 budget poll放置后，除 `LowerPollFastPaths`、critical-edge split和不跨 poll的局部 instruction selection外，后续 pass不得再改变循环覆盖范围或把用户操作移过 poll。mandatory statepoint和用户显式 `safepoint_poll()`保持原语义位置；compiler budget poll不是用户可观察事件，放置 pass可以 hoist、sink、合并或替换为 outer-chunk poll，但必须保持下面的路径预算、stack map和 effect边界不变量。
 
 ### `PollSummary` 与预算化插点
