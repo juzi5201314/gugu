@@ -728,7 +728,7 @@ impl Editor {
         self.add_uses(&uses);
     }
 
-    /// 新建一个 block；参数 0 必须是 `Mem`。
+    /// 新建非入口 block；参数 0 必须是 `Mem`，其余参数从前驱实参合流。
     pub fn add_block(
         &mut self,
         params: Vec<(ValueType, Option<(u32, u64)>)>,
@@ -743,7 +743,12 @@ impl Editor {
         );
         let mut values = Vec::with_capacity(params.len());
         for (kind, _) in &params {
-            values.push(self.push_value(*kind, Origin::None));
+            let origin = if kind.ty == super::super::body::Type::Mem {
+                Origin::None
+            } else {
+                Origin::Merge
+            };
+            values.push(self.push_value(*kind, origin));
         }
         let memory = values[0];
         let block = BlockId(id(self.blocks.len()));

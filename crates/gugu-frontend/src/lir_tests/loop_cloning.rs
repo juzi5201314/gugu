@@ -1,6 +1,7 @@
 //! 循环复制必须维护跨块 SSA 与指针来源；从真实编译的函数构造精确 CFG。
 use crate::lir::body::{
-    BlockId, Body, Condition, Conversion, IntOp, Op, Origin, Provenance, Type, ValueId, ValueType,
+    Access, AliasClass, BlockId, Body, Condition, Conversion, IntOp, Lifetime, Op, Origin,
+    Provenance, SlotId, StackSlot, Type, ValueId, ValueType,
 };
 use crate::lir::pass::{
     loops,
@@ -307,4 +308,149 @@ fn block_clone_remaps_derived_pointer_origin() {
     );
     let cloned = editor.finish().unwrap();
     verify::verify_structure(&cloned, module).expect("复制的 Derived 来源必须指向新基址");
+}
+
+/// 条件入边需要专用 preheader，且循环携带同一栈槽地址。
+fn stack_phi_loop(body: &Body) -> Body {
+    let mut editor = Editor::new(body.clone());
+    let entry = editor.entry();
+    let input = params(&editor, entry);
+    let source = editor.block(entry).unwrap().source.clone();
+    let mem = (ValueType::scalar(Type::Mem), None);
+    let int = ValueType::scalar(Type::I64);
+    let ptr = ValueType::pointer(Provenance::Stack);
+    let local = (int, Some((1, 0)));
+    let header = editor.add_block(vec![mem, local, (ptr, Some((2, 0)))], source.clone(), false);
+    let latch = editor.add_block(vec![mem], source.clone(), false);
+    let exit = editor.add_block(vec![mem, local], source, false);
+    let hp = params(&editor, header);
+    let lp = params(&editor, latch);
+    let ep = params(&editor, exit);
+    // 模拟 SSA 构造器已正确赋予原始 block 参数的来源。
+    editor.values[hp[2].index()].origin = Origin::Merge;
+    let slot = SlotId(crate::lir::body::id(editor.stack_slots.len()));
+    editor.stack_slots.push(StackSlot {
+        local: 2,
+        bytes: 8,
+        align: 8,
+        descriptor: [0; 32],
+        roots: Vec::new(),
+    });
+    let address = editor.emit(
+        entry,
+        Op::StackAddr(slot),
+        &[],
+        &[(ptr, Origin::Stack(slot))],
+    )[0];
+    let zero = editor.constant(0, Type::I64);
+    let four = editor.constant(4, Type::I64);
+    let access = Access {
+        alias: AliasClass::Stack(slot),
+        align: 8,
+        volatile: false,
+    };
+    let position = editor.block(entry).unwrap().insts.len();
+    let (_, memory) = editor.insert_memory(
+        (entry, position),
+        Op::Store(access.clone()),
+        &[address, four],
+        &[],
+        input[0],
+    );
+    let boolean = [(ValueType::scalar(Type::I8), Origin::None)];
+    let predicate = editor.emit(
+        entry,
+        Op::Compare {
+            condition: Condition::Ne,
+            signed: true,
+        },
+        &[input[1], zero],
+        &boolean,
+    )[0];
+    let enter = editor.add_edge(entry, header, vec![memory, zero, address]);
+    let skip = editor.add_edge(entry, exit, vec![memory, input[1]]);
+    editor.set_terminator(
+        entry,
+        Term::Branch {
+            condition: predicate,
+            yes: enter,
+            no: skip,
+        },
+    );
+    let guard = editor.emit(
+        header,
+        Op::Compare {
+            condition: Condition::Lt,
+            signed: true,
+        },
+        &[hp[1], four],
+        &boolean,
+    )[0];
+    let run = editor.add_edge(header, latch, vec![hp[0]]);
+    let done = editor.add_edge(header, exit, vec![hp[0], hp[1]]);
+    editor.set_terminator(
+        header,
+        Term::Branch {
+            condition: guard,
+            yes: run,
+            no: done,
+        },
+    );
+    let (loaded, memory) = editor.insert_memory(
+        (latch, 0),
+        Op::Load(access),
+        &[hp[2]],
+        &[(int, Origin::None)],
+        lp[0],
+    );
+    let again = editor.add_edge(latch, header, vec![memory, loaded[0], hp[2]]);
+    editor.set_terminator(latch, Term::Jump(again));
+    editor.set_terminator(
+        exit,
+        Term::Return {
+            values: vec![ep[1]],
+            memory: ep[0],
+        },
+    );
+    let mut body = editor.finish().unwrap();
+    body.lifetimes.push(Lifetime {
+        slot,
+        block: entry,
+        position: 0,
+        live: true,
+    });
+    body
+}
+
+#[test]
+fn loop_preheader_keeps_stack_phi_provenance() {
+    let compilation = seed();
+    let module = compilation.hir.as_ref().unwrap().module();
+    let baseline = stack_phi_loop(identity(&compilation));
+    verify::verify_structure(&baseline, module).expect("原循环的栈别名与寿命合法");
+    let mut editor = Editor::new(baseline);
+    let natural = loops::analyze(&editor);
+    assert_eq!(natural.len(), 1);
+    let header = natural[0].header;
+    let before = editor.live_blocks();
+    assert!(loops::canonicalize(&mut editor).unwrap());
+    let added: Vec<_> = editor
+        .live_blocks()
+        .into_iter()
+        .filter(|block| !before.contains(block))
+        .collect();
+    assert_eq!(added.len(), 1, "规范化必须新建唯一 preheader");
+    let preheader = added[0];
+    assert!(editor.successors(preheader).eq([header]));
+    let incoming = editor.predecessors(preheader);
+    assert_eq!(incoming.len(), 1);
+    assert_eq!(editor.edge(incoming[0]).unwrap().from, editor.entry());
+    let forwarded = params(&editor, preheader);
+    let origins: Vec<_> = forwarded
+        .iter()
+        .map(|value| editor.origin(*value).clone())
+        .collect();
+    let canonical = editor.finish().unwrap();
+    verify::verify_structure(&canonical, module).expect("转发 block 参数必须保留栈槽来源");
+    assert_eq!(origins, [Origin::None, Origin::Merge, Origin::Merge]);
 }

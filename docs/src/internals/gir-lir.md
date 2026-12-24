@@ -436,6 +436,8 @@ vtable 的前 8 byte 是类型头：前 4 byte 保存冻结类型表中的具体
 
 LIR 中每个普通值只定义一次。控制流合流使用 block 参数，不使用单独的 phi 指令：每条前驱边必须按目标 block 参数顺序提供实参。block 参数 0 若存在，固定为 memory token；其余参数按来源 `LocalId`、字段偏移和定义 block 顺序排序。
 
+构造器与 CFG 重写器新建非入口普通 block 参数时均使用 `Origin::Merge`，`Mem` 参数仍用 `Origin::None`。preheader 与 strip mining 新增的循环转发块因此保留前驱实参的栈槽来源，验证器沿合流边追溯别名与寿命，不能把转发本身当作来源终点；复制已有定义仍保留并重映射原来源。LIR pipeline revision 9 使旧的优化结果失效。
+
 ```text
 LirBody {
     owner,
