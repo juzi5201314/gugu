@@ -1,0 +1,84 @@
+//! 默认位集和显式克隆拥有独立身份；普通赋值仍共享位集。
+use std.collections.{BitSet, BitSetIter}
+use std.io.{println}
+use std.test.{assert}
+
+fn fresh[T: Default]() T = T::default()
+fn duplicate[T: Clone](source: &T) T = source.clone()
+
+fn matches_order(cursor: &BitSetIter, expected: &[int]) bool {
+    for value in expected {
+        if cursor.next() != Some(value) { return false }
+    }
+    cursor.next().is_none() && cursor.next().is_none()
+}
+
+#[used]
+fn bitset_defaults() bool {
+    let first = fresh::[BitSet]()
+    let second = BitSet::default()
+    let slots: [BitSet; 2] = Default::default()
+    if !first.is_empty() || !second.is_empty() || !slots[0].is_empty() || !slots[1].is_empty() { return false }
+    let alias = first
+    if !first.insert(63) || !slots[0].insert(64) || !alias.contains(63) { return false }
+    if first.len() != 1 || !second.is_empty() || !slots[1].is_empty() || second.contains(63) || slots[1].contains(64) { return false }
+    if !slots[1].insert(129) || slots[0].contains(129) || slots[1].contains(64) { return false }
+    alias.clear()
+    first.is_empty() && second.is_empty() && slots[0].contains(64) && slots[1].contains(129)
+}
+
+#[used]
+fn bitset_clone_words() bool {
+    let original = BitSet::new()
+    for value in [129, 63, 0, 511, 64] { if !original.insert(value) { return false } }
+    // 留下末端空字，克隆不能使已删除成员重新出现。
+    if !original.remove(511) || original.len() != 4 { return false }
+    let original_alias = original
+    let source_snapshot = original.iter()
+    let copied = duplicate(&original)
+    let copied_alias = copied
+    let copy_snapshot = copied.iter()
+    if copied.len() != 4 || !copied.is_subset(&original) || !original.is_subset(&copied) || copied.contains(511) { return false }
+    if !original.remove(63) || !original.insert(7) || original_alias.contains(63) || !original_alias.contains(7) { return false }
+    if !copied.contains(63) || copied.contains(7) { return false }
+    if !copied.remove(64) || !copied.insert(255) || copied_alias.contains(64) || !copied_alias.contains(255) { return false }
+    if !original.contains(64) || original.contains(255) || original.len() != 4 || copied.len() != 4 { return false }
+    let before = [0, 63, 64, 129]
+    let source_now = [0, 7, 64, 129]
+    let copy_now = [0, 63, 129, 255]
+    if !matches_order(&source_snapshot, &before) || !matches_order(&copy_snapshot, &before) { return false }
+    let source_live = original.iter()
+    let copy_live = copied.iter()
+    if !matches_order(&source_live, &source_now) || !matches_order(&copy_live, &copy_now) { return false }
+    let after_snapshot = copied.iter()
+    copied_alias.clear()
+    let source_after = original.iter()
+    if !copied.is_empty() || !matches_order(&after_snapshot, &copy_now) || !matches_order(&source_after, &source_now) { return false }
+    if !copied.insert(5) || original.contains(5) { return false }
+    original_alias.clear()
+    original.is_empty() && copied.len() == 1 && copied.contains(5)
+}
+
+#[used]
+fn bitset_clone_empty() bool {
+    let empty = BitSet::new()
+    let detached = empty.clone()
+    if !empty.is_empty() || !detached.is_empty() || !detached.insert(3) || empty.contains(3) { return false }
+    if !empty.insert(5) || detached.contains(5) { return false }
+    let reused = BitSet::new()
+    if !reused.insert(511) || !reused.remove(511) || !reused.is_empty() { return false }
+    let copy = reused.clone()
+    if !copy.is_empty() || copy.iter().next().is_some() || !copy.insert(64) || reused.contains(64) { return false }
+    if !reused.insert(511) || copy.contains(511) || copy.len() != 1 { return false }
+    let old = reused.iter()
+    reused.clear()
+    let expected = [511]
+    reused.is_empty() && matches_order(&old, &expected) && copy.contains(64)
+}
+
+fn main() {
+    assert(bitset_defaults())
+    assert(bitset_clone_words())
+    assert(bitset_clone_empty())
+    println("bitset traits ok")
+}

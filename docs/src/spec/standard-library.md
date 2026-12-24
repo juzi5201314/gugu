@@ -647,6 +647,8 @@ Vec、Deque、BinaryHeap、LinkedList、BitSet、SmallVec 和全部 Map/Set 都�
 
 `BitSet` 保存非负 int，提供 `new`、`len`、`is_empty`、`contains(value)`、`insert(value) -> bool`、`remove(value) -> bool`、`clear` 与 `iter`。len 是元素数；插入新元素、删除已有元素分别返回 true。负数查询/删除返回 false，插入负数 panic；迭代严格升序且保持创建时快照。迭代只需扫描到快照中最大的成员，不受曾插入又删除的更大键影响；空快照立即结束。耗尽后重复调用 `next()` 仍返回 `None`。Deque、BinaryHeap、BitSet 均实现 IntoIter。
 
+`BitSet` 实现 `Default` 与 `Clone`。`BitSet::default()` 与 `new()` 一样，每次构造独立空集合，包括泛型和数组的默认构造。`clone()` 复制当前位图字及成员数，创建独立的新位集，不逐项重新插入成员；已删除成员不会重新出现，克隆空位集也产生独立身份。两侧的插入、删除及清空互不影响，先前创建的迭代快照仍保留原成员。普通赋值仍只复制共享集合句柄。
+
 `BitSet` 的 `is_subset(&other)`、`is_superset(&other)` 和 `is_disjoint(&other)` 按两侧当前成员判断子集、超集和不相交，不修改任一集合。删除较大键后保留的空字不参与成员关系。相等集合互为子集，空集与任何集合都不相交。
 
 向 `BitSet` 插入远离现有成员的值，只增加该成员。中间跨过的字全部按零处理；在不同字的同一位上增删元素互不影响，已有游标不会读到后来填入的值。

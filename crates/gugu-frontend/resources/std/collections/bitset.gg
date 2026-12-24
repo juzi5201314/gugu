@@ -74,6 +74,18 @@ impl BitSet {
         words: self.state.words.iter(), word: 0, base: -64, bit: 0, remaining: self.len(),
     }
 }
+impl Default for BitSet {
+    fn default() Self = Self::new()
+}
+impl Clone for BitSet {
+    fn clone(self: &Self) Self {
+        // 克隆位图而不是逐项重插，新的状态和 Vec 都具有独立集合身份。
+        let length = self.state.length
+        let words = self.state.words.clone()
+        let state = State { words, length }
+        Self { state: &state }
+    }
+}
 impl Iter for BitSetIter {
     type Item = int
     fn next(self: &Self) Option[int] {
