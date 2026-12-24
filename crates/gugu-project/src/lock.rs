@@ -123,13 +123,7 @@ fn validate_dependency(
 
 fn validate_source(source: &PackageSource) -> Result<(), ProjectError> {
     match source {
-        PackageSource::Path { path }
-            if path.is_empty()
-                || path.starts_with('/')
-                || has_windows_drive_prefix(path)
-                || path.contains('\\')
-                || path.contains('\0') =>
-        {
+        PackageSource::Path { path } if !is_canonical_lock_path(path) => {
             Err(lock_error("锁文件 path source 不是规范相对路径"))
         }
         PackageSource::Git { url, commit, tree }
@@ -147,6 +141,31 @@ fn validate_source(source: &PackageSource) -> Result<(), ProjectError> {
         }
         _ => Ok(()),
     }
+}
+
+// 对锁身份做纯文本校验，而非重新解释清单路径或查询宿主文件系统。
+fn is_canonical_lock_path(path: &str) -> bool {
+    if path.is_empty()
+        || path.starts_with('/')
+        || has_windows_drive_prefix(path)
+        || path.contains('\\')
+        || path.contains('\0')
+    {
+        return false;
+    }
+    if path == "." {
+        return true;
+    }
+    let mut in_suffix = false;
+    for component in path.split('/') {
+        match component {
+            "" | "." => return false,
+            ".." if in_suffix => return false,
+            ".." => (),
+            _ => in_suffix = true,
+        }
+    }
+    true
 }
 
 fn validate_checksum(
