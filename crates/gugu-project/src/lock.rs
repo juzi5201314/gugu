@@ -22,13 +22,7 @@ impl LockGraph {
         }
         let mut packages = self.packages.iter().collect::<Vec<_>>();
         packages.sort_by(|left, right| left.id.cmp(&right.id));
-        for package in &packages {
-            validate_source(package.id.source())?;
-            validate_checksum(package.id.source(), package.checksum.as_ref())?;
-            for dependency in &package.dependencies {
-                validate_dependency(&package.id, dependency)?;
-            }
-        }
+        validate_packages(packages.iter().copied())?;
         let document = LockDocument {
             version: self.version,
             package: packages.into_iter().map(LockPackageToml::from).collect(),
@@ -49,30 +43,7 @@ impl LockGraph {
             .map(LockedPackage::try_from)
             .collect::<Result<Vec<_>, _>>()?;
         packages.sort_by(|left, right| left.id.cmp(&right.id));
-        if packages.windows(2).any(|pair| pair[0].id == pair[1].id) {
-            return Err(lock_error("锁文件包含重复 package ID"));
-        }
-        for package in &packages {
-            validate_source(package.id.source())?;
-            validate_checksum(package.id.source(), package.checksum.as_ref())?;
-            for dependency in &package.dependencies {
-                validate_dependency(&package.id, dependency)?;
-            }
-        }
-        let ids = packages
-            .iter()
-            .map(|package| package.id.clone())
-            .collect::<BTreeSet<_>>();
-        for package in &packages {
-            for dependency in &package.dependencies {
-                if !ids.contains(&dependency.package) {
-                    return Err(lock_error(format!(
-                        "锁边指向不存在的 package `{}`",
-                        dependency.package
-                    )));
-                }
-            }
-        }
+        validate_packages(packages.iter())?;
         Ok(Self {
             version: 1,
             packages,
@@ -102,6 +73,34 @@ impl LockGraph {
             message: error.to_string(),
         })
     }
+}
+
+// 读写共用同一结构验证；调用者已排序，维持节点重复、字段、悬空边的诊断优先级。
+fn validate_packages<'a>(
+    packages: impl Iterator<Item = &'a LockedPackage> + Clone,
+) -> Result<(), ProjectError> {
+    let mut ids = BTreeSet::new();
+    if packages.clone().any(|package| !ids.insert(&package.id)) {
+        return Err(lock_error("锁文件包含重复 package ID"));
+    }
+    for package in packages.clone() {
+        validate_source(package.id.source())?;
+        validate_checksum(package.id.source(), package.checksum.as_ref())?;
+        for dependency in &package.dependencies {
+            validate_dependency(&package.id, dependency)?;
+        }
+    }
+    for package in packages {
+        for dependency in &package.dependencies {
+            if !ids.contains(&dependency.package) {
+                return Err(lock_error(format!(
+                    "锁边指向不存在的 package `{}`",
+                    dependency.package
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn validate_dependency(

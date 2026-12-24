@@ -3,6 +3,9 @@ use tempfile::TempDir;
 use super::super::{Project, support::package};
 use super::*;
 
+#[path = "dependencies_tests/lock_structure.rs"]
+mod lock_structure;
+
 fn registry_candidate(name: &str, version: &str) -> PackageMetadata {
     PackageMetadata::new(PackageId::new(
         name,

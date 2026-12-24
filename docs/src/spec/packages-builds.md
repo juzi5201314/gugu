@@ -316,6 +316,7 @@ workspace 使用根目录的一个 `gugu.lock`。普通解析命令采用 Cargo 
 从真实规范化路径生成 path source 时，实际写入锁文件的目标路径分量必须是 UTF-8。不可编码的分量须报告依赖解析错误，不能删除、替换或折叠成另一条路径；共有祖先及生成 `..` 所替代的宿主目录名不进入锁文本，因此这一限制不影响可以无损表示的相对路径。
 
 锁内容与清单、package checksum、Git tree 或 package 自身清单不一致时是解析错误。工具不能在 `--locked` 下悄悄改正。
+锁图的读取与编码、写入都必须拒绝重复的完整 package ID（source、规范包名、精确版本三者相同），以及指向图中不存在的完整 package ID 的依赖边；仅包名和版本相同不足以满足不同 source 的边。结构校验失败不得替换已有锁文件，不能生成随后无法读取的锁图。
 锁边的 `target` 条件在读取与写入锁图时均按清单的 `cfg(...)` 语法和允许的键校验；非法条件须报告所属 package、依赖别名与原因，不能等到从锁图恢复候选声明时才失败。合法条件文本保持原样；校验失败不替换现有锁文件。
 解析在进入 target 源码的 frontend 前完成。source index 的候选返回顺序、workspace 成员顺序和并发完成顺序都不得影响结果；resolver 按 source/package/version 统一兼容约束，并在同一解析域合并 feature。缺少可验证候选、source identity 冲突、循环依赖、feature 引用缺失和锁图悬空边都必须在 frontend 前失败。`build`/`check` 产生的锁图必须使用规范字段排序编码；`--locked` 只允许读取并验证既有锁图，不能写回或自动修正。
 
