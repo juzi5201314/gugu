@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use super::super::error::ProjectError;
 use super::dependency_model::{
     DependencyDomain, LockGraph, LockedDependency, LockedPackage, PackageId, PackageSource,
+    TargetCondition,
 };
 use super::semver::Version;
 
@@ -25,7 +26,7 @@ impl LockGraph {
             validate_source(package.id.source())?;
             validate_checksum(package.id.source(), package.checksum.as_ref())?;
             for dependency in &package.dependencies {
-                validate_source(dependency.package.source())?;
+                validate_dependency(&package.id, dependency)?;
             }
         }
         let document = LockDocument {
@@ -55,7 +56,7 @@ impl LockGraph {
             validate_source(package.id.source())?;
             validate_checksum(package.id.source(), package.checksum.as_ref())?;
             for dependency in &package.dependencies {
-                validate_source(dependency.package.source())?;
+                validate_dependency(&package.id, dependency)?;
             }
         }
         let ids = packages
@@ -101,6 +102,24 @@ impl LockGraph {
             message: error.to_string(),
         })
     }
+}
+
+fn validate_dependency(
+    parent: &PackageId,
+    dependency: &LockedDependency,
+) -> Result<(), ProjectError> {
+    validate_source(dependency.package.source())?;
+    if let Some(target) = &dependency.target {
+        // 锁图会作为候选声明的来源；在读写边界复用清单条件校验，但保留合法条件原文本。
+        TargetCondition::parse(target).map_err(|error| {
+            lock_error(format!(
+                "package `{}` 的依赖 `{}` 的 target 条件非法：{error}",
+                parent.name(),
+                dependency.alias
+            ))
+        })?;
+    }
+    Ok(())
 }
 
 fn validate_source(source: &PackageSource) -> Result<(), ProjectError> {

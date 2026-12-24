@@ -1162,6 +1162,98 @@ fn lock_graph_rejects_absolute_path_and_unknown_edges() {
     assert!(LockGraph::from_toml(unknown).is_err());
 }
 
+fn registry_lock_with_target(target: &str) -> String {
+    format!(
+        r#"version = 1
+[[package]]
+name = "acme/app"
+version = "1.0.0"
+source = "registry+public"
+dependencies = [{{ alias = "core", package = "acme/core", version = "1.0.0", source = "registry+public", kind = "normal", target = '{target}', features = [], default-features = false }}]
+features = {{ normal = [], test = [], build = [] }}
+[[package]]
+name = "acme/core"
+version = "1.0.0"
+source = "registry+public"
+dependencies = []
+features = {{ normal = [], test = [], build = [] }}
+"#
+    )
+}
+
+#[test]
+fn lock_read_rejects_malformed_target_conditions() {
+    let root = TempDir::new().unwrap();
+    let path = root.path().join("gugu.lock");
+    for (target, reason) in [
+        (r#"cfg(unknown = "linux")"#, "未知 target cfg 名称"),
+        ("cfg(not(true, false))", "not 只能有一个参数"),
+        ("linux", "target 条件必须是 cfg"),
+    ] {
+        let text = registry_lock_with_target(target);
+        let error = LockGraph::from_toml(&text).expect_err("无效 target 不能进入锁图");
+        assert!(
+            matches!(error, crate::ProjectError::DependencyResolution { package, message }
+            if package == "gugu.lock" && message.contains("`core`") && message.contains(reason)),
+            "{target}"
+        );
+        std::fs::write(&path, &text).unwrap();
+        let error = LockGraph::read(&path).expect_err("文件读取也必须报告锁错误");
+        assert!(
+            matches!(error, crate::ProjectError::Lockfile { path: actual, message }
+            if actual == path && message.contains("`core`") && message.contains(reason)),
+            "{target}"
+        );
+    }
+}
+
+#[test]
+fn lock_write_rejects_malformed_target_without_replacing_previous_contents() {
+    let root = TempDir::new().unwrap();
+    let path = root.path().join("gugu.lock");
+    let text = registry_lock_with_target(r#"cfg(target_os = "linux")"#);
+    std::fs::write(&path, &text).unwrap();
+    let mut graph = LockGraph::read(&path).unwrap();
+    graph.packages[0].dependencies[0].target = Some("cfg(not(true, false))".into());
+    for error in [
+        graph.to_toml().unwrap_err(),
+        graph.write(&path).unwrap_err(),
+    ] {
+        assert!(
+            matches!(error, crate::ProjectError::DependencyResolution { package, message }
+            if package == "gugu.lock" && message.contains("`core`") && message.contains("not 只能有一个参数"))
+        );
+    }
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+}
+
+#[test]
+fn lock_valid_target_preserves_wire_text_and_restores_candidate() {
+    let target = r#"  cfg(all(target_os = "linux", true,))  "#;
+    let graph = LockGraph::from_toml(&registry_lock_with_target(target)).unwrap();
+    assert_eq!(
+        graph.packages[0].dependencies[0].target.as_deref(),
+        Some(target)
+    );
+    let serialized = graph.to_toml().unwrap();
+    let decoded = LockGraph::from_toml(&serialized).unwrap();
+    assert_eq!(decoded, graph);
+    assert_eq!(decoded.to_toml().unwrap(), serialized);
+    let (registry, git) = crate::candidates_from_lock(&decoded);
+    assert!(git.is_empty());
+    let app = registry
+        .iter()
+        .find(|metadata| metadata.id.name() == "acme/app")
+        .unwrap();
+    let [edge] = app.dependencies.as_slice() else {
+        panic!("锁边必须恢复为唯一候选声明")
+    };
+    let restored = edge.target.as_ref().unwrap();
+    assert_eq!(restored, &TargetCondition::parse(target).unwrap());
+    assert!(restored.matches("x86_64-linux"));
+    assert!(!restored.matches("x86_64-windows"));
+}
+
 #[test]
 fn lock_paths_reject_drive_prefixes_on_every_host() {
     for (path, valid) in [
