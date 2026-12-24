@@ -72,6 +72,8 @@ Read Write HashMap HashSet Path Duration
 
 `std.cmp.Reverse[T]` 用于复用按 `Ord` 排序的算法，同时反转次序。用 `Reverse[T]::new(value)` 构造，通过公开字段 `value` 读取原值。`T` 实现 `Eq` 时包装值仍按原值判等；`T` 实现 `Ord` 时，包装值只交换比较的两个操作数，不对 `cmp` 返回值取负。因此可用 `BinaryHeap[Reverse[int]]` 先弹出底层最小的 `int`。`Reverse` 不加入 Prelude。
 
+`T: Hash` 时，`Reverse[T]` 将同一 hasher 原样交给载荷的 `Hash` 恰好一次，不额外馈送包装标签，也不要求 `Eq` 或 `Ord`。`T: Eq + Hash + StableHash` 时包装值实现 `StableHash`，`T: Ord + StableOrd` 时实现 `StableOrd`，可分别作为哈希集合和有序集合的键。反序有序集合按底层值的降序遍历；嵌套两层恢复原次序。包装按值保存载荷，修改调用方的包装值不会改变已经复制入集合的键，也不会使不稳定的载荷获得稳定键承诺。
+
 ## 错误模型
 
 标准库使用具体、可穷举的领域错误。文件和通用 I/O 返回 `std.io.Error`，地址解析返回 `std.net.ParseError`，文本解析返回相应解析错误；不能把所有失败折叠进一个无边界的通用错误结构。

@@ -97,6 +97,121 @@ fn reverse_debug_requires_the_payload_to_implement_debug() {
     );
 }
 
+fn reverse_trait_probe(declaration: &str, interface: &str) -> super::Compilation {
+    let source = format!(
+        "use std.cmp.{{Reverse}}\n{declaration}\nfn require[T: {interface}](value: &T) {{}}\n\
+         fn main() {{ let value = Reverse[Payload]::new(Payload {{ number: 3 }}); require(&value) }}"
+    );
+    Compiler::shared().compile_sema_for_test(CompileRequest::single_file(
+        "main.gg",
+        source,
+        TargetName::X86_64Linux,
+    ))
+}
+
+fn reverse_accepts(declaration: &str, interface: &str) {
+    let compiled = reverse_trait_probe(declaration, interface);
+    assert!(
+        compiled.is_success(),
+        "{interface}: {:?}",
+        compiled.diagnostics().items()
+    );
+}
+
+fn reverse_rejects(declaration: &str, interface: &str) {
+    let compiled = reverse_trait_probe(declaration, interface);
+    assert!(!compiled.is_success(), "{interface}");
+    assert!(
+        compiled.diagnostics().items().iter().any(|diagnostic| {
+            diagnostic.code() == crate::DiagnosticCode::InvalidType
+                && diagnostic.message().contains("Payload")
+                && diagnostic.message().contains(interface)
+        }),
+        "{interface}: {:?}",
+        compiled.diagnostics().items()
+    );
+}
+
+#[test]
+fn reverse_hash_without_unrelated_traits() {
+    reverse_accepts("#[derive(Hash)]\nstruct Payload { number: int }", "Hash");
+}
+
+#[test]
+fn reverse_stable_hash_without_ordering() {
+    reverse_accepts(
+        "#[derive(Eq, Hash, StableHash)]\nstruct Payload { number: int }",
+        "StableHash",
+    );
+}
+
+#[test]
+fn reverse_stable_ord_without_hashing() {
+    reverse_accepts(
+        "#[derive(Ord, StableOrd)]\nstruct Payload { number: int }",
+        "StableOrd",
+    );
+}
+
+#[test]
+fn reverse_hash_requires_payload_hash() {
+    reverse_rejects("struct Payload { number: int }", "Hash");
+}
+
+#[test]
+fn reverse_stable_hash_requires_payload_marker() {
+    reverse_rejects(
+        "#[derive(Eq, Hash, Ord)]\nstruct Payload { number: int }",
+        "StableHash",
+    );
+}
+
+#[test]
+fn reverse_stable_ord_requires_payload_marker() {
+    reverse_rejects(
+        "#[derive(Eq, Hash, Ord)]\nstruct Payload { number: int }",
+        "StableOrd",
+    );
+}
+
+fn check_reverse_keys(target: TargetName) {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("../../../../ci/e2e/fixtures/reverse_keys.gg"),
+        target,
+    ));
+    assert!(
+        compiled.is_success()
+            && compiled
+                .diagnostics()
+                .items()
+                .iter()
+                .all(|diagnostic| { diagnostic.severity() != crate::Severity::Warning }),
+        "{target}: {:?}",
+        compiled.diagnostics().items()
+    );
+    let mut harness = super::harness::Harness::new(&compiled);
+    let mut memory = vec![0; 262144];
+    for entry in ["hash_delegation", "ordered_keys", "hashed_keys"] {
+        harness.reset_for_next_call(&mut memory);
+        assert_eq!(
+            harness.invoke("main.gg", entry, &[], &mut memory),
+            [1],
+            "{target}: {entry}"
+        );
+    }
+}
+
+#[test]
+fn reverse_keys_x64() {
+    check_reverse_keys(TargetName::X86_64Linux);
+}
+
+#[test]
+fn reverse_keys_a64() {
+    check_reverse_keys(TargetName::Aarch64Linux);
+}
+
 #[test]
 fn inferred_method_bounds_discard_only_impossible_receiver_heads() {
     let actual = printing::output(include_str!("fixtures/method_bound_heads.gg"), &[]);

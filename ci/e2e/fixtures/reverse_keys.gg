@@ -1,0 +1,115 @@
+//! 反序包装保留载荷的哈希与稳定键能力，不引入无关约束。
+use std.cmp.{Reverse}
+use std.collections.{BTreeMap, BTreeSet, HashMap, HashSet}
+use std.io.{println}
+use std.test.{assert}
+
+struct Tracked { value: int, calls: &int }
+impl Hash for Tracked {
+    fn hash(self: &Self, hasher: &Hasher) {
+        *self.calls += 1
+        hasher.write_int(self.value)
+    }
+}
+
+fn digest[T: Hash](value: T) uint {
+    let h = Hasher::with_seed(31)
+    value.hash(&h)
+    h.finish()
+}
+
+#[used]
+fn hash_delegation() bool {
+    let calls = 0
+    let payload = Tracked { value: -17, calls: &calls }
+    let expected = digest(payload)
+    if calls != 1 { return false }
+    let wrapped = Reverse[Tracked]::new(payload)
+    if digest(wrapped) != expected || calls != 2 { return false }
+    let nested = Reverse[Reverse[Tracked]]::new(wrapped)
+    digest(nested) == expected && calls == 3 && wrapped.value.value == -17
+}
+
+// 只有 Ord 与 StableOrd，不要求 Eq 或 Hash。
+#[derive(Ord, StableOrd)]
+struct Rank { rank: int }
+
+fn rank(value: int) Reverse[Rank] = Reverse[Rank]::new(Rank { rank: value })
+
+#[used]
+fn ordered_keys() bool {
+    let tree = BTreeMap[Reverse[Rank], int]::new()
+    let set = BTreeSet[Reverse[Rank]]::new()
+    for value in [3, -2, 9] {
+        if tree.insert(rank(value), value * 10).is_some() || !set.insert(rank(value)) { return false }
+    }
+    let saved = rank(3)
+    if tree.get(&saved) != Some(30) || !set.contains(&saved) { return false }
+    let snapshot = tree.iter()
+    let set_snapshot = set.iter()
+    if tree.insert(saved, 31) != Some(30) || set.insert(saved) { return false }
+    saved.value = Rank { rank: 4 }
+    if tree.get(&saved).is_some() || set.contains(&saved) || tree.len() != 3 || set.len() != 3 { return false }
+    let live = tree.iter()
+    for expected in [9, 3, -2] {
+        let Some((key, value)) = live.next() else { return false }
+        if key.value.rank != expected || value != (if expected == 3 { 31 } else { expected * 10 }) { return false }
+        let Some((old, old_value)) = snapshot.next() else { return false }
+        if old.value.rank != expected || old_value != expected * 10 { return false }
+        let Some(item) = set_snapshot.next() else { return false }
+        if item.value.rank != expected { return false }
+    }
+    if live.next().is_some() || snapshot.next().is_some() || set_snapshot.next().is_some() { return false }
+    let twice = BTreeSet[Reverse[Reverse[Rank]]]::new()
+    for value in [3, -2, 9] { _ = twice.insert(Reverse[Reverse[Rank]]::new(rank(value))) }
+    let cursor = twice.iter()
+    for expected in [-2, 3, 9] {
+        let Some(item) = cursor.next() else { return false }
+        if item.value.value.rank != expected { return false }
+    }
+    let query = rank(3)
+    cursor.next().is_none() && tree.remove(&query) == Some(31) && set.remove(&query) && tree.len() == 2 && set.len() == 2
+}
+
+// 只有 Eq、Hash 与 StableHash，不要求 Ord 或 StableOrd。
+#[derive(Eq, Hash, StableHash)]
+struct Label { number: int }
+
+fn label(value: int) Reverse[Label] = Reverse[Label]::new(Label { number: value })
+
+#[used]
+fn hashed_keys() bool {
+    let first = label(3)
+    let same = label(3)
+    let other = label(9)
+    if first != same || first == other || digest(first) != digest(same) { return false }
+    if digest(first) != digest(first.value) { return false }
+    let map = HashMap[Reverse[Label], int]::new()
+    let set = HashSet[Reverse[Label]]::new()
+    if map.insert(first, 30).is_some() || map.insert(other, 90).is_some() { return false }
+    if !set.insert(first) || !set.insert(other) || set.insert(same) { return false }
+    let snapshot = map.iter()
+    if map.insert(same, 31) != Some(30) { return false }
+    first.value = Label { number: 4 }
+    if map.get(&first).is_some() || set.contains(&first) || map.get(&same) != Some(31) || map.len() != 2 { return false }
+    let seen_first = false
+    let seen_other = false
+    for (key, value) in snapshot {
+        if key.value.number == 3 && value == 30 && !seen_first { seen_first = true }
+        else if key.value.number == 9 && value == 90 && !seen_other { seen_other = true }
+        else { return false }
+    }
+    let Some(stored) = set.get(&same) else { return false }
+    if stored.value.number != 3 || !seen_first || !seen_other || set.len() != 2 { return false }
+    let nested = Reverse[Reverse[Label]]::new(same)
+    let nested_set = HashSet[Reverse[Reverse[Label]]]::new()
+    if !nested_set.insert(nested) || nested_set.insert(Reverse[Reverse[Label]]::new(label(3))) { return false }
+    map.remove(&same) == Some(31) && set.remove(&same) && map.len() == 1 && set.len() == 1 && map.get(&other) == Some(90)
+}
+
+fn main() {
+    assert(hash_delegation())
+    assert(ordered_keys())
+    assert(hashed_keys())
+    println("reverse keys ok")
+}

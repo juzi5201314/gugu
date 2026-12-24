@@ -1,3 +1,5 @@
+use std.hash.{Hasher}
+
 fn same[T: Eq](left: T, right: T) bool = left == right
 
 /// 取较小者，比较相等时返回左侧的参数。
@@ -58,3 +60,9 @@ impl[T: Ord] Ord for Reverse[T] {
     // Ord 的返回值不一定是 -1、0 或 1，反序应交换两侧而非取反结果。
     fn cmp(self: &Self, other: &Self) int = Ord::cmp(&other.value, &self.value)
 }
+impl[T: Hash] Hash for Reverse[T] {
+    fn hash(self: &Self, hasher: &Hasher) { Hash::hash(&self.value, hasher) }
+}
+// 包装按值保存载荷，不引入新的共享身份；反序比较与哈希仍遵守载荷的稳定性承诺。
+unsafe impl[T: Eq + Hash + StableHash] StableHash for Reverse[T] {}
+unsafe impl[T: Ord + StableOrd] StableOrd for Reverse[T] {}
