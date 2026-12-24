@@ -115,21 +115,6 @@ impl ConstantValue {
     }
 }
 
-// 只绑定整个数组的 rest 能保留原长度参数；其余形状需要已知的长度。
-fn array_rest_length(
-    length: ArrayLength,
-    prefix: u32,
-    suffix: u32,
-    has_rest: bool,
-) -> Option<ArrayLength> {
-    let fixed = u64::from(prefix) + u64::from(suffix);
-    if has_rest && fixed == 0 {
-        return Some(length);
-    }
-    let count = length.known()?.checked_sub(fixed)?;
-    (has_rest || count == 0).then_some(ArrayLength::Known(count))
-}
-
 /// 不透明 `ParsedSource` 的内部表示：生成文本与片段类别。
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, serde::Serialize, serde::Deserialize)]
 pub struct ParsedFragment {
@@ -747,9 +732,9 @@ impl Model<'_> {
                 },
                 Ty::Array(element, length),
             ) => {
-                let remaining =
-                    array_rest_length(length, prefix.len, suffix.len, rest.is_some())
-                        .ok_or_else(|| self.error_at(&pattern.span, "常量数组模式长度不符"))?;
+                let remaining = length
+                    .rest_length(prefix.len, suffix.len, rest.is_some())
+                    .ok_or_else(|| self.error_at(&pattern.span, "常量数组模式长度不符"))?;
                 for &part in prefix
                     .as_slice(&arena.pat_ids)
                     .iter()

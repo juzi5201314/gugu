@@ -1,6 +1,6 @@
 //! 覆盖矩阵按构造器和不相交标量区间分割，不枚举标量值。
 use super::super::{ast::*, intern::Symbol};
-use super::model::{Model, Ty};
+use super::model::{ArrayLength, Model, Ty};
 use super::numeric::{display_ordinal, domain, literal_ordinal, ordinal};
 use crate::{Diagnostic, DiagnosticCode, Span};
 use std::collections::{BTreeMap, BTreeSet};
@@ -355,14 +355,8 @@ impl C<'_, '_> {
                 rest,
                 suffix,
             } => {
-                if matches!(ty, Ty::Array(_, super::model::ArrayLength::Param(_)))
-                    && (rest.is_none() || prefix.len != 0 || suffix.len != 0)
-                {
-                    self.error("符号长度数组模式只支持无前后缀的 rest", &pat.span);
-                    // 仍能按已知元素类型检查前后缀；无效模式不会建立匹配计划。
-                }
-                let (elem, len) = match ty {
-                    Ty::Array(t, n) => (t.as_ref(), n.known()),
+                let (elem, array_length) = match ty {
+                    Ty::Array(t, n) => (t.as_ref(), Some(n)),
                     Ty::Slice(t) => (t.as_ref(), None),
                     _ => {
                         self.error("数组模式要求数组或切片", &pat.span);
@@ -370,7 +364,12 @@ impl C<'_, '_> {
                         return P::Any;
                     }
                 };
+                let len = array_length.and_then(ArrayLength::known);
                 let n = u64::from(prefix.len) + u64::from(suffix.len);
+                if array_length.is_some() && len.is_none() && (rest.is_none() || n != 0) {
+                    self.error("符号长度数组模式只支持无前后缀的 rest", &pat.span);
+                    // 仍能按已知元素类型检查前后缀；无效模式不会建立匹配计划。
+                }
                 if let Some(len) = len
                     && (n > len || (rest.is_none() && n != len))
                 {
@@ -379,13 +378,17 @@ impl C<'_, '_> {
                 if let Some(rest) = rest
                     && let Some(name) = rest.name
                 {
-                    let rest_ty = match len {
-                        Some(len) => Ty::Array(
-                            Box::new(elem.clone()),
-                            super::model::ArrayLength::Known(len.saturating_sub(n)),
-                        ),
-                        None => Ty::Ref(Box::new(Ty::Slice(Box::new(elem.clone())))),
-                    };
+                    let remaining = array_length.and_then(|length| {
+                        length
+                            .clone()
+                            .rest_length(prefix.len, suffix.len, true)
+                            // 已报告长度错误时仍恢复绑定，不因额外位置产生级联诊断。
+                            .or_else(|| len.map(|len| ArrayLength::Known(len.saturating_sub(n))))
+                    });
+                    let rest_ty = remaining.map_or_else(
+                        || Ty::Ref(Box::new(Ty::Slice(Box::new(elem.clone())))),
+                        |length| Ty::Array(Box::new(elem.clone()), length),
+                    );
                     self.bind(name, &rest_ty, &rest.span);
                 }
                 let pre = prefix

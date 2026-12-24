@@ -1,6 +1,7 @@
 use super::{CompileRequest, Compiler, TargetName, printing::invoke_compiled};
 mod arithmetic;
 mod direct_range;
+mod whole_rest;
 
 fn run_stdout(compiled: &super::Compilation, entry: &str) -> Vec<u8> {
     invoke_compiled(compiled, entry, &[], 262144)

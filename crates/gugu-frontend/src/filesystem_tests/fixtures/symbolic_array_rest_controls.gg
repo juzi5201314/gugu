@@ -1,0 +1,36 @@
+//! 已知数组 rest、真正的切片 rest 与匿名符号 rest 的正向控制。
+
+fn known_array() bool {
+    let data = [2, 4, 6, 8]
+    let [all @ ..] = data
+    let copy: [int; 4] = all
+    copy[1] = 99
+    let [_, middle @ .., _] = data
+    let partial: [int; 2] = middle
+    partial[0] = 5
+    data == [2, 4, 6, 8] && copy == [2, 99, 6, 8] && partial == [5, 6]
+}
+
+fn view(data: &[int]) &[int] {
+    let [rest @ ..] = data
+    rest
+}
+
+fn slice_view() bool {
+    let data = [2, 4, 6]
+    let rest = view(data[1..])
+    rest[0] = 99
+    rest.len() == 2 && data == [2, 99, 6]
+}
+
+fn count[comptime N: int](data: [int; N]) int {
+    let [..] = data
+    data.len()
+}
+
+fn unnamed_symbolic() bool {
+    let empty: [int; 0] = [0; 0]
+    count([1, 2, 3]) == 3 && count(empty) == 0
+}
+
+fn main() { _ = known_array(); _ = slice_view(); _ = unnamed_symbolic() }

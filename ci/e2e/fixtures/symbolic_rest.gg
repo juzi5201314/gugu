@@ -1,0 +1,41 @@
+//! 原生镜像验证符号数组 rest 的值复制，包括可变字符串与借用数组。
+use std.io.{println}
+use std.test.{assert}
+
+fn whole[T, comptime N: int](data: [T; N]) [T; N] {
+    match data { [rest @ ..] => rest }
+}
+
+fn incremented[comptime N: int](data: &[int; N]) [int; N] {
+    let &[rest @ ..] = data
+    for i in 0..N { rest[i] += 1 }
+    rest
+}
+
+fn make[comptime N: int]() [int; N] = [3; N]
+
+fn arithmetic[comptime N: int]() bool {
+    let data = make::[N + 1]()
+    let [rest @ ..] = data
+    let copy = whole::[int, N + 1](rest)
+    copy[0] = 7
+    copy.len() == N + 1 && copy[0] == 7 && data[0] == 3
+}
+
+const EARLY: [int; 2] = whole::[int, 2]([7, 9])
+const LATE: [int; 2] = whole::[int, 2]([7 + type_id_count() - type_id_count(), 9])
+
+fn main() {
+    let values = [2, 4, 8]
+    let copy = incremented(&values)
+    assert(copy == [3, 5, 9] && values == [2, 4, 8])
+    let empty: [int; 0] = [0; 0]
+    assert(incremented(&empty).len() == 0 && whole(empty).len() == 0)
+    let words = ["一二三四五六七八九十茶", "橘子"]
+    let copied = whole(words)
+    copied[0].push('叶')
+    assert(copied[0] == "一二三四五六七八九十茶叶" && words[0] == "一二三四五六七八九十茶")
+    assert(arithmetic::[0]() && arithmetic::[2]())
+    assert(EARLY == [7, 9] && LATE == EARLY)
+    println("symbolic rest ok")
+}

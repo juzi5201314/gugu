@@ -1,0 +1,61 @@
+//! 符号长度数组的完整 rest 保留长度参数和按值传递规则。
+
+fn whole[T, comptime N: int](data: [T; N]) [T; N] {
+    let [rest @ ..] = data
+    rest
+}
+
+fn matched[T, comptime N: int](data: [T; N]) [T; N] {
+    match data { [rest @ ..] => rest }
+}
+
+fn parameter[T, comptime N: int]([rest @ ..]: [T; N]) [T; N] = rest
+
+fn borrowed[comptime N: int](data: &[int; N]) [int; N] {
+    let &[rest @ ..] = data
+    for index in 0..N { rest[index] += 1 }
+    rest
+}
+
+fn make[comptime N: int]() [int; N] = [3; N]
+
+fn arithmetic[comptime N: int]() bool {
+    // 调用实参的符号算术产生数组长度；不使用不受支持的 [int; N + 1] 类型语法。
+    let data = make::[N + 1]()
+    let [all @ ..] = data
+    let copy = whole::[int, N + 1](all)
+    copy[0] = 8
+    copy.len() == N + 1 && data.len() == N + 1 && copy[0] == 8 && data[0] == 3
+}
+
+fn arithmetic_values() bool = arithmetic::[0]() && arithmetic::[2]()
+
+const EARLY: [int; 2] = whole::[int, 2]([7, 9])
+const LATE: [int; 2] = matched::[int, 2]([7 + type_id_count() - type_id_count(), 9])
+
+fn runtime_values() bool {
+    let values = [2, 4, 8]
+    let copy: [int; 3] = whole(values)
+    copy[1] = 99
+    let matched_copy: [int; 3] = matched(values)
+    let via_parameter: [int; 3] = parameter(values)
+    let empty: [int; 0] = [0; 0]
+    if whole(empty).len() != 0 || matched(empty).len() != 0 || parameter(empty).len() != 0 { return false }
+    let words = ["一二三四五六七八九十茶", "橘子"]
+    let copied: [string; 2] = whole(words)
+    copied[0].push('叶')
+    copy == [2, 99, 8] && values == [2, 4, 8] && matched_copy == values &&
+        via_parameter == values && copied[0] == "一二三四五六七八九十茶叶" &&
+        words[0] == "一二三四五六七八九十茶"
+}
+
+fn borrowed_values() bool {
+    let values = [3, 5, 9]
+    let copied: [int; 3] = borrowed(&values)
+    let empty: [int; 0] = [0; 0]
+    copied == [4, 6, 10] && values == [3, 5, 9] && borrowed(&empty).len() == 0
+}
+
+fn constant_values() bool = EARLY == [7, 9] && LATE == [7, 9] && whole([7, 9]) == EARLY
+
+fn main() { _ = runtime_values(); _ = borrowed_values(); _ = constant_values(); _ = arithmetic_values() }

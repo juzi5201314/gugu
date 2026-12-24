@@ -316,7 +316,8 @@ impl Model<'_> {
                 },
                 Ty::Array(element, length),
             ) => {
-                let remaining = array_rest_length(length, prefix.len, suffix.len, rest.is_some())
+                let remaining = length
+                    .rest_length(prefix.len, suffix.len, rest.is_some())
                     .ok_or_else(missing)?;
                 if rest.as_ref().and_then(|item| item.name) == Some(name) {
                     return Ok(Ty::Array(element, remaining));

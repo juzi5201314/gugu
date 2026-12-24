@@ -177,6 +177,7 @@ def main():
             ("collections", 0),
             ("path_keys", 0),
             ("buffered_io", 0),
+            ("symbolic_rest", 0),
             ("formatting", 0),
             ("channel_negative_capacity", 1),
             ("channel_double_close", 1),

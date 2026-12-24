@@ -132,6 +132,16 @@ impl<P> ArrayLength<P> {
             .and_then(|value| value.try_into().ok())
     }
 
+    /// 只有完整 rest 保留符号长度；带固定元素的模式必须在长度已知时检查。
+    pub(crate) fn rest_length(self, prefix: u32, suffix: u32, has_rest: bool) -> Option<Self> {
+        let fixed = u64::from(prefix) + u64::from(suffix);
+        if has_rest && fixed == 0 {
+            return Some(self);
+        }
+        let count = self.known()?.checked_sub(fixed)?;
+        (has_rest || count == 0).then_some(Self::Known(count))
+    }
+
     pub fn evaluate(&self) -> Result<Option<i128>, ConstEvalError> {
         match self {
             Self::Known(value) => Ok(Some(i128::from(*value))),

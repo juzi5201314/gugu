@@ -1,0 +1,9 @@
+//! 调用推得的符号算术长度不放宽数组模式的形状限制。
+fn make[comptime N: int]() [int; N] = [3; N]
+
+fn partial[comptime N: int]() int {
+    let data = make::[N + 1]()
+    match data { [head, ..] => head, _ => 0 }
+}
+
+fn main() { _ = partial::[2]() }

@@ -118,7 +118,7 @@ query kind 使用固定 `u16` 编号和独立 schema 版本。表中编号和名
 | 5 | `CollectDefinitions` | package | 定义表 |
 | 6 | `ResolveImports` | package | 模块绑定表（schema 3，展开轮次可暂缺待生成的模块项；最终导入必须完整） |
 | 7 | `LowerHir` | 类型检查结果指纹、入口、源码展开与物化前缀身份（schema 39） | 冻结 HIR 模块 |
-| 8 | `TypeCheck` | 源码路径与内容、配置、名称解析、comptime registry 与嵌入输入（schema 95） | `CheckedSemantics` |
+| 8 | `TypeCheck` | 源码路径与内容、配置、名称解析、comptime registry 与嵌入输入（schema 96，完整符号数组 rest 保留数组类型及长度） | `CheckedSemantics` |
 | 9 | `TraitSelection` | canonical obligation | impl selection |
 | 10 | `EvaluateEarlyComptime` | 源码、配置、名称、内建前缀、嵌入输入、registry 与已收敛整数位宽（schema 5） | 类型形成请求的结果和已定型的早期 comptime 值 |
 | 11 | `BuildGenericGir` | owner 单元依赖指纹（schema 44，域 `gugu-build-generic-gir-v2`） | generic GIR body（含 `large_copies`） |
