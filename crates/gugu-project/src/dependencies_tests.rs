@@ -961,6 +961,80 @@ right = { path = "../right", default-features = false }
     }
 }
 
+fn cyclic_registry_candidate() -> PackageMetadata {
+    registry_candidate("acme/core", "1.1.0").with_dependencies(vec![DependencySpec {
+        alias: "loop_back".into(),
+        package: "acme/core".into(),
+        version: VersionReq::parse("=1.1.0").unwrap(),
+        source: DependencySource::registry("public"),
+        features: Vec::new(),
+        default_features: false,
+        optional: false,
+        domain: DependencyDomain::Normal,
+        target: None,
+    }])
+}
+
+fn registry_cycle_project(root: &TempDir) -> Project {
+    let app = package(
+        root,
+        "app",
+        "[package]\nname = \"app\"\n[dependencies]\ncore = { package = \"acme/core\", version = \"^1\" }\n",
+        &[("src/lib.gg", "")],
+    );
+    Project::discover(app).unwrap()
+}
+
+#[test]
+fn registry_resolution_backtracks_from_cyclic_candidate() {
+    let root = TempDir::new().unwrap();
+    let project = registry_cycle_project(&root);
+    let good = registry_candidate("acme/core", "1.0.0");
+    let cyclic = cyclic_registry_candidate();
+    let resolve = |candidates| {
+        project
+            .resolve_dependencies(ResolveOptions {
+                registry_packages: candidates,
+                default_registry: "public".into(),
+                ..ResolveOptions::default()
+            })
+            .expect("存在无环的兼容版本，候选环不能使整体解析失败")
+    };
+    let graph = resolve(vec![good.clone(), cyclic.clone()]);
+    let same = resolve(vec![cyclic, good]);
+    assert_eq!(graph.to_toml().unwrap(), same.to_toml().unwrap());
+    let cores = graph
+        .packages
+        .iter()
+        .filter(|package| package.id.name() == "acme/core")
+        .collect::<Vec<_>>();
+    let [core] = cores.as_slice() else {
+        panic!("各域应使用唯一的合法版本");
+    };
+    assert_eq!(core.id.version(), &Version::new(1, 0, 0));
+    assert!(core.dependencies.is_empty());
+    assert_eq!(
+        core.features.keys().copied().collect::<Vec<_>>(),
+        [DependencyDomain::Normal, DependencyDomain::Test]
+    );
+}
+
+#[test]
+fn registry_resolution_reports_cycle_when_no_acyclic_candidate_exists() {
+    let root = TempDir::new().unwrap();
+    let project = registry_cycle_project(&root);
+    let error = project
+        .resolve_dependencies(ResolveOptions {
+            registry_packages: vec![cyclic_registry_candidate()],
+            default_registry: "public".into(),
+            ..ResolveOptions::default()
+        })
+        .expect_err("候选均有环时仍必须拒绝");
+    assert!(matches!(error, crate::ProjectError::DependencyResolution {
+        package, message
+    } if package == "acme/core" && message == "依赖图包含循环"));
+}
+
 #[test]
 fn rejects_dependency_cycles_and_unsatisfied_versions() {
     let root = TempDir::new().expect("tempdir");

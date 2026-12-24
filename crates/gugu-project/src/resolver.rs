@@ -208,7 +208,6 @@ pub(crate) fn resolve_project(
         }
     }
     let state = solve(&context, state)?;
-    validate_acyclic(&state)?;
     Ok(state.into_lock_graph())
 }
 
@@ -337,6 +336,9 @@ pub(crate) fn path_metadata_maps(
 
 fn solve(context: &ResolverContext, mut base: ResolveState) -> Result<ResolveState, ProjectError> {
     if base.pending.is_empty() {
+        // 环是此候选图不满足约束，而不是挑选最佳候选后的全局错误。
+        // 在排序前拒绝它，让上层继续尝试其它版本。
+        validate_acyclic(&base)?;
         return Ok(base);
     }
     // 取走队首已拥有的声明，不先复制这条边再丢弃原值。
@@ -730,14 +732,24 @@ fn has_dependency(metadata: &PackageMetadata, alias: &str) -> bool {
 }
 
 fn validate_acyclic(state: &ResolveState) -> Result<(), ProjectError> {
+    // 每个完整候选图都要验证，只构造一次邻接表；边顺序与原诊断遍历一致。
+    let mut outgoing = vec![Vec::new(); state.nodes.len()];
+    for edge in &state.edges {
+        outgoing[edge.parent].push(edge.target);
+    }
     let mut marks = vec![0_u8; state.nodes.len()];
     for node in 0..state.nodes.len() {
-        visit_cycle(state, node, &mut marks)?;
+        visit_cycle(state, &outgoing, node, &mut marks)?;
     }
     Ok(())
 }
 
-fn visit_cycle(state: &ResolveState, node: usize, marks: &mut [u8]) -> Result<(), ProjectError> {
+fn visit_cycle(
+    state: &ResolveState,
+    outgoing: &[Vec<usize>],
+    node: usize,
+    marks: &mut [u8],
+) -> Result<(), ProjectError> {
     match marks[node] {
         1 => {
             return Err(dependency_error(
@@ -749,8 +761,8 @@ fn visit_cycle(state: &ResolveState, node: usize, marks: &mut [u8]) -> Result<()
         _ => {}
     }
     marks[node] = 1;
-    for edge in state.edges.iter().filter(|edge| edge.parent == node) {
-        visit_cycle(state, edge.target, marks)?;
+    for &target in &outgoing[node] {
+        visit_cycle(state, outgoing, target, marks)?;
     }
     marks[node] = 2;
     Ok(())
