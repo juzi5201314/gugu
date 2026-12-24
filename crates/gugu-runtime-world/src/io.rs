@@ -14,7 +14,7 @@ pub const IO_CHUNK_BYTES: usize = 8192;
 const BARE_KINDS: u8 = 30;
 /// `Other` 的稳定编号。
 pub const OTHER: u8 = 30;
-/// 错误链的最大深度。超过后 `with_source` 返回 `InvalidInput`。
+/// 传入 cause 链的最大节点数。超过后 `with_source` 返回 `InvalidInput`。
 const MAX_CHAIN_DEPTH: usize = 8;
 
 const NOT_FOUND: u8 = 0;
@@ -205,30 +205,12 @@ impl IoErrors {
         self.errors.get(usize::from(index))
     }
 
-    /// 剥掉全部 `Other.source`，返回无嵌套来源的变体。
+    /// 仅剥掉当前错误的来源，保留变体和 code。
     pub fn kind(&self, error: IoError) -> IoError {
-        let mut current = error;
-        let mut seen = 0;
-        while current.kind == OTHER {
-            let Some(index) = current.source else {
-                return IoError {
-                    kind: OTHER,
-                    code: current.code,
-                    source: None,
-                };
-            };
-            let Some(next) = self.get(index).copied() else {
-                return IoError {
-                    kind: OTHER,
-                    code: current.code,
-                    source: None,
-                };
-            };
-            seen += 1;
-            debug_assert!(seen <= MAX_CHAIN_DEPTH, "错误链深度有上界");
-            current = next;
+        IoError {
+            source: None,
+            ..error
         }
-        IoError::bare(current.kind)
     }
 
     /// 只有 `Other` 且来源存在时返回直接原因。
@@ -257,12 +239,7 @@ impl IoErrors {
         let mut current = Some(cause);
         let mut depth = 0;
         while let Some(error) = current {
-            let bare = if error.kind == OTHER {
-                self.kind(error).kind
-            } else {
-                error.kind
-            };
-            if bare == kind {
+            if error.kind == kind {
                 return true;
             }
             depth += 1;

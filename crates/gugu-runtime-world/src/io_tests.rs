@@ -1,9 +1,9 @@
 use super::coroutine::CoroutineState;
 use super::foreign::{AdmitOutcome, ForeignWorld, IoClass, PollerFamily};
 use super::io::{
-    Cursor, INVALID_DATA, INVALID_INPUT, IoError, IoErrors, IoWait, IoWaitResult, ReadBytes,
-    Scripted, SeekFrom, UNEXPECTED_EOF, WRITE_ZERO, admit_blocking, copy, fill_buffer, read_buffer,
-    read_exact, read_to_string, write_all, write_buffer,
+    Cursor, INVALID_DATA, INVALID_INPUT, IoError, IoErrors, IoWait, IoWaitResult, OTHER, ReadBytes,
+    Scripted, SeekFrom, UNEXPECTED_EOF, WRITE_ZERO, admit_blocking, copy, fill_buffer, not_found,
+    read_buffer, read_exact, read_to_string, write_all, write_buffer,
 };
 use super::text::{CowBytes, TextFault};
 
@@ -55,18 +55,89 @@ fn read_to_string_rejects_invalid_utf8() {
 }
 
 #[test]
-fn with_source_exposes_two_layers_and_rejects_a_cycle() {
+fn io_error_kind_preserves_source_free_errors() {
+    let errors = IoErrors::new();
+    for tag in 0..OTHER {
+        let bare = IoError::bare(tag);
+        assert_eq!(errors.kind(bare), bare);
+        assert_eq!(errors.source(bare), None);
+    }
+    let other = IoError::other(4242);
+    assert_eq!(errors.kind(other), other);
+    assert_eq!(other.message(), "Other");
+    assert_eq!(errors.source(other), None);
+}
+
+#[test]
+fn io_error_kind_only_removes_current_source() {
+    let mut errors = IoErrors::new();
+    let root = IoError::bare(WRITE_ZERO);
+    let eof = IoError::bare(UNEXPECTED_EOF);
+    let first = errors.with_source(root, eof);
+    assert_eq!(errors.source(first), Some(eof));
+    assert_eq!(errors.kind(first), IoError::other(i32::from(WRITE_ZERO)));
+    assert_eq!(errors.source(first), Some(eof));
+    assert_eq!(errors.kind(root), root);
+}
+
+#[test]
+fn io_error_with_source_records_receiver_variant_tag() {
     let mut errors = IoErrors::new();
     let root = IoError::bare(WRITE_ZERO);
     let first = errors.with_source(root, IoError::bare(UNEXPECTED_EOF));
     let second = errors.with_source(first, root);
-    let outer = errors.source(second).expect("第一层");
-    assert_eq!(outer.kind_code(), WRITE_ZERO);
-    assert_eq!(errors.source(outer), None);
-    assert_eq!(errors.kind(second).kind_code(), WRITE_ZERO);
-    let cycled = errors.with_source(second, IoError::bare(WRITE_ZERO));
-    assert_eq!(cycled.kind_code(), INVALID_INPUT);
-    assert!(cycled.source_index().is_none());
+    assert_eq!(errors.source(second), Some(root));
+    assert_eq!(second.kind_code(), OTHER);
+    assert_eq!(second.code(), i32::from(OTHER));
+    assert_eq!(errors.kind(second), IoError::other(i32::from(OTHER)));
+    let custom = errors.with_source(IoError::other(4242), root);
+    assert_eq!(custom.code(), i32::from(OTHER));
+}
+
+#[test]
+fn io_error_with_source_accepts_distinct_bare_variant() {
+    let mut errors = IoErrors::new();
+    let root = IoError::bare(WRITE_ZERO);
+    let first = errors.with_source(root, IoError::bare(UNEXPECTED_EOF));
+    let second = errors.with_source(first, root);
+    let next = errors.with_source(second, root);
+    assert_eq!(next.kind_code(), OTHER);
+    assert_eq!(errors.source(next), Some(root));
+}
+
+#[test]
+fn io_error_with_source_rejects_matching_variant_in_cause_chain() {
+    let mut errors = IoErrors::new();
+    let eof = IoError::bare(UNEXPECTED_EOF);
+    let first = errors.with_source(IoError::bare(WRITE_ZERO), eof);
+    let invalid = IoError::bare(INVALID_INPUT);
+    assert_eq!(errors.with_source(eof, first), invalid);
+    assert_eq!(errors.with_source(IoError::other(4242), first), invalid);
+    assert_eq!(errors.source(first), Some(eof));
+}
+
+#[test]
+fn io_error_with_source_limits_supplied_cause_to_eight_nodes() {
+    let mut errors = IoErrors::new();
+    let leaf = not_found();
+    let base = IoError::bare(INVALID_DATA);
+    let mut current = leaf;
+    for _ in 0..8 {
+        let next = errors.with_source(base, current);
+        assert_eq!(next.kind_code(), OTHER);
+        assert_eq!(next.code(), i32::from(INVALID_DATA));
+        assert_eq!(errors.source(next), Some(current));
+        current = next;
+    }
+    assert_eq!(
+        errors.with_source(base, current),
+        IoError::bare(INVALID_INPUT)
+    );
+    for _ in 0..8 {
+        current = errors.source(current).expect("直接来源");
+    }
+    assert_eq!(current, leaf);
+    assert_eq!(errors.source(leaf), None);
 }
 
 #[test]

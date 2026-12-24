@@ -42,6 +42,45 @@ fn check_error_sources_lowering(target: TargetName) {
 }
 
 #[test]
+fn io_error_kinds_and_cause_limits_x64() {
+    let compiled = compile_io_error_kinds(TargetName::X86_64Linux);
+    let mut harness = super::harness::Harness::new(&compiled);
+    assert_eq!(
+        harness.invoke("main.gg", "check", &[], &mut vec![0; 262144]),
+        [1]
+    );
+}
+
+#[test]
+fn io_error_kinds_and_cause_limits_a64() {
+    // 动态来源需要完整 vtable；解释器仅接入 x64 world。此处验证实际 A64 镜像，
+    // 同一 fixture 由平台可执行验收运行其完整语义。
+    let compiled = compile_io_error_kinds(TargetName::Aarch64Linux);
+    let image = &compiled.a64_program().expect("A64 镜像").image;
+    assert_eq!(&image[..4], b"\x7fELF");
+    assert_eq!(u16::from_le_bytes(image[18..20].try_into().unwrap()), 183);
+}
+
+fn compile_io_error_kinds(target: TargetName) -> super::Compilation {
+    let compiled = Compiler::shared().compile_full_for_test(CompileRequest::single_file(
+        "main.gg",
+        include_str!("../../../../ci/e2e/fixtures/io_error_kinds.gg"),
+        target,
+    ));
+    assert!(
+        compiled.is_success()
+            && compiled
+                .diagnostics()
+                .items()
+                .iter()
+                .all(|diagnostic| diagnostic.severity() != crate::Severity::Warning),
+        "{target}: {:?}",
+        compiled.diagnostics().items()
+    );
+    compiled
+}
+
+#[test]
 fn any_values_and_references_restore_only_the_exact_payload_type() {
     check_any_values(TargetName::X86_64Linux, include_str!("fixtures/dyn_any.gg"));
 }

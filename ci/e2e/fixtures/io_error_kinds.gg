@@ -1,0 +1,86 @@
+//! 检查公开 I/O 错误种类、直接来源和原因链深度。
+use std.io
+
+fn other_kind(value: io.Error, expected: int) bool {
+    let stripped = value.kind()
+    if stripped.message() != "Other" { return false }
+    match stripped.source() { None => {}, Some(_) => return false }
+    // Other 的字段私有，通过公开的 Debug 表示核对当前 code 和来源。
+    f"{stripped:?}" == "io.Error::Other { code: " + f"{expected}" + ", source: None }"
+}
+
+fn bare_cause(value: io.Error, expected: string) bool {
+    match value.source() {
+        Some(cause) => {
+            if cause.message() != expected { return false }
+            match cause.source() { None => true, Some(_) => false }
+        }
+        None => false,
+    }
+}
+
+fn depth_boundary() bool {
+    let current = io.Error::NotFound
+    for _ in 0..8 {
+        current = io.Error::InvalidData.with_source(current)
+        if !other_kind(current, 4) { return false }
+    }
+    match io.Error::InvalidData.with_source(current) {
+        io.Error::InvalidInput => {},
+        _ => return false,
+    }
+    let cause = current.source()
+    for i in 0..8 {
+        match cause {
+            Some(next) => {
+                if next.message() != (if i == 7 { "NotFound" } else { "Other" }) { return false }
+                cause = next.source()
+            }
+            _ => return false,
+        }
+    }
+    match cause { None => true, Some(_) => false }
+}
+
+#[used]
+fn check() bool {
+    let raw = io.from_native_error(uint(4242))
+    if !other_kind(raw, 4242) || raw.message() != "Other" { return false }
+    let w = io.Error::WriteZero
+    let eof = io.Error::UnexpectedEof
+    match w.kind() { io.Error::WriteZero => {}, _ => return false }
+
+    let first = w.with_source(eof)
+    if !other_kind(first, 6) || !bare_cause(first, "UnexpectedEof") { return false }
+    let second = first.with_source(w)
+    if !other_kind(second, 30) || !bare_cause(second, "WriteZero") { return false }
+    let third = second.with_source(w)
+    if !other_kind(third, 30) || !bare_cause(third, "WriteZero") { return false }
+    let custom = raw.with_source(w)
+    if !other_kind(custom, 30) || !bare_cause(custom, "WriteZero") { return false }
+
+    match eof.with_source(first) { io.Error::InvalidInput => {}, _ => return false }
+    match raw.with_source(first) { io.Error::InvalidInput => {}, _ => return false }
+    let wrapped = io.Error::InvalidData.with_source(first)
+    if !other_kind(wrapped, 4) { return false }
+    match wrapped.source() {
+        Some(cause) => {
+            if cause.message() != "Other" { return false }
+            match cause.source() {
+                Some(leaf) => {
+                    if leaf.message() != "UnexpectedEof" { return false }
+                    match leaf.source() { None => {}, Some(_) => return false }
+                }
+                None => return false,
+            }
+        }
+        None => return false,
+    }
+    if !other_kind(first, 6) || !bare_cause(first, "UnexpectedEof") { return false }
+    depth_boundary()
+}
+
+fn main() {
+    std.test.assert(check())
+    io.println("io-error-kinds")
+}

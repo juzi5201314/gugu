@@ -984,7 +984,7 @@ fn Error.kind(self: &Self) Error
 fn Error.with_source(self: &Self, cause: Error) Error
 ```
 
-`Other` 是唯一带载荷的变体；`source` 以受管引用保存同一 `std.io.Error`，不是 `&dyn Error`，从而让递归错误链具有有限的值布局。`kind()` 去掉当前错误的来源载荷；`Other` 的 `kind()` 仍是 `Other { code, source: None }`。`message()` 只给人读，按变体名固定，不把 `code` 或来源文本拼进去。`source()` 只有 `Other` 且其 `source` 为 `Some` 时返回 `Some(&dyn Error)`，其余返回 `None`。`with_source` 不修改原值：结果是 `Other { code: self.kind 的稳定编号, source: Some(&cause) }`，引用使 cause 在返回后继续存活。稳定编号按上面枚举顺序从 0 开始，`Other` 是 30。错误链必须无环：`with_source` 若发现 `cause` 的链已经包含与 `self.kind()` 相同的编号，或链深超过 8，返回 `InvalidInput` 而不是构造环；这个失败本身不再包来源。
+`Other` 是唯一带载荷的变体；`source` 以受管引用保存同一 `std.io.Error`，不是 `&dyn Error`，从而让递归错误链具有有限的值布局。`kind()` 仅去掉当前错误的来源载荷，不沿来源链查找末端；`Other` 的 `kind()` 仍是 `Other { code, source: None }`。`message()` 只给人读，按变体名固定，不把 `code` 或来源文本拼进去。`source()` 只有 `Other` 且其 `source` 为 `Some` 时返回 `Some(&dyn Error)`，其余返回 `None`。`with_source` 不修改原值：结果是 `Other { code: self.kind 的稳定编号, source: Some(&cause) }`，引用使 cause 在返回后继续存活。稳定编号按上面枚举顺序从 0 开始，`Other` 是 30，与其载荷中的 `code` 无关。错误链必须无环：`with_source` 从传入的 `cause` 开始逐节点检查实际变体的稳定编号，若遇到与 `self.kind()` 相同的编号，或传入链包含超过 8 个节点，返回 `InvalidInput` 而不是构造环；成功结果最多有 8 层来源（含当前错误共 9 个节点）。这个失败本身不再包来源。
 
 组合函数是 `std.io` 的自由函数，不是 trait 默认方法：
 
