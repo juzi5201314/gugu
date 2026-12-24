@@ -16,6 +16,9 @@ mod tests;
 pub use imports::{ImportSlot, append_native_imports};
 pub use layout::{Layout, PlacedSection};
 
+/// Mach-O 写出策略的 revision，进入最终镜像 action 的身份；不改变机器片段 ABI。
+pub const IMAGE_WRITER_REVISION: u32 = 2;
+
 /// 目标架构；决定 CPU 类型与段页大小。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Arch {

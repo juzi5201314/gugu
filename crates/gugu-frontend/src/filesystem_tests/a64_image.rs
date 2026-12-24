@@ -89,6 +89,59 @@ fn aarch64_targets_emit_distinct_macho_and_elf_images() {
     );
 }
 
+/// 真实 Darwin SIGBUS 夹具：dyld 的 page-in linking 不得把 LINKEDIT 映入未初始化静态槽。
+#[test]
+fn aarch64_macos_async_handles_chained_pages_preserve_bss() {
+    let output = compile(
+        include_str!("../../../../ci/e2e/fixtures/async_handles.gg"),
+        TargetName::Aarch64Macos,
+    );
+    let image = output.image_plan().unwrap().macos_image();
+    let word = |bytes: &[u8], at: usize| u64::from_le_bytes(bytes[at..][..8].try_into().unwrap());
+    let integer =
+        |bytes: &[u8], at: usize| u32::from_le_bytes(bytes[at..][..4].try_into().unwrap());
+    let half = |bytes: &[u8], at: usize| u16::from_le_bytes(bytes[at..][..2].try_into().unwrap());
+    let mut segments = Vec::new();
+    let mut blob = None;
+    let mut command = 32;
+    for _ in 0..integer(image, 16) {
+        match integer(image, command) {
+            0x19 => segments.push((
+                &image[command + 8..command + 24],
+                word(image, command + 32), // vmsize
+                word(image, command + 48), // filesize
+            )),
+            0x8000_0034 => {
+                let at = integer(image, command + 8) as usize;
+                let size = integer(image, command + 12) as usize;
+                blob = Some(&image[at..at + size]);
+            }
+            _ => {}
+        }
+        command += integer(image, command + 4) as usize;
+    }
+    let blob = blob.expect("真实镜像必须包含链式 fixups");
+    let starts = integer(blob, 4) as usize;
+    assert_eq!(integer(blob, starts) as usize, segments.len());
+    let mut saw_sparse_data = false;
+    for (index, &(name, vm, file)) in segments.iter().enumerate() {
+        let offset = integer(blob, starts + 4 + index * 4) as usize;
+        if offset == 0 {
+            continue;
+        }
+        let record = starts + offset;
+        let page = u64::from(half(blob, record + 4));
+        let count = u64::from(half(blob, record + 20));
+        assert!(page * count <= file, "chained starts 不得超出文件映射范围");
+        if name.starts_with(b"__DATA\0") {
+            assert!(vm > file, "故障夹具必须实际产生稀疏 BSS");
+            assert!(count > 0, "__DATA 必须具有 fixup 页");
+            saw_sparse_data = true;
+        }
+    }
+    assert!(saw_sparse_data, "夹具必须覆盖有 fixups 的稀疏 __DATA 段");
+}
+
 /// 使用 std runtime（println → report_write glue、堆分配、格式化）的完整程序
 /// 在 aarch64-linux 上端到端装配成功。
 #[test]

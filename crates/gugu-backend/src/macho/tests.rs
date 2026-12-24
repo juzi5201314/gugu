@@ -809,6 +809,74 @@ fn chained_fixups_encode_binds_rebases_and_imports() {
 }
 
 #[test]
+fn arm64_chained_fixup_pages_exclude_zero_fill_tail() {
+    chained_fixup_pages_exclude_zero_fill_tail(Arch::Arm64);
+}
+
+#[test]
+fn x64_chained_fixup_pages_exclude_zero_fill_tail() {
+    chained_fixup_pages_exclude_zero_fill_tail(Arch::X86_64);
+}
+
+fn chained_fixup_pages_exclude_zero_fill_tail(arch: Arch) {
+    let page = arch.page_size();
+    // 单页 __DATA 是 Darwin 故障形态；多页覆盖中允许有无 fixup 的中间页。
+    for data_pages in [1, 3] {
+        let mut req = request(arch);
+        let last = (data_pages - 1) * page;
+        req.sections[3].content = SectionContent::Data(vec![0; (last + 8) as usize]);
+        req.sections[4].content = SectionContent::ZeroFill(3 * page + 0x40);
+        if last != 0 {
+            // fixup 站点有文件内容；重定位目标仍可位于不占文件空间的 BSS。
+            req.fixups.push(Fixup::Rebase {
+                at: at(3, last),
+                target: at(4, page + 8),
+            });
+        }
+        let layout = layout(&req).unwrap();
+        let file = link(&req).unwrap().bytes;
+        let placed = layout
+            .segments
+            .iter()
+            .find(|placed| placed.segment == Segment::Data)
+            .unwrap();
+        assert_eq!(placed.filesize, data_pages * page);
+        assert!(placed.vmsize > placed.filesize);
+        assert_eq!(layout.linkedit.fileoff, placed.fileoff + placed.filesize);
+        assert_eq!(layout.linkedit.vmaddr, placed.vmaddr + placed.vmsize);
+        assert_eq!(layout.sections[4].fileoff, 0, "BSS 必须保持 sparse");
+
+        let cmd = command(&file, 0x8000_0034);
+        let blob = &file[u32_at(&file, cmd + 8) as usize..][..u32_at(&file, cmd + 12) as usize];
+        let starts = u32_at(blob, 4) as usize;
+        let index = layout.segment_index(Segment::Data).unwrap();
+        let record = starts + u32_at(blob, starts + 4 + 4 * index) as usize;
+        let pages = u64::from(u16::from_le_bytes([blob[record + 20], blob[record + 21]]));
+        // dyld 以 page_size × page_count 建立文件重映射，NONE 也占此范围。
+        assert_eq!(pages * page, placed.filesize, "chained starts 不得覆盖 BSS");
+        assert_eq!(u64::from(u32_at(blob, record)), 22 + pages * 2);
+        for index in 0..pages {
+            let pos = record + 22 + index as usize * 2;
+            let start = u16::from_le_bytes([blob[pos], blob[pos + 1]]);
+            assert_eq!(
+                start,
+                if index == 0 || index + 1 == pages {
+                    0
+                } else {
+                    0xffff
+                }
+            );
+        }
+        if last != 0 {
+            assert_eq!(
+                u64_at(&file, (placed.fileoff + last) as usize),
+                layout.address(at(4, page + 8)).unwrap() - IMAGE_BASE
+            );
+        }
+    }
+}
+
+#[test]
 fn ad_hoc_signature_hashes_every_page() {
     for arch in [Arch::Arm64, Arch::X86_64] {
         let req = request(arch);

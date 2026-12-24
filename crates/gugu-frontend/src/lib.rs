@@ -1495,6 +1495,19 @@ pub(crate) fn compiler_identity() -> String {
     )
 }
 
+/// 最终 Mach-O 镜像还依赖共享 writer 的版本；x64 机器片段本身不包含链接后的字节。
+fn action_compiler_identity(target: TargetName, has_codegen: bool) -> String {
+    let identity = compiler_identity();
+    if has_codegen && target.descriptor().object_format == target::ObjectFormat::MachO64 {
+        format!(
+            "{identity} macho-writer-revision-{}",
+            backend::macho::IMAGE_WRITER_REVISION
+        )
+    } else {
+        identity
+    }
+}
+
 /// 工具链的目标 Unicode 数据版本：编码、大小写映射与随附 case fold 数据都按这一版；
 /// 规范化与分段表来自依赖，实际版本记录在 [`compiler_identity`] 里。
 pub const UNICODE_VERSION: &str = runtime::text::UNICODE_VERSION;
@@ -1635,7 +1648,7 @@ fn compilation_action_key(
         }
     };
     let mut inputs = ActionInputs::new(
-        compiler_identity(),
+        action_compiler_identity(target, codegen.is_some()),
         target.to_string(),
         target.to_string(),
         if require_main { "bin" } else { "lib" },
@@ -3784,6 +3797,33 @@ mod tests {
         ActionKind, ActionStatus, CompileRequest, Compiler, DiagnosticCode, Project, TargetKind,
         TargetName, logical_input_path, runtime,
     };
+
+    #[test]
+    fn macho_writer_revision_only_enters_final_macho_action_identity() {
+        let base = super::compiler_identity();
+        for target in [
+            TargetName::X86_64Linux,
+            TargetName::X86_64Windows,
+            TargetName::Aarch64Linux,
+        ] {
+            assert_eq!(super::action_compiler_identity(target, true), base);
+        }
+        for target in [TargetName::X86_64Macos, TargetName::Aarch64Macos] {
+            assert_eq!(super::action_compiler_identity(target, false), base);
+            let identity = super::action_compiler_identity(target, true);
+            assert_eq!(
+                identity,
+                format!(
+                    "{base} macho-writer-revision-{}",
+                    super::backend::macho::IMAGE_WRITER_REVISION
+                )
+            );
+            let old = super::ActionInputs::new(&base, target.name(), target.name(), "bin").key();
+            let current =
+                super::ActionInputs::new(identity, target.name(), target.name(), "bin").key();
+            assert_ne!(old, current, "writer 变更不能复用旧镜像 action key");
+        }
+    }
 
     /// op 形式的隐含调用必须参与 glue 引用判定：分配没有 `Call` 节点，若引用判定只看调用点，
     /// 缺失定义会静默落到 stub；这里断言它必须在写出镜像前失败（`E0062`）。

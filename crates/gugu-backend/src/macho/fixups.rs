@@ -75,8 +75,14 @@ fn fixup_segments(request: &MachORequest) -> Vec<Segment> {
     out
 }
 
+/// dyld 的 page-in linking 按 page_count 从文件重映射整段前缀，NONE 页也包含在内。
+/// 零填充尾部只有虚拟地址空间，不能让后续 __LINKEDIT 的字节覆盖它。
+fn starts_page_count(placed: &PlacedSegment, arch: Arch) -> u64 {
+    placed.filesize.div_ceil(arch.page_size())
+}
+
 fn starts_in_segment_size(placed: &PlacedSegment, arch: Arch) -> u64 {
-    22 + 2 * placed.vmsize.div_ceil(arch.page_size())
+    22 + 2 * starts_page_count(placed, arch)
 }
 
 struct Offsets {
@@ -167,10 +173,10 @@ fn write_starts(
         .find(|p| p.segment == segment)
         .expect("fixup segment is placed");
     let page = layout.arch.page_size();
-    let pages = placed.vmsize.div_ceil(page);
+    let pages = starts_page_count(placed, layout.arch);
     if pages > u64::from(u16::MAX) {
         return Err(format!(
-            "Mach-O segment {} spans more than 65535 pages",
+            "Mach-O segment {} spans more than 65535 file-backed pages",
             segment.name()
         ));
     }
@@ -226,7 +232,20 @@ fn chain<'a>(
             continue;
         }
         let address = layout.address(fixup.at())?;
-        out.insert(address - placed.vmaddr, fixup);
+        let offset = address
+            .checked_sub(placed.vmaddr)
+            .filter(|offset| {
+                offset
+                    .checked_add(8)
+                    .is_some_and(|end| end <= placed.filesize)
+            })
+            .ok_or_else(|| {
+                format!(
+                    "Mach-O fixup slot is outside file-backed {}",
+                    placed.segment.name()
+                )
+            })?;
+        out.insert(offset, fixup);
     }
     Ok(out)
 }

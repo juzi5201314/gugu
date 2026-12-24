@@ -489,6 +489,8 @@ C 导出入口的 `.pdata` 在常量符号 RVA 发布后追加，`UNWIND_INFO` �
 
 load command 依次为各段、`LC_DYLD_CHAINED_FIXUPS`、`LC_DYLD_EXPORTS_TRIE`（空 trie）、`LC_SYMTAB`、`LC_DYSYMTAB`（只有本地符号）、`LC_LOAD_DYLINKER`、`LC_UUID`、`LC_BUILD_VERSION`（macOS 12.0）、`LC_MAIN`、每个 dylib 一条 `LC_LOAD_DYLIB` 和最后的 `LC_CODE_SIGNATURE`。导入使用 chained fixups：指针格式 `DYLD_CHAINED_PTR_64_OFFSET`、导入格式 `DYLD_CHAINED_IMPORT`，每个含 fixup 的段按页写链起点，链内 stride 为 4 字节且不跨页；rebase 槽保存目标相对镜像基址的 36 位偏移，bind 槽保存导入序号与 8 位 addend。dylib 序号 8 位且 `0xF0..=0xFF` 是 dyld 的负数特殊序号，因此镜像最多链接 239 个 dylib。fixup 槽必须是 `__DATA_CONST`/`__DATA` 内 8 字节对齐的有文件内容槽，重复槽、越界目标与缺失导入在写出前失败。`LC_UUID` 取签名前字节 BLAKE3 摘要的前 16 字节。
 
+chained starts 的 `page_count` 按段的 `filesize`（实际映射文件内容的页数）计算，而不是包含 BSS 的 `vmsize`。dyld 的 [page-in linking](https://github.com/apple-oss-distributions/dyld/blob/main/dyld/Loader.cpp) 会从段文件偏移重映射 `page_size × page_count` 字节，无链起点的 `NONE` 页也在此范围内；包含虚拟零填充页会把后续 `__LINKEDIT` 的文件字节错误映射到 BSS。starts 表的布局和写出共享同一页数，槽的完整 8 字节必须位于段的文件范围内；BSS 仍不占文件空间，合法指向 BSS 的 rebase 不受影响。`IMAGE_WRITER_REVISION` 仅进入有机器代码的 Mach-O 最终 action 身份，不使其它平台的镜像或机器片段缓存失效。
+
 签名是 linker-signed ad-hoc SuperBlob，只含一个 CodeDirectory（版本 `0x20400`、`CS_ADHOC | CS_LINKER_SIGNED`、SHA-256、无 special slot），`execSeg` 指向 `__TEXT` 并标记 main binary；CodeDirectory 的 pageShift 取镜像架构页大小（Arm64 = 14，即 16 KiB；X86_64 = 12，即 4 KiB），页哈希覆盖 `[0, 签名偏移)` 且按该页大小分块，因此签名最后写入。
 
 `macho::append_native_imports` 将后端的 `NativeImport` 转换为两级导入及 `__DATA_CONST,__got` 中的 bind 槽，保留声明顺序；纯库依赖仅加入 dylib 列表。返回的槽位置和导入种类不依赖架构，供后端生成调用入口或引用数据。x86_64 在节大小及 dylib 列表固定后为 Function 写出 `jmp [rip+GOT]`，不为 Data 创建代码入口。
