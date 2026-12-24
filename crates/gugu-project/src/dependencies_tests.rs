@@ -275,6 +275,144 @@ fn version_prefix_bounds_carry_across_full_components() {
     assert!(!last_patch.matches(&Version::new(0, 1, 0)));
 }
 
+fn assert_manifest_alias_collision(scope: &str, first: &str, second: &str, alias: &str) {
+    let root = TempDir::new().unwrap();
+    let app = package(
+        &root,
+        "app",
+        &format!("[package]\nname = \"app\"\n{scope}\n\"{first}\" = \"1\"\n\"{second}\" = \"1\"\n"),
+        &[("src/lib.gg", "")],
+    );
+    let project = Project::discover(app).unwrap();
+    let specs = project.dependency_specs();
+    let resolution = project.resolve_dependencies(ResolveOptions {
+        target: "x86_64-linux".into(),
+        default_registry: "public".into(),
+        registry_packages: [first, second]
+            .map(|name| registry_candidate(name, "1.0.0"))
+            .into(),
+        ..ResolveOptions::default()
+    });
+    for error in [specs.as_ref().err(), resolution.as_ref().err()] {
+        assert!(
+            matches!(error, Some(crate::ProjectError::InvalidManifest { message, .. })
+                if message.contains(&format!("`{alias}`"))
+                && message.contains(&format!("`{first}`"))
+                && message.contains(&format!("`{second}`"))
+                && message.contains("冲突")),
+            "{scope}: 清单别名冲突不得静默丢弃依赖，specs={specs:?}, resolution={resolution:?}"
+        );
+    }
+}
+
+#[test]
+fn manifest_rejects_normalized_alias_collisions_in_one_scope() {
+    assert_manifest_alias_collision("[dependencies]", "acme/core", "other/core", "core");
+}
+
+#[test]
+fn manifest_rejects_normalized_alias_collisions_in_inactive_target() {
+    assert_manifest_alias_collision(
+        "[target.'cfg(target_os = \"windows\")'.dependencies]",
+        "acme/data-lib",
+        "other/data-lib",
+        "data_lib",
+    );
+}
+
+#[test]
+fn manifest_explicit_alias_rename_preserves_both_dependencies() {
+    let root = TempDir::new().unwrap();
+    let app = package(
+        &root,
+        "app",
+        r#"
+[package]
+name = "app"
+[dependencies]
+"acme/core" = "1"
+other_core = { package = "other/core", version = "1" }
+"#,
+        &[("src/lib.gg", "")],
+    );
+    let project = Project::discover(app).unwrap();
+    let graph = project
+        .resolve_dependencies(ResolveOptions {
+            default_registry: "public".into(),
+            registry_packages: ["acme/core", "other/core"]
+                .map(|name| registry_candidate(name, "1.0.0"))
+                .into(),
+            ..ResolveOptions::default()
+        })
+        .unwrap();
+    let app = graph
+        .packages
+        .iter()
+        .find(|p| p.id.name() == "app")
+        .unwrap();
+    assert_eq!(
+        app.dependencies
+            .iter()
+            .map(|edge| (edge.alias.as_str(), edge.package.name()))
+            .collect::<Vec<_>>(),
+        [("core", "acme/core"), ("other_core", "other/core")]
+    );
+}
+
+#[test]
+fn manifest_same_alias_in_distinct_target_and_build_scopes_is_valid() {
+    let root = TempDir::new().unwrap();
+    let app = package(
+        &root,
+        "app",
+        r#"
+[package]
+name = "app"
+[target.'cfg(target_os = "linux")'.dependencies]
+"acme/core" = "1"
+[target.'cfg(target_os = "windows")'.dependencies]
+"other/core" = "1"
+[build.dependencies]
+"build/core" = "1"
+"#,
+        &[("src/lib.gg", "")],
+    );
+    let project = Project::discover(app).unwrap();
+    let specs = project.dependency_specs().unwrap();
+    assert_eq!(specs.len(), 3);
+    assert!(specs.iter().all(|spec| spec.alias == "core"));
+    let candidates =
+        ["acme/core", "other/core", "build/core"].map(|name| registry_candidate(name, "1.0.0"));
+    for (target, normal) in [
+        ("x86_64-linux", "acme/core"),
+        ("x86_64-windows", "other/core"),
+    ] {
+        let graph = project
+            .resolve_dependencies(ResolveOptions {
+                target: target.into(),
+                default_registry: "public".into(),
+                registry_packages: candidates.clone().into(),
+                ..ResolveOptions::default()
+            })
+            .unwrap();
+        let app = graph
+            .packages
+            .iter()
+            .find(|p| p.id.name() == "app")
+            .unwrap();
+        assert_eq!(
+            app.dependencies
+                .iter()
+                .map(|edge| (edge.alias.as_str(), edge.domain, edge.package.name()))
+                .collect::<Vec<_>>(),
+            [
+                ("core", DependencyDomain::Normal, normal),
+                ("core", DependencyDomain::Build, "build/core")
+            ],
+        );
+    }
+}
+
 #[test]
 fn shorthand_and_table_requirements_resolve_the_same_compatible_version() {
     for declaration in [

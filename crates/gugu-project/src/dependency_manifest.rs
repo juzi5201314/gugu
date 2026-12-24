@@ -43,15 +43,28 @@ fn parse_manifest_metadata(
 ) -> Result<PackageMetadata, ProjectError> {
     let mut metadata = PackageMetadata::new(id);
     metadata.features = raw.features.clone().unwrap_or_default();
+    let mut aliases = BTreeMap::new();
     visit_declarations(raw, manifest_path, |alias, entry, domain, condition| {
         let value = inherited_value(alias, entry, workspace_dependencies, manifest_path)?;
-        metadata.dependencies.push(parse_dependency(
+        let dependency = parse_dependency(
             alias,
             value.as_ref(),
             domain,
             condition.cloned(),
             manifest_path,
-        )?);
+        )?;
+        let scope = (domain, dependency.target.clone(), dependency.alias.clone());
+        if let Some(previous) = aliases.insert(scope, alias.to_owned()) {
+            return Err(invalid_manifest(
+                manifest_path,
+                format!(
+                    "依赖 `{previous}` 与 `{alias}` 在 {domain} 域的 `{}` 条件下规范化别名 `{}` 冲突，必须显式改名",
+                    condition.map_or("无条件", TargetCondition::expression),
+                    dependency.alias
+                ),
+            ));
+        }
+        metadata.dependencies.push(dependency);
         Ok(())
     })?;
     metadata.dependencies.sort();
