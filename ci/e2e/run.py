@@ -184,6 +184,7 @@ def main():
             ("scoped_batch_writes", 0),
             ("io_error_kinds", 0),
             ("reverse_keys", 0),
+            ("duration_keys", 0),
             ("formatting", 0),
             ("channel_negative_capacity", 1),
             ("channel_double_close", 1),

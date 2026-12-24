@@ -1,0 +1,135 @@
+//! 归一化时长的稳定键能力只观察秒和秒内纳秒，不读取时钟。
+use std.time.{Duration}
+use std.collections.{HashMap, HashSet, BTreeMap, BTreeSet}
+use std.hash.{Hasher}
+use std.io.{println}
+use std.test.{assert}
+
+fn feed_matches(value: Duration, secs: uint, nanos: uint, actual: &Hasher, expected: &Hasher) bool {
+    actual.write_bool(true)
+    expected.write_bool(true)
+    value.hash(actual)
+    expected.write_uint(secs)
+    expected.write_uint(nanos)
+    actual.write_int(-17)
+    expected.write_int(-17)
+    actual.finish() == expected.finish()
+}
+
+fn hash_feed(value: Duration, secs: uint, nanos: uint) bool {
+    let actual = Hasher::with_seed(31)
+    let expected = Hasher::with_seed(31)
+    let keyed = Hasher::with_keys(17, 35)
+    let keyed_expected = Hasher::with_keys(17, 35)
+    feed_matches(value, secs, nanos, &actual, &expected) &&
+        feed_matches(value, secs, nanos, &keyed, &keyed_expected)
+}
+
+#[used]
+fn normalized_hash() bool {
+    let first = Duration::new(5, 1500000000)
+    let second = Duration::from_millis(6500)
+    let Some(third) = Duration::checked_from_nanos(6500000000) else { return false }
+    if first != second || second != third || first.cmp(&third) != 0 { return false }
+    if !hash_feed(first, 6, 500000000) || !hash_feed(second, 6, 500000000) || !hash_feed(third, 6, 500000000) { return false }
+    let top = ~uint(0)
+    let maximum = Duration::new(top, 999999999)
+    let carried = Duration::new(top - 1, 1999999999)
+    let Some(wide) = Duration::checked_from_nanos(maximum.as_nanos()) else { return false }
+    if maximum != carried || carried != wide { return false }
+    hash_feed(Duration::default(), 0, 0) && hash_feed(Duration::from_nanos(1), 0, 1) &&
+        hash_feed(Duration::from_nanos(999999999), 0, 999999999) &&
+        hash_feed(Duration::from_secs(1), 1, 0) && hash_feed(Duration::new(1, 1), 1, 1) &&
+        hash_feed(Duration::new(top, 999999998), top, 999999998) &&
+        hash_feed(maximum, top, 999999999) && hash_feed(carried, top, 999999999) && hash_feed(wide, top, 999999999)
+}
+
+fn key_at(index: int) Duration {
+    match index {
+        0 => Duration::default(),
+        1 => Duration::from_nanos(1),
+        2 => Duration::from_nanos(999999999),
+        3 => Duration::from_secs(1),
+        4 => Duration::new(1, 1),
+        5 => Duration::from_millis(6500),
+        6 => Duration::new(~uint(0), 999999998),
+        7 => Duration::new(~uint(0), 999999999),
+        _ => panic("fixture key index"),
+    }
+}
+
+#[used]
+fn ordered_duration_keys() bool {
+    let tree = BTreeMap[Duration, int]::new()
+    let set = BTreeSet[Duration]::new()
+    for index in [7, 1, 5, 0, 2, 6, 4, 3] {
+        if tree.insert(key_at(index), index).is_some() || !set.insert(key_at(index)) { return false }
+    }
+    let same = Duration::new(5, 1500000000)
+    if tree.get(&same) != Some(5) || !set.contains(&same) { return false }
+    let snapshot = tree.iter()
+    let set_snapshot = set.iter()
+    if tree.insert(same, 51) != Some(5) || set.insert(same) { return false }
+    same = Duration::from_nanos(2)
+    if tree.get(&same).is_some() || set.contains(&same) || tree.len() != 8 || set.len() != 8 { return false }
+    let live = tree.iter()
+    for index in 0..8 {
+        let Some((key, value)) = live.next() else { return false }
+        if key != key_at(index) || value != (if index == 5 { 51 } else { index }) { return false }
+        let Some((old_key, old_value)) = snapshot.next() else { return false }
+        let Some(old_item) = set_snapshot.next() else { return false }
+        if old_key != key_at(index) || old_value != index || old_item != key_at(index) { return false }
+    }
+    if live.next().is_some() || snapshot.next().is_some() || set_snapshot.next().is_some() { return false }
+    let query = Duration::from_millis(6500)
+    tree.remove(&query) == Some(51) && set.remove(&query) && tree.len() == 7 && set.len() == 7
+}
+
+#[used]
+fn hashed_duration_keys() bool {
+    let map = HashMap[Duration, int]::new()
+    let set = HashSet[Duration]::new()
+    for index in [7, 1, 5, 0, 2, 6, 4, 3] {
+        if map.insert(key_at(index), index).is_some() || !set.insert(key_at(index)) { return false }
+    }
+    let same = Duration::new(5, 1500000000)
+    if map.get(&same) != Some(5) || !set.contains(&same) { return false }
+    let snapshot = map.iter()
+    let set_snapshot = set.iter()
+    if map.insert(same, 51) != Some(5) || set.insert(same) { return false }
+    same = Duration::from_nanos(2)
+    if map.get(&same).is_some() || set.contains(&same) || map.len() != 8 || set.len() != 8 { return false }
+    let seen = 0
+    for (key, value) in snapshot {
+        if value < 0 || value >= 8 || key != key_at(value) { return false }
+        let bit = 1 << value
+        if (seen & bit) != 0 { return false }
+        seen |= bit
+    }
+    if seen != 255 { return false }
+    let set_seen = 0
+    for key in set_snapshot {
+        let found = -1
+        for index in 0..8 {
+            if key == key_at(index) { found = index; break }
+        }
+        if found < 0 { return false }
+        let bit = 1 << found
+        if (set_seen & bit) != 0 { return false }
+        set_seen |= bit
+    }
+    if set_seen != 255 { return false }
+    for index in 0..8 {
+        let key = key_at(index)
+        if map.get(&key) != Some(if index == 5 { 51 } else { index }) || !set.contains(&key) { return false }
+    }
+    let query = Duration::from_millis(6500)
+    map.remove(&query) == Some(51) && set.remove(&query) && map.len() == 7 && set.len() == 7
+}
+
+fn main() {
+    assert(normalized_hash())
+    assert(ordered_duration_keys())
+    assert(hashed_duration_keys())
+    println("duration keys ok")
+}

@@ -99,3 +99,77 @@ fn duration_is_a_normalized_value_on_x64() {
 fn duration_is_a_normalized_value_on_a64() {
     check_duration_values(TargetName::Aarch64Linux);
 }
+
+fn require_duration_trait(interface: &str) {
+    let source = format!(
+        "fn require[T: {interface}](value: &T) {{}}\n\
+         fn main() {{ let value = Duration::from_nanos(1); require(&value) }}"
+    );
+    let compiled = Compiler::shared().compile_sema_for_test(CompileRequest::single_file(
+        "main.gg",
+        source,
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{interface}: {:?}",
+        compiled.diagnostics().items()
+    );
+}
+
+#[test]
+fn duration_key_hash_trait() {
+    require_duration_trait("Hash");
+}
+
+#[test]
+fn duration_key_stable_hash_trait() {
+    require_duration_trait("StableHash");
+}
+
+#[test]
+fn duration_key_stable_ord_trait() {
+    require_duration_trait("StableOrd");
+}
+
+fn check_duration_keys(target: TargetName) {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("../../../../ci/e2e/fixtures/duration_keys.gg"),
+        target,
+    ));
+    assert!(
+        compiled.is_success()
+            && compiled
+                .diagnostics()
+                .items()
+                .iter()
+                .all(|diagnostic| diagnostic.severity() != crate::Severity::Warning),
+        "{target}: {:?}",
+        compiled.diagnostics().items()
+    );
+    let mut harness = Harness::new(&compiled);
+    let mut memory = vec![0; 262144];
+    for entry in [
+        "normalized_hash",
+        "ordered_duration_keys",
+        "hashed_duration_keys",
+    ] {
+        harness.reset_for_next_call(&mut memory);
+        assert_eq!(
+            harness.invoke("main.gg", entry, &[], &mut memory),
+            [1],
+            "{target}: {entry}"
+        );
+    }
+}
+
+#[test]
+fn duration_keys_x64() {
+    check_duration_keys(TargetName::X86_64Linux);
+}
+
+#[test]
+fn duration_keys_a64() {
+    check_duration_keys(TargetName::Aarch64Linux);
+}

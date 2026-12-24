@@ -1510,7 +1510,7 @@ Duration 实现 `Default`：`Duration::default()` 返回零秒零纳秒，与 `D
 
 `Duration::checked_from_millis(millis: u128)`、`Duration::checked_from_micros(micros: u128)`、`Duration::checked_from_nanos(nanos: u128)` 从相应单位的总量构造 `Option[Duration]`，不截断输入。可表示时返回精确的 `Some`，超过最大时长时返回 `None`。总纳秒数本身超过 `uint` 不算溢出；例如 `Duration::checked_from_nanos(u128(~uint(0)) + 1)` 返回 18446744073 秒又 709551616 纳秒。只有归一化后的整秒数超过 `uint` 才返回 `None`。因此 `Duration::checked_from_nanos(d.as_nanos()) == Some(d)` 对所有时长成立；从总微秒数或总毫秒数还原时，先前舍去的余量不会恢复。
 
-Duration 实现 `Eq` 与 `Ord`，按归一化后的时长比较。`checked_add(rhs: Duration)` 和 `checked_sub(rhs: Duration)` 返回 `Option[Duration]`，纳秒进位或借位后能表示即返回 `Some`，秒数溢出或结果为负时返回 `None`。
+Duration 实现 `Eq`、`Ord`、`Hash`、`StableHash` 与 `StableOrd`，按归一化后的时长比较。Hash 向同一 hasher 依次馈送归一化的秒数和秒内纳秒数，均为 `uint`；相同的时长不因构造单位或纳秒进位而改变相等关系或哈希结果。时长按值保存这两个标量，不读取时钟，允许用作哈希集合和有序集合的稳定键；重新绑定调用方的时长不会改变已复制入集合的键。`checked_add(rhs: Duration)` 和 `checked_sub(rhs: Duration)` 返回 `Option[Duration]`，纳秒进位或借位后能表示即返回 `Some`，秒数溢出或结果为负时返回 `None`。
 
 `checked_mul(factor: uint)` 与 `checked_div(divisor: uint)` 同样返回 `Option[Duration]`。乘法对整个时长缩放，结果超过最大时长时返回 `None`，任何时长乘零都得到零。除数为零时返回 `None`，否则按总纳秒数整除，舍去不足一纳秒的部分，不分别对两个字段取整。
 

@@ -1,6 +1,7 @@
 use std.runtime.time as clock
 use std.runtime.timer as timer
 use std.sync.{CancelSource, CancelToken, Cancelled}
+use std.hash.{Hasher}
 
 /// 不含时区和日历的非负时长，纳秒精度与可表示范围相互独立。
 #[repr(C)]
@@ -126,6 +127,15 @@ impl Ord for Duration {
         int(self.nanoseconds) - int(other.nanoseconds)
     }
 }
+impl Hash for Duration {
+    fn hash(self: &Self, hasher: &Hasher) {
+        hasher.write_uint(self.seconds)
+        hasher.write_uint(self.nanoseconds)
+    }
+}
+// 时长只保存归一化的两个标量字段，按值复制，不共享可变状态或时钟。
+unsafe impl StableHash for Duration {}
+unsafe impl StableOrd for Duration {}
 
 /// `std.time` 的错误；墙钟回拨不以负时长伪装。
 pub enum Error {
