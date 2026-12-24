@@ -125,6 +125,73 @@ fn option_zip_and_unzip_preserve_nested_values_and_eager_evaluation() {
     assert_eq!(actual, [(1, b"2:42:3\n".to_vec())]);
 }
 
+fn check_option_slot_method(call: &str) {
+    let source = format!("fn main() {{ let slot = Some(1); _ = slot.{call} }}");
+    let compiled = Compiler::shared().compile_sema_for_test(CompileRequest::single_file(
+        "main.gg",
+        source,
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{call}: {:?}",
+        compiled.diagnostics().items()
+    );
+}
+
+#[test]
+fn option_slot_take_method() {
+    check_option_slot_method("take()");
+}
+
+#[test]
+fn option_slot_replace_method() {
+    check_option_slot_method("replace(2)");
+}
+
+fn check_option_slots(target: TargetName) {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("../../../../ci/e2e/fixtures/option_slot.gg"),
+        target,
+    ));
+    assert!(
+        compiled.is_success()
+            && compiled
+                .diagnostics()
+                .items()
+                .iter()
+                .all(|diagnostic| diagnostic.severity() != crate::Severity::Warning),
+        "{target}: {:?}",
+        compiled.diagnostics().items()
+    );
+    let mut harness = Harness::new(&compiled);
+    let mut memory = vec![0; 262144];
+    for entry in [
+        "scalar_slots",
+        "nested_slots",
+        "payload_slots",
+        "eager_replace",
+    ] {
+        harness.reset_for_next_call(&mut memory);
+        assert_eq!(
+            harness.invoke("main.gg", entry, &[], &mut memory),
+            [1],
+            "{target}: {entry}"
+        );
+    }
+}
+
+#[test]
+fn option_slot_x64() {
+    check_option_slots(TargetName::X86_64Linux);
+}
+
+#[test]
+fn option_slot_a64() {
+    check_option_slots(TargetName::Aarch64Linux);
+}
+
 #[test]
 fn transpose_preserves_missing_success_and_error_in_both_directions() {
     let actual = super::printing::output(include_str!("fixtures/option_result_transpose.gg"), &[]);

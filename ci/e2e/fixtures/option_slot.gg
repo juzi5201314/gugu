@@ -1,0 +1,96 @@
+//! 可选值的槽写入保存原外层变体，不要求载荷额外 trait。
+use std.io.{println}
+use std.test.{assert}
+
+fn take_at[T](slot: &Option[T]) Option[T] = slot.take()
+fn replace_at[T](slot: &Option[T], value: T) Option[T] = slot.replace(value)
+
+#[used]
+fn scalar_slots() bool {
+    let slot: Option[int] = Some(3)
+    let saved = slot
+    let alias = &slot
+    if alias.take() != Some(3) || slot != None || saved != Some(3) { return false }
+    if alias.take() != None || slot.is_some() { return false }
+    if slot.replace(11) != None || *alias != Some(11) { return false }
+    if alias.replace(13) != Some(11) || slot != Some(13) { return false }
+    if slot.take() != Some(13) || alias.is_some() || saved != Some(3) { return false }
+    let unit: Option[()] = Some(())
+    unit.take().is_some() && unit.is_none() && unit.replace(()).is_none() && unit.is_some()
+}
+
+#[used]
+fn nested_slots() bool {
+    let slot: Option[Option[int]] = Some(None)
+    if slot.replace(Some(7)) != Some(None) || slot != Some(Some(7)) { return false }
+    if slot.take() != Some(Some(7)) || slot.take() != None { return false }
+    if slot.replace(None) != None || slot != Some(None) { return false }
+    slot.take() == Some(None) && slot.is_none()
+}
+
+struct Plain { number: int }
+struct Tracked { number: int, clones: &int }
+impl Clone for Tracked {
+    fn clone(self: &Self) Self {
+        *self.clones += 1
+        Self { number: -self.number, clones: self.clones }
+    }
+}
+
+#[used]
+fn payload_slots() bool {
+    let slot: Option[Plain] = None
+    let alias = &slot
+    if take_at(alias).is_some() || replace_at(alias, Plain { number: 4 }).is_some() { return false }
+    let saved = slot
+    let Some(old) = replace_at(alias, Plain { number: 9 }) else { return false }
+    let Some(current) = take_at(alias) else { return false }
+    let Some(copied) = saved else { return false }
+    if old.number != 4 || current.number != 9 || copied.number != 4 || slot.is_some() { return false }
+
+    let clones = 0
+    let tracked = Some(Tracked { number: 17, clones: &clones })
+    let Some(previous) = tracked.replace(Tracked { number: 23, clones: &clones }) else { return false }
+    let Some(taken) = tracked.take() else { return false }
+    if previous.number != 17 || taken.number != 23 || clones != 0 || tracked.is_some() { return false }
+
+    let shared = Vec[int]::new()
+    shared.push(31)
+    let handle = Some(shared)
+    let saved_handle = handle
+    let Some(taken_handle) = handle.take() else { return false }
+    taken_handle.push(37)
+    let independent = Vec[int]::new()
+    independent.push(41)
+    if handle.replace(independent).is_some() || shared.len() != 2 { return false }
+    let Some(saved_handle_value) = saved_handle else { return false }
+    let Some(replacement) = handle.take() else { return false }
+    saved_handle_value.get(1) == Some(37) && replacement.get(0) == Some(41) && replacement.len() == 1 && handle.is_none()
+}
+
+fn receiver(slot: &Option[int], order: &int) &Option[int] {
+    *order = *order * 10 + 1
+    slot
+}
+
+#[used]
+fn eager_replace() bool {
+    let slot: Option[int] = Some(1)
+    let alias = &slot
+    let order = 0
+    let argument = fn() int {
+        order = order * 10 + 2
+        *alias = Some(7)
+        9
+    }
+    let previous = receiver(&slot, &order).replace(argument())
+    previous == Some(7) && slot == Some(9) && order == 12
+}
+
+fn main() {
+    assert(scalar_slots())
+    assert(nested_slots())
+    assert(payload_slots())
+    assert(eager_replace())
+    println("option slot ok")
+}

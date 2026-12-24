@@ -185,6 +185,7 @@ def main():
             ("io_error_kinds", 0),
             ("reverse_keys", 0),
             ("duration_keys", 0),
+            ("option_slot", 0),
             ("formatting", 0),
             ("channel_negative_capacity", 1),
             ("channel_double_close", 1),

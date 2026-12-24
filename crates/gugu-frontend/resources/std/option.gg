@@ -1,4 +1,18 @@
 impl[T] Option[T] {
+    /// 返回当前可选值并将原槽写为 None。
+    pub fn take(self: &Self) Self {
+        let previous = *self
+        *self = None
+        previous
+    }
+
+    /// 将原槽写为 Some(value)，返回写入前的可选值。
+    pub fn replace(self: &Self, value: T) Self {
+        let previous = *self
+        *self = Some(value)
+        previous
+    }
+
     /// 返回 Some 的值或已求值的默认值。
     pub fn unwrap_or(self: Self, fallback: T) T {
         match self { Some(value) => value, None => fallback }
