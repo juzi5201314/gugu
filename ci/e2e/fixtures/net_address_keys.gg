@@ -1,0 +1,35 @@
+//! 原生镜像使用数字地址作为稳定键，不调用网络服务。
+use std.io.{println}
+use std.test.{assert}
+use std.collections.{HashMap, BTreeMap}
+use std.net.{Ipv4Addr, Ipv6Addr, IpAddr, SocketAddr}
+
+fn main() {
+    let v4 = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1))
+    let words: [u16; 8] = [0, 0, 0, 0, 0, 0xffff, 0xc000, 0x201]
+    let address = Ipv6Addr::new(words)
+    let mapped = IpAddr::V6(address)
+    let Ok(same) = IpAddr::parse("::FFFF:192.0.2.1") else { panic("IPv6 parse failed") }
+    let map = HashMap[IpAddr, int]::new()
+    _ = map.insert(v4, 4)
+    _ = map.insert(mapped, 6)
+    words[7] = 0
+    let segments = address.segments()
+    segments[6] = 1
+    assert(v4 != mapped && v4 < mapped && mapped == same && map.get(&same) == Some(6) &&
+        map.get(&v4) == Some(4) && map.len() == 2 && words[7] == 0 && segments[6] == 1 &&
+        address.segments()[6] == 0xc000 && address.segments()[7] == 0x201)
+    let a = SocketAddr::scoped(address, 80, 7)
+    let b = SocketAddr::scoped(address, 80, 8)
+    let c = SocketAddr::scoped(address, 81, 0)
+    let Ok(alias) = SocketAddr::parse("[::ffff:c000:201%7]:80") else { panic("socket parse failed") }
+    let tree = BTreeMap[SocketAddr, int]::new()
+    _ = tree.insert(c, 3)
+    _ = tree.insert(b, 2)
+    _ = tree.insert(a, 1)
+    assert(a < b && b < c && a == alias && tree.get(&alias) == Some(1) && tree.len() == 3)
+    let order = 1
+    for (_, rank) in tree { assert(order == rank); order += 1 }
+    assert(order == 4)
+    println("net address keys ok")
+}

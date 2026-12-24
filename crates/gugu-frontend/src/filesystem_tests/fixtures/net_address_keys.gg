@@ -1,0 +1,96 @@
+//! 数字地址作为稳定值键使用，不访问网络。
+use std.collections.{HashMap, BTreeMap}
+use std.net.{Ipv4Addr, Ipv6Addr, IpAddr, SocketAddr}
+
+fn digest[T: Hash](key: T) uint {
+    let h = Hasher::with_seed(31)
+    key.hash(&h)
+    h.finish()
+}
+
+fn check_keys[T: Eq + Ord + Hash + StableHash + StableOrd](low: T, mid: T, key: T, high: T, same: T, changed: T) bool {
+    if key != same || key.cmp(&same) != 0 || digest(key) != digest(same) { return false }
+    if !(low < mid && mid < key && key < high) { return false }
+    if !(high > key && key > mid && mid > low) { return false }
+    let map = HashMap[T, int]::new()
+    let tree = BTreeMap[T, int]::new()
+    for i in [3, 1, 0, 2] {
+        let value = match i { 0 => low, 1 => mid, 2 => key, _ => high }
+        if map.insert(value, i).is_some() || tree.insert(value, i).is_some() { return false };
+    }
+    if map.get(&same) != Some(2) || tree.get(&same) != Some(2) { return false }
+    if map.get(&changed).is_some() || tree.get(&changed).is_some() { return false }
+    if map.insert(same, 7) != Some(2) || tree.insert(same, 7) != Some(2) { return false }
+    if map.len() != 4 || tree.len() != 4 || map.get(&key) != Some(7) { return false }
+    let order = 0
+    for (actual, rank) in tree {
+        let expected = match order { 0 => low, 1 => mid, 2 => key, 3 => high, _ => return false }
+        if actual != expected || rank != (if order == 2 { 7 } else { order }) { return false };
+        order += 1
+    }
+    order == 4 && map.remove(&same) == Some(7) && tree.remove(&same) == Some(7) &&
+        map.get(&key).is_none() && tree.get(&key).is_none() && map.len() == 3 && tree.len() == 3
+}
+
+fn ipv4_keys() bool {
+    let key = Ipv4Addr::new(128, 0, 0, 1)
+    let Ok(same) = Ipv4Addr::parse("128.0.0.1") else { return false }
+    let changed = Ipv4Addr::new(128, 0, 0, 2)
+    if !check_keys(Ipv4Addr::new(0, 255, 0, 0), Ipv4Addr::new(127, 0, 0, 0), key,
+        Ipv4Addr::new(255, 0, 0, 0), same, changed) { return false }
+    let map = HashMap[Ipv4Addr, int]::new()
+    let tree = BTreeMap[Ipv4Addr, int]::new()
+    _ = map.insert(key, 5)
+    _ = tree.insert(key, 6)
+    let octets = key.octets()
+    octets[0] = 9
+    key == same && octets[0] == 9 && key.octets()[0] == 128 &&
+        map.get(&same) == Some(5) && tree.get(&same) == Some(6)
+}
+
+fn ipv6_keys() bool {
+    let source: [u16; 8] = [0x8000, 0xdb8, 0, 0, 0, 0, 0, 2]
+    let key = Ipv6Addr::new(source)
+    let Ok(same) = Ipv6Addr::parse("8000:DB8::2") else { return false }
+    let Ok(expanded) = Ipv6Addr::parse("8000:0db8:0:0:0:0:0:2") else { return false }
+    let Ok(changed) = Ipv6Addr::parse("8000:db8::3") else { return false }
+    if key != expanded || digest(key) != digest(expanded) { return false }
+    if !check_keys(Ipv6Addr::new([0; 8]), Ipv6Addr::new([0x7fff; 8]), key,
+        Ipv6Addr::new([0xffff; 8]), same, changed) { return false }
+    let map = HashMap[Ipv6Addr, int]::new()
+    let tree = BTreeMap[Ipv6Addr, int]::new()
+    _ = map.insert(key, 5)
+    _ = tree.insert(key, 6)
+    source[0] = 9
+    let returned = key.segments()
+    returned[1] = 10
+    source[0] == 9 && returned[1] == 10 && key.segments()[0] == 0x8000 && key.segments()[1] == 0xdb8 &&
+        key == same && map.get(&same) == Some(5) && tree.get(&same) == Some(6)
+}
+
+fn ip_keys() bool {
+    let v4 = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1))
+    let mapped = IpAddr::V6(Ipv6Addr::new([0, 0, 0, 0, 0, 0xffff, 0xc000, 0x201]))
+    let Ok(same) = IpAddr::parse("::ffff:192.0.2.1") else { return false }
+    let Ok(changed) = IpAddr::parse("::ffff:192.0.2.2") else { return false }
+    let Ok(parsed_v4) = IpAddr::parse("192.0.2.1") else { return false }
+    v4 == parsed_v4 && digest(v4) == digest(parsed_v4) && v4 != mapped &&
+        check_keys(v4, IpAddr::V4(Ipv4Addr::new(255, 255, 255, 255)), mapped,
+            IpAddr::V6(Ipv6Addr::new([0xffff; 8])), same, changed)
+}
+
+fn socket_keys() bool {
+    let Ok(ip) = Ipv6Addr::parse("fe80::1") else { return false }
+    let zero = SocketAddr::new(IpAddr::V6(ip), 80)
+    let key = SocketAddr::scoped(ip, 80, 12)
+    let Ok(same) = SocketAddr::parse("[FE80:0:0:0:0:0:0:1%12]:80") else { return false }
+    let changed = SocketAddr::scoped(ip, 80, 13)
+    let Ok(other_address) = SocketAddr::parse("[fe80::2]:0") else { return false }
+    let high = SocketAddr::scoped(ip, 81, 0)
+    zero == SocketAddr::scoped(ip, 80, 0) && high < other_address &&
+        key < SocketAddr::scoped(ip, 80, ~u32(0)) &&
+        check_keys(SocketAddr::new(IpAddr::V4(Ipv4Addr::new(255, 255, 255, 255)), 65535),
+            zero, key, high, same, changed)
+}
+
+fn main() { _ = ipv4_keys(); _ = ipv6_keys(); _ = ip_keys(); _ = socket_keys() }

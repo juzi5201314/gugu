@@ -1,5 +1,6 @@
 use std.text.{Bytes, alloc_bytes}
 use std.path.{Path}
+use std.hash.{Hasher}
 
 pub enum ParseError { InvalidAddress, InvalidPort }
 pub enum AddressError { Empty, Nul, TooLong }
@@ -20,9 +21,13 @@ impl Error for AddressError {
     fn source(self: &Self) Option[&dyn Error] = None
 }
 
+#[derive(Eq, Ord, Hash, StableHash, StableOrd)]
 pub struct Ipv4Addr { value: [byte; 4] }
+#[derive(Eq, Ord, Hash, StableHash, StableOrd)]
 pub struct Ipv6Addr { value: [u16; 8] }
+#[derive(Eq, Ord, Hash, StableHash, StableOrd)]
 pub enum IpAddr { V4(Ipv4Addr), V6(Ipv6Addr) }
+#[derive(Eq, Ord, Hash, StableHash, StableOrd)]
 pub struct SocketAddr { address: IpAddr, number: u16, scope: u32 }
 
 impl Ipv4Addr {

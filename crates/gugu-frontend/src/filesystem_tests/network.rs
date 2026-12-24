@@ -2,6 +2,7 @@
 use super::harness::{Harness, put, word};
 use super::{Compilation, CompileRequest, Compiler, TargetName, named};
 
+mod address_keys;
 mod platform;
 mod protocol;
 mod shutdown;

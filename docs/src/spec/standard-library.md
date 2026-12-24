@@ -1162,6 +1162,8 @@ ReadDir 实现 `Iter[Item = Result[DirEntry, io.Error]]` 与 `IntoIter`；`next(
 
 数字地址使用不可变值：`Ipv4Addr.new(a:byte, b:byte, c:byte, d:byte)`、`Ipv6Addr.new(segments:[u16;8])`、`IpAddr.V4/V6` 和 `SocketAddr.new(ip:IpAddr, port:u16)`。IPv4 提供 `octets()`，IPv6 提供 `segments()`；SocketAddr 提供 `ip()`、`port()`。四种类型均提供 `parse(string)` 与 `to_string()`，解析失败为 `ParseError.InvalidAddress` 或 `InvalidPort`。IPv4 必须恰好四段十进制，除单独的零外不接受前导零；IPv6 接受一次 `::` 压缩和末尾 IPv4，输出使用小写十六进制，压缩第一个最长且长度至少为二的零段。SocketAddr 的 IPv6 始终带方括号；数字解析不调用 resolver，不接受空白、符号、NUL、非 ASCII、zone name 或端口溢出。地址携带数值 `scope_id` 的 IPv6 可由 `SocketAddr.scoped(ip:Ipv6Addr, port:u16, scope_id:u32)` 构造，`scope_id()` 可查询；文本使用 `%` 后的十进制接口编号。
 
+这四种数字地址实现 `Eq`、`Ord`、`Hash`、`StableHash` 与 `StableOrd`，可直接作为哈希集合和有序集合的键。IPv4 的排序按四个无符号 byte、IPv6 按八个无符号 u16 的词典序；`IpAddr.V4` 排在 `IpAddr.V6` 之前，IPv4-mapped IPv6 仍是独立的 IPv6 值，不与对应 IPv4 相等。SocketAddr 按 IP 地址、端口、scope_id 依次比较，三者都参与相等和 hash；未提供 scope 时等价于数值零。Hash 按[派生规则](traits.md)馈送数值字段和枚举变体标签，不以输入文本、内存地址或填充字节为身份。同一数值地址的不同合法文本写法相等且 hash 一致，修改 IPv6 构造所用的数组或 `octets()` / `segments()` 返回的数组副本，不改变已有地址和集合中的键。
+
 `ResolveError` 区分 `InvalidHost`、`InvalidPort`、`NotFound`、`TemporaryFailure`、`Cancelled`、`System(io.Error)` 与保留原始系统 resolver 码的 `Other(int)`。无地址的成功系统响应映射为 `NotFound`。Unix `AddressError` 区分 `Empty`、`Nul`、`TooLong`；Linux 与 macOS 路径保留原始字节，Windows AF_UNIX 路径使用 UTF-8。Linux/Windows 的 `sun_path` 容量为 108 字节，macOS 为 104 字节；末尾 NUL 占一字节，因而路径分别最多 107 与 103 字节。地址构造不访问文件系统。
 
 系统库按实际可达的内建功能加入链接输入：Linux 的系统 Resolver 自动登记目标工具链的 libc、pthread 符号与动态解释器，数字地址解析及 bind 不引入这些依赖；Windows 的网络操作按需登记 Winsock 系统 DLL。不探测编译宿主的库或配置，导入身份、顺序与目标解释器均参与编译缓存身份。
