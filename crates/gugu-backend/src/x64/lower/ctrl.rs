@@ -13,8 +13,8 @@
 //! jmp taken
 //! ```
 //!
-//! `Invoke` 只为 normal 边发射拷贝：unwind 边的参数由展开器和 stack map 恢复，不在调用点
-//! 内联。`Switch` 的每个 case 各自独立，需要拷贝的 case 走自己的 trampoline。
+//! `Invoke` 只为 normal 边发射拷贝；固定 LIR 管线已使 unwind 边只传递 Mem，普通值在
+//! 独立 cleanup 落地块的 Jump 上搬运。`Switch` 的每个 case 各自独立，需要拷贝的 case 走自己的 trampoline。
 
 use crate::lir::body::{BlockId, Body, EdgeId, Terminator, ValueId};
 use crate::target::TargetName;
@@ -163,8 +163,17 @@ pub fn terminator(
             arguments,
             results,
             normal,
+            unwind,
             ..
         } => {
+            // 直接使用后端接口时也不能默默省掉异常边的值搬运。
+            if body
+                .edges
+                .get(unwind.index())
+                .is_none_or(|edge| !edge.unwind || edge.arguments.len() != 1)
+            {
+                return Err(LoweringError::InvalidOperands);
+            }
             let args = values(body.args(arguments));
             let dests = result_values(body, results);
             emit_managed_or_foreign(call, &args, &dests, target, builder)?;

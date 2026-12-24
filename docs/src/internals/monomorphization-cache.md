@@ -85,7 +85,7 @@ runtime/std 源在 compiler build-time 由 `gugu-runtime-builder` 固化为 targ
 
 用户编译时 `BuiltinPrefix` 在函数表非空且 `analysis.` 前缀的 revision 与当前编译器不符时直接失败，`lir::build` 对 `lir.` 前缀、x64 `codegen::fragments` 对 `x64.` 前缀、A64 `installed::Functions` 对 `a64.` 前缀做同样检查；各层只核对本层前缀。`pipeline::derive` 用 `InstalledFunctions::resolve` 选出本世界的可安装集，接受条件是 digest 在表中，并对选中项重算内容摘要，不符报 compiler invariant。分析 world 的 SCC query 键、依赖与指纹不变：成员全部可安装的 SCC 由成员分片组装摘要与 proof（并校验每条 proof 的 owner 与成员一致），不跑 solver；集合按 callee 闭合，SCC 不会被部分安装。
 
-LIR 层只在本次压缩策略等于 `RECORDED_COMPRESSION` 时安装；策略不同的编译照常派生全部 LIR body，分析层仍然安装，这是确定的分区。安装的实例跳过 `BuildLir` 与逐 body 优化 pass，直接解码 body 并核对 body revision、实例与目标。world 级 poll 用安装 body 的 `poll_interface` 播种 callee 接口，不重算其不动点也不重建 body；安装 body 调用未安装实例报 compiler invariant。最终 world verifier 对安装 body 与现算 body 一样完整运行。不在可安装集里的实例照常派生，这是安装边界而不是回退。
+LIR 层只在本次压缩策略等于 `RECORDED_COMPRESSION` 时安装；策略不同的编译照常派生全部 LIR body，分析层仍然安装，这是确定的分区。安装的实例跳过 `BuildLir` 与逐 body 优化 pass，直接解码 body 并核对 body revision、实例与目标。world 级 poll 用安装 body 的 `poll_interface` 播种 callee 接口，不重算其不动点也不重建 body；安装 body 调用未安装实例报 compiler invariant。最终 world verifier 对安装 body 与现算 body 一样完整运行。 `lir.passes` revision 12 记录异常边普通值移入专用落地块的规则，旧的不含该变换的安装 body 不可复用。不在可安装集里的实例照常派生，这是安装边界而不是回退。
 
 x64 层只对 LIR 层已安装的 body（`lir::Validated::installed()`）安装；LIR 现算的 body 与 `x64` 层为空的实例照常走 `CodegenFragment`，同样是确定的分区。安装片段跳过 `CodegenFragment` query，先核对片段符号等于按当前 glue 绑定重算的 `fragment_symbol`，再与现算片段一样经过 `validate_fragment` 与 absorb。片段只依赖 body、目标、encoder 与 runtime 布局常量：lowering 读取的 raw 契约偏移由 verifier 钉在 `offset_of!` 常量上，不随 world demand 变化；类型描述符、常量数据与调用目标都是符号重定位，在 world 级解析。placement、具体化、GIR pass 与 metadata 当前仍现算；其后各层在获得生产者时各自加字段、递增 `PREBUILT_SCHEMA` 并登记 revision。
 

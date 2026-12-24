@@ -16,6 +16,7 @@ pub mod poll;
 pub mod rewrite;
 pub mod sharing;
 pub mod strength;
+pub mod unwind;
 pub mod vectorize;
 pub mod versioning;
 
@@ -44,6 +45,7 @@ pub enum LirPass {
     LowerAllocationAndBarrierFastPaths,
     LowerTargetAbi,
     LegalizeX86_64,
+    LowerUnwindEdges,
     ClassifyPollFreeLeafAndPlaceBudgetedPolls,
     LowerPollFastPaths,
     PrepareRegisterAllocation,
@@ -66,6 +68,7 @@ pub const LIR_PASS_ORDER: &[LirPass] = &[
     LirPass::LowerAllocationAndBarrierFastPaths,
     LirPass::LowerTargetAbi,
     LirPass::LegalizeX86_64,
+    LirPass::LowerUnwindEdges,
     LirPass::ClassifyPollFreeLeafAndPlaceBudgetedPolls,
     LirPass::LowerPollFastPaths,
     LirPass::PrepareRegisterAllocation,
@@ -89,6 +92,7 @@ impl LirPass {
             Self::LowerAllocationAndBarrierFastPaths => "LowerAllocationAndBarrierFastPaths",
             Self::LowerTargetAbi => "LowerTargetAbi",
             Self::LegalizeX86_64 => "LegalizeX86_64",
+            Self::LowerUnwindEdges => "LowerUnwindEdges",
             Self::ClassifyPollFreeLeafAndPlaceBudgetedPolls => {
                 "ClassifyPollFreeLeafAndPlaceBudgetedPolls"
             }
@@ -123,6 +127,7 @@ fn run_pass(
         LirPass::LowerAllocationAndBarrierFastPaths => barriers::run(editor),
         LirPass::LowerTargetAbi => abi::lower_target_abi(editor),
         LirPass::LegalizeX86_64 => abi::legalize_x86_64(editor, target),
+        LirPass::LowerUnwindEdges => Ok(unwind::run(editor)),
         LirPass::ClassifyPollFreeLeafAndPlaceBudgetedPolls | LirPass::LowerPollFastPaths => {
             Err(invalid("poll pass 必须在 world 级运行"))
         }

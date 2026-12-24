@@ -1,0 +1,33 @@
+//! panic 落地点保留只在 defer 中读取的引用和标量，且正常返回不重复执行。
+use std.io.{println}
+use std.panic.{catch}
+use std.test.{assert}
+
+fn unwind_value(counter: &int, amount: int, branch: int) {
+    defer { *counter += amount }
+    if branch == 0 { panic("first") }
+    if branch == 1 { panic("second") }
+}
+
+fn no_capture() { panic("plain") }
+
+fn main() {
+    let count = 10
+    match catch(fn() { unwind_value(&count, 7, 0) }) {
+        Err(p) => assert(p.message == "first"),
+        Ok(_) => panic("first not caught"),
+    }
+    assert(count == 17)
+    match catch(fn() { unwind_value(&count, 11, 1) }) {
+        Err(p) => assert(p.message == "second"),
+        Ok(_) => panic("second not caught"),
+    }
+    assert(count == 28)
+    unwind_value(&count, 13, 2)
+    assert(count == 41)
+    match catch(no_capture) {
+        Err(p) => assert(p.message == "plain"),
+        Ok(_) => panic("plain not caught"),
+    }
+    println("unwind values ok")
+}

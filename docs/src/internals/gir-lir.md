@@ -546,10 +546,13 @@ LIR 构造后按下列顺序运行：
 `LowerAllocationAndBarrierFastPaths` 同时固化 owner-local raw class 与 TLAB fast path 的 slow edge；它不能把 return queue、pressure drain 或 range refill 隐藏在 `PollFreeLeaf` 中，也不能改变现有 `NoSafepointRegion` 和 `POLL_BUDGET` 规则。
 13. `LowerTargetAbi`，固定 Gugu 内部 ABI 与 C ABI 参数位置；
 14. `LegalizeX86_64`，保证每个操作都有目标指令序列；
-15. `ClassifyPollFreeLeafAndPlaceBudgetedPolls`；
-16. `LowerPollFastPaths`；
-17. `PrepareRegisterAllocation`，分裂关键边并生成并行 copy；
-18. 后端指令选择、寄存器分配和 frame layout。
+15. `LowerUnwindEdges`，把携带普通值的 unwind 边改为只传递 Mem 的独立 cleanup 落地块；
+16. `ClassifyPollFreeLeafAndPlaceBudgetedPolls`；
+17. `LowerPollFastPaths`；
+18. `PrepareRegisterAllocation`，分裂关键边并生成并行 copy；
+19. 后端指令选择、寄存器分配和 frame layout。
+
+异常调用在 `LowerUnwindEdges` 前可用 unwind 边实参表示清理所需的调用前 SSA 值。该 pass 对每条含普通值的异常边建立独立、单前驱、仅含 Mem 参数的 cleanup 落地块；普通 `Jump` 把新 Mem 和原有普通实参传给原清理块，保留共享清理、原事件锚点与 pointer provenance。只含 Mem 的异常边不改写。不能在调用前拷贝到清理目标槽，因为 GC 可能更新调用点的活跃源根。普通 Jump 的实参使用使源值跨调用活跃，复用已有的 safepoint 根、寄存器分配与并行 copy；展开器只选择 landing PC，不负责 SSA 值搬运。最终 verifier 对已安装及现算 body 都要求所有异常边仅含 Mem。该变更将 `PASS_PIPELINE_REVISION` 升为 12。
 
 优化目标参与整条管线与预编译缓存身份。size 档跳过 `LoopVersioningAndUnswitching` 与 `LoopVectorizationAndUnrolling`；在死值删除后运行 `ShareTerminalBlocks`，只合并无 cleanup、无根初始化/lifetime 事件、无 safepoint 的同形纯计算返回块。块参数和局部结果归一编号，外部输入保留原值身份，重定向入边时保持参数顺序。speed 档不运行该共享 pass。
 

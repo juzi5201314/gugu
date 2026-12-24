@@ -74,7 +74,7 @@ LIR 后端严格按以下顺序运行：
 11. `PlanImage`：布局 fragment、section、import/export 和 metadata；
 12. `ApplyRelocationsAndEmit`：写 ELF/PE/static archive/shared library。
 
-AArch64 `invoke` 的 landing PC 必须指向 unwind 边本身的机器块，而不是目标 LIR block：边块先执行 block 参数 parallel copy，再落入目标块；直接落到目标块会让 cleanup 路径读取未拷贝的旧寄存器或栈槽。
+AArch64 `invoke` 的 landing PC 指向 unwind 边本身的机器块。生产 LIR 已由 `LowerUnwindEdges` 把普通值搬运移到独立 cleanup 落地块的普通边上；该机器边块进入落地块，再由普通边块执行 block 参数 parallel copy 并进入共享清理。低层直接选指仍允许 raw unwind 边携带普通值，其边块必须执行相应 copy，不能直接跳过边块。
 
 一个阶段失败后不能退回较低优化级、外部 toolchain 或解释执行。目标不支持的 LIR/inline asm/native relocation 是编译错误；内部不变量破坏是 compiler internal error。
 
@@ -294,7 +294,7 @@ L_taken:
 jmp taken
 ```
 
-`Switch` 的每个 case 各自独立：需要拷贝的 case 走自己的 trampoline，**默认（otherwise）边的拷贝落在"所有 case 都不匹配"的直落路径上**，随后才是 `jmp otherwise` 与 trampoline 段；漏掉默认边拷贝会让默认后继直接读到未初始化的槽。`Invoke` 只为 normal 边发射拷贝，unwind 边的参数由展开器和 stack map 恢复。
+`Switch` 的每个 case 各自独立：需要拷贝的 case 走自己的 trampoline，**默认（otherwise）边的拷贝落在"所有 case 都不匹配"的直落路径上**，随后才是 `jmp otherwise` 与 trampoline 段；漏掉默认边拷贝会让默认后继直接读到未初始化的槽。`Invoke` 只为 normal 边发射拷贝；最终 LIR 的 unwind 边只含 Mem。x64 landing PC 指向对应 cleanup 落地块，所需普通值已跨调用存活，在该块的普通 Jump 上从实际分配位置并行拷贝，展开器本身不恢复 SSA 参数。直接调用 x64 lowering 也会拒绝含普通值的 unwind 边。
 
 stitch 阶段把站点序列按累积位移重写标签：块标签编号在 `0..block_count`，站点内标签平移后在终结符编号空间之前；终结符自己的标签编号已是函数级，但**定义位置必须按终结符在函数序列里的起点重定基**，否则 trampoline 标签会指到函数开头。
 

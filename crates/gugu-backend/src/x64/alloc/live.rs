@@ -257,8 +257,8 @@ pub fn analyze(body: &Body, selected: &SelectedFunction) -> Result<LiveInfo, All
             let point = points.last().expect("站点至少一个点位");
             for edge in body.blocks[lir].terminator.edges(&body.switch_cases) {
                 if body.edges[edge.index()].unwind {
-                    // unwind 边的实参只在异常路径上有意义，把它们当作正常路径的使用会让
-                    // 未定义于该路径的值被判为活跃。异常路径的活跃性由 `visit_site` 覆盖。
+                    // 固定 LIR 管线保证 unwind 边只有 Mem；异常路径需要的普通值在独立
+                    // cleanup 落地块的 Jump 上登记，CFG 活跃性会把它们传播回调用点。
                     continue;
                 }
                 for argument in body.args(&body.edges[edge.index()].arguments) {

@@ -24,6 +24,13 @@ pub fn verify(
     target: &dyn TargetOracle,
 ) -> Result<(), Diagnostic> {
     let graph = verify_structure_with(body, module, regions::Mode::Complete)?;
+    if body
+        .edges
+        .iter()
+        .any(|edge| edge.unwind && edge.arguments.len() != 1)
+    {
+        return Err(invalid("最终 LIR unwind 边必须仅传递 Mem"));
+    }
     poll::verify(body, &graph, target)
 }
 

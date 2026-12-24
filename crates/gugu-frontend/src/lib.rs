@@ -36,6 +36,9 @@ mod raw_model;
 mod runtime;
 #[cfg(test)]
 mod testing;
+#[cfg(test)]
+#[path = "lir_tests/unwind.rs"]
+mod unwind_tests;
 use gugu_base::{action, canonical, diagnostics, hash, query, source, target};
 use gugu_lir as lir;
 use gugu_project as project;

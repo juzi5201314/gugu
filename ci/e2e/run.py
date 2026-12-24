@@ -186,6 +186,7 @@ def main():
             ("channel_double_close", 1),
             ("double_panic", 2),
             ("panic_fields", 0),
+            ("unwind_values", 0),
             ("closed_receiver", 0),
             ("waiting_receiver", 0),
             ("select_events", 0),
