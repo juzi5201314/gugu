@@ -100,10 +100,8 @@ pub fn referenced(
         if let StatementKind::Assign(place, value) = &statement.kind {
             // 标量写入不调用聚合搬运/遗忘入口。投影与泛型按实例绑定解析；
             // 仍含复合类型的操作只登记候选，最终 LIR 执行闭包再按实际 placement 裁决。
-            if !place_type(context, body, *place, bindings)
-                .as_ref()
-                .is_some_and(scalar)
-            {
+            let destination_ty = place_type(context, body, *place, bindings);
+            if !destination_ty.as_ref().is_some_and(scalar) {
                 demand.extend(["value_transfer", "value_forget", "resource_release"]);
             }
             match value {
@@ -114,20 +112,13 @@ pub fn referenced(
                 {
                     demand.insert("string_compare");
                 }
-                // `+` 只在 string 结果上发 `concat` runtime 调用：按实例绑定代入后
-                // 赋值目标 local 的具体类型判定（如 `T::Output` 在 T=string 实例里是
-                // String），不给普通整数加法强行实例化 std.text 依赖。
+                // `+` 只在 string 结果上发 `concat` runtime 调用：按实例绑定和
+                // 完整目标投影后的具体类型判定，包含复合赋值的字段、下标和解引用。
+                // 普通整数加法不实例化 std.text 依赖。
                 Rvalue::BinaryOp {
                     op: crate::gir::body::BinaryOp::Add,
                     ..
-                } if place.is_local()
-                    && matches!(
-                        context
-                            .type_at(body.locals[place.local.index()].ty, bindings)
-                            .as_ref(),
-                        Ok(crate::semantics::Ty::String)
-                    ) =>
-                {
+                } if matches!(destination_ty, Some(crate::semantics::Ty::String)) => {
                     demand.insert("concat");
                 }
                 Rvalue::CheckedOp {
@@ -339,8 +330,9 @@ fn place_type(
                 Ty::Ref(inner) | Ty::Ptr(inner) => *inner,
                 _ => return None,
             },
-            Projection::Index(_) | Projection::ConstantIndex { .. } => match ty {
-                Ty::Array(inner, _) | Ty::Slice(inner) => *inner,
+            // 内建下标按语义自动解引用；LIR 的 index_base 同样穿透引用。
+            Projection::Index(_) | Projection::ConstantIndex { .. } => match ty.strip_refs() {
+                Ty::Array(inner, _) | Ty::Slice(inner) => (**inner).clone(),
                 _ => return None,
             },
             Projection::Downcast(_) => ty,

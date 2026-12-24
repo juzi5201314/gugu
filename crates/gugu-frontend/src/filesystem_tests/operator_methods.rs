@@ -1,5 +1,7 @@
 use super::{CompileRequest, Compiler, TargetName, harness::Harness, printing};
 
+mod projected_concat;
+
 fn check_order(source: &str, expected: &[u8]) {
     let output: Vec<_> = printing::output(source, &[])
         .into_iter()

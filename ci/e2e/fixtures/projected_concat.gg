@@ -1,0 +1,28 @@
+//! 原生镜像检查投影字符串复合赋值保持原槽和字符串快照。
+use std.io.{println}
+use std.test.{assert}
+
+struct Record { value: string }
+
+fn main() {
+    let data = ["一二三四五六七八九十茶", "橘", "咖啡"]
+    let snapshot = data
+    let i = 0
+    data[i] += { i = 2; data[0] = "重写"; "叶" }
+    let borrowed = &data
+    borrowed[1] += "子"
+    let slice = data[2..]
+    slice[0] += "豆"
+    assert(i == 2 && data[0] == "一二三四五六七八九十茶叶" && data[1] == "橘子" &&
+        data[2] == "咖啡豆" && snapshot[0] == "一二三四五六七八九十茶" &&
+        snapshot[1] == "橘" && snapshot[2] == "咖啡")
+    let record = Record { value: "茶" }
+    let old = record
+    record.value += "叶"
+    let pair = ("橘", 17)
+    pair.0 += "子"
+    let cell = &pair.0
+    *cell += "汁"
+    assert(record.value == "茶叶" && old.value == "茶" && pair.0 == "橘子汁" && pair.1 == 17)
+    println("projected concat ok")
+}

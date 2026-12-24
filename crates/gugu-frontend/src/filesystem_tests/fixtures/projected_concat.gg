@@ -1,0 +1,83 @@
+//! 只在被选中的入口执行字符串复合赋值；无直接 +、格式化或其它拼接来源。
+struct Record { value: string, other: int }
+
+/// 数组元素写回原先定位的槽，并保留旧字符串快照。
+pub fn array_case() bool {
+    let values = ["一二三四五六七八九十茶", "橘子"]
+    let snapshot = values
+    let index = 0
+    let trace = 0
+    values[{ trace = trace * 10 + 1; index }] += {
+        trace = trace * 10 + 2
+        index = 1
+        values[0] = "重写"
+        "叶"
+    }
+    trace == 12 && index == 1 && values[0] == "一二三四五六七八九十茶叶" &&
+        values[1] == "橘子" && snapshot[0] == "一二三四五六七八九十茶"
+}
+
+/// 结构体字段使用拼接结果而不改变其它字段。
+pub fn field_case() bool {
+    let record = Record { value: "茶", other: 17 }
+    let snapshot = record
+    record.value += "叶"
+    record.value == "茶叶" && record.other == 17 && snapshot.value == "茶"
+}
+
+/// 元组字段使用与普通变量相同的拼接规则。
+pub fn tuple_case() bool {
+    let pair = ("橘", 18)
+    let snapshot = pair
+    pair.0 += "子"
+    pair.0 == "橘子" && pair.1 == 18 && snapshot.0 == "橘"
+}
+
+/// 显式解引用写回原字符串槽。
+pub fn deref_case() bool {
+    let text = "茶"
+    let borrowed = &text
+    let snapshot = text
+    *borrowed += "叶"
+    text == "茶叶" && snapshot == "茶"
+}
+
+/// 引用数组的隐式解引用下标保留原槽。
+pub fn borrowed_case() bool {
+    let values = ["茶", "咖啡"]
+    let borrowed = &values
+    let snapshot = values
+    borrowed[0] += "叶"
+    values[0] == "茶叶" && values[1] == "咖啡" && snapshot[0] == "茶"
+}
+
+/// 切片下标写入原数组对应元素。
+pub fn slice_case() bool {
+    let values = ["茶", "橘", "咖啡"]
+    let snapshot = values
+    let slice = values[1..]
+    slice[0] += "子"
+    values[0] == "茶" && values[1] == "橘子" && values[2] == "咖啡" && snapshot[1] == "橘"
+}
+
+/// 局部字符串拼接仍保留原快照。
+pub fn local_case() bool {
+    let text = "茶"
+    let snapshot = text
+    text += "叶"
+    text == "茶叶" && snapshot == "茶"
+}
+
+/// 整数投影加法不需要拼接 glue。
+pub fn integer_case() bool {
+    let values = [2, 4, 8]
+    let borrowed = &values
+    borrowed[0] += 1
+    let slice = values[1..]
+    slice[0] += 2
+    let pair = (3, 7)
+    pair.0 += 5
+    let pointer = &pair.1
+    *pointer += 9
+    values == [3, 6, 8] && pair == (8, 16)
+}
