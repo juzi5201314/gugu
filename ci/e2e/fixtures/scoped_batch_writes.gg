@@ -1,0 +1,71 @@
+//! 原生镜像验证空批量写入的 view 保护及 panic 展开后的 guard 归还。
+use std.collections.{BTreeMap, BTreeSet, LinkedList}
+use std.io.{println}
+use std.panic.{catch}
+use std.test.{assert}
+
+fn refused[F: Fn()](action: F, message: string) {
+    match catch(action) {
+        Err(p) => assert(p.message == message),
+        Ok(_) => panic("empty batch unexpectedly accepted"),
+    }
+}
+
+fn map_check() {
+    let map = BTreeMap[int, int]::new()
+    _ = map.insert(1, 10)
+    let alias = map
+    let empty: [(int, int); 0] = []
+    let key = 1
+    let before = map.iter()
+    refused(fn() {
+        _ = map.with_ref(&key, fn(value: &int) int {
+            alias.extend_from_slice(&empty)
+            *value
+        })
+    }, "map write during scoped view")
+    let entries = [(2, 20)]
+    map.extend_from_slice(&empty)
+    map.extend_from_slice(&entries)
+    assert(map.len() == 2 && map.get(&key) == Some(10) &&
+        before.next() == Some((1, 10)) && before.next().is_none())
+}
+
+fn set_check() {
+    let set = BTreeSet[int]::new()
+    _ = set.insert(1)
+    let alias = set
+    let empty: [int; 0] = []
+    let before = set.iter()
+    refused(fn() {
+        set.for_each_ref(fn(value: &int) {
+            _ = *value
+            alias.extend_from_slice(&empty)
+        })
+    }, "map write during scoped view")
+    let entries = [2]
+    set.extend_from_slice(&empty)
+    set.extend_from_slice(&entries)
+    assert(set.len() == 2 && before.next() == Some(1) && before.next().is_none())
+}
+
+fn list_check() {
+    let list = LinkedList[int]::new()
+    let cursor = list.push_back(1)
+    let alias = list
+    let empty: [int; 0] = []
+    let before = list.iter()
+    refused(fn() {
+        list.for_each_ref(fn(value: &int) {
+            _ = *value
+            alias.extend_from_slice(&empty)
+        })
+    }, "LinkedList 不能在 scoped view 内修改")
+    let entries = [2]
+    list.extend_from_slice(&empty)
+    list.extend_from_slice(&entries)
+    let Ok(value) = cursor.value() else { panic("list cursor changed") }
+    assert(list.len() == 2 && value == 1 && before.next() == Some(1) && before.next().is_none())
+}
+
+fn main() { map_check(); set_check(); list_check(); println("scoped batch writes ok") }

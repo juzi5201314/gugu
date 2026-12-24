@@ -184,6 +184,12 @@ impl[T: Ord + StableOrd] BTreeSet[T] {
     }
     /// 逐项插入切片中的元素，保留每个等价类最先存入的元素。
     pub fn extend_from_slice(self: &Self, values: &[T]) {
+        if values.len() == 0 {
+            // 空批量仍是写入请求，复用底层表的动态 view 保护。
+            let entries: [(T, ()); 0] = []
+            self.map.extend_from_slice(&entries)
+            return
+        }
         for i in 0..values.len() { _ = self.insert(values[i]) }
     }
     pub fn remove(self: &Self, key: &T) bool {

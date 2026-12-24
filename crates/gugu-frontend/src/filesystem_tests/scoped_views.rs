@@ -1,5 +1,7 @@
 use super::{CompileRequest, Compiler, TargetName, harness::Harness};
 
+mod batch_write;
+
 macro_rules! rejects_scoped {
     ($($name:ident => $fixture:literal),* $(,)?) => {$(
         #[test]

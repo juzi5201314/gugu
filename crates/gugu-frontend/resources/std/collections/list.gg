@@ -113,6 +113,7 @@ impl[T] LinkedList[T] {
     pub fn push_back(self: &Self, value: T) ListCursor[T] = self.add(value, self.state.last, None)
     /// 按切片顺序尾插，不影响已有节点的游标或迭代快照。
     pub fn extend_from_slice(self: &Self, values: &[T]) {
+        writable(self.state)
         let count = values.len()
         if count > 9223372036854775807 - self.len() { panic("LinkedList 长度溢出") }
         for i in 0..count { _ = self.push_back(values[i]) }

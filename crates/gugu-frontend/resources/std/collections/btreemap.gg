@@ -249,6 +249,7 @@ impl[K: Ord + StableOrd, V] BTreeMap[K, V] {
     }
     /// 逐项插入切片中的键值对，等价键的处理与 insert 相同。
     pub fn extend_from_slice(self: &Self, entries: &[(K, V)]) {
+        self.writable()
         for i in 0..entries.len() {
             let (key, value) = entries[i]
             _ = self.insert(key, value)

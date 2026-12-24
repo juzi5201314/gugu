@@ -1,0 +1,103 @@
+//! 只读 view 的动态写入保护与空批量边界。
+use std.collections.{BTreeMap, BTreeSet, LinkedList}
+
+#[used]
+fn map_write(empty: bool) {
+    let map = BTreeMap[int, int]::new()
+    _ = map.insert(1, 10)
+    let alias = map
+    let key = 1
+    let entries = [(2, 20)]
+    let batch = if empty { entries[..0] } else { entries[..] }
+    _ = map.with_ref(&key, fn(value: &int) int {
+        alias.extend_from_slice(batch)
+        *value
+    })
+}
+
+#[used]
+fn set_write(empty: bool) {
+    let set = BTreeSet[int]::new()
+    _ = set.insert(1)
+    let alias = set
+    let entries = [2]
+    let batch = if empty { entries[..0] } else { entries[..] }
+    set.for_each_ref(fn(value: &int) {
+        _ = *value
+        alias.extend_from_slice(batch)
+    })
+}
+
+#[used]
+fn list_write(empty: bool) {
+    let list = LinkedList[int]::new()
+    _ = list.push_back(1)
+    let alias = list
+    let entries = [2]
+    let batch = if empty { entries[..0] } else { entries[..] }
+    list.for_each_ref(fn(value: &int) {
+        _ = *value
+        alias.extend_from_slice(batch)
+    })
+}
+
+fn map_control() bool {
+    let map = BTreeMap[int, int]::new()
+    _ = map.insert(1, 10)
+    let before = map.iter()
+    let empty: [(int, int); 0] = []
+    map.extend_from_slice(&empty)
+    let other = BTreeMap[int, int]::new()
+    let items = [(2, 20)]
+    let key = 1
+    let seen = map.with_ref(&key, fn(value: &int) int {
+        other.extend_from_slice(&empty)
+        other.extend_from_slice(&items)
+        *value
+    })
+    let lookup = 2
+    seen == Some(10) && map.len() == 1 && map.get(&key) == Some(10) &&
+        before.next() == Some((1, 10)) && before.next().is_none() &&
+        other.len() == 1 && other.get(&lookup) == Some(20)
+}
+
+fn set_control() bool {
+    let set = BTreeSet[int]::new()
+    _ = set.insert(1)
+    let before = set.iter()
+    let empty: [int; 0] = []
+    set.extend_from_slice(&empty)
+    let other = BTreeSet[int]::new()
+    let items = [2]
+    let seen = 0
+    set.for_each_ref(fn(value: &int) {
+        other.extend_from_slice(&empty)
+        other.extend_from_slice(&items)
+        seen += *value
+    })
+    let two = 2
+    seen == 1 && set.len() == 1 && before.next() == Some(1) &&
+        before.next().is_none() && other.len() == 1 && other.contains(&two)
+}
+
+fn list_control() bool {
+    let list = LinkedList[int]::new()
+    let cursor = list.push_back(1)
+    let before = list.iter()
+    let empty: [int; 0] = []
+    list.extend_from_slice(&empty)
+    let other = LinkedList[int]::new()
+    let items = [2]
+    let seen = 0
+    list.for_each_ref(fn(value: &int) {
+        other.extend_from_slice(&empty)
+        other.extend_from_slice(&items)
+        seen += *value
+    })
+    let Ok(original) = cursor.value() else { return false }
+    seen == 1 && list.len() == 1 && original == 1 && before.next() == Some(1) &&
+        before.next().is_none() && other.len() == 1 && other.front() == Some(2)
+}
+
+fn controls() bool = map_control() && set_control() && list_control()
+fn main() { _ = controls() }
