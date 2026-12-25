@@ -1,9 +1,9 @@
 use std.vec.{Vec}
 
-/// 不产生任何元素的前向迭代器。
+/// 不产生任何元素的迭代游标。
 pub struct Empty[T] {}
 
-/// 至多产生一个元素的前向迭代器。
+/// 至多产生一个元素的迭代游标。
 pub struct Once[T] { pending: Option[T] }
 
 /// 创建一个空迭代器。
@@ -11,6 +11,20 @@ pub fn empty[T]() Empty[T] = Empty[T] {}
 
 /// 创建一个恰好产生 value 一次的迭代器。
 pub fn once[T](value: T) Once[T] = Once[T] { pending: Some(value) }
+
+impl[T] Empty[T] {
+    pub fn len(self: &Self) int = 0
+    pub fn is_empty(self: &Self) bool = true
+    pub fn get(self: &Self, _offset: int) Option[T] = None
+    pub fn next_back(self: &Self) Option[T] = self.next()
+}
+
+impl[T] Once[T] {
+    pub fn len(self: &Self) int = if self.pending.is_some() { 1 } else { 0 }
+    pub fn is_empty(self: &Self) bool = self.pending.is_none()
+    pub fn get(self: &Self, offset: int) Option[T] = if offset == 0 { self.pending } else { None }
+    pub fn next_back(self: &Self) Option[T] = self.next()
+}
 
 impl[T] Iter for Empty[T] {
     type Item = T

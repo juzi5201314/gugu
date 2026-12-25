@@ -194,6 +194,7 @@ def main():
             ("option_slot", 0),
             ("option_iter", 0),
             ("result_iter", 0),
+            ("iter_source_cursors", 0),
             ("bitset_traits", 0),
             ("bitset_algebra", 0),
             ("memory_slots", 0),

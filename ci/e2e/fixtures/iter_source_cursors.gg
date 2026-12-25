@@ -1,0 +1,111 @@
+//! 空源与单项源的查询不移动游标，两端共享唯一的未读项。
+use std.iter.{Empty, Once, empty, once}
+use std.io.{println}
+use std.test.{assert}
+
+struct Plain { number: int }
+
+#[used]
+fn empty_cursor() bool {
+    let cursor: Empty[Plain] = empty()
+    let copy = cursor
+    let alias = &cursor
+    if cursor.len() != 0 || !cursor.is_empty() || (*alias).len() != 0 || !copy.is_empty() { return false }
+    for offset in [-9223372036854775807 - 1, -1, 0, 1, 9223372036854775807] {
+        if cursor.get(offset).is_some() || (*alias).get(offset).is_some() || copy.get(offset).is_some() { return false }
+    }
+    (*alias).next_back().is_none() && cursor.next().is_none() && cursor.next_back().is_none() &&
+        copy.next().is_none() && copy.next_back().is_none() && cursor.is_empty() && copy.len() == 0
+}
+
+#[used]
+fn one_cursor() bool {
+    let cursor: Once[Plain] = once(Plain { number: 7 })
+    let copy = cursor
+    let alias = &cursor
+    if cursor.len() != 1 || cursor.is_empty() || copy.len() != 1 || (*alias).is_empty() { return false }
+    for offset in [-9223372036854775807 - 1, -1, 1, 9223372036854775807] {
+        if cursor.get(offset).is_some() || (*alias).get(offset).is_some() { return false }
+    }
+    let Some(peeked) = cursor.get(0) else { return false }
+    if peeked.number != 7 { return false }
+    peeked.number = 99
+    let Some(again) = (*alias).get(0) else { return false }
+    if again.number != 7 || cursor.len() != 1 { return false }
+    let Some(back) = (*alias).next_back() else { return false }
+    if back.number != 7 || !cursor.is_empty() || cursor.len() != 0 || cursor.get(0).is_some() ||
+        cursor.next().is_some() || cursor.next_back().is_some() { return false }
+    let exhausted = cursor
+    let Some(front) = copy.next() else { return false }
+    front.number == 7 && copy.len() == 0 && copy.next_back().is_none() && copy.next().is_none() &&
+        exhausted.is_empty() && exhausted.get(0).is_none() && exhausted.next_back().is_none() && exhausted.next().is_none()
+}
+
+struct Tracked { number: int, clones: &int }
+impl Clone for Tracked {
+    fn clone(self: &Self) Self {
+        *self.clones += 1
+        Self { number: -self.number, clones: self.clones }
+    }
+}
+
+#[used]
+fn payloads() bool {
+    let none: Option[int] = None
+    let nested = once(none)
+    if nested.len() != 1 || nested.is_empty() || nested.get(0) != Some(None) || nested.next_back() != Some(None) ||
+        !nested.is_empty() || nested.len() != 0 || nested.get(0).is_some() || nested.next().is_some() { return false }
+    let unit = once(())
+    if unit.len() != 1 || unit.get(0).is_none() || unit.next_back().is_none() || unit.next().is_some() || !unit.is_empty() {
+        return false
+    }
+    let clones = 0
+    let tracked = once(Tracked { number: 17, clones: &clones })
+    let sibling = tracked
+    let Some(peeked) = tracked.get(0) else { return false }
+    let Some(item) = tracked.next_back() else { return false }
+    let Some(other) = sibling.next() else { return false }
+    if peeked.number != 17 || item.number != 17 || other.number != 17 || clones != 0 ||
+        !tracked.is_empty() || !sibling.is_empty() { return false }
+    let shared = Vec[int]::new()
+    shared.push(1)
+    let source = once(shared)
+    let copy = source
+    let Some(view) = source.get(0) else { return false }
+    view.push(2)
+    let Some(back) = source.next_back() else { return false }
+    let Some(front) = copy.next() else { return false }
+    back.push(3)
+    shared.len() == 3 && front.last() == Some(3) && source.is_empty() && copy.is_empty() && source.get(0).is_none()
+}
+
+#[used]
+fn option_result_cursors() bool {
+    let optional: Option[Option[int]] = Some(None)
+    let option_cursor: Once[Option[int]] = optional.iter()
+    let direct_option = optional.into_iter()
+    if optional.take() != Some(None) || !optional.is_none() ||
+        option_cursor.len() != 1 || option_cursor.get(0) != Some(None) || option_cursor.next_back() != Some(None) ||
+        option_cursor.next().is_some() || !option_cursor.is_empty() ||
+        direct_option.next() != Some(None) || direct_option.next_back().is_some() { return false }
+    let absent = optional.iter()
+    if !absent.is_empty() || absent.len() != 0 || absent.get(0).is_some() || absent.next_back().is_some() { return false }
+    let result: Result[Option[int], Option[int]] = Ok(None)
+    let result_cursor: Once[Option[int]] = result.iter()
+    let direct_result = result.into_iter()
+    result = Err(None)
+    if result.err() != Some(None) || result_cursor.len() != 1 || result_cursor.get(0) != Some(None) ||
+        result_cursor.next_back() != Some(None) || result_cursor.next().is_some() ||
+        direct_result.get(0) != Some(None) || direct_result.next() != Some(None) || direct_result.next_back().is_some() {
+        return false
+    }
+    let failed = result.iter()
+    let failed_direct = result.into_iter()
+    failed.len() == 0 && failed.is_empty() && failed.get(0).is_none() && failed.next_back().is_none() &&
+        failed_direct.next_back().is_none() && failed_direct.next().is_none() && result.err() == Some(None)
+}
+
+fn main() {
+    assert(empty_cursor() && one_cursor() && payloads() && option_result_cursors())
+    println("iter source cursors ok")
+}
