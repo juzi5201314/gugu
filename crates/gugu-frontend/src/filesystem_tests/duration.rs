@@ -299,3 +299,125 @@ fn time_clones_x64() {
 fn time_clones_a64() {
     check_time_clones(TargetName::Aarch64Linux);
 }
+
+fn require_time_key(ty: &str, interface: &str) {
+    let source = format!(
+        "use std.time.{{{ty}}}\nfn require[T: {interface}](value: &T) {{}}\n\
+         fn main() {{ let value = {ty}::now(); require(&value) }}"
+    );
+    let compiled = Compiler::shared().compile_sema_for_test(CompileRequest::single_file(
+        "main.gg",
+        source,
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{ty}: {interface}: {:?}",
+        compiled.diagnostics().items()
+    );
+}
+
+#[test]
+fn instant_key_eq_trait() {
+    require_time_key("Instant", "Eq");
+}
+
+#[test]
+fn instant_key_ord_trait() {
+    require_time_key("Instant", "Ord");
+}
+
+#[test]
+fn instant_key_hash_trait() {
+    require_time_key("Instant", "Hash");
+}
+
+#[test]
+fn instant_key_stable_hash_trait() {
+    require_time_key("Instant", "StableHash");
+}
+
+#[test]
+fn instant_key_stable_ord_trait() {
+    require_time_key("Instant", "StableOrd");
+}
+
+#[test]
+fn system_time_key_eq_trait() {
+    require_time_key("SystemTime", "Eq");
+}
+
+#[test]
+fn system_time_key_ord_trait() {
+    require_time_key("SystemTime", "Ord");
+}
+
+#[test]
+fn system_time_key_hash_trait() {
+    require_time_key("SystemTime", "Hash");
+}
+
+#[test]
+fn system_time_key_stable_hash_trait() {
+    require_time_key("SystemTime", "StableHash");
+}
+
+#[test]
+fn system_time_key_stable_ord_trait() {
+    require_time_key("SystemTime", "StableOrd");
+}
+
+fn check_time_keys(target: TargetName) {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("../../../../ci/e2e/fixtures/time_keys.gg"),
+        target,
+    ));
+    assert!(
+        compiled.is_success()
+            && compiled
+                .diagnostics()
+                .items()
+                .iter()
+                .all(|diagnostic| diagnostic.severity() != crate::Severity::Warning),
+        "{target}: {:?}",
+        compiled.diagnostics().items()
+    );
+    let mut harness = Harness::new(&compiled);
+    let mut memory = vec![0; 262144];
+    harness.now = 1000;
+    harness.clock_step = 17;
+    assert_eq!(
+        harness.invoke("main.gg", "instant_keys", &[], &mut memory),
+        [1],
+        "{target}: instant"
+    );
+    assert_eq!(harness.now, 1017, "只允许显式 Instant::now 采样一次");
+    harness.reset_for_next_call(&mut memory);
+    harness.machine_hook = Some(|harness, op, args, _| {
+        assert_eq!(op, crate::runtime::RuntimeMachineOp::WallNanos);
+        assert!(args.is_empty());
+        let (_, sample, _) = harness.script.pop_front().expect("只允许五次显式墙钟采样");
+        vec![sample]
+    });
+    harness
+        .script
+        .extend([u64::MAX, 0, 1000, 1000, 1001].map(|sample| (0, sample, 0)));
+    assert_eq!(
+        harness.invoke("main.gg", "wall_keys", &[], &mut memory),
+        [1],
+        "{target}: wall"
+    );
+    assert!(harness.script.is_empty(), "恰好消费五次显式墙钟采样");
+    assert_eq!(harness.now, 1017, "比较和哈希墙钟时间点不采样单调时钟");
+}
+
+#[test]
+fn time_keys_x64() {
+    check_time_keys(TargetName::X86_64Linux);
+}
+
+#[test]
+fn time_keys_a64() {
+    check_time_keys(TargetName::Aarch64Linux);
+}

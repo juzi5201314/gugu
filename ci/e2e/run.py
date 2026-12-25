@@ -190,6 +190,7 @@ def main():
             ("reverse_keys", 0),
             ("duration_keys", 0),
             ("time_clones", 0),
+            ("time_keys", 0),
             ("option_slot", 0),
             ("option_iter", 0),
             ("result_iter", 0),

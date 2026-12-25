@@ -1512,7 +1512,7 @@ FFI 与直接 syscall 仍看到进程启动时的宿主 cwd；需要确定互操
 
 ## 时间边界
 
-`std.time` 提供不可序列化的单调 Instant、UTC SystemTime、Duration、sleep 与 timeout。Instant 使用目标提供的、计入系统挂起时间的单调时钟；它只能在同一进程中比较、相减或构造 deadline，不能转换为 Unix timestamp。SystemTime 使用 UTC 墙钟，可以因校时跳变，不能测量持续时间；日历、locale 和时区数据库不在 std。
+`std.time` 提供不可序列化的单调 Instant、UTC SystemTime、Duration、sleep 与 timeout。Instant 使用目标提供的、计入系统挂起时间的单调时钟；它只能在同一进程中比较、哈希、用作稳定键、相减或构造 deadline，不能转换为 Unix timestamp。SystemTime 使用 UTC 墙钟，可以因校时跳变，不能测量持续时间；日历、locale 和时区数据库不在 std。
 
 ```text
 fn Instant.now() Instant
@@ -1539,6 +1539,8 @@ Duration 分开保存秒和不足一秒的纳秒。`new(seconds: uint, nanosecon
 Duration 实现 `Default`：`Duration::default()` 返回零秒零纳秒，与 `Duration::from_secs(0)` 相等。在要求 `Default` 的泛型代码和数组、元组默认值中，同样使用这个零时长；该操作不读取时钟。
 
 Duration、Instant、SystemTime 均实现 `Clone`。克隆只复制已保存的时长或时间点，不重新采样任何时钟，不改变归一化结果；之后重新绑定原值、替换原集合中的槽不会改变其克隆。Instant 与 SystemTime 没有默认时间点，不实现 `Default`，克隆也不赋予 Instant 跨进程比较或序列化能力。
+
+Instant 与 SystemTime 均实现 `Eq`、`Ord`、`Hash`、`StableHash` 与 `StableOrd`，只比较同类型的已保存时间点；相等关系和全序按保存的无符号纳秒值确定。Hash 向 hasher 馈送一次这个 `uint` 值，与相等关系一致。这些操作不采样时钟，复制进集合的键不随外部重新绑定或时钟回拨改变。SystemTime 的排序按保存的 UTC 样本而非采样先后，回拨后的样本可能排在先前样本之前；`duration_since` 的回拨错误契约不变。Instant 的稳定键仅限进程内使用，哈希不提供可序列化的时间点，也不赋予跨进程比较能力。
 
 `as_secs()` 返回 `uint` 个完整秒，`as_millis()`、`as_micros()`、`as_nanos()` 返回 `u128` 个相应单位的总量。`subsec_millis()`、`subsec_micros()`、`subsec_nanos()` 只换算不足一秒的余量，返回 `uint`。返回整数单位时舍去小于该单位的部分，不四舍五入。
 

@@ -1,0 +1,154 @@
+//! 保存的时间点可作稳定键；比较和哈希不重新读取时钟。
+use std.time.{Duration, Instant, SystemTime}
+use std.collections.{HashMap, HashSet, BTreeMap, BTreeSet}
+use std.hash.{Hasher}
+use std.io.{println}
+use std.test.{assert}
+
+fn feed_matches[T: Hash](value: &T, nanos: uint, actual: &Hasher, expected: &Hasher) bool {
+    actual.write_bool(true)
+    expected.write_bool(true)
+    value.hash(actual)
+    expected.write_uint(nanos)
+    actual.write_int(-17)
+    expected.write_int(-17)
+    actual.finish() == expected.finish()
+}
+
+fn hash_feed[T: Hash](value: &T, nanos: uint) bool {
+    let actual = Hasher::with_seed(31)
+    let expected = Hasher::with_seed(31)
+    let keyed = Hasher::with_keys(17, 35)
+    let keyed_expected = Hasher::with_keys(17, 35)
+    feed_matches(value, nanos, &actual, &expected) && feed_matches(value, nanos, &keyed, &keyed_expected)
+}
+
+fn same_hash[T: Hash](left: &T, right: &T) bool {
+    let a = Hasher::with_seed(71)
+    let b = Hasher::with_seed(71)
+    left.hash(&a)
+    right.hash(&b)
+    a.finish() == b.finish()
+}
+
+fn keys[T: Eq + Ord + Hash + StableHash + StableOrd](low: T, mid: T, high: T, same: T, absent: T) bool {
+    if !(low < mid && mid < high) || mid != same || mid.cmp(&same) != 0 || !same_hash(&mid, &same) { return false }
+    let samples = [low, mid, high]
+    let map = HashMap[T, int]::new()
+    let set = HashSet[T]::new()
+    let tree = BTreeMap[T, int]::new()
+    let ordered = BTreeSet[T]::new()
+    for index in [2, 0, 1] {
+        let sample = samples[index]
+        if map.insert(sample, index).is_some() || !set.insert(sample) ||
+            tree.insert(sample, index).is_some() || !ordered.insert(sample) { return false }
+    }
+    let old_map = map.iter()
+    let old_set = set.iter()
+    let old_tree = tree.iter()
+    let old_ordered = ordered.iter()
+    if map.insert(same, 11) != Some(1) || set.insert(same) ||
+        tree.insert(same, 11) != Some(1) || ordered.insert(same) { return false }
+    same = absent
+    if map.get(&same).is_some() || set.contains(&same) || tree.get(&same).is_some() || ordered.contains(&same) ||
+        map.len() != 3 || set.len() != 3 || tree.len() != 3 || ordered.len() != 3 { return false }
+    let seen = 0
+    for (key, value) in old_map {
+        if value < 0 || value >= 3 || key != samples[value] { return false }
+        let bit = 1 << value
+        if (seen & bit) != 0 { return false }
+        seen |= bit
+    }
+    let set_seen = 0
+    for key in old_set {
+        let found = -1
+        for index in 0..3 { if key == samples[index] { found = index; break } }
+        if found < 0 || (set_seen & (1 << found)) != 0 { return false }
+        set_seen |= 1 << found
+    }
+    if seen != 7 || set_seen != 7 { return false }
+    let live_tree = tree.iter()
+    let live_ordered = ordered.iter()
+    for index in 0..3 {
+        let sample = samples[index]
+        let expected = if index == 1 { 11 } else { index }
+        if map.get(&sample) != Some(expected) || !set.contains(&sample) ||
+            live_tree.next() != Some((sample, expected)) || live_ordered.next() != Some(sample) ||
+            old_tree.next() != Some((sample, index)) || old_ordered.next() != Some(sample) { return false }
+    }
+    if live_tree.next().is_some() || live_ordered.next().is_some() ||
+        old_tree.next().is_some() || old_ordered.next().is_some() { return false }
+    map.remove(&mid) == Some(11) && set.remove(&mid) && tree.remove(&mid) == Some(11) && ordered.remove(&mid) &&
+        map.len() == 2 && set.len() == 2 && tree.len() == 2 && ordered.len() == 2
+}
+
+#[used]
+fn instant_keys() bool {
+    // 解释器规定唯一显式采样为 1000；其余值全部由已保存时间点构造。
+    let mid = Instant::now()
+    let Some(low) = mid.checked_sub(Duration::from_nanos(1000)) else { return false }
+    let Some(high) = mid.checked_add(Duration::from_nanos(~uint(0) - 1000)) else { return false }
+    let Some(absent) = mid.checked_add(Duration::from_nanos(1)) else { return false }
+    let same = mid.clone()
+    if high.checked_duration_since(low) != Some(Duration::from_nanos(~uint(0))) ||
+        low.checked_duration_since(high).is_some() || same.checked_duration_since(mid) != Some(Duration::default()) { return false }
+    hash_feed(&low, 0) && hash_feed(&mid, 1000) && hash_feed(&high, ~uint(0)) &&
+        hash_feed(&same, 1000) && hash_feed(&absent, 1001) && keys(low, mid, high, same, absent)
+}
+
+#[used]
+fn wall_keys() bool {
+    // 解释器提供反向及重复采样；排序只观察保存的值，不观察采样先后。
+    let high = SystemTime::now()
+    let low = SystemTime::now()
+    let mid = SystemTime::now()
+    let same = SystemTime::now()
+    let absent = SystemTime::now()
+    let Ok(span) = high.duration_since(low) else { return false }
+    let Ok(zero) = same.duration_since(mid) else { return false }
+    if span != Duration::from_nanos(~uint(0)) || !zero.is_zero() || !low.duration_since(high).is_err() { return false }
+    hash_feed(&low, 0) && hash_feed(&mid, 1000) && hash_feed(&high, ~uint(0)) &&
+        hash_feed(&same, 1000) && hash_feed(&absent, 1001) && keys(low, mid, high, same, absent)
+}
+
+fn singleton[T: Eq + Ord + Hash + StableHash + StableOrd](value: T, copy: T) bool {
+    let map = HashMap[T, int]::new()
+    let set = HashSet[T]::new()
+    let tree = BTreeMap[T, int]::new()
+    let ordered = BTreeSet[T]::new()
+    if value != copy || value.cmp(&copy) != 0 || !same_hash(&value, &copy) ||
+        map.insert(value, 1).is_some() || !set.insert(value) ||
+        tree.insert(value, 1).is_some() || !ordered.insert(value) { return false }
+    map.insert(copy, 2) == Some(1) && !set.insert(copy) && tree.insert(copy, 2) == Some(1) && !ordered.insert(copy) &&
+        map.get(&value) == Some(2) && set.contains(&value) && tree.get(&value) == Some(2) && ordered.contains(&value) &&
+        map.len() == 1 && set.len() == 1 && tree.len() == 1 && ordered.len() == 1
+}
+
+fn native_keys() bool {
+    let instant = Instant::now()
+    if !singleton(instant, instant.clone()) { return false }
+    let one = Duration::from_nanos(1)
+    let shifted = match instant.checked_add(one) {
+        Some(later) => later,
+        None => match instant.checked_sub(one) { Some(earlier) => earlier, None => return false },
+    }
+    let (later, earlier) = if shifted > instant { (shifted, instant) } else { (instant, shifted) }
+    if later == earlier || later.checked_duration_since(earlier) != Some(one) ||
+        earlier.checked_duration_since(later).is_some() { return false }
+    let wall = SystemTime::now()
+    if !singleton(wall, wall.clone()) { return false }
+    let other = SystemTime::now()
+    // 不要求原生墙钟两次采样相异、向前或具有指定间隔。
+    if wall == other {
+        let Ok(zero) = wall.duration_since(other) else { return false }
+        return zero.is_zero()
+    }
+    let (later, earlier) = if wall > other { (wall, other) } else { (other, wall) }
+    let Ok(delta) = later.duration_since(earlier) else { return false }
+    !delta.is_zero() && earlier.duration_since(later).is_err()
+}
+
+fn main() {
+    assert(native_keys())
+    println("time keys ok")
+}

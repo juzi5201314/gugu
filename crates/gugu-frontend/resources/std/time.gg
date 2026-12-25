@@ -187,6 +187,12 @@ impl Ord for Instant {
         0
     }
 }
+impl Hash for Instant {
+    fn hash(self: &Self, hasher: &Hasher) { hasher.write_uint(self.nanos) }
+}
+// 只观察同一进程内已经保存的标量时间点，不重新读取时钟。
+unsafe impl StableHash for Instant {}
+unsafe impl StableOrd for Instant {}
 impl Sub[Instant] for Instant {
     type Output = Duration
     fn sub(self, rhs: Instant) Duration = self.saturating_since(&rhs)
@@ -205,6 +211,22 @@ impl SystemTime {
 impl Clone for SystemTime {
     fn clone(self: &Self) Self = *self
 }
+impl Eq for SystemTime {
+    fn eq(self: &Self, other: &Self) bool = self.nanos == other.nanos
+}
+impl Ord for SystemTime {
+    fn cmp(self: &Self, other: &Self) int {
+        if self.nanos < other.nanos { return -1 }
+        if self.nanos > other.nanos { return 1 }
+        0
+    }
+}
+impl Hash for SystemTime {
+    fn hash(self: &Self, hasher: &Hasher) { hasher.write_uint(self.nanos) }
+}
+// UTC 墙钟可以回拨，但已保存的标量样本不会随时钟或外部别名变化。
+unsafe impl StableHash for SystemTime {}
+unsafe impl StableOrd for SystemTime {}
 
 /* sleep 挂起当前协程而不是 OS 线程；deadline 到期前被 cancel 的等待返回 Cancelled，
  * 取消不会撤销已经完成的等待。sleep(0) 立即返回。 */
