@@ -5,6 +5,8 @@ use super::{
 
 #[path = "sequence_collections/bitset_traits.rs"]
 mod bitset_traits;
+#[path = "sequence_collections/smallvec_pack.rs"]
+mod smallvec_pack;
 #[path = "sequence_collections/vec_pack.rs"]
 mod vec_pack;
 

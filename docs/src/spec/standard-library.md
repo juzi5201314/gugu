@@ -669,7 +669,7 @@ Vec、Deque、BinaryHeap、LinkedList、BitSet、SmallVec 和全部 Map/Set 都�
 
 `SmallVec[T, N]` 提供与 Vec 一致的 `new`、`from_slice`、`from_fn`、`extend_from_slice`、`len`、`is_empty`、`first`、`last`、`contains`、`get`、`set`、`insert`、`remove`、`swap`、`reverse`、`swap_remove`、`push`、`pop`、`resize`、`truncate`、`clear`、`iter` 与 IntoIter。容量 N 可以为零，第一次超过 N 时迁移全部已有元素；迁移后所有别名仍观察同一集合，先前创建的内联或堆快照保持原内容。复制内联前缀只包含当前长度内的元素，不调用 `clone`。例如 `SmallVec[Option[int], 9]` 里的 `None` 是有效元素，不表示快照结束。
 
-`SmallVec[T, N]::from_fn(n: int, make: F) -> SmallVec[T, N]` 要求 `F: Fn(int) T`。它创建独立的新小向量，按 `0..n` 的顺序对每个下标调用一次 `make`，将结果追加到对应位置。沿用普通 `push` 的容量规则：恰好填满 N 个槽时仍内联，下一项导致迁移；N 为零时第一项直接使用堆存储。不要求元素实现 `Clone` 或 `Default`；`None` 仍占一个位置，返回的引用或句柄保留原指向。n 为零时不调用 `make`，为负时在首次调用前 panic。
+`SmallVec[T, N]::from_fn(n: int, make: F) -> SmallVec[T, N]` 要求 `F: Fn(int) T`。它创建独立的新小向量，按 `0..n` 的顺序对每个下标调用一次 `make`，将结果存到对应位置。n 不超过 N 时保持内联，恰好填满 N 个槽后再追加一项才迁移；n 大于 N 时直接构造最终堆存储，不先填充内联槽再迁移。N 为零时非空结果直接使用堆存储。不要求元素实现 `Clone` 或 `Default`；`None` 仍占一个位置，返回的引用或句柄保留原指向。n 为零时不调用 `make`，为负时在首次调用前 panic。生成器 panic 时停止调用后续下标，不撤销已发生的副作用。
 
 `SmallVec.resize(n, value)` 与 `Vec.resize` 一样，缩短时只保留前缀，增长时按传值规则填充新位置；负长度会 panic。填充值实参只求值一次，不要求元素实现 `Clone`。增长到恰好 N 时仍能使用内联槽；已迁移的集合即使缩回 N 以内，也不再迁回内联存储。
 

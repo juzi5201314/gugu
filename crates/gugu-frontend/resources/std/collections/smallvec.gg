@@ -31,10 +31,15 @@ impl[T, comptime N: int] SmallVec[T, N] {
         result
     }
 
-    /// 按下标依次生成各项，沿用 push 的内联和溢出行为。
+    /// 按下标依次生成各项，已知溢出长度时直接构造最终 Vec。
     pub fn from_fn[F: Fn(int) T](n: int, make: F) Self {
         if n < 0 { panic("negative from_fn length") }
         let result = Self::new()
+        if n > N {
+            result.state.heap = Some(Vec[T]::from_fn(n, make))
+            result.state.length = n
+            return result
+        }
         for index in 0..n { result.push(make(index)) }
         result
     }
