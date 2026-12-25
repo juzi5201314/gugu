@@ -536,6 +536,68 @@ fn target_view_rejects_traversal_and_writes_artifacts_atomically() {
 }
 
 #[test]
+fn target_view_rejects_drive_prefixed_artifact_paths_on_every_host() {
+    // 只验证构造，不物化任何异常路径。
+    for path in [
+        "C:",
+        "c:docs",
+        "Z:report.txt",
+        "z:/docs/page.html",
+        "C:/bin/app",
+    ] {
+        assert_eq!(
+            TargetArtifact::new(path, Vec::new()),
+            Err(CacheError::Invalid {
+                path: PathBuf::from(path),
+                message: "路径包含非法分量".to_owned(),
+            }),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn target_view_rejects_drive_prefixed_target_names_before_empty_batch() {
+    let root = TempDir::new().expect("target root");
+    let view = TargetView::new(root.path());
+    for target in ["C:", "c:debug", "Z:release", "z:"] {
+        assert_eq!(
+            view.materialize(target, &[]),
+            Err(CacheError::Invalid {
+                path: PathBuf::from(target),
+                message: "target 名称无效".to_owned(),
+            }),
+            "{target}"
+        );
+    }
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn target_view_drive_validation_preserves_nonprefix_colons_and_native_paths() {
+    // 只检查词法边界；宿主文件系统是否允许冒号仍由实际 I/O 决定。
+    for path in [
+        PathBuf::from("version:1"),
+        Path::new("docs").join("version:1.html"),
+        Path::new("bin").join("app"),
+    ] {
+        let artifact = TargetArtifact::new(&path, b"content".to_vec()).expect("no drive prefix");
+        assert_eq!(artifact.relative_path(), path);
+        assert_eq!(artifact.bytes(), b"content");
+    }
+    let root = TempDir::new().expect("target root");
+    let view = TargetView::new(root.path());
+    for target in ["version:1", "x86_64-linux"] {
+        assert!(
+            view.materialize(target, &[])
+                .expect("no drive prefix")
+                .is_empty()
+        );
+    }
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+}
+
+#[test]
 fn target_view_rejects_duplicate_artifacts_before_writing() {
     let root = TempDir::new().expect("target root");
     let view = TargetView::new(root.path());

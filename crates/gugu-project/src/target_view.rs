@@ -4,6 +4,8 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+use gugu_base::source::has_windows_drive_prefix;
+
 use super::{CacheError, invalid_error, io_error, write_file};
 
 /// workspace target 视图物化器。
@@ -80,7 +82,7 @@ pub struct TargetArtifact {
 }
 
 impl TargetArtifact {
-    /// 构造 target 产物；路径必须相对且不能穿越目录。
+    /// 构造 target 产物；路径必须相对，不含盘符前缀且不能穿越目录。
     pub fn new(path: impl Into<PathBuf>, bytes: impl Into<Vec<u8>>) -> Result<Self, CacheError> {
         let path = path.into();
         validate_relative_path(&path)?;
@@ -112,10 +114,12 @@ fn validate_relative_path(path: &Path) -> Result<(), CacheError> {
     {
         return Err(invalid_error(path, "路径不是规范相对路径"));
     }
-    if path.components().any(|component| {
-        matches!(component, Component::CurDir | Component::ParentDir)
-            || !matches!(component, Component::Normal(_))
-    }) {
+    if has_windows_drive_prefix(text)
+        || path.components().any(|component| {
+            matches!(component, Component::CurDir | Component::ParentDir)
+                || !matches!(component, Component::Normal(_))
+        })
+    {
         return Err(invalid_error(path, "路径包含非法分量"));
     }
     Ok(())
@@ -123,6 +127,7 @@ fn validate_relative_path(path: &Path) -> Result<(), CacheError> {
 
 fn validate_target_name(name: &str) -> Result<(), CacheError> {
     if name.is_empty()
+        || has_windows_drive_prefix(name)
         || name.contains('/')
         || name.contains('\\')
         || name.contains('\0')

@@ -449,6 +449,8 @@ package 文件集合、archive 和缓存记录在所有宿主上统一拒绝 ASC
 
 从宿主文件系统获得的源码与自动发现的 target 物理路径，以及物化产物的宿主路径，接受宿主原生目录分隔符：Windows 的 `src\main.gg` 与 `src/main.gg` 表示同一路径，源码逻辑路径统一为 `/`。清单中显式 target 的 `path` 仍必须使用 `/`，不会转换其中的反斜杠。分隔符转换不放宽边界检查：绝对路径、越过 package 根的源码路径，以及含 `..` 分量的 target 入口和产物路径仍须拒绝。
 
+`TargetView` 的 target 目录名及产物相对路径也在所有宿主统一拒绝 ASCII Windows 盘符前缀，例如 `C:debug`、`c:/bin/app` 或 `Z:`，即使待物化的产物集合为空。非盘符前缀的普通路径文字不因含冒号而被此词法检查拒绝；宿主文件系统自身的命名规则仍然适用。
+
 vendor 根包含严格的 `.gugu-vendor.toml` 映射；每个 registry/Git package 使用由 package identity 派生的 `pkg-<key>` 目录，并记录 source、锁定 registry checksum 和内容摘要。读取 vendor 时 package 集合、目录集合、source、每个文件和整体摘要都必须与锁图一致，path package 仍从本地目录读取。输入准备在 codegen 前完成，cache 与 vendor 不会静默互相回退。
 
 实现中的 `ActionInputs` 按规范固定编码全部影响输出的输入，集合/映射按编码键排序，使用 `gugu-action-v1` BLAKE3 派生 `ActionKey`；其中必须包含 target descriptor、embedded runtime artifact manifest、runtime contract/analysis/codegen/encoder revision、compression/routing/provenance/combining policy 与 feature set。缓存命中只改变输入来源，不改变 key 或依赖输入字节。`TargetView` 物化到 workspace target 视图，并拒绝绝对路径与目录穿越。写入前校验整个产物集合，拒绝重复路径及一个文件产物同时是另一个产物的祖先目录的冲突；无效集合不写入或替换任何产物。合法集合按调用方给出的顺序逐个原子写入文件，不承诺发生 I/O 错误时回滚整个集合。
