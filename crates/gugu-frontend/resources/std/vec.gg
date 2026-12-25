@@ -31,9 +31,10 @@ impl[T] Vec[T] {
     /// 按下标从小到大为每个位置生成一个值，返回独立的新集合。
     pub fn from_fn[F: Fn(int) T](n: int, make: F) Self {
         if n < 0 { panic("negative from_fn length") }
-        let values = Self::new()
-        for index in 0..n { values.push(make(index)) }
-        values
+        if n == 0 { return Self::new() }
+        let level = growth_level(n, 0)
+        let state = VecState { root: pack_fn::[T, F](0, n, level, make), level, length: n }
+        Self { state: &state }
     }
     /// 追加切片中的全部元素，只复制末端路径和新增页，不改变既有迭代快照。
     pub fn extend_from_slice(self: &Self, values: &[T]) {
@@ -305,6 +306,28 @@ fn pack[T](values: &[T], level: uint) &VecPage[T] {
             start += count
         }
         let page: VecPage[T] = VecPage::Branch(branches)
+        &page
+    }
+}
+// 已知最终页形状，按全局下标依次生成活动槽，每页仅构造一次。
+fn pack_fn[T, F: Fn(int) T](start: int, length: int, level: uint, make: F) &VecPage[T] {
+    if level == 0 {
+        let slots: [Option[T]; 8] = [None; 8]
+        for i in 0..length { slots[i] = Some(make(start + i)) }
+        let page: VecPage[T] = VecPage[T]::Leaf(slots)
+        &page
+    } else {
+        let branches: [Option[&VecPage[T]]; 8] = [None; 8]
+        let stride = int(uint(1) << (level * 3))
+        let offset = 0
+        for slot in 0..8 {
+            if offset == length { break }
+            let count = length - offset
+            if count > stride { count = stride }
+            branches[slot] = Some(pack_fn::[T, F](start + offset, count, level - 1, make))
+            offset += count
+        }
+        let page: VecPage[T] = VecPage[T]::Branch(branches)
         &page
     }
 }

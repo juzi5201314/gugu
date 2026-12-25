@@ -175,6 +175,7 @@ def main():
             ("uint_high_bit", 0),
             ("sum", 7),
             ("collections", 0),
+            ("vec_pack", 0),
             ("path_keys", 0),
             ("path_value_traits", 0),
             ("os_units_batch", 0),

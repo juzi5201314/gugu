@@ -5,6 +5,8 @@ use super::{
 
 #[path = "sequence_collections/bitset_traits.rs"]
 mod bitset_traits;
+#[path = "sequence_collections/vec_pack.rs"]
+mod vec_pack;
 
 #[test]
 fn iterator_adapters_are_lazy_generic_and_preserve_snapshots() {

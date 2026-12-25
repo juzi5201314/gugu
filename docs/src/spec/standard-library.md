@@ -611,7 +611,7 @@ Vec、Deque、BinaryHeap、LinkedList、BitSet、SmallVec 和全部 Map/Set 都�
 
 `Vec.new()` 建立空集合，`Vec.from_slice(&[T])` 在线性时间内按顺序复制当前切片的元素，不保留切片本身。之后替换源槽不会修改 Vec，反之亦然；元素仍按各自的传值规则复制；`len()`、`is_empty()`、`get(index:int) -> Option[T]`、`set(index:int,value:T) -> bool`、`push(value:T)` 和 `pop() -> Option[T]` 操作共享集合。负数或越界的 get 返回 None、set 返回 false；空集合 pop 返回 None，其余删除并返回末项；push 超过 int 可表示长度时 panic。`iter()` 和 IntoIter 保存创建时的元素快照；后来通过任一别名 push/set/pop 不改变已有迭代器。`VecIter.next_back()` 从同一快照末端取值，与 next 共享剩余范围。可以前后交替读取，每个位置至多返回一次；复制已部分读取的游标后，两份游标各自推进，耗尽的一端也不能再读到另一端已经返回的元素。Resolver 每次创建独立 Vec，返回后修改它不影响系统解析结果或其它调用。
 
-`Vec[T]::from_fn(n: int, make: F) -> Vec[T]` 要求 `F: Fn(int) T`。它创建独立的新 Vec，按 `0..n` 的下标顺序各调用一次 `make`，把返回值存到对应位置。不要求 `T: Clone` 或 `T: Default`；若返回值是 `None`，仍占一个位置。每次调用生成不同的引用或集合句柄时，各位置保留各自的指向；返回同一值的句柄不会隐式克隆其对象。n 为零时返回空 Vec，不调用 `make`；n 为负数时在调用 `make` 之前 panic。
+`Vec[T]::from_fn(n: int, make: F) -> Vec[T]` 要求 `F: Fn(int) T`。它创建独立的新 Vec，按 `0..n` 的下标顺序各调用一次 `make`，把返回值存到对应位置。不要求 `T: Clone` 或 `T: Default`；若返回值是 `None`，仍占一个位置。每次调用生成不同的引用或集合句柄时，各位置保留各自的指向；返回同一值的句柄不会隐式克隆其对象。n 为零时返回空 Vec，不调用 `make`；n 为负数时在调用 `make` 之前 panic。构造按已知长度填充实际元素，不为未使用的槽调用 `make`；若生成器 panic，不再调用之后的下标，也不撤销此前回调的副作用。
 
 `Vec` 和 `SmallVec` 的 `first()`、`last()` 返回首项和末项的 `Option[T]`，不删除元素，也不要求 `T` 实现比较。空集合返回 `None`；若首项本身是空的 Option，则 `first()` 返回 `Some(None)`。当 `T: Eq` 时，`Vec`、`SmallVec` 和 `Deque` 还提供 `contains(value: &T) -> bool`：从头到尾比较，遇到相等的元素立即返回 true，否则返回 false。
 

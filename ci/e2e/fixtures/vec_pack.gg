@@ -1,0 +1,163 @@
+//! 已知长度构造保留生成顺序、快照和普通传值规则。
+use std.collections.{Deque}
+use std.io.{println}
+use std.panic.{catch}
+use std.runtime.{collect}
+use std.test.{assert}
+
+struct Plain { value: int }
+
+#[used]
+fn allocation_case(packed: bool) bool {
+    let calls = 0
+    let make = fn(index: int) int {
+        if index != calls { panic("generator called out of order") }
+        calls += 1
+        index * 3 - 7
+    }
+    let values = if packed { Vec[int]::from_fn(137, make) } else {
+        let result = Vec[int]::new()
+        for index in 0..137 { result.push(make(index)) }
+        result
+    }
+    if calls != 137 || values.len() != 137 { return false }
+    for index in 0..137 { if values[index] != index * 3 - 7 { return false } }
+    let before = values.iter()
+    let alias = values
+    alias[7] = 1001
+    alias[64] = 1002
+    alias[136] = 1003
+    if values[7] != 1001 || values[64] != 1002 || values[136] != 1003 { return false }
+    for index in 0..137 { if before.next() != Some(index * 3 - 7) { return false } }
+    before.next().is_none()
+}
+
+#[used]
+fn boundaries() bool {
+    for length in [0, 1, 7, 8, 9, 63, 64, 65, 137] {
+        let calls = 0
+        let values = Vec[Plain]::from_fn(length, fn(index: int) Plain {
+            if index != calls { panic("generator boundary index out of order") }
+            calls += 1
+            Plain { value: index }
+        })
+        if calls != length || values.len() != length { return false }
+        let cursor = values.iter()
+        for index in 0..length {
+            let Some(item) = cursor.next() else { return false }
+            if item.value != index { return false }
+        }
+        if cursor.next().is_some() || cursor.next_back().is_some() { return false }
+    }
+    true
+}
+
+#[used]
+fn handles() bool {
+    let shared = Vec[int]::new()
+    shared.push(99)
+    let values = Vec[Option[Vec[int]]]::from_fn(10, fn(index: int) Option[Vec[int]] {
+        if index == 7 { return None }
+        if index == 0 || index == 8 { return Some(shared) }
+        let distinct = Vec[int]::new()
+        distinct.push(index)
+        Some(distinct)
+    })
+    let before = values.iter()
+    if values.len() != 10 || values.get(7) != Some(None) { return false }
+    let Some(first) = values[0] else { return false }
+    let Some(second) = values[1] else { return false }
+    let Some(eighth) = values[8] else { return false }
+    let Some(last) = values[9] else { return false }
+    first.push(100)
+    second.push(101)
+    values[0] = None
+    if shared.len() != 2 || eighth.last() != Some(100) || second.last() != Some(101) || last.len() != 1 || last.first() != Some(9) { return false }
+    let Some(Some(old)) = before.next() else { return false }
+    if old.last() != Some(100) || values[0].is_some() { return false }
+    for index in 1..10 {
+        let Some(slot) = before.next() else { return false }
+        if index == 7 {
+            if slot.is_some() { return false }
+        } else {
+            let Some(item) = slot else { return false }
+            let expected = if index == 8 { 99 } else { index }
+            if item.first() != Some(expected) { return false }
+        }
+    }
+    before.next().is_none()
+}
+
+#[used]
+fn deque_values() bool {
+    let calls = 0
+    let queue = Deque[Plain]::from_fn(65, fn(index: int) Plain {
+        if index != calls { panic("deque generator out of order") }
+        calls += 1
+        Plain { value: index }
+    })
+    if calls != 65 || queue.len() != 65 { return false }
+    let cursor = queue.iter()
+    for index in 0..65 {
+        let Some(item) = cursor.next() else { return false }
+        if item.value != index { return false }
+    }
+    cursor.next().is_none()
+}
+
+#[used]
+fn negative() {
+    _ = Vec[Plain]::from_fn(-1, fn(index: int) Plain {
+        _ = index
+        panic("negative generator called")
+    })
+}
+
+fn stop_at(calls: &int) {
+    _ = Vec[int]::from_fn(137, fn(index: int) int {
+        if index != *calls { panic("panic generator out of order") }
+        *calls += 1
+        if index == 64 { panic("generator stopped at 64") }
+        index
+    })
+}
+
+#[used]
+fn callback_panic() {
+    let calls = 0
+    stop_at(&calls)
+}
+
+fn panic_checks() {
+    let calls = 0
+    match catch(fn() { stop_at(&calls) }) {
+        Err(failure) => assert(failure.message == "generator stopped at 64"),
+        Ok(_) => panic("generator did not stop"),
+    }
+    assert(calls == 65)
+    match catch(negative) {
+        Err(failure) => assert(failure.message == "negative from_fn length"),
+        Ok(_) => panic("negative length accepted"),
+    }
+}
+
+fn collected_pages() {
+    // 原生运行时回收时，既有未填满的叶，也有已经生成的完整子树。
+    let values = Vec[Vec[int]]::from_fn(17, fn(index: int) Vec[int] {
+        if index == 7 || index == 8 { collect() }
+        let value = Vec[int]::new()
+        value.push(index)
+        value
+    })
+    for index in 0..17 {
+        assert(values[index].first() == Some(index) && values[index].len() == 1)
+    }
+}
+
+fn main() {
+    assert(allocation_case(true) && allocation_case(false))
+    assert(boundaries() && handles() && deque_values())
+    panic_checks()
+    collected_pages()
+    println("vector generator pages ok")
+}
