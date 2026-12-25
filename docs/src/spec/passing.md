@@ -154,7 +154,7 @@ trait Clone {
 
 - 位值的 clone 等于语义复制（可自动实现）。
 - 普通身份句柄的 clone 复制载荷并构造独立对象。
-- string 的 clone 产生语义独立值；实现可以继续共享 sealed backing，因为任一修改都会分离。
+- string 与 ByteBuffer 的 clone 产生语义独立值；实现可以继续共享 sealed backing，因为任一修改都会分离。Bytes 的 clone 保留当前不可变区间，只共享不可变 backing。这些克隆与各自的普通值复制具有相同的可观察结果，不需要逐字段暴露可写存储。
 - channel 与 Join 有语言给出的 `impl !Clone`。资源类型通常也 `impl !Clone`；复制资源值只共享同一个 ResourceCell，复制底层 OS 资源必须使用领域 `try_clone`。
 - 混合结构体可 `#[derive(Clone)]`：字段都 Clone 才行。
 - **任何类型不实现 Clone 也能传入 `f(x)`。**

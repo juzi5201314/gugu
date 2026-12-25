@@ -392,6 +392,8 @@ gugu gugu gugu!
 
 `std.text.Bytes` 是不可变、可复制的 byte 快照值。它保存 backing、起始 offset 和长度；复制 Bytes 只共享不可变 backing。它不提供赋值下标、可写切片或转成可写 `&[byte]` 的安全接口。
 
+`Bytes` 实现 `Default` 与 `Clone`。默认构造与 `new()` 相同，得到空快照；显式克隆执行普通值复制，保留当前区间和字节内容，只共享不可变 backing，不重新复制或解码字节。重新绑定任一 Bytes 槽或修改其 thaw 得到的 ByteBuffer 都不改变已复制的快照。
+
 `Bytes` 的 `Eq`、`Ord` 与 `Hash` 只观察当前区间的原始 byte，不比较 backing 地址或起始 offset，也不解码 UTF-8。相等要求长度和各 byte 都相同。排序按无符号 byte 逐项比较，首个不同的 byte 决定顺序；若一方是另一方的真前缀，较短者在前。空序列小于任何非空序列。`Bytes` 实现 `StableHash` 和 `StableOrd`，可直接用作哈希集合与有序集合的键。
 
 ```text
@@ -460,6 +462,8 @@ fn thaw(self: &Self) ByteBuffer
 ## 可变 `ByteBuffer`
 
 `std.io.ByteBuffer` 是 string 的二进制同构：短载荷可以内联，堆 backing 处于 coroutine-local Unique 或 Sealed。赋值和按值传参保持独立值语义；真实复制、`freeze`、跨协程发布或写入共享 GC 图会 seal backing，之后修改任一副本时分离。
+
+`ByteBuffer` 实现 `Default` 与 `Clone`。每次默认构造与 `new()` 相同，得到独立的空值，包括泛型默认构造和默认数组各槽。显式 `clone()` 按整个缓冲值执行普通 COW 语义复制，不复制可写切片别名；任一副本的后续写入、追加或清空不改变另一副本及已冻结快照。`Bytes` 与 `ByteBuffer` 因此可用于要求这些 trait 的泛型操作，例如 `std.mem.take` 和集合克隆，不引入不同于普通值语义的所有权规则。
 
 ```text
 struct ByteBuffer

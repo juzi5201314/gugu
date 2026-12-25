@@ -1,5 +1,90 @@
 use super::{CompileRequest, Compiler, TargetName, harness::Harness, printing::capture};
 
+fn check_text_value_trait(ty: &str, interface: &str) {
+    let source = format!(
+        "use std.text.{{{ty}}}\nfn require[T: {interface}](value: &T) {{}}\n\
+         fn main() {{ let value = {ty}::new(); require(&value) }}"
+    );
+    let compiled = Compiler::shared().compile_sema_for_test(CompileRequest::single_file(
+        "main.gg",
+        source,
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{ty}: {interface}: {:?}",
+        compiled.diagnostics().items()
+    );
+}
+
+#[test]
+fn text_value_traits_bytes_default() {
+    check_text_value_trait("Bytes", "Default");
+}
+
+#[test]
+fn text_value_traits_bytes_clone() {
+    check_text_value_trait("Bytes", "Clone");
+}
+
+#[test]
+fn text_value_traits_byte_buffer_default() {
+    check_text_value_trait("ByteBuffer", "Default");
+}
+
+#[test]
+fn text_value_traits_byte_buffer_clone() {
+    check_text_value_trait("ByteBuffer", "Clone");
+}
+
+fn check_text_value_traits(target: TargetName) {
+    let compiled =
+        Compiler::shared()
+            .for_interpreter(&[])
+            .compile_to_lir(CompileRequest::single_file(
+                "main.gg",
+                include_str!("../../../../ci/e2e/fixtures/text_value_traits.gg"),
+                target,
+            ));
+    assert!(
+        compiled.is_success()
+            && compiled
+                .diagnostics()
+                .items()
+                .iter()
+                .all(|diagnostic| { diagnostic.severity() != crate::Severity::Warning }),
+        "{target}: {:?}",
+        compiled.diagnostics().items()
+    );
+    let mut harness = Harness::new(&compiled);
+    // COW 克隆需要执行实际的 value program，而不是仅复制描述符的替身。
+    harness.metadata = Some(compiled.interpreter_metadata.clone().expect("COW metadata"));
+    let mut memory = vec![0; 262144];
+    for entry in [
+        "default_values",
+        "immutable_clone",
+        "cow_clone",
+        "aggregate_clone",
+    ] {
+        harness.reset_for_next_call(&mut memory);
+        assert_eq!(
+            harness.invoke("main.gg", entry, &[], &mut memory),
+            [1],
+            "{target}: {entry}"
+        );
+    }
+}
+
+#[test]
+fn text_value_traits_x64() {
+    check_text_value_traits(TargetName::X86_64Linux);
+}
+
+#[test]
+fn text_value_traits_a64() {
+    check_text_value_traits(TargetName::Aarch64Linux);
+}
+
 fn run_case(compiled: &super::Compilation, entry: &str) -> String {
     let mut harness = Harness::new(compiled);
     harness.machine_hook = Some(capture);

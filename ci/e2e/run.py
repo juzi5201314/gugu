@@ -191,6 +191,7 @@ def main():
             ("bitset_traits", 0),
             ("memory_slots", 0),
             ("bytes_reader", 0),
+            ("text_value_traits", 0),
             ("formatting", 0),
             ("channel_negative_capacity", 1),
             ("channel_double_close", 1),

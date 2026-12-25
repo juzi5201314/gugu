@@ -1,0 +1,111 @@
+//! 不可变 Bytes 与 COW ByteBuffer 的默认值和显式克隆沿用值语义。
+use std.text.{Bytes, ByteBuffer}
+use std.mem.{take}
+use std.io.{println}
+use std.test.{assert}
+
+fn fresh[T: Default]() T = T::default()
+fn duplicate[T: Clone](value: &T) T = value.clone()
+fn empty[T: Default](slot: &T) T = take(slot)
+
+#[used]
+fn default_values() bool {
+    let bytes = fresh::[Bytes]()
+    let direct = Bytes::default()
+    let views: [Bytes; 2] = Default::default()
+    if !bytes.is_empty() || !direct.is_empty() || !views[0].is_empty() || !views[1].is_empty() { return false }
+    views[0] = Bytes::from_string("茶")
+    if empty(&views[0]) != Bytes::from_string("茶") || !views[0].is_empty() || !views[1].is_empty() { return false }
+
+    let first = fresh::[ByteBuffer]()
+    let second = ByteBuffer::default()
+    let slots: [ByteBuffer; 2] = Default::default()
+    if !first.is_empty() || !second.is_empty() || !slots[0].is_empty() || !slots[1].is_empty() { return false }
+    let alias = &first
+    first.push(byte(65))
+    slots[0].push(byte(66))
+    if alias.get(0) != Some(byte(65)) || !second.is_empty() || !slots[1].is_empty() { return false }
+    slots[1].push(byte(67))
+    let taken = empty(alias)
+    first.push(byte(68))
+    taken.freeze() == Bytes::from_string("A") && first.freeze() == Bytes::from_string("D") &&
+        slots[0].freeze() == Bytes::from_string("B") && slots[1].freeze() == Bytes::from_string("C") && second.is_empty()
+}
+
+#[used]
+fn immutable_clone() bool {
+    let raw: [byte; 5] = [88, 0, 255, 65, 89]
+    let source = Bytes::copy_from(&raw)
+    let view = source.slice(1..4)
+    let saved = duplicate(&view)
+    let nested = Some(view)
+    let copied_nested = nested.clone()
+    raw[2] = byte(42)
+    view = Bytes::new()
+    nested = None
+    let thawed = saved.thaw()
+    thawed.set(0, byte(7))
+    thawed.push(byte(9))
+    let Some(copied) = copied_nested else { return false }
+    saved.len() == 3 && saved.get(0) == Some(byte(0)) && saved.get(1) == Some(byte(255)) && saved.get(2) == Some(byte(65)) &&
+        copied == saved && source.get(0) == Some(byte(88)) && source.get(2) == Some(byte(255)) &&
+        source.get(4) == Some(byte(89)) && view.is_empty() && nested.is_none() && thawed.get(0) == Some(byte(7)) && thawed.len() == 4
+}
+
+#[used]
+fn cow_clone() bool {
+    let original = ByteBuffer::with_capacity(16)
+    original.extend(Bytes::from_string("xy"))
+    // 在 freeze 或其他显式副本之前克隆具有空余容量的缓冲。
+    let copied = duplicate(&original)
+    original.set(0, byte(65))
+    if copied.get(0) != Some(byte(120)) || original.get(0) != Some(byte(65)) { return false }
+    copied.set(1, byte(66))
+    if original.get(1) != Some(byte(121)) || copied.get(1) != Some(byte(66)) { return false }
+    let ordinary = copied
+    let frozen_original = original.freeze()
+    let frozen_copy = copied.freeze()
+    original.push(byte(67))
+    copied.push(byte(68))
+    let taken = empty(&original)
+    original.push(byte(69))
+    if ordinary.freeze() != Bytes::from_string("xB") || frozen_original != Bytes::from_string("Ay") || frozen_copy != Bytes::from_string("xB") { return false }
+    let blank = ByteBuffer::new()
+    let cloned_blank = blank.clone()
+    cloned_blank.push(byte(70))
+    taken.freeze() == Bytes::from_string("AyC") && copied.freeze() == Bytes::from_string("xBD") &&
+        original.freeze() == Bytes::from_string("E") && blank.is_empty() && cloned_blank.freeze() == Bytes::from_string("F")
+}
+
+#[used]
+fn aggregate_clone() bool {
+    let buffer = ByteBuffer::with_capacity(16)
+    buffer.extend(Bytes::from_string("tea"))
+    let items = Vec[ByteBuffer]::new()
+    items.push(buffer)
+    let copied = items.clone()
+    let Some(original_value) = items.get(0) else { return false }
+    let Some(cloned_value) = copied.get(0) else { return false }
+    original_value.push(byte(65))
+    cloned_value.push(byte(66))
+    if !items.set(0, original_value) || !copied.set(0, cloned_value) { return false }
+    items.push(ByteBuffer::new())
+    let Some(first) = items.get(0) else { return false }
+    let Some(second) = copied.get(0) else { return false }
+    let views = Vec[Bytes]::new()
+    views.push(first.freeze())
+    let copied_views = views.clone()
+    if !views.set(0, Bytes::new()) { return false }
+    let Some(saved) = copied_views.get(0) else { return false }
+    items.len() == 2 && copied.len() == 1 && buffer.freeze() == Bytes::from_string("tea") &&
+        first.freeze() == Bytes::from_string("teaA") && second.freeze() == Bytes::from_string("teaB") &&
+        views.get(0) == Some(Bytes::new()) && saved == Bytes::from_string("teaA")
+}
+
+fn main() {
+    assert(default_values())
+    assert(immutable_clone())
+    assert(cow_clone())
+    assert(aggregate_clone())
+    println("text value traits ok")
+}

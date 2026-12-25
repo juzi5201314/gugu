@@ -122,6 +122,15 @@ impl ByteBuffer {
     }
 }
 
+impl Default for ByteBuffer {
+    fn default() Self = Self::new()
+}
+
+impl Clone for ByteBuffer {
+    // 普通取值执行整个 COW 值的语义复制，不单独复制可写切片字段。
+    fn clone(self: &Self) Self = *self
+}
+
 #[used]
 pub fn concat(left: &[byte], right: &[byte]) string {
     let data = unsafe { alloc_bytes(left.len() + right.len()) }
@@ -471,6 +480,14 @@ impl Bytes {
 impl Eq for Bytes {
     fn eq(self: &Self, other: &Self) bool =
         self.len() == other.len() && self.starts_with(*other)
+}
+
+impl Default for Bytes {
+    fn default() Self = Self::new()
+}
+
+impl Clone for Bytes {
+    fn clone(self: &Self) Self = *self
 }
 
 impl Ord for Bytes {
