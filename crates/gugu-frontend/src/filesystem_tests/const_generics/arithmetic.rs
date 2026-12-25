@@ -478,14 +478,26 @@ fn const_generic_arithmetic_retains_lexical_parameter_and_unsafe_context() {
 }
 
 #[test]
-fn const_generic_shifts_use_operand_width_signedness_and_modulo_counts() {
-    for (expression, expected) in [
+fn const_generic_shifts_reduce_64_bit_counts_modulo_operand_width() {
+    assert_const_generic_shift_cases(&[
         ("(n + 1) << 64", "1\n"),
         ("(n + 1) << 65", "2\n"),
         ("(n + 8) >> 65", "4\n"),
+    ]);
+}
+
+#[test]
+fn const_generic_shifts_preserve_signed_right_shift_and_wrap() {
+    assert_const_generic_shift_cases(&[
         ("((n - 8) >> 65) + 5", "1\n"),
         ("(((n + 1) << 63) >> 63) + 2", "1\n"),
         ("((n + 2) << 63) + 1", "1\n"),
+    ]);
+}
+
+#[test]
+fn const_generic_shifts_preserve_narrow_and_wide_operand_widths() {
+    assert_const_generic_shift_cases(&[
         ("(byte(1) << n) << byte(9)", "2\n"),
         ("(i8(-8) >> (n + 9)) + i8(5)", "1\n"),
         ("u128(1) << (n + 128)", "1\n"),
@@ -493,7 +505,12 @@ fn const_generic_shifts_use_operand_width_signedness_and_modulo_counts() {
             "byte(1) << (u128(340282366920938463463374607431768211455) >> n)",
             "128\n",
         ),
-    ] {
+    ]);
+}
+
+fn assert_const_generic_shift_cases(cases: &[(&str, &str)]) {
+    // 每个表达式仍由独立的单文件编译和完整 stdout 断言验证。
+    for &(expression, expected) in cases {
         let source = include_str!("../fixtures/const_generic_arithmetic_value.gg")
             .replace("EXPRESSION", expression);
         let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
