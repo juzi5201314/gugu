@@ -189,6 +189,7 @@ def main():
             ("io_error_kinds", 0),
             ("reverse_keys", 0),
             ("duration_keys", 0),
+            ("time_clones", 0),
             ("option_slot", 0),
             ("option_iter", 0),
             ("result_iter", 0),

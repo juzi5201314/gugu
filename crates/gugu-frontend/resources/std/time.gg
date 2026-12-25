@@ -115,6 +115,9 @@ impl Duration {
 impl Default for Duration {
     fn default() Self = Self::from_secs(0)
 }
+impl Clone for Duration {
+    fn clone(self: &Self) Self = *self
+}
 impl Eq for Duration {
     fn eq(self: &Self, other: &Self) bool =
         self.seconds == other.seconds && self.nanoseconds == other.nanoseconds
@@ -171,6 +174,9 @@ impl Instant {
         Some(Instant { nanos: self.nanos - uint(duration.as_nanos()) })
     }
 }
+impl Clone for Instant {
+    fn clone(self: &Self) Self = *self
+}
 impl Eq for Instant {
     fn eq(self: &Self, other: &Self) bool = self.nanos == other.nanos
 }
@@ -195,6 +201,9 @@ impl SystemTime {
         if earlier.nanos > self.nanos { return Err(Error::ClockWentBackward) }
         Ok(Duration::from_nanos(self.nanos - earlier.nanos))
     }
+}
+impl Clone for SystemTime {
+    fn clone(self: &Self) Self = *self
 }
 
 /* sleep 挂起当前协程而不是 OS 线程；deadline 到期前被 cancel 的等待返回 Cancelled，

@@ -173,3 +173,129 @@ fn duration_keys_x64() {
 fn duration_keys_a64() {
     check_duration_keys(TargetName::Aarch64Linux);
 }
+
+fn require_time_clone(ty: &str, expression: &str) {
+    let source = format!(
+        "use std.time.{{{ty}}}\nfn duplicate[T: Clone](value: &T) T = value.clone()\n\
+         fn main() {{ let value: {ty} = {expression}; _ = duplicate(&value) }}"
+    );
+    let compiled = Compiler::shared().compile_sema_for_test(CompileRequest::single_file(
+        "main.gg",
+        source,
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{ty}: {:?}",
+        compiled.diagnostics().items()
+    );
+}
+
+#[test]
+fn duration_clone_trait() {
+    require_time_clone("Duration", "Duration::from_nanos(1)");
+}
+
+#[test]
+fn instant_clone_trait() {
+    require_time_clone("Instant", "Instant::now()");
+}
+
+#[test]
+fn system_time_clone_trait() {
+    require_time_clone("SystemTime", "SystemTime::now()");
+}
+
+fn require_no_time_default(ty: &str) {
+    let source = format!(
+        "use std.time.{{{ty}}}\nfn fresh[T: Default]() T = T::default()\n\
+         fn main() {{ _ = fresh::[{ty}]() }}"
+    );
+    let compiled = Compiler::shared().compile_sema_for_test(CompileRequest::single_file(
+        "main.gg",
+        source,
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        !compiled.is_success()
+            && compiled
+                .diagnostics()
+                .items()
+                .iter()
+                .any(|diagnostic| diagnostic.message().contains("Default")),
+        "{ty}: {:?}",
+        compiled.diagnostics().items()
+    );
+}
+
+#[test]
+fn instant_has_no_default_time_sample() {
+    require_no_time_default("Instant");
+}
+
+#[test]
+fn system_time_has_no_default_time_sample() {
+    require_no_time_default("SystemTime");
+}
+
+fn check_time_clones(target: TargetName) {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("../../../../ci/e2e/fixtures/time_clones.gg"),
+        target,
+    ));
+    assert!(
+        compiled.is_success()
+            && compiled
+                .diagnostics()
+                .items()
+                .iter()
+                .all(|diagnostic| diagnostic.severity() != crate::Severity::Warning),
+        "{target}: {:?}",
+        compiled.diagnostics().items()
+    );
+    let mut harness = Harness::new(&compiled);
+    let mut memory = vec![0; 262144];
+    harness.now = 1000;
+    harness.clock_step = 17;
+    assert_eq!(
+        harness.invoke("main.gg", "duration_clones", &[], &mut memory),
+        [1],
+        "{target}: duration"
+    );
+    assert_eq!(harness.now, 1000, "时长克隆不采样单调时钟");
+    harness.reset_for_next_call(&mut memory);
+    assert_eq!(
+        harness.invoke("main.gg", "instant_clones", &[], &mut memory),
+        [1],
+        "{target}: instant"
+    );
+    assert_eq!(harness.now, 1017, "只允许显式 Instant::now 采样一次");
+    harness.machine_hook = Some(|harness, op, args, _| {
+        assert_eq!(op, crate::runtime::RuntimeMachineOp::WallNanos);
+        assert!(args.is_empty());
+        let (_, sample, _) = harness.script.pop_front().expect("只允许两次显式墙钟采样");
+        vec![sample]
+    });
+    for (first, second, backwards) in [(1000, 3000, 0), (3000, 1000, 1)] {
+        harness.reset_for_next_call(&mut memory);
+        harness.script.extend([(0, first, 0), (0, second, 0)]);
+        assert_eq!(
+            harness.invoke("main.gg", "wall_clones", &[2000, backwards], &mut memory),
+            [1],
+            "{target}: backwards={backwards}"
+        );
+        assert!(harness.script.is_empty(), "恰好消费两次显式墙钟采样");
+        assert_eq!(harness.now, 1017, "墙钟克隆不采样单调时钟");
+    }
+}
+
+#[test]
+fn time_clones_x64() {
+    check_time_clones(TargetName::X86_64Linux);
+}
+
+#[test]
+fn time_clones_a64() {
+    check_time_clones(TargetName::Aarch64Linux);
+}

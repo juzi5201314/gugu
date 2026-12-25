@@ -1538,6 +1538,8 @@ Duration 分开保存秒和不足一秒的纳秒。`new(seconds: uint, nanosecon
 
 Duration 实现 `Default`：`Duration::default()` 返回零秒零纳秒，与 `Duration::from_secs(0)` 相等。在要求 `Default` 的泛型代码和数组、元组默认值中，同样使用这个零时长；该操作不读取时钟。
 
+Duration、Instant、SystemTime 均实现 `Clone`。克隆只复制已保存的时长或时间点，不重新采样任何时钟，不改变归一化结果；之后重新绑定原值、替换原集合中的槽不会改变其克隆。Instant 与 SystemTime 没有默认时间点，不实现 `Default`，克隆也不赋予 Instant 跨进程比较或序列化能力。
+
 `as_secs()` 返回 `uint` 个完整秒，`as_millis()`、`as_micros()`、`as_nanos()` 返回 `u128` 个相应单位的总量。`subsec_millis()`、`subsec_micros()`、`subsec_nanos()` 只换算不足一秒的余量，返回 `uint`。返回整数单位时舍去小于该单位的部分，不四舍五入。
 
 `as_secs_f64()` 返回包含秒内余量的近似秒数：用 `f64` 将完整秒数与纳秒换算成的浮点秒数相加。`as_secs_f32()` 将这一结果转换为 `f32`。两者在整个时长值域内都返回非负有限值，不读取时钟；可能因舍入丢失亚秒余量，大数值也可能舍入完整秒数。需要精确总量时用 `as_nanos()`。

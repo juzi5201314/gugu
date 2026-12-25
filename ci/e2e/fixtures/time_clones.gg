@@ -1,0 +1,98 @@
+//! 不可变时长和时间点的显式克隆只复制已经保存的值。
+use std.time.{Duration, Instant, SystemTime}
+use std.io.{println}
+use std.test.{assert}
+
+fn duplicate[T: Clone](value: &T) T = value.clone()
+
+#[used]
+fn duration_clones() bool {
+    let expected = Duration::new(~uint(0), 999999999)
+    let source = Duration::new(~uint(0) - 1, 1999999999)
+    let copy = duplicate(&source)
+    let maybe = Some(source)
+    let copied_maybe = duplicate(&maybe)
+    let slots = [source, Duration::from_nanos(1)]
+    let copied_slots = duplicate(&slots)
+    let values = Vec[Duration]::new()
+    values.push(source)
+    values.push(Duration::from_nanos(1))
+    let copied_values = duplicate(&values)
+    source = Duration::default()
+    slots[0] = source
+    maybe = None
+    if !values.set(0, source) { return false }
+    source.is_zero() && slots[0].is_zero() && maybe.is_none() && values.get(0) == Some(source) &&
+        copy == expected && copy.as_nanos() == expected.as_nanos() &&
+        copied_maybe == Some(expected) && copied_slots[0] == expected &&
+        copied_slots[1] == Duration::from_nanos(1) &&
+        copied_values.get(0) == Some(expected) && copied_values.get(1) == Some(Duration::from_nanos(1))
+}
+
+#[used]
+fn instant_clones() bool {
+    let source = Instant::now()
+    let original = source
+    let copy = duplicate(&source)
+    let maybe = Some(source)
+    let copied_maybe = duplicate(&maybe)
+    let slots = [source, source]
+    let copied_slots = duplicate(&slots)
+    let values = Vec[Instant]::new()
+    values.push(source)
+    let copied_values = duplicate(&values)
+    let one = Duration::from_nanos(1)
+    source = match source.checked_add(one) {
+        Some(later) => later,
+        None => match source.checked_sub(one) { Some(earlier) => earlier, None => return false },
+    }
+    slots[0] = source
+    maybe = None
+    if !values.set(0, source) { return false }
+    let zero = Duration::default()
+    source != original && slots[0] == source && maybe.is_none() && values.get(0) == Some(source) &&
+        copy == original && copy.checked_duration_since(original) == Some(zero) &&
+        original.checked_duration_since(copy) == Some(zero) &&
+        copied_maybe == Some(original) && copied_slots[0] == original && copied_slots[1] == original &&
+        copied_values.get(0) == Some(original)
+}
+
+fn same_wall(left: SystemTime, right: SystemTime) bool {
+    let Ok(forward) = left.duration_since(right) else { return false }
+    let Ok(backward) = right.duration_since(left) else { return false }
+    forward.is_zero() && backward.is_zero()
+}
+
+#[used]
+fn wall_clones(expected_delta: uint, backwards: bool) bool {
+    let source = SystemTime::now()
+    let original = source
+    let copy = duplicate(&source)
+    let maybe = Some(source)
+    let copied_maybe = duplicate(&maybe)
+    let slots = [source, source]
+    let copied_slots = duplicate(&slots)
+    let values = Vec[SystemTime]::new()
+    values.push(source)
+    let copied_values = duplicate(&values)
+    source = SystemTime::now()
+    slots[0] = source
+    maybe = None
+    if !values.set(0, source) { return false }
+    let Some(saved_maybe) = copied_maybe else { return false }
+    let Some(saved_value) = copied_values.get(0) else { return false }
+    let Some(current) = values.get(0) else { return false }
+    if !same_wall(copy, original) || !same_wall(saved_maybe, original) || !same_wall(copied_slots[0], original) ||
+        !same_wall(copied_slots[1], original) || !same_wall(saved_value, original) || !same_wall(slots[0], source) ||
+        !same_wall(current, source) || !maybe.is_none() { return false }
+    // 原生测试不假设两次墙钟采样间隔；解释器另用精确脚本验证正向和回拨。
+    if expected_delta == 0 { return true }
+    let (later, earlier) = if backwards { (copy, source) } else { (source, copy) }
+    let Ok(delta) = later.duration_since(earlier) else { return false }
+    delta == Duration::from_nanos(expected_delta) && earlier.duration_since(later).is_err()
+}
+
+fn main() {
+    assert(duration_clones() && instant_clones() && wall_clones(0, false))
+    println("time clones ok")
+}
