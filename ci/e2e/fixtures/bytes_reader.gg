@@ -1,0 +1,134 @@
+//! 以实际不可变 Bytes 作为组合式内存输入，不访问外部 I/O。
+use std.io as io
+use std.io.{BytesReader, BufRead, println}
+use std.panic.{catch}
+use std.sync.{CancelSource, CancelToken}
+use std.test.{assert}
+use std.text.{Bytes, ByteBuffer}
+
+fn ok[T](result: Result[T, io.Error]) T {
+    match result { Ok(value) => value, Err(_) => panic("unexpected memory read error") }
+}
+
+fn cancelled[T](result: Result[T, io.Error]) bool {
+    match result { Err(io.Error::Cancelled) => true, _ => false }
+}
+
+fn peek[B: BufRead](reader: &B) Bytes = ok(reader.fill())
+fn advance[B: BufRead](reader: &B, count: int) { reader.consume(count) }
+fn transfer[R: Read](reader: &R, destination: &[byte]) int = ok(reader.read(destination))
+fn append[R: Read](reader: &R, destination: &ByteBuffer, limit: int) int = ok(reader.read_buffer(destination, limit))
+fn transfer_cancel[R: Read](reader: &R, destination: &[byte], token: &CancelToken) Result[int, io.Error] =
+    reader.read_cancel(destination, token)
+fn append_cancel[R: Read](reader: &R, destination: &ByteBuffer, limit: int, token: &CancelToken) Result[int, io.Error] =
+    reader.read_buffer_cancel(destination, limit, token)
+
+#[used]
+fn raw_and_snapshots() bool {
+    let raw: [byte; 6] = [99, 0, 255, 65, 66, 100]
+    let source = Bytes::copy_from(&raw).slice(1..5)
+    let reader = BytesReader::new(source)
+    let alias = &reader
+    let before = peek(alias)
+    let thawed = source.thaw()
+    thawed.set(0, byte(42))
+    raw[2] = byte(42)
+    if before != source || before.get(0) != Some(byte(0)) || before.get(1) != Some(byte(255)) { return false }
+    if reader.position() != 0 || peek(alias) != before { return false }
+    advance(alias, 1)
+    let saved = peek(alias)
+    let copied = reader
+    let destination: [byte; 3] = [7; 3]
+    if transfer(alias, destination[..2]) != 2 || destination != [byte(255), byte(65), byte(7)] || reader.position() != 3 { return false }
+    if copied.position() != 1 || peek(&copied) != saved { return false }
+    let output = Bytes::from_string("!").thaw()
+    let prefix = output.freeze()
+    if append(alias, &output, 0) != 0 || append(alias, &output, 8) != 1 || reader.position() != 4 { return false }
+    advance(alias, 0)
+    if output.freeze() != Bytes::from_string("!B") || prefix != Bytes::from_string("!") || !peek(alias).is_empty() { return false }
+    if transfer(alias, &destination) != 0 || append(alias, &output, 1) != 0 || destination[2] != 7 { return false }
+    let copied_destination: [byte; 4] = [8; 4]
+    transfer(&copied, &copied_destination) == 3 && copied.position() == 4 && copied_destination == [byte(255), byte(65), byte(66), byte(8)] &&
+        before == source && saved == source.slice(1..4) && reader.position() == 4 && thawed.get(0) == Some(byte(42))
+}
+
+#[used]
+fn combinations() bool {
+    let source = Bytes::from_string("茶叶abc")
+    let reader = BytesReader::new(source)
+    let destination: [byte; 3] = [0; 3]
+    ok(io.read_exact(&reader, &destination))
+    if Bytes::copy_from(&destination) != Bytes::from_string("茶") || reader.position() != 3 { return false }
+    if ok(io.fill_buffer(&reader, 3)) != Bytes::from_string("叶") || reader.position() != 6 { return false }
+    let output = Bytes::from_string("!").thaw()
+    if ok(io.copy(&reader, &output)) != uint(3) || output.freeze() != Bytes::from_string("!abc") || reader.position() != source.len() { return false }
+    let all = BytesReader::new(source)
+    if ok(io.read_to_end(&all)) != source || !ok(io.read_to_end(&all)).is_empty() { return false }
+    let text = BytesReader::new(source)
+    if ok(io.read_to_string(&text)) != "茶叶abc" { return false }
+    let invalid: [byte; 2] = [65, 255]
+    let invalid_reader = BytesReader::new(Bytes::copy_from(&invalid))
+    match io.read_to_string(&invalid_reader) {
+        Err(io.Error::InvalidData) => {}, _ => { return false },
+    }
+    if invalid_reader.position() != 2 { return false }
+    let short = BytesReader::new(Bytes::from_string("xy"))
+    let short_destination: [byte; 3] = [9; 3]
+    match io.read_exact(&short, &short_destination) {
+        Err(io.Error::UnexpectedEof) => {}, _ => { return false },
+    }
+    let empty = BytesReader::new(Bytes::new())
+    short_destination == [byte(120), byte(121), byte(9)] && short.position() == 2 &&
+        ok(io.read_to_end(&empty)).is_empty() && empty.position() == 0
+}
+
+#[used]
+fn cancellation() bool {
+    let source = CancelSource::new()
+    let token = source.token()
+    let reader = BytesReader::new(Bytes::from_string("abcdef"))
+    let destination: [byte; 2] = [0; 2]
+    let output = Bytes::from_string("!").thaw()
+    if ok(transfer_cancel(&reader, &destination, &token)) != 2 || destination != [byte(97), byte(98)] { return false }
+    if ok(append_cancel(&reader, &output, 2, &token)) != 2 || reader.position() != 4 { return false }
+    let saved = output.freeze()
+    let tail = peek(&reader)
+    source.cancel()
+    if !cancelled(transfer_cancel(&reader, &destination, &token)) || !cancelled(append_cancel(&reader, &output, 2, &token)) { return false }
+    if ok(transfer_cancel(&reader, destination[..0], &token)) != 0 || ok(append_cancel(&reader, &output, 0, &token)) != 0 { return false }
+    if reader.position() != 4 || peek(&reader) != tail || destination != [byte(97), byte(98)] || output.freeze() != saved || saved != Bytes::from_string("!cd") { return false }
+    if transfer(&reader, &destination) != 2 || destination != [byte(101), byte(102)] || reader.position() != 6 { return false }
+    cancelled(transfer_cancel(&reader, &destination, &token)) && cancelled(append_cancel(&reader, &output, 1, &token)) &&
+        transfer(&reader, &destination) == 0 && output.freeze() == saved && reader.position() == 6
+}
+
+#[used]
+fn negative_limit() { let reader = BytesReader::new(Bytes::new()); let output = ByteBuffer::new(); _ = reader.read_buffer(&output, -1) }
+#[used]
+fn negative_cancel_limit() {
+    let reader = BytesReader::new(Bytes::new())
+    let source = CancelSource::new()
+    let token = source.token()
+    let output = ByteBuffer::new()
+    source.cancel()
+    _ = reader.read_buffer_cancel(&output, -1, &token)
+}
+#[used]
+fn negative_consume() { let reader = BytesReader::new(Bytes::from_string("x")); reader.consume(-1) }
+#[used]
+fn excess_consume() { let reader = BytesReader::new(Bytes::from_string("x")); reader.consume(1); reader.consume(1) }
+
+fn refused[F: Fn()](action: F, message: string) {
+    match catch(action) { Err(p) => assert(p.message == message), Ok(_) => panic("invalid memory read succeeded") }
+}
+
+fn main() {
+    assert(raw_and_snapshots())
+    assert(combinations())
+    assert(cancellation())
+    refused(negative_limit, "negative read limit")
+    refused(negative_cancel_limit, "negative read limit")
+    refused(negative_consume, "consume out of range")
+    refused(excess_consume, "consume out of range")
+    println("bytes reader ok")
+}

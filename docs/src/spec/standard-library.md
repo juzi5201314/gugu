@@ -1030,6 +1030,10 @@ fn Buffered.read(self: &Self, destination: &[byte]) Result[int, Error]
 
 `Buffered.read_buffer` 和 `read_buffer_cancel` 从同一缓冲游标向目标 ByteBuffer 末尾追加至多 limit 字节，最多进行一次底层补充，不为已有缓存另建中间缓冲；负 limit panic，零 limit 立即返回 0，不消耗缓存、不读取底层。空切片的 read 和 read_cancel 同样立即返回 0。非空的取消变体在开始读之前观察 token，已取消时不修改目标、缓存或游标；缓存为空时调用底层的 `read_cancel`，不使用不可取消的 read。底层成功后保留本次读的结果，即使随后观察到取消；底层错误原样返回，不追加未成功读取的字节。所有固有方法及 trait 调用共享同一缓冲状态。
 
+`std.io.BytesReader::new(source: Bytes)` 创建只读字节快照上的值游标，初始 `position()` 为 0。它实现 `Read` 与 `BufRead`，不实现 `Write` 或 `Seek`，也不加入 Prelude。位置按源 Bytes 当前区间内的字节计数，不要求 UTF-8。`fill()` 返回当前位置起的只读后缀视图，不复制底层字节、不改变位置；`consume(count)` 推进位置，负数或超过剩余字节数在修改位置之前 panic。重复读取到末端或填充已耗尽的游标分别返回 0 或空 Bytes。普通值复制产生独立游标位置，对同一游标槽的引用则观察同一位置。源 Bytes 与已返回的后缀视图在进一步读取或消费后仍不变；对源快照 thaw 后的 ByteBuffer 写入也不影响它们。
+
+`BytesReader.read` 写入目标切片前缀，`read_buffer` 直接追加到 ByteBuffer 尾部，不创建中间字节缓冲；返回实际读到的数量并按此推进位置。负 limit panic，空目标或零 limit 立即成功返回 0，不推进位置、不检查取消。非空目标或正 limit 的取消变体在读取前检查 token，即使已到末端，已取消时也返回 `Cancelled`，不修改位置或目标；通过检查后成功的本次读取不会因稍后取消而回滚。这些操作不访问外部资源，不挂起，直接适用于上述 I/O 组合函数。
+
 `Read.read` 成功返回写入 destination 的 byte 数；返回 0 表示 EOF，不能用 EOF error 同时返回部分数据。`read_buffer` 向 ByteBuffer 末尾直接追加至多 limit byte，负 limit panic，并允许实现写入 unique spare capacity；返回 0 同样表示 EOF。`Write.write` 可以成功写入短于 source 的前缀，返回 0 且 source 非空是 WriteZero。已经传输的 byte 不因后续错误回滚。取消发生在操作线性化完成前时返回 `Cancelled`；已经提交给对端或文件系统的 byte 仍然生效。
 
 File、TcpStream、进程 pipe 和内存缓冲实现适用 trait。 `ByteBuffer` 实现 `Write`，可以直接交给 `write_all`、`write_buffer` 和 `copy` 作为写入目标。一次非空写入以 `extend` 将完整 source 追加至当前尾部，返回追加字节数，不改变源 Bytes 或已经冻结的快照；以同一 ByteBuffer 作为 `write_buffer` 的源和目标时，追加的是调用时冻结的内容。普通和可取消的空写入均立即返回 0，不修改缓冲或检查 token。可取消的非空内存写入在开始追加前检查 token，已取消时返回 `Cancelled` 且不修改缓冲；一旦通过检查而开始追加，即保留该次写入的成功结果，不因稍后的取消回滚。它不改变 ByteBuffer 的原有 COW、容量或线程共享契约。`print` / `println` 在格式化后写 stdout；它们不改变 `Print`/格式 trait 为纯文本构建能力的事实。

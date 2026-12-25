@@ -75,6 +75,62 @@ pub trait BufRead {
     fn consume(self: &Self, count: int)
 }
 
+/// 不可变字节快照上的值游标；复制游标后各自继续读取。
+pub struct BytesReader {
+    bytes: Bytes,
+    offset: int,
+}
+
+impl BytesReader {
+    pub fn new(source: Bytes) Self = Self { bytes: source, offset: 0 }
+    pub fn position(self: &Self) int = self.offset
+
+    fn unread(self: &Self) Bytes = self.bytes.slice(self.offset..self.bytes.len())
+
+    fn consume_inner(self: &Self, count: int) {
+        if count < 0 || count > self.bytes.len() - self.offset { panic("consume out of range") }
+        self.offset += count
+    }
+
+    fn read_inner(self: &Self, destination: &[byte], cancel: Option[&CancelToken]) Result[int, Error] {
+        if destination.len() == 0 { return Ok(0) }
+        if let Some(token) = cancel {
+            if token.is_cancelled() { return Err(Error::Cancelled) }
+        }
+        let count = self.unread().copy_to(destination)
+        self.consume_inner(count)
+        Ok(count)
+    }
+
+    fn read_buffer_inner(self: &Self, destination: &ByteBuffer, limit: int, cancel: Option[&CancelToken]) Result[int, Error] {
+        if limit < 0 { panic("negative read limit") }
+        if limit == 0 { return Ok(0) }
+        if let Some(token) = cancel {
+            if token.is_cancelled() { return Err(Error::Cancelled) }
+        }
+        let bytes = self.unread()
+        let count = if bytes.len() < limit { bytes.len() } else { limit }
+        if count != 0 { destination.extend(bytes.slice(0..count)) }
+        self.consume_inner(count)
+        Ok(count)
+    }
+}
+
+impl BufRead for BytesReader {
+    fn fill(self: &Self) Result[Bytes, Error] = Ok(self.unread())
+    fn consume(self: &Self, count: int) { self.consume_inner(count) }
+}
+
+impl Read for BytesReader {
+    fn read(self: &Self, destination: &[byte]) Result[int, Error] = self.read_inner(destination, None)
+    fn read_cancel(self: &Self, destination: &[byte], cancel: &CancelToken) Result[int, Error] =
+        self.read_inner(destination, Some(cancel))
+    fn read_buffer(self: &Self, destination: &ByteBuffer, limit: int) Result[int, Error] =
+        self.read_buffer_inner(destination, limit, None)
+    fn read_buffer_cancel(self: &Self, destination: &ByteBuffer, limit: int, cancel: &CancelToken) Result[int, Error] =
+        self.read_buffer_inner(destination, limit, Some(cancel))
+}
+
 pub enum SeekFrom {
     Start(uint),
     End(int),

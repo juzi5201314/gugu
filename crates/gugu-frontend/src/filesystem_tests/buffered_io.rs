@@ -8,6 +8,19 @@ const READER: &str = include_str!("fixtures/buffered_reader.gg");
 
 fn check(target: TargetName, cases: &str, entries: &[&str], panics: &[&str]) -> super::Compilation {
     let source = format!("{READER}\n{cases}");
+    let panics: Vec<_> = panics
+        .iter()
+        .map(|&entry| (entry, "negative read limit"))
+        .collect();
+    check_source(target, &source, entries, &panics)
+}
+
+fn check_source(
+    target: TargetName,
+    source: &str,
+    entries: &[&str],
+    panics: &[(&str, &str)],
+) -> super::Compilation {
     let compiled =
         Compiler::shared().compile_to_lir(CompileRequest::single_file("main.gg", source, target));
     assert!(
@@ -34,15 +47,15 @@ fn check(target: TargetName, cases: &str, entries: &[&str], panics: &[&str]) -> 
         );
         assert!(harness.heap < PROCESSOR as usize);
     }
-    for entry in panics {
+    for &(entry, expected) in panics {
         reset(&mut harness, &mut memory);
         let error = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             harness.invoke("main.gg", entry, &[], &mut memory);
         }))
-        .expect_err("negative read limit must panic");
+        .expect_err("operation must panic");
         let message = error.downcast_ref::<String>().expect("runtime panic");
         assert!(
-            message.contains("Runtime(Panic): negative read limit"),
+            message.contains(&format!("Runtime(Panic): {expected}")),
             "{target}: {entry}: {message}"
         );
     }
@@ -110,4 +123,72 @@ fn byte_buffer_writer_composes_on_x64() {
 #[test]
 fn byte_buffer_writer_composes_on_a64() {
     check_writer(TargetName::Aarch64Linux);
+}
+
+fn check_bytes_reader_api(body: &str) {
+    let source = format!("use std.io.{{BytesReader, BufRead}}\nuse std.text.{{Bytes}}\n{body}");
+    let compiled = Compiler::shared().compile_sema_for_test(CompileRequest::single_file(
+        "main.gg",
+        source,
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{:?}",
+        compiled.diagnostics().items()
+    );
+}
+
+#[test]
+fn bytes_reader_constructor_and_position_are_public() {
+    check_bytes_reader_api(
+        "fn main() { let reader = BytesReader::new(Bytes::new()); _ = reader.position() }",
+    );
+}
+
+#[test]
+fn bytes_reader_implements_read() {
+    check_bytes_reader_api(
+        "fn accept[R: Read](reader: &R) { let output: [byte; 2] = [0; 2]; _ = reader.read(&output) }\nfn main() { let reader = BytesReader::new(Bytes::new()); accept(&reader) }",
+    );
+}
+
+#[test]
+fn bytes_reader_implements_buf_read() {
+    check_bytes_reader_api(
+        "fn accept[R: BufRead](reader: &R) { _ = reader.fill(); reader.consume(0) }\nfn main() { let reader = BytesReader::new(Bytes::new()); accept(&reader) }",
+    );
+}
+
+fn check_bytes_reader(target: TargetName) {
+    let compiled = check_source(
+        target,
+        include_str!("../../../../ci/e2e/fixtures/bytes_reader.gg"),
+        &["raw_and_snapshots", "combinations", "cancellation"],
+        &[
+            ("negative_limit", "negative read limit"),
+            ("negative_cancel_limit", "negative read limit"),
+            ("negative_consume", "consume out of range"),
+            ("excess_consume", "consume out of range"),
+        ],
+    );
+    assert!(
+        compiled
+            .diagnostics()
+            .items()
+            .iter()
+            .all(|diagnostic| diagnostic.severity() != crate::Severity::Warning),
+        "{target}: {:?}",
+        compiled.diagnostics().items()
+    );
+}
+
+#[test]
+fn bytes_reader_values_x64() {
+    check_bytes_reader(TargetName::X86_64Linux);
+}
+
+#[test]
+fn bytes_reader_values_a64() {
+    check_bytes_reader(TargetName::Aarch64Linux);
 }
