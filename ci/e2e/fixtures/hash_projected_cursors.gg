@@ -1,0 +1,118 @@
+//! 键和值的快照游标分别读取对应字段，沿用同一哈希表的条目遍历顺序。
+use std.collections.{SecureHashMap, HashMapIter, HashMapKeys, HashMapValues}
+use std.iter.{IterExt}
+use std.io.{println}
+use std.test.{assert}
+
+struct Key { rank: i16, stamp: i16 }
+struct Value { amount: i16 }
+impl Eq for Key { fn eq(self: &Self, other: &Self) bool = self.rank == other.rank }
+impl Hash for Key { fn hash(self: &Self, h: &Hasher) { h.write_int(int(self.rank) % 3) } }
+unsafe impl StableHash for Key {}
+
+fn key(rank: int, stamp: int) Key = Key { rank: i16(rank), stamp: i16(stamp) }
+fn value(amount: int) Option[Value] = Some(Value { amount: i16(amount) })
+fn rows() [(Key, Option[Value]); 5] = [(key(1, 10), value(40)), (key(4, 40), value(17)),
+    (key(7, 70), None), (key(2, 20), value(12)), (key(4, 49), value(40))]
+
+fn same_key(a: Key, b: Key) bool = a.rank == b.rank && a.stamp == b.stamp
+fn amount(v: Option[Value]) int = match v { Some(item) => int(item.amount), None => -1 }
+fn bit_for(k: Key, v: Option[Value]) int {
+    if same_key(k, key(1, 10)) && amount(v) == 40 { return 1 }
+    if same_key(k, key(4, 40)) && amount(v) == 40 { return 2 }
+    if same_key(k, key(7, 70)) && v.is_none() { return 4 }
+    if same_key(k, key(2, 20)) && amount(v) == 12 { return 8 }
+    0
+}
+
+fn check_step(pairs: &HashMapIter[Key, Option[Value]], keys: &HashMapKeys[Key, Option[Value]], values: &HashMapValues[Key, Option[Value]]) int {
+    let Some((k, v)) = pairs.next() else { return 0 }
+    let Some(projected_key) = keys.next() else { return 0 }
+    let Some(projected_value) = values.next() else { return 0 }
+    if !same_key(k, projected_key) || amount(v) != amount(projected_value) { return 0 }
+    bit_for(k, v)
+}
+
+fn exhausted(pairs: &HashMapIter[Key, Option[Value]], keys: &HashMapKeys[Key, Option[Value]], values: &HashMapValues[Key, Option[Value]]) bool =
+    pairs.next().is_none() && keys.next().is_none() && values.next().is_none() &&
+    pairs.next().is_none() && keys.next().is_none() && values.next().is_none()
+
+fn remaining(pairs: &HashMapIter[Key, Option[Value]], keys: &HashMapKeys[Key, Option[Value]], values: &HashMapValues[Key, Option[Value]], first: int,
+             copied_pairs: &HashMapIter[Key, Option[Value]], copied_keys: &HashMapKeys[Key, Option[Value]], copied_values: &HashMapValues[Key, Option[Value]]) bool {
+    if first == 0 { return false }
+    let mask = first
+    for _ in 0..3 {
+        let bit = check_step(pairs, keys, values)
+        if bit == 0 || (mask & bit) != 0 || bit != check_step(copied_pairs, copied_keys, copied_values) { return false }
+        mask |= bit
+    }
+    mask == 15 && exhausted(pairs, keys, values) && exhausted(copied_pairs, copied_keys, copied_values)
+}
+
+#[used]
+fn plain_projections() bool {
+    let map = HashMap[Key, Option[Value]]::new()
+    let empty_pairs = map.iter()
+    let empty_keys = map.keys()
+    let empty_values = map.values()
+    let input = rows()
+    map.extend_from_slice(&input)
+    if map.len() != 4 || !exhausted(&empty_pairs, &empty_keys, &empty_values) { return false }
+    let pairs = map.iter()
+    let keys: HashMapKeys[Key, Option[Value]] = map.keys()
+    let values: HashMapValues[Key, Option[Value]] = map.values()
+    let first = check_step(&pairs, &keys, &values)
+    let copied_pairs = pairs
+    let copied_keys = keys
+    let copied_values = values
+    let alias = map
+    let seven = key(7, -1)
+    _ = alias.insert(key(4, 400), value(99))
+    _ = alias.remove(&seven)
+    if alias.len() != 3 || map.contains_key(&seven) { return false }
+    alias.clear()
+    _ = alias.insert(key(9, 90), value(19))
+    if !remaining(&pairs, &keys, &values, first, &copied_pairs, &copied_keys, &copied_values) { return false }
+    let total_keys = 0
+    let total_values = 0
+    for k in map.keys() { total_keys += int(k.rank) }
+    for v in map.values() { total_values += amount(v) }
+    total_keys == 9 && total_values == 19 && map.keys().count() == 1 && map.values().count() == 1
+}
+
+#[used]
+fn secure_projections() bool {
+    let map = SecureHashMap[Key, Option[Value]]::new()
+    let empty_pairs = map.iter()
+    let empty_keys = map.keys()
+    let empty_values = map.values()
+    let input = rows()
+    map.extend_from_slice(&input)
+    if map.len() != 4 || !exhausted(&empty_pairs, &empty_keys, &empty_values) { return false }
+    let pairs = map.iter()
+    let keys: HashMapKeys[Key, Option[Value]] = map.keys()
+    let values: HashMapValues[Key, Option[Value]] = map.values()
+    let first = check_step(&pairs, &keys, &values)
+    let copied_pairs = pairs
+    let copied_keys = keys
+    let copied_values = values
+    let alias = map
+    let seven = key(7, -1)
+    _ = alias.insert(key(4, 400), value(99))
+    _ = alias.remove(&seven)
+    if alias.len() != 3 || map.contains_key(&seven) { return false }
+    alias.clear()
+    _ = alias.insert(key(9, 90), value(19))
+    if !remaining(&pairs, &keys, &values, first, &copied_pairs, &copied_keys, &copied_values) { return false }
+    let total_keys = 0
+    let total_values = 0
+    for k in map.keys() { total_keys += int(k.rank) }
+    for v in map.values() { total_values += amount(v) }
+    total_keys == 9 && total_values == 19 && map.keys().count() == 1 && map.values().count() == 1
+}
+
+fn main() {
+    assert(plain_projections())
+    assert(secure_projections())
+    println("hash projections ok")
+}

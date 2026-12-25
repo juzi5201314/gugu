@@ -86,6 +86,8 @@ trait Iter {
 
 `BTreeMap[K, V].keys()` 与 `values()` 分别返回 `BTreeMapKeys[K, V]` 与 `BTreeMapValues[K, V]`。两种快照游标都实现 `Iter` 和 `IntoIter`，沿用同一张表的键升序，分别产生各条目的键或值，不去重也不按值重新排序。创建游标不提前遍历；每次 `next()` 只产生所需字段的语义副本，不要求 `Clone`。复制已前进的游标不影响原游标，耗尽后重复读取返回 `None`。
 
+`HashMap[K, V]` 与 `SecureHashMap[K, V]` 的 `keys()`、`values()` 分别返回相同的 `HashMapKeys[K, V]`、`HashMapValues[K, V]`。它们同样实现 `Iter` 和 `IntoIter`，与同一快照的 `iter()` 按相同条目次序读取键或值，但哈希表不承诺全局排序或不同表的相同次序。只复制所需字段，不提前收集条目或构造新哈希器。重复值分别保留，值本身为 `None` 时返回 `Some(None)`；游标普通复制后各自继续读取，耗尽后保持 `None`。
+
 `std.iter.empty::[T]()` 创建 `Empty[T]`，不产生任何元素。`std.iter.once(value)` 创建 `Once[T]`，首次 `next()` 返回 `Some(value)`，以后返回 `None`。若传入的值本身是 `None`，首次结果为 `Some(None)`，不是耗尽。两者都实现 `Iter` 和 `IntoIter`，无需先创建集合，也不要求元素实现 `Clone` 或 `Default`。复制游标后两份各自从复制时的位置继续；耗尽后的副本也不再产生元素。
 
 `Option[T]` 实现 `IntoIter` 而不是 `Iter`；`into_iter()` 和固有的 `iter()` 均复用 `Once[T]` 游标，保存当前外层可选值的语义副本。`None` 立即耗尽，`Some(value)` 只产生一次 `value`；复制游标各自推进，原 Option 槽不会因为直接 `for` 遍历而被清空。`Some(None)` 仍产生一个实际元素。可在所得游标上使用 `IterExt`，不要求载荷实现额外接口。

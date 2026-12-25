@@ -696,6 +696,8 @@ impl[K: Eq + Hash + StableHash, V] HashMap[K, V] {
     fn update[F: Fn(V) V](self: &Self, key: &K, f: F) bool
     fn entry(self: &Self, key: K) Entry[K, V]
     fn iter(self: &Self) HashMapIter[K, V]
+    fn keys(self: &Self) HashMapKeys[K, V]
+    fn values(self: &Self) HashMapValues[K, V]
 }
 
 impl[K: Ord + StableOrd, V] BTreeMap[K, V] {
@@ -752,6 +754,8 @@ impl[K: Ord + StableOrd, V: Default] BTreeEntry[K, V] {
 `BTreeMap.insert` 遇到排序等价的键时保留原键，只替换对应的值。例如两个键的比较结果为零，但另有不参与排序的字段，替换后遍历得到的仍是原键。若旧值本身是 `None`，返回 `Some(None)`，与插入新键返回的 `None` 不同。
 
 `HashMap`、`SecureHashMap` 和 `BTreeMap` 的 `from_slice` 创建独立的表；`extend_from_slice` 向已有表写入。两者都按切片顺序逐项调用 `insert`，不要求输入已排序。等价键保留首次存入的实际键，值由最后一次写入决定；哈希相同但不等价的键仍分别保存。空切片不插入条目。即使切片为空，已有表的 `extend_from_slice` 仍是写操作，在同一表的 scoped view 中调用必须 panic；追加对别名可见，已有迭代快照不变。键和值按普通传递规则复制，不保留源切片的槽，也不要求 `Clone` 或 `Default`。`SecureHashMap.from_slice` 使用通常的 `new()` 创建表；向已有表追加时继续使用其原有哈希器。
+
+`HashMap` 和 `SecureHashMap` 都提供 `keys()` 与 `values()`，返回同一持久快照的惰性投影游标 `HashMapKeys[K, V]` 和 `HashMapValues[K, V]`。它们按同一快照的条目遍历次序读取实际保存的键或当前值，不承诺排序，不去重值，不重新哈希或初始化哈希器，也不为未请求的字段产生语义副本。已经取得的游标不受别名替换、删除或清空表的影响；创建与复制游标、`Iter` 与 `IntoIter` 契约见[迭代](traits.md)。两个游标类型从 `std.collections` 导出，不加入 Prelude。
 
 查询和移除也使用排序等价性。`get` 或 `remove` 返回 `Some(None)` 表示找到了值为 `None` 的条目；只有找不到键才返回 `None`。删除只移除命中条目，所有其它键值对和已有迭代器的快照均不变。
 

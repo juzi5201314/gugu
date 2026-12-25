@@ -14,6 +14,10 @@ pub struct SecureHashMap[K, V] { map: HashMap[K, V] }
 pub struct Entry[K, V] { map: HashMap[K, V], key: K }
 struct Frame[K, V] { page: &Page[K, V], next: Option[&Frame[K, V]] }
 pub struct HashMapIter[K, V] { stack: Option[&Frame[K, V]], bucket: Option[&Bucket[K, V]] }
+/// 哈希表快照的键游标，不读取值字段。
+pub struct HashMapKeys[K, V] { inner: HashMapIter[K, V] }
+/// 哈希表快照的值游标，不读取键字段。
+pub struct HashMapValues[K, V] { inner: HashMapIter[K, V] }
 
 fn new_frame[K, V](page: &Page[K, V], next: Option[&Frame[K, V]]) &Frame[K, V] {
     let result = Frame { page: page, next: next }
@@ -224,6 +228,8 @@ impl[K: Eq + Hash + StableHash, V] HashMap[K, V] {
         }
         HashMapIter { stack: stack, bucket: None }
     }
+    pub fn keys(self: &Self) HashMapKeys[K, V] = HashMapKeys { inner: self.iter() }
+    pub fn values(self: &Self) HashMapValues[K, V] = HashMapValues { inner: self.iter() }
 }
 impl[K: Eq + Hash + StableHash, V] Default for HashMap[K, V] {
     fn default() Self = Self::new()
@@ -250,13 +256,13 @@ impl[K: Eq + Hash + StableHash, V: Default] Entry[K, V] {
     /// 只有缺失键才构造并插入默认值。
     pub fn or_default(self: &Self) V = self.or_insert_with(fn() V = V::default())
 }
-impl[K, V] Iter for HashMapIter[K, V] {
-    type Item = (K, V)
-    fn next(self: &Self) Option[(K, V)] {
+impl[K, V] HashMapIter[K, V] {
+    // 同一快照遍历只推进到条目；各游标再按需复制键或值。
+    fn next_bucket(self: &Self) Option[&Bucket[K, V]] {
         loop {
             if let Some(node) = self.bucket {
                 self.bucket = node.next
-                return Some((node.key, node.value))
+                return Some(node)
             }
             let frame = match self.stack { None => return None, Some(frame) => frame }
             self.stack = frame.next
@@ -275,10 +281,41 @@ impl[K, V] Iter for HashMapIter[K, V] {
         }
     }
 }
+impl[K, V] Iter for HashMapIter[K, V] {
+    type Item = (K, V)
+    fn next(self: &Self) Option[(K, V)] {
+        let node = self.next_bucket()?
+        Some((node.key, node.value))
+    }
+}
 impl[K, V] IntoIter for HashMapIter[K, V] {
     type Item = (K, V)
     type Iter = HashMapIter[K, V]
     fn into_iter(self: Self) HashMapIter[K, V] = self
+}
+impl[K, V] Iter for HashMapKeys[K, V] {
+    type Item = K
+    fn next(self: &Self) Option[K] {
+        let node = self.inner.next_bucket()?
+        Some(node.key)
+    }
+}
+impl[K, V] IntoIter for HashMapKeys[K, V] {
+    type Item = K
+    type Iter = HashMapKeys[K, V]
+    fn into_iter(self: Self) HashMapKeys[K, V] = self
+}
+impl[K, V] Iter for HashMapValues[K, V] {
+    type Item = V
+    fn next(self: &Self) Option[V] {
+        let node = self.inner.next_bucket()?
+        Some(node.value)
+    }
+}
+impl[K, V] IntoIter for HashMapValues[K, V] {
+    type Item = V
+    type Iter = HashMapValues[K, V]
+    fn into_iter(self: Self) HashMapValues[K, V] = self
 }
 impl[K: Eq + Hash + StableHash, V] IntoIter for HashMap[K, V] {
     type Item = (K, V)
@@ -307,6 +344,8 @@ impl[K: Eq + Hash + StableHash, V] SecureHashMap[K, V] {
     pub fn update[F: Fn(V) V](self: &Self, key: &K, f: F) bool = self.map.update(key, f)
     pub fn entry(self: &Self, key: K) Entry[K, V] = self.map.entry(key)
     pub fn iter(self: &Self) HashMapIter[K, V] = self.map.iter()
+    pub fn keys(self: &Self) HashMapKeys[K, V] = self.map.keys()
+    pub fn values(self: &Self) HashMapValues[K, V] = self.map.values()
     pub fn with_ref[R, F: Fn(&V) R](self: &Self, key: &K, f: F) Option[R] = self.map.with_ref(key, f)
     pub fn for_each_ref[F: Fn(&K, &V)](self: &Self, f: F) { self.map.for_each_ref(f) }
 }

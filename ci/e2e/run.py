@@ -193,6 +193,7 @@ def main():
             ("bytes_reader", 0),
             ("text_value_traits", 0),
             ("hash_batch", 0),
+            ("hash_projected_cursors", 0),
             ("formatting", 0),
             ("channel_negative_capacity", 1),
             ("channel_double_close", 1),

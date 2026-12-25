@@ -79,6 +79,124 @@ fn entropy(harness: &mut Harness<'_>, args: &[u64], memory: &mut Vec<u8>) -> Vec
     ]
 }
 
+fn check_hash_projection_api(map: &str, method: &str, cursor: &str, item: &str) {
+    let source = format!(
+        "use std.collections.{{{map}, {cursor}}}\nfn main() {{\n\
+         let map = {map}[int, string]::new();\n\
+         let projected: {cursor}[int, string] = map.{method}();\n\
+         let item: Option[{item}] = projected.next(); _ = item\n}}"
+    );
+    let compiled = Compiler::shared().compile_sema_for_test(CompileRequest::single_file(
+        "main.gg",
+        source,
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{map}.{method}: {:?}",
+        compiled.diagnostics().items()
+    );
+}
+
+#[test]
+fn hash_projection_map_keys() {
+    check_hash_projection_api("HashMap", "keys", "HashMapKeys", "int");
+}
+
+#[test]
+fn hash_projection_map_values() {
+    check_hash_projection_api("HashMap", "values", "HashMapValues", "string");
+}
+
+#[test]
+fn hash_projection_secure_map_keys() {
+    check_hash_projection_api("SecureHashMap", "keys", "HashMapKeys", "int");
+}
+
+#[test]
+fn hash_projection_secure_map_values() {
+    check_hash_projection_api("SecureHashMap", "values", "HashMapValues", "string");
+}
+
+fn check_hash_projection_rejects_other_field(map: &str, method: &str, wrong: &str) {
+    let actual = if method == "keys" { "int" } else { "string" };
+    let source = format!(
+        "use std.collections.{{{map}}}\nfn main() {{ let map = {map}[int, string]::new();\n\
+         let wrong: Option[{wrong}] = map.{method}().next(); _ = wrong }}"
+    );
+    let compiled = Compiler::shared().compile_sema_for_test(CompileRequest::single_file(
+        "main.gg",
+        source,
+        TargetName::X86_64Linux,
+    ));
+    assert!(!compiled.is_success());
+    assert!(
+        compiled.diagnostics().items().iter().any(|diagnostic| {
+            diagnostic.code() == crate::DiagnosticCode::InvalidExpression
+                && diagnostic.message() == format!("类型不一致：{actual} 与 {wrong}")
+        }),
+        "{map}.{method}: {:?}",
+        compiled.diagnostics().items()
+    );
+}
+
+#[test]
+fn hash_projection_keys_reject_value_type() {
+    check_hash_projection_rejects_other_field("HashMap", "keys", "string");
+}
+
+#[test]
+fn hash_projection_values_reject_key_type() {
+    check_hash_projection_rejects_other_field("SecureHashMap", "values", "int");
+}
+
+fn check_hash_projections(target: TargetName) {
+    let compiled = compile(
+        target,
+        include_str!("../../../../ci/e2e/fixtures/hash_projected_cursors.gg"),
+    );
+    assert!(
+        compiled
+            .diagnostics()
+            .items()
+            .iter()
+            .all(|diagnostic| { diagnostic.severity() != crate::Severity::Warning }),
+        "{target}: {:?}",
+        compiled.diagnostics().items()
+    );
+    let mut harness = Harness::new(&compiled);
+    harness.bridge_hook = Some(entropy);
+    let mut memory = vec![0; 262144];
+    for (entry, calls) in [("plain_projections", 0), ("secure_projections", 1)] {
+        harness.reset_for_next_call(&mut memory);
+        harness
+            .script
+            .extend(std::iter::repeat_n((318, 16, 0), calls));
+        assert_eq!(
+            harness.invoke("main.gg", entry, &[], &mut memory),
+            [1],
+            "{target}: {entry}"
+        );
+        assert!(harness.script.is_empty());
+        assert_eq!(
+            harness.calls.len(),
+            calls,
+            "{target}: {entry}: projections do not construct hashers"
+        );
+        assert!(harness.allocations.is_empty());
+    }
+}
+
+#[test]
+fn hash_projection_snapshots_x64() {
+    check_hash_projections(TargetName::X86_64Linux);
+}
+
+#[test]
+fn hash_projection_snapshots_a64() {
+    check_hash_projections(TargetName::Aarch64Linux);
+}
+
 fn check_hash_batch_api(ty: &str, map: bool, constructor: bool) {
     let (parameters, entries) = if map {
         ("int, int", "[(1, 2)]")
