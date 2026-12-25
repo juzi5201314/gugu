@@ -1,5 +1,90 @@
 use super::{CompileRequest, Compiler, TargetName, harness::Harness};
 
+fn check_path_value_trait(ty: &str, interface: &str, expression: &str) {
+    let source = format!(
+        "use std.path.{{Path, OsString}}\nfn require[T: {interface}](value: &T) {{}}\n\
+         fn main() {{ let value: {ty} = {expression}; require(&value) }}"
+    );
+    let compiled = Compiler::shared().compile_sema_for_test(CompileRequest::single_file(
+        "main.gg",
+        source,
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{ty}: {interface}: {:?}",
+        compiled.diagnostics().items()
+    );
+}
+
+#[test]
+fn path_value_traits_path_default() {
+    check_path_value_trait("Path", "Default", "Path::from_string(\"x\")");
+}
+
+#[test]
+fn path_value_traits_path_clone() {
+    check_path_value_trait("Path", "Clone", "Path::from_string(\"x\")");
+}
+
+#[test]
+fn path_value_traits_os_string_default() {
+    check_path_value_trait("OsString", "Default", "Path::from_string(\"x\").as_os()");
+}
+
+#[test]
+fn path_value_traits_os_string_clone() {
+    check_path_value_trait("OsString", "Clone", "Path::from_string(\"x\").as_os()");
+}
+
+fn check_path_value_traits(target: TargetName) {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("../../../../ci/e2e/fixtures/path_value_traits.gg"),
+        target,
+    ));
+    assert!(
+        compiled.is_success()
+            && compiled
+                .diagnostics()
+                .items()
+                .iter()
+                .all(|diagnostic| { diagnostic.severity() != crate::Severity::Warning }),
+        "{target}: {:?}",
+        compiled.diagnostics().items()
+    );
+    let mut harness = Harness::new(&compiled);
+    let mut memory = vec![0; 262144];
+    for entry in ["default_values", "clone_values", "native_encoding"] {
+        harness.reset_for_next_call(&mut memory);
+        assert_eq!(
+            harness.invoke("main.gg", entry, &[], &mut memory),
+            [1],
+            "{target}: {entry}"
+        );
+    }
+}
+
+#[test]
+fn path_value_traits_linux_x64() {
+    check_path_value_traits(TargetName::X86_64Linux);
+}
+
+#[test]
+fn path_value_traits_linux_a64() {
+    check_path_value_traits(TargetName::Aarch64Linux);
+}
+
+#[test]
+fn path_value_traits_macos() {
+    check_path_value_traits(TargetName::Aarch64Macos);
+}
+
+#[test]
+fn path_value_traits_windows() {
+    check_path_value_traits(TargetName::X86_64Windows);
+}
+
 fn assert_path_collections(target: TargetName) {
     let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
         "main.gg",

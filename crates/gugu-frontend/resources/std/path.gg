@@ -9,6 +9,19 @@ use std.text.unicode.{simple_fold_unit}
 pub struct OsString { bytes: Bytes }
 pub struct Path { value: OsString }
 
+impl Default for OsString {
+    fn default() Self = Self { bytes: Bytes::new() }
+}
+impl Clone for OsString {
+    fn clone(self: &Self) Self = *self
+}
+impl Default for Path {
+    fn default() Self = Self { value: OsString::default() }
+}
+impl Clone for Path {
+    fn clone(self: &Self) Self = *self
+}
+
 #[cfg(any(os = "linux", os = "macos"))]
 impl Eq for OsString {
     fn eq(self: &Self, other: &Self) bool = self.bytes == other.bytes

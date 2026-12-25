@@ -1,0 +1,124 @@
+//! 原生字符串与路径的默认值及克隆均保持不可变字节快照，不访问文件系统。
+use std.path.{Path, OsString}
+use std.text.{Bytes}
+use std.mem.{take}
+use std.io.{println}
+use std.test.{assert}
+
+fn fresh[T: Default]() T = T::default()
+fn duplicate[T: Clone](value: &T) T = value.clone()
+fn empty[T: Default](slot: &T) T = take(slot)
+
+fn raw_path(value: &Path) Bytes = value.as_os().to_bytes()
+
+#[used]
+fn default_values() bool {
+    let os = fresh::[OsString]()
+    let os_direct = OsString::default()
+    let os_slots: [OsString; 2] = Default::default()
+    if !os.is_empty() || os.len() != 0 || !os.to_bytes().is_empty() || !os.to_units().is_empty() ||
+        os.to_string_lossy() != "" || os != os_direct || !os_slots[0].is_empty() || !os_slots[1].is_empty() { return false }
+    let path = fresh::[Path]()
+    let direct = Path::default()
+    let slots: [Path; 2] = Default::default()
+    if !path.as_os().is_empty() || path != direct || !path.is_relative() || path.is_absolute() || path.parent().is_some() ||
+        path.file_name().is_some() || path.file_stem().is_some() || path.extension().is_some() || path.to_string_lossy() != "" { return false }
+    let components = path.components()
+    if components.len() != 1 || components.get(0) != Some(os) { return false }
+    let child = Path::from_string("dir//茶.🍊")
+    let joined = path.join(child)
+    if raw_path(&joined) != raw_path(&child) { return false }
+    slots[0] = child
+    os_slots[0] = child.as_os()
+    let alias = &slots[0]
+    let previous = empty(alias)
+    let previous_os = empty(&os_slots[0])
+    raw_path(&previous) == raw_path(&child) && previous_os.to_bytes() == raw_path(&child) &&
+        (*alias).as_os().is_empty() && slots[1].as_os().is_empty() && os_slots[0].is_empty() && os_slots[1].is_empty()
+}
+
+#[used]
+fn clone_values() bool {
+    let original = Path::from_string("C:/ÉΣẞ😀//dir/./tea.")
+    let spelling = raw_path(&original)
+    let native = original.as_os()
+    let copy = duplicate(&original)
+    let os_copy = duplicate(&native)
+    let maybe = Some(native)
+    let cloned_maybe = maybe.clone()
+    original = Path::default()
+    native = OsString::default()
+    maybe = None
+    let Some(saved_native) = cloned_maybe else { return false }
+    if copy.to_string_lossy() != "C:/ÉΣẞ😀//dir/./tea." || raw_path(&copy) != spelling || os_copy.to_bytes() != spelling ||
+        saved_native.to_bytes() != spelling || !original.as_os().is_empty() || !native.is_empty() || maybe.is_some() { return false }
+    let paths = Vec[Path]::new()
+    paths.push(copy)
+    let copied_paths = paths.clone()
+    if !paths.set(0, Path::default()) { return false }
+    let Some(saved_path) = copied_paths.get(0) else { return false }
+    let Some(current) = paths.get(0) else { return false }
+    let bytes = saved_path.as_os().to_bytes()
+    let buffer = bytes.thaw()
+    buffer.set(0, byte(90))
+    buffer.push(byte(33))
+    raw_path(&saved_path) == spelling && raw_path(&copy) == spelling && os_copy.to_bytes() == spelling &&
+        current.as_os().is_empty() && buffer.get(0) == Some(byte(90)) && buffer.len() == spelling.len() + 1
+}
+
+#[cfg(any(os = "linux", os = "macos"))]
+#[used]
+fn native_encoding() bool {
+    let raw: [byte; 6] = [88, 128, 255, 47, 65, 89]
+    let source = Bytes::copy_from(&raw).slice(1..5)
+    let os = OsString::from_bytes(source)
+    let path = Path::from_os(os)
+    let saved_os = os.clone()
+    let saved_path = path.clone()
+    raw[1] = byte(42)
+    let buffer = source.thaw()
+    buffer.set(1, byte(42))
+    os = OsString::default()
+    path = Path::default()
+    let units = saved_os.to_units()
+    if saved_os.len() != 4 || saved_os.to_bytes() != source || raw_path(&saved_path) != source || !saved_os.to_string().is_err() ||
+        !saved_path.to_string().is_err() || units.len() != 4 || units.get(0) != Some(u16(128)) || units.get(1) != Some(u16(255)) ||
+        units.get(2) != Some(u16(47)) || units.get(3) != Some(u16(65)) { return false }
+    _ = units.set(0, u16(42))
+    let fresh_units = saved_path.as_os().to_units()
+    fresh_units.get(0) == Some(u16(128)) && source.get(1) == Some(byte(255)) && buffer.get(1) == Some(byte(42)) &&
+        os.is_empty() && path.as_os().is_empty()
+}
+
+#[cfg(os = "windows")]
+#[used]
+fn native_encoding() bool {
+    let input: [u16; 8] = [67, 58, 47, 201, 55357, 56832, 47, 65]
+    let os = match OsString::from_units(&input) { Ok(value) => value, Err(_) => return false }
+    let path = Path::from_os(os)
+    let saved_os = os.clone()
+    let saved_path = path.clone()
+    let equivalent = Path::from_string("c:\\é😀\\a")
+    input[0] = u16(88)
+    os = OsString::default()
+    path = Path::default()
+    let units = saved_os.to_units()
+    let expected: [u16; 8] = [67, 58, 47, 201, 55357, 56832, 47, 65]
+    if saved_os.len() != 8 || units.len() != 8 || saved_path != equivalent || saved_path.cmp(&equivalent) != 0 ||
+        saved_os.to_bytes() != Bytes::from_string("C:/É😀/A") || raw_path(&saved_path) != Bytes::from_string("C:/É😀/A") { return false }
+    for i in 0..expected.len() { if units.get(i) != Some(expected[i]) { return false } }
+    _ = units.set(0, u16(42))
+    let fresh_units = saved_path.as_os().to_units()
+    let bytes = saved_os.to_bytes()
+    let thawed = bytes.thaw()
+    thawed.set(0, byte(88))
+    fresh_units.get(0) == Some(u16(67)) && raw_path(&saved_path) == bytes && saved_path.to_string_lossy() == "C:/É😀/A" &&
+        os.is_empty() && path.as_os().is_empty() && thawed.get(0) == Some(byte(88))
+}
+
+fn main() {
+    assert(default_values())
+    assert(clone_values())
+    assert(native_encoding())
+    println("path value traits ok")
+}

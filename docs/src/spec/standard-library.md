@@ -1084,6 +1084,8 @@ fn check(self: &CancelToken) Result[(), Cancelled]
 
 `std.path.OsString` 与 `Path` 是不可变、无损的跨平台值。Linux 与 macOS 保留任意非 NUL byte；Windows 保留合法 UTF-16。Path 的连接、替换文件名、父路径和扩展名操作返回新 Path，不修改原值。任何函数都只做字符串变换，不读取目录、不解析 `.` / `..`、不 canonicalize、不碰 symlink。
 
+`OsString` 与 `Path` 在所有已登记目标上实现 `Default` 与 `Clone`。默认构造得到空原生字符串或以它表示的空相对路径，而非 `.`、工作目录或根路径。显式 `clone()` 与普通值复制一样只共享不可变字节快照，保持原始大小写、分隔符、编码及当前区间，不解码、折叠或规范化内容。重新绑定任一值或修改其字节快照 thaw 后的 ByteBuffer，都不改变其它副本及已存入集合的值。两个 trait 同样适用于泛型默认构造、`std.mem.take` 和集合克隆，不引入文件系统操作。
+
 ```text
 fn OsString.from_string(value: string) Result[OsString, Error]
 #[cfg(any(os = "linux", os = "macos"))] fn OsString.from_bytes(value: Bytes) OsString
