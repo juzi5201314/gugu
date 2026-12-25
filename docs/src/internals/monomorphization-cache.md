@@ -254,6 +254,8 @@ reader 的已打开文件句柄就是 lease：Linux 即使被 unlink 仍从原 i
 
 `project::cache::ActionInputs` 已实现 action key 的输入收集和规范排序。session 内 query engine 与编译对象存储见下一节；持久 action record store（`project::ActionStore`）已接入：内容寻址 entry（`<cache>/actions/v1/entries/<key>/`）、`tmp/` 原子发布、按 `last_used_at` 的 LRU 回收（在使用窗口内的 entry 不回收）、损坏 entry 隔离到 `quarantine/`，CLI 由 `gugu cache dir|clean|gc|verify` 与 `gugu clean --cache` 驱动。`DependencyCache` 只负责外部 package 源码输入，不把未验证源码、编译中间对象或 target 视图混入依赖缓存。
 
+`ActionStore` 的 `meta.toml` 经版本检查后，还必须校验 `key` 与 `entries/` 下实际 entry 的相对名称完全一致。读取 `payload.bin` 时共用同一校验过程，先核对 BLAKE3 内容摘要，再核对 `bytes_len` 与实际字节数。`read` 只有通过这两类检查才返回 payload 并刷新 `last_used_at`；`verify` 不刷新使用时间，发现同样的不一致便将条目移入 `quarantine/`。现有记录格式和版本保持不变。
+
 ## Query engine 与对象存储
 
 `gugu-base::query` 落地 session 内 query engine 与编译对象存储（façade 再导出）：

@@ -1,6 +1,6 @@
 //! 持久 action record store：内容寻址、原子发布、LRU 回收、损坏隔离。
 //!
-//! 布局：`<root>/actions/v1/<key-hex>/{meta.json,payload.bin}`；发布经
+//! 布局：`<root>/actions/v1/entries/<key>/{meta.toml,payload.bin}`；发布经
 //! `tmp/` 目录原子 rename，正在读写的 entry 不被回收：写中的 `tmp/` 目录
 //! 与最近使用中窗口内的 entry 一律跳过。
 
@@ -26,7 +26,7 @@ const PAYLOAD_FILE: &str = "payload.bin";
 pub struct ActionMeta {
     /// 存储 schema 版本。
     pub version: u32,
-    /// action key 十六进制。
+    /// entry 对应的存储键。
     pub key: String,
     /// record 种类：`image`、`stripped-image`、`summary`。
     pub kind: String,
@@ -138,42 +138,29 @@ impl ActionStore {
         Ok(destination)
     }
 
-    /// 读取 record 并刷新 last_used_at；digest 不符返回损坏错误（由调用方隔离）。
+    /// 读取并校验 record，成功后刷新 last_used_at；损坏错误由调用方隔离。
     pub fn read(&self, key: &str) -> Result<Option<(ActionMeta, Vec<u8>)>, CacheError> {
         let dir = self.entry_dir(key);
         if !dir.is_dir() {
             return Ok(None);
         }
-        let meta = self.read_meta(&dir)?;
-        let payload =
-            fs::read(dir.join(PAYLOAD_FILE)).map_err(|e| io_error(&dir.join(PAYLOAD_FILE), e))?;
-        if hex(&hash_domain("gugu-action-payload-v1", &payload)) != meta.digest {
-            return Err(invalid_error(&dir, "action record payload 摘要不符"));
-        }
-        let mut meta = meta;
+        let mut meta = self.read_meta(&dir)?;
+        let payload = read_payload(&dir, &meta)?;
         meta.last_used_at = unix_now();
         write_file(&dir.join(META_FILE), meta_json(&meta)?.as_bytes())?;
         Ok(Some((meta, payload)))
     }
 
-    /// 全量校验：meta 解析失败、payload 缺失、摘要不符的 entry 移入 quarantine。
+    /// 全量校验：meta、payload 或二者的对应关系无效时移入 quarantine。
     pub fn verify(&self) -> Result<VerifyReport, CacheError> {
         let mut report = VerifyReport::default();
         for dir in self.entry_dirs()? {
             report.checked += 1;
-            let bad = match self.read_meta(&dir) {
-                Err(_) => true,
-                Ok(meta) => {
-                    let payload_path = dir.join(PAYLOAD_FILE);
-                    match fs::read(&payload_path) {
-                        Err(_) => true,
-                        Ok(payload) => {
-                            hex(&hash_domain("gugu-action-payload-v1", &payload)) != meta.digest
-                        }
-                    }
-                }
-            };
-            if bad {
+            if self
+                .read_meta(&dir)
+                .and_then(|meta| read_payload(&dir, &meta))
+                .is_err()
+            {
                 self.quarantine(&dir)?;
                 report.quarantined += 1;
             }
@@ -269,6 +256,13 @@ impl ActionStore {
         if meta.version != STORE_VERSION {
             return Err(invalid_error(&meta_path, "meta 版本不受支持"));
         }
+        let key = dir
+            .strip_prefix(self.root.join("entries"))
+            .ok()
+            .and_then(Path::to_str);
+        if key != Some(meta.key.as_str()) {
+            return Err(invalid_error(&meta_path, "meta key 与 entry 目录不符"));
+        }
         Ok(meta)
     }
 
@@ -291,6 +285,18 @@ impl ActionStore {
         }
         Ok(total)
     }
+}
+
+fn read_payload(dir: &Path, meta: &ActionMeta) -> Result<Vec<u8>, CacheError> {
+    let path = dir.join(PAYLOAD_FILE);
+    let payload = fs::read(&path).map_err(|e| io_error(&path, e))?;
+    if hex(&hash_domain("gugu-action-payload-v1", &payload)) != meta.digest {
+        return Err(invalid_error(dir, "action record payload 摘要不符"));
+    }
+    if payload.len() as u64 != meta.bytes_len {
+        return Err(invalid_error(dir, "action record payload 长度不符"));
+    }
+    Ok(payload)
 }
 
 fn meta_json(meta: &ActionMeta) -> Result<String, CacheError> {
@@ -323,6 +329,7 @@ fn hex(bytes: &[u8; 32]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
     use tempfile::TempDir;
 
     fn store(dir: &TempDir) -> ActionStore {
@@ -334,6 +341,42 @@ mod tests {
         let mut meta: ActionMeta = toml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         meta.last_used_at = last_used_at;
         fs::write(&path, toml::to_string_pretty(&meta).unwrap()).unwrap();
+    }
+
+    fn rewrite_meta(dir: &Path, change: impl FnOnce(&mut ActionMeta)) -> Vec<u8> {
+        let path = dir.join(META_FILE);
+        let mut meta: ActionMeta = toml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        meta.last_used_at = 0;
+        change(&mut meta);
+        let bytes = toml::to_string_pretty(&meta).unwrap().into_bytes();
+        fs::write(path, &bytes).unwrap();
+        bytes
+    }
+
+    fn assert_invalid_read(
+        store: &ActionStore,
+        key: &str,
+        path: PathBuf,
+        message: &str,
+        meta_bytes: Vec<u8>,
+    ) {
+        let dir = store.entry_dir(key);
+        assert_eq!(
+            (
+                store.read(key),
+                fs::read(dir.join(META_FILE)).unwrap(),
+                fs::read(dir.join(PAYLOAD_FILE)).unwrap(),
+            ),
+            (
+                Err(CacheError::Invalid {
+                    path,
+                    message: message.to_owned(),
+                }),
+                meta_bytes,
+                b"abc".to_vec(),
+            ),
+            "{key}: 损坏的记录不得刷新最后使用时间或替换数据"
+        );
     }
 
     #[test]
@@ -358,6 +401,173 @@ mod tests {
             .unwrap();
         fs::write(store.root().join("entries/aa/payload.bin"), b"tampered").unwrap();
         assert!(store.read("aa").is_err());
+    }
+
+    #[test]
+    fn read_rejects_mismatched_entry_key_without_refreshing() {
+        let temp = TempDir::new().unwrap();
+        let store = store(&temp);
+        let key = "aa.image";
+        let dir = store
+            .publish(key, "image", "x86_64-linux", "main", b"abc")
+            .unwrap();
+        let before = rewrite_meta(&dir, |meta| meta.key = "bb.image".to_owned());
+        assert_invalid_read(
+            &store,
+            key,
+            dir.join(META_FILE),
+            "meta key 与 entry 目录不符",
+            before,
+        );
+    }
+
+    fn rejects_inconsistent_length(recorded: u64) {
+        let temp = TempDir::new().unwrap();
+        let store = store(&temp);
+        let key = "aa.image";
+        let dir = store
+            .publish(key, "image", "x86_64-linux", "main", b"abc")
+            .unwrap();
+        let before = rewrite_meta(&dir, |meta| meta.bytes_len = recorded);
+        assert_invalid_read(&store, key, dir, "action record payload 长度不符", before);
+    }
+
+    #[test]
+    fn read_rejects_shorter_recorded_payload_length() {
+        rejects_inconsistent_length(2);
+    }
+
+    #[test]
+    fn read_rejects_longer_recorded_payload_length() {
+        rejects_inconsistent_length(4);
+    }
+
+    #[test]
+    fn metadata_version_error_precedes_key_mismatch() {
+        let temp = TempDir::new().unwrap();
+        let store = store(&temp);
+        let key = "aa.image";
+        let dir = store
+            .publish(key, "image", "x86_64-linux", "main", b"abc")
+            .unwrap();
+        let before = rewrite_meta(&dir, |meta| {
+            meta.version = STORE_VERSION + 1;
+            meta.key = "bb.image".to_owned();
+        });
+        assert_invalid_read(
+            &store,
+            key,
+            dir.join(META_FILE),
+            "meta 版本不受支持",
+            before,
+        );
+    }
+
+    #[test]
+    fn digest_error_precedes_length_mismatch() {
+        let temp = TempDir::new().unwrap();
+        let store = store(&temp);
+        let key = "aa.image";
+        let dir = store
+            .publish(key, "image", "x86_64-linux", "main", b"abc")
+            .unwrap();
+        let before = rewrite_meta(&dir, |meta| {
+            meta.digest = hex(&hash_domain("gugu-action-payload-v1", b"def"));
+            meta.bytes_len = 4;
+        });
+        assert_invalid_read(&store, key, dir, "action record payload 摘要不符", before);
+    }
+
+    #[test]
+    fn verify_quarantines_inconsistent_metadata_only() {
+        let temp = TempDir::new().unwrap();
+        let store = store(&temp);
+        let mut bad = BTreeMap::new();
+        for key in ["wrong-key.image", "short.image", "long.image"] {
+            let dir = store
+                .publish(key, "image", "x86_64-linux", "main", b"abc")
+                .unwrap();
+            let before = rewrite_meta(&dir, |meta| match key {
+                "wrong-key.image" => meta.key = "other.image".to_owned(),
+                "short.image" => meta.bytes_len = 2,
+                "long.image" => meta.bytes_len = 4,
+                _ => unreachable!(),
+            });
+            bad.insert(key, before);
+        }
+        let good = store
+            .publish("good.image", "image", "x86_64-linux", "main", b"abc")
+            .unwrap();
+        let empty = store
+            .publish("empty.image", "image", "x86_64-linux", "main", b"")
+            .unwrap();
+        let good_meta = fs::read(good.join(META_FILE)).unwrap();
+        let empty_meta = fs::read(empty.join(META_FILE)).unwrap();
+        assert_eq!(
+            store.verify().unwrap(),
+            VerifyReport {
+                checked: 5,
+                quarantined: 3
+            }
+        );
+        assert_eq!(fs::read(good.join(META_FILE)).unwrap(), good_meta);
+        assert_eq!(fs::read(empty.join(META_FILE)).unwrap(), empty_meta);
+        let mut moved = BTreeMap::new();
+        for entry in fs::read_dir(store.root().join("quarantine")).unwrap() {
+            let entry = entry.unwrap();
+            let name = entry.file_name();
+            let name = name.to_str().unwrap();
+            let key = *bad
+                .keys()
+                .find(|key| name.starts_with(&format!("{key}-")))
+                .unwrap();
+            assert!(
+                moved
+                    .insert(key, fs::read(entry.path().join(META_FILE)).unwrap())
+                    .is_none()
+            );
+            assert_eq!(fs::read(entry.path().join(PAYLOAD_FILE)).unwrap(), b"abc");
+        }
+        assert_eq!(moved, bad);
+        for key in moved.keys() {
+            assert_eq!(store.read(key).unwrap(), None);
+        }
+        assert_eq!(store.entries().unwrap().len(), 2);
+        assert_eq!(store.read("good.image").unwrap().unwrap().1, b"abc");
+        assert!(store.read("empty.image").unwrap().unwrap().1.is_empty());
+        assert_eq!(
+            store.verify().unwrap(),
+            VerifyReport {
+                checked: 2,
+                quarantined: 0
+            }
+        );
+    }
+
+    #[test]
+    fn verify_accepts_matching_empty_and_nonempty_records() {
+        let temp = TempDir::new().unwrap();
+        let store = store(&temp);
+        for (key, payload) in [
+            ("aa.image", b"abc".as_slice()),
+            ("bb.image", b"".as_slice()),
+        ] {
+            store
+                .publish(key, "image", "x86_64-linux", "main", payload)
+                .unwrap();
+            let (meta, data) = store.read(key).unwrap().unwrap();
+            assert_eq!(meta.key, key);
+            assert_eq!(meta.bytes_len, payload.len() as u64);
+            assert_eq!(data, payload);
+        }
+        assert_eq!(store.read("missing.image").unwrap(), None);
+        assert_eq!(
+            store.verify().unwrap(),
+            VerifyReport {
+                checked: 2,
+                quarantined: 0
+            }
+        );
     }
 
     #[test]
