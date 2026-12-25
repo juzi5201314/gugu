@@ -1,0 +1,226 @@
+//! 哈希集合批量写入沿用逐项插入、实际等价键及 view 保护。
+use std.collections.{SecureHashMap, SecureHashSet, HashMapIter, HashSetIter}
+use std.io.{println}
+use std.panic.{catch}
+use std.test.{assert}
+
+struct Key { rank: i16, stamp: i16 }
+struct Value { amount: i16 }
+impl Eq for Key { fn eq(self: &Self, other: &Self) bool = self.rank == other.rank }
+impl Hash for Key { fn hash(self: &Self, h: &Hasher) { h.write_int(int(self.rank) % 3) } }
+// 等价与 hash 只依赖值类型 rank；1、4、7 是不同但同 hash 的键。
+unsafe impl StableHash for Key {}
+
+fn key(rank: int, stamp: int) Key = Key { rank: i16(rank), stamp: i16(stamp) }
+fn value(amount: int) Option[Value] = Some(Value { amount: i16(amount) })
+fn rows() [(Key, Option[Value]); 3] = [(key(4, 40), value(41)), (key(1, 10), None), (key(4, 49), value(42))]
+fn extras() [(Key, Option[Value]); 3] = [(key(4, 400), None), (key(7, 70), value(76)), (key(7, 79), value(77))]
+fn members() [Key; 3] = [key(4, 40), key(1, 10), key(4, 49)]
+fn additional() [Key; 3] = [key(4, 400), key(7, 70), key(7, 79)]
+
+fn matches_entry(entry: Option[(Key, Option[Value])], rank: int, stamp: int, amount: int) bool {
+    let Some((stored, slot)) = entry else { return false }
+    if int(stored.rank) != rank || int(stored.stamp) != stamp { return false }
+    match slot { Some(v) => int(v.amount) == amount, None => amount == -1 }
+}
+fn matches_member(entry: Option[Key], rank: int, stamp: int) bool {
+    let Some(stored) = entry else { return false }
+    int(stored.rank) == rank && int(stored.stamp) == stamp
+}
+fn old_map(cursor: &HashMapIter[Key, Option[Value]]) bool {
+    let count = 0
+    let mask = 0
+    while let Some(entry) = cursor.next() {
+        if matches_entry(Some(entry), 4, 40, 42) { mask += 1 }
+        else if matches_entry(Some(entry), 1, 10, -1) { mask += 2 }
+        else { return false }
+        count += 1
+    }
+    count == 2 && mask == 3 && cursor.next().is_none()
+}
+fn old_set(cursor: &HashSetIter[Key]) bool {
+    let count = 0
+    let mask = 0
+    while let Some(entry) = cursor.next() {
+        if matches_member(Some(entry), 4, 40) { mask += 1 }
+        else if matches_member(Some(entry), 1, 10) { mask += 2 }
+        else { return false }
+        count += 1
+    }
+    count == 2 && mask == 3 && cursor.next().is_none()
+}
+
+#[used]
+fn plain_values() bool {
+    let input = rows()
+    let batch = extras()
+    let empty: [(Key, Option[Value]); 0] = []
+    let map = HashMap[Key, Option[Value]]::from_slice(&input)
+    let other = HashMap[Key, Option[Value]]::from_slice(&empty)
+    let one = key(1, -1)
+    let four = key(4, -1)
+    let seven = key(7, -1)
+    let absent = key(99, -1)
+    if !other.is_empty() || map.len() != 2 || !matches_entry(map.get_key_value(&four), 4, 40, 42) || !matches_entry(map.get_key_value(&one), 1, 10, -1) { return false }
+    input[0] = (absent, value(99))
+    if map.contains_key(&absent) { return false }
+    let snapshot = map.iter()
+    let seen = map.with_ref(&four, fn(slot: &Option[Value]) bool {
+        other.extend_from_slice(&empty)
+        other.extend_from_slice(&batch)
+        match *slot { Some(v) => v.amount == 42, None => false }
+    })
+    if seen != Some(true) || other.len() != 2 || map.len() != 2 { return false }
+    let alias = map
+    alias.extend_from_slice(&batch)
+    map.extend_from_slice(&empty)
+    if map.len() != 3 || alias.len() != 3 || !matches_entry(map.get_key_value(&four), 4, 40, -1) ||
+        !matches_entry(map.get_key_value(&seven), 7, 70, 77) || !matches_entry(other.get_key_value(&four), 4, 400, -1) || !old_map(&snapshot) { return false }
+
+    let input = members()
+    let batch = additional()
+    let empty: [Key; 0] = []
+    let set = HashSet[Key]::from_slice(&input)
+    let other = HashSet[Key]::from_slice(&empty)
+    if !other.is_empty() || set.len() != 2 || !matches_member(set.get(&four), 4, 40) { return false }
+    input[0] = absent
+    if set.contains(&absent) { return false }
+    let snapshot = set.iter()
+    let visits = 0
+    set.for_each_ref(fn(item: &Key) { other.extend_from_slice(&empty); other.extend_from_slice(&batch); visits += int(item.rank) })
+    if visits != 5 || other.len() != 2 || set.len() != 2 { return false }
+    let alias = set
+    alias.extend_from_slice(&batch)
+    set.extend_from_slice(&empty)
+    set.len() == 3 && alias.len() == 3 && matches_member(set.get(&four), 4, 40) && matches_member(set.get(&seven), 7, 70) &&
+        matches_member(other.get(&four), 4, 400) && old_set(&snapshot)
+}
+
+#[used]
+fn secure_values() bool {
+    let input = rows()
+    let batch = extras()
+    let empty: [(Key, Option[Value]); 0] = []
+    let map = SecureHashMap[Key, Option[Value]]::from_slice(&input)
+    let other = SecureHashMap[Key, Option[Value]]::from_slice(&empty)
+    let one = key(1, -1)
+    let four = key(4, -1)
+    let seven = key(7, -1)
+    let absent = key(99, -1)
+    if !other.is_empty() || map.len() != 2 || !matches_entry(map.get_key_value(&four), 4, 40, 42) || !matches_entry(map.get_key_value(&one), 1, 10, -1) { return false }
+    input[0] = (absent, value(99))
+    if map.contains_key(&absent) { return false }
+    let snapshot = map.iter()
+    let seen = map.with_ref(&four, fn(slot: &Option[Value]) bool {
+        other.extend_from_slice(&empty)
+        other.extend_from_slice(&batch)
+        match *slot { Some(v) => v.amount == 42, None => false }
+    })
+    if seen != Some(true) || other.len() != 2 || map.len() != 2 { return false }
+    let alias = map
+    alias.extend_from_slice(&batch)
+    map.extend_from_slice(&empty)
+    if map.len() != 3 || alias.len() != 3 || !matches_entry(map.get_key_value(&four), 4, 40, -1) ||
+        !matches_entry(map.get_key_value(&seven), 7, 70, 77) || !matches_entry(other.get_key_value(&four), 4, 400, -1) || !old_map(&snapshot) { return false }
+
+    let input = members()
+    let batch = additional()
+    let empty: [Key; 0] = []
+    let set = SecureHashSet[Key]::from_slice(&input)
+    let other = SecureHashSet[Key]::from_slice(&empty)
+    if !other.is_empty() || set.len() != 2 || !matches_member(set.get(&four), 4, 40) { return false }
+    input[0] = absent
+    if set.contains(&absent) { return false }
+    let snapshot = set.iter()
+    let visits = 0
+    set.for_each_ref(fn(item: &Key) { other.extend_from_slice(&empty); other.extend_from_slice(&batch); visits += int(item.rank) })
+    if visits != 5 || other.len() != 2 || set.len() != 2 { return false }
+    let alias = set
+    alias.extend_from_slice(&batch)
+    set.extend_from_slice(&empty)
+    set.len() == 3 && alias.len() == 3 && matches_member(set.get(&four), 4, 40) && matches_member(set.get(&seven), 7, 70) &&
+        matches_member(other.get(&four), 4, 400) && old_set(&snapshot)
+}
+
+fn map_attempt(map: HashMap[int, int], empty: bool) {
+    let key = 1
+    let entries = [(2, 20)]
+    let batch = if empty { entries[..0] } else { entries[..] }
+    _ = map.with_ref(&key, fn(value: &int) int { map.extend_from_slice(batch); *value })
+}
+fn set_attempt(set: HashSet[int], empty: bool) {
+    let entries = [2]
+    let batch = if empty { entries[..0] } else { entries[..] }
+    set.for_each_ref(fn(value: &int) { _ = *value; set.extend_from_slice(batch) })
+}
+fn secure_map_attempt(map: SecureHashMap[int, int], empty: bool) {
+    let key = 1
+    let entries = [(2, 20)]
+    let batch = if empty { entries[..0] } else { entries[..] }
+    _ = map.with_ref(&key, fn(value: &int) int { map.extend_from_slice(batch); *value })
+}
+fn secure_set_attempt(set: SecureHashSet[int], empty: bool) {
+    let entries = [2]
+    let batch = if empty { entries[..0] } else { entries[..] }
+    set.for_each_ref(fn(value: &int) { _ = *value; set.extend_from_slice(batch) })
+}
+
+#[used]
+fn map_guard(empty: bool) { let map = HashMap[int, int]::new(); _ = map.insert(1, 10); map_attempt(map, empty) }
+#[used]
+fn set_guard(empty: bool) { let set = HashSet[int]::new(); _ = set.insert(1); set_attempt(set, empty) }
+#[used]
+fn secure_map_guard(empty: bool) { let map = SecureHashMap[int, int]::new(); _ = map.insert(1, 10); secure_map_attempt(map, empty) }
+#[used]
+fn secure_set_guard(empty: bool) { let set = SecureHashSet[int]::new(); _ = set.insert(1); secure_set_attempt(set, empty) }
+
+fn refused[F: Fn()](action: F) {
+    match catch(action) { Err(p) => assert(p.message == "map write during scoped view"), Ok(_) => panic("batch write unexpectedly allowed") }
+}
+fn guards() {
+    let initial = [(1, 10)]
+    let extra = [(2, 20)]
+    let empty: [(int, int); 0] = []
+    let map = HashMap[int, int]::from_slice(&initial)
+    let secure = SecureHashMap[int, int]::from_slice(&initial)
+    let old = map.iter()
+    let old_secure = secure.iter()
+    for flag in [false, true] {
+        refused(fn() { map_attempt(map, flag) })
+        refused(fn() { secure_map_attempt(secure, flag) })
+    }
+    assert(map.len() == 1 && secure.len() == 1)
+    map.extend_from_slice(&empty)
+    secure.extend_from_slice(&empty)
+    map.extend_from_slice(&extra)
+    secure.extend_from_slice(&extra)
+    let two = 2
+    assert(map.get(&two) == Some(20) && secure.get(&two) == Some(20) &&
+        old.next() == Some((1, 10)) && old.next().is_none() && old_secure.next() == Some((1, 10)) && old_secure.next().is_none())
+
+    let initial = [1]
+    let extra = [2]
+    let empty: [int; 0] = []
+    let set = HashSet[int]::from_slice(&initial)
+    let secure = SecureHashSet[int]::from_slice(&initial)
+    let old = set.iter()
+    let old_secure = secure.iter()
+    for flag in [false, true] {
+        refused(fn() { set_attempt(set, flag) })
+        refused(fn() { secure_set_attempt(secure, flag) })
+    }
+    assert(set.len() == 1 && secure.len() == 1)
+    set.extend_from_slice(&empty)
+    secure.extend_from_slice(&empty)
+    set.extend_from_slice(&extra)
+    secure.extend_from_slice(&extra)
+    assert(set.contains(&two) && secure.contains(&two) && old.next() == Some(1) && old.next().is_none() &&
+        old_secure.next() == Some(1) && old_secure.next().is_none())
+}
+
+fn main() {
+    assert(plain_values())
+    assert(secure_values())
+    guards()
+    println("hash batch ok")
+}

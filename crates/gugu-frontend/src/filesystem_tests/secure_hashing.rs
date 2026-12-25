@@ -79,6 +79,136 @@ fn entropy(harness: &mut Harness<'_>, args: &[u64], memory: &mut Vec<u8>) -> Vec
     ]
 }
 
+fn check_hash_batch_api(ty: &str, map: bool, constructor: bool) {
+    let (parameters, entries) = if map {
+        ("int, int", "[(1, 2)]")
+    } else {
+        ("int", "[1]")
+    };
+    let operation = if constructor {
+        format!("let collection = {ty}[{parameters}]::from_slice(&entries); _ = collection.len()")
+    } else {
+        format!(
+            "let collection = {ty}[{parameters}]::new(); collection.extend_from_slice(&entries)"
+        )
+    };
+    let source = format!(
+        "use std.collections.{{{ty}}}\nfn main() {{ let entries = {entries}; {operation} }}"
+    );
+    let compiled = Compiler::shared().compile_sema_for_test(CompileRequest::single_file(
+        "main.gg",
+        source,
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{ty}: {:?}",
+        compiled.diagnostics().items()
+    );
+}
+
+#[test]
+fn hash_batch_map_from_slice() {
+    check_hash_batch_api("HashMap", true, true);
+}
+#[test]
+fn hash_batch_map_extend() {
+    check_hash_batch_api("HashMap", true, false);
+}
+#[test]
+fn hash_batch_set_from_slice() {
+    check_hash_batch_api("HashSet", false, true);
+}
+#[test]
+fn hash_batch_set_extend() {
+    check_hash_batch_api("HashSet", false, false);
+}
+#[test]
+fn hash_batch_secure_map_from_slice() {
+    check_hash_batch_api("SecureHashMap", true, true);
+}
+#[test]
+fn hash_batch_secure_map_extend() {
+    check_hash_batch_api("SecureHashMap", true, false);
+}
+#[test]
+fn hash_batch_secure_set_from_slice() {
+    check_hash_batch_api("SecureHashSet", false, true);
+}
+#[test]
+fn hash_batch_secure_set_extend() {
+    check_hash_batch_api("SecureHashSet", false, false);
+}
+
+fn check_hash_batch(target: TargetName) {
+    let compiled = compile(
+        target,
+        include_str!("../../../../ci/e2e/fixtures/hash_batch.gg"),
+    );
+    assert!(
+        compiled
+            .diagnostics()
+            .items()
+            .iter()
+            .all(|diagnostic| diagnostic.severity() != crate::Severity::Warning),
+        "{target}: {:?}",
+        compiled.diagnostics().items()
+    );
+    let mut harness = Harness::new(&compiled);
+    harness.bridge_hook = Some(entropy);
+    let mut memory = vec![0; 262144];
+    for (entry, calls) in [("plain_values", 0), ("secure_values", 4)] {
+        harness.reset_for_next_call(&mut memory);
+        harness
+            .script
+            .extend(std::iter::repeat_n((318, 16, 0), calls));
+        assert_eq!(
+            harness.invoke("main.gg", entry, &[], &mut memory),
+            [1],
+            "{target}: {entry}"
+        );
+        assert!(harness.script.is_empty());
+        assert_eq!(
+            harness.calls.len(),
+            calls,
+            "{target}: {entry}: only secure constructors request entropy"
+        );
+        assert!(harness.allocations.is_empty());
+    }
+    for (entry, calls) in [
+        ("map_guard", 0),
+        ("set_guard", 0),
+        ("secure_map_guard", 1),
+        ("secure_set_guard", 1),
+    ] {
+        for empty in [false, true] {
+            harness.reset_for_next_call(&mut memory);
+            harness
+                .script
+                .extend(std::iter::repeat_n((318, 16, 0), calls));
+            let error = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                harness.invoke("main.gg", entry, &[u64::from(empty)], &mut memory)
+            }))
+            .expect_err("batch write during scoped view must panic");
+            let message = error.downcast_ref::<String>().expect("runtime panic");
+            assert!(
+                message.contains("Runtime(Panic): map write during scoped view"),
+                "{target}: {entry}: empty={empty}: {message}"
+            );
+            assert!(harness.script.is_empty());
+        }
+    }
+}
+
+#[test]
+fn hash_batch_contracts_x64() {
+    check_hash_batch(TargetName::X86_64Linux);
+}
+#[test]
+fn hash_batch_contracts_a64() {
+    check_hash_batch(TargetName::Aarch64Linux);
+}
+
 #[test]
 fn secure_collections_share_identity_and_snapshot_their_contents() {
     let compiled = compile(

@@ -126,6 +126,12 @@ impl[K: Eq + Hash + StableHash, V] HashMap[K, V] {
     pub fn new() Self {
         Self::with_hasher(Hasher::with_seed(0))
     }
+    /// 按切片顺序插入条目，返回独立的哈希表。
+    pub fn from_slice(entries: &[(K, V)]) Self {
+        let map = Self::new()
+        map.extend_from_slice(entries)
+        map
+    }
     fn with_hasher(hasher: Hasher) Self {
         let state: State[K, V] = State { root: None, length: 0, views: 0, hasher: hasher }
         Self { state: &state }
@@ -184,6 +190,14 @@ impl[K: Eq + Hash + StableHash, V] HashMap[K, V] {
     pub fn insert(self: &Self, key: K, value: V) Option[V] {
         let old = self.change(key, Some(value))?
         Some(old.value)
+    }
+    /// 批量沿用普通插入，空切片仍然是受保护的写入请求。
+    pub fn extend_from_slice(self: &Self, entries: &[(K, V)]) {
+        self.writable()
+        for i in 0..entries.len() {
+            let (key, value) = entries[i]
+            _ = self.insert(key, value)
+        }
     }
     pub fn remove(self: &Self, key: &K) Option[V] {
         let old = self.change(*key, None)?
@@ -274,6 +288,11 @@ impl[K: Eq + Hash + StableHash, V] IntoIter for HashMap[K, V] {
 
 impl[K: Eq + Hash + StableHash, V] SecureHashMap[K, V] {
     pub fn new() Self = Self { map: HashMap[K, V]::with_hasher(Hasher::secure()) }
+    pub fn from_slice(entries: &[(K, V)]) Self {
+        let map = Self::new()
+        map.extend_from_slice(entries)
+        map
+    }
     pub fn len(self: &Self) int = self.map.len()
     pub fn is_empty(self: &Self) bool = self.map.is_empty()
     pub fn clear(self: &Self) { self.map.clear() }
@@ -281,6 +300,7 @@ impl[K: Eq + Hash + StableHash, V] SecureHashMap[K, V] {
     pub fn get_key_value(self: &Self, key: &K) Option[(K, V)] = self.map.get_key_value(key)
     pub fn contains_key(self: &Self, key: &K) bool = self.map.contains_key(key)
     pub fn insert(self: &Self, key: K, value: V) Option[V] = self.map.insert(key, value)
+    pub fn extend_from_slice(self: &Self, entries: &[(K, V)]) { self.map.extend_from_slice(entries) }
     pub fn remove(self: &Self, key: &K) Option[V] = self.map.remove(key)
     /// 删除条目，返回实际保存的键与当前值。
     pub fn remove_entry(self: &Self, key: &K) Option[(K, V)] = self.map.remove_entry(key)

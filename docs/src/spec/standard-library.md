@@ -680,6 +680,8 @@ Map 的普通读取返回 value 的语义副本，不公开会因 rehash、树�
 ```text
 impl[K: Eq + Hash + StableHash, V] HashMap[K, V] {
     fn new() Self
+    fn from_slice(entries: &[(K, V)]) Self
+    fn extend_from_slice(self: &Self, entries: &[(K, V)])
     fn len(self: &Self) int
     fn is_empty(self: &Self) bool
     fn clear(self: &Self)
@@ -749,7 +751,7 @@ impl[K: Ord + StableOrd, V: Default] BTreeEntry[K, V] {
 
 `BTreeMap.insert` 遇到排序等价的键时保留原键，只替换对应的值。例如两个键的比较结果为零，但另有不参与排序的字段，替换后遍历得到的仍是原键。若旧值本身是 `None`，返回 `Some(None)`，与插入新键返回的 `None` 不同。
 
-`BTreeMap.from_slice` 创建独立的有序表；`extend_from_slice` 向已有表写入。两者都按切片顺序逐项调用 `insert`，不要求输入已排序。等价键保留首次存入的实际键，值由最后一次写入决定；空切片不插入条目。即使切片为空，已有表的 `extend_from_slice` 仍是写操作，在同一表的 scoped view 中调用必须 panic。键和值按普通传递规则复制，不保留源切片的槽，也不要求 `Clone`。
+`HashMap`、`SecureHashMap` 和 `BTreeMap` 的 `from_slice` 创建独立的表；`extend_from_slice` 向已有表写入。两者都按切片顺序逐项调用 `insert`，不要求输入已排序。等价键保留首次存入的实际键，值由最后一次写入决定；哈希相同但不等价的键仍分别保存。空切片不插入条目。即使切片为空，已有表的 `extend_from_slice` 仍是写操作，在同一表的 scoped view 中调用必须 panic；追加对别名可见，已有迭代快照不变。键和值按普通传递规则复制，不保留源切片的槽，也不要求 `Clone` 或 `Default`。`SecureHashMap.from_slice` 使用通常的 `new()` 创建表；向已有表追加时继续使用其原有哈希器。
 
 查询和移除也使用排序等价性。`get` 或 `remove` 返回 `Some(None)` 表示找到了值为 `None` 的条目；只有找不到键才返回 `None`。删除只移除命中条目，所有其它键值对和已有迭代器的快照均不变。
 
@@ -768,6 +770,7 @@ Set 的元素约束与对应 Map 的键约束相同：
 ```text
 impl[T: Eq + Hash + StableHash] HashSet[T] {
     fn new() Self
+    fn from_slice(values: &[T]) Self
     fn len(self: &Self) int
     fn is_empty(self: &Self) bool
     fn clear(self: &Self)
@@ -777,6 +780,7 @@ impl[T: Eq + Hash + StableHash] HashSet[T] {
     fn is_superset(self: &Self, other: &Self) bool
     fn is_disjoint(self: &Self, other: &Self) bool
     fn insert(self: &Self, key: T) bool
+    fn extend_from_slice(self: &Self, values: &[T])
     fn remove(self: &Self, key: &T) bool
     fn take(self: &Self, key: &T) Option[T]
     fn iter(self: &Self) HashSetIter[T]
@@ -813,7 +817,7 @@ impl[T: Ord + StableOrd] BTreeSet[T] {
 
 Set 的 `insert` 只在新增元素时返回 true，`remove` 只在实际删除时返回 true。`for_each_ref` 恰好访问每个现存元素一次，空 Set 不调用 callback；view 内通过任一别名写同一 Set 必须 panic。BTreeSet 的遍历为升序。三种 Map 与三种 Set 均实现 `IntoIter`；其关联迭代器实现 Iter，Map 的 Item 为 `(K, V)`，Set 为 T，耗尽后继续返回 None。
 
-`BTreeSet.from_slice` 创建独立的有序集合，`extend_from_slice` 向已有集合追加元素。两者按切片次序逐项执行 `insert`，不要求输入已排序。等价元素保留最先存入集合的实际元素，包括追加之前就存在的元素。空切片不增加元素。空切片的 `extend_from_slice` 仍受同一集合的 scoped view 写入限制。元素按普通传递规则复制，不保留源切片的槽，也不要求 `Clone`。在已有集合上追加后，别名能看到新元素，已有迭代快照不变。
+`HashSet`、`SecureHashSet` 和 `BTreeSet` 的 `from_slice` 创建独立集合，`extend_from_slice` 向已有集合追加元素。两者按切片次序逐项执行 `insert`，不要求输入已排序。等价元素保留最先存入集合的实际元素，包括追加之前就存在的元素；不同但哈希相同的元素仍分别保存。空切片不增加元素。空切片的 `extend_from_slice` 仍受同一集合的 scoped view 写入限制。元素按普通传递规则复制，不保留源切片的槽，也不要求 `Clone` 或 `Default`。在已有集合上追加后，别名能看到新元素，已有迭代快照不变。`SecureHashSet.from_slice` 使用通常的 `new()`；向已有集合追加时继续使用原有哈希器。
 
 `HashMap[K, V]`、`HashSet[T]`、`BTreeMap[K, V]` 与 `BTreeSet[T]` 实现 `Default`。每次调用和各自的 `new()` 一样创建独立的空集合；普通赋值仍共享同一集合。普通哈希集合的键或元素仍须满足 `Eq + Hash + StableHash`，有序集合的键或元素仍须满足 `Ord + StableOrd`。键、元素和映射值都不需要实现 `Default`。
 

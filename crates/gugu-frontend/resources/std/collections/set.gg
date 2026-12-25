@@ -8,6 +8,11 @@ impl[T: Eq + Hash + StableHash] HashSet[T] {
         let map = HashMap[T, ()]::new()
         Self { map: map }
     }
+    pub fn from_slice(values: &[T]) Self {
+        let set = Self::new()
+        set.extend_from_slice(values)
+        set
+    }
     pub fn len(self: &Self) int = self.map.len()
     pub fn is_empty(self: &Self) bool = self.map.is_empty()
     pub fn clear(self: &Self) { self.map.clear() }
@@ -29,6 +34,15 @@ impl[T: Eq + Hash + StableHash] HashSet[T] {
     }
     pub fn insert(self: &Self, key: T) bool {
         match self.map.insert(key, ()) { None => true, Some(value) => false }
+    }
+    /// 保留每个等价类最先存入的实际元素。
+    pub fn extend_from_slice(self: &Self, values: &[T]) {
+        if values.len() == 0 {
+            let entries: [(T, ()); 0] = []
+            self.map.extend_from_slice(&entries)
+            return
+        }
+        for i in 0..values.len() { _ = self.insert(values[i]) }
     }
     pub fn remove(self: &Self, key: &T) bool {
         match self.map.remove(key) { None => false, Some(value) => true }
@@ -66,6 +80,11 @@ impl[T: Eq + Hash + StableHash] IntoIter for HashSet[T] {
 pub struct SecureHashSet[T] { map: SecureHashMap[T, ()] }
 impl[T: Eq + Hash + StableHash] SecureHashSet[T] {
     pub fn new() Self = Self { map: SecureHashMap[T, ()]::new() }
+    pub fn from_slice(values: &[T]) Self {
+        let set = Self::new()
+        set.extend_from_slice(values)
+        set
+    }
     pub fn len(self: &Self) int = self.map.len()
     pub fn is_empty(self: &Self) bool = self.map.is_empty()
     pub fn clear(self: &Self) { self.map.clear() }
@@ -87,6 +106,14 @@ impl[T: Eq + Hash + StableHash] SecureHashSet[T] {
     }
     pub fn insert(self: &Self, key: T) bool {
         match self.map.insert(key, ()) { None => true, Some(value) => false }
+    }
+    pub fn extend_from_slice(self: &Self, values: &[T]) {
+        if values.len() == 0 {
+            let entries: [(T, ()); 0] = []
+            self.map.extend_from_slice(&entries)
+            return
+        }
+        for i in 0..values.len() { _ = self.insert(values[i]) }
     }
     pub fn remove(self: &Self, key: &T) bool {
         match self.map.remove(key) { None => false, Some(value) => true }
