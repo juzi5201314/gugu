@@ -573,6 +573,99 @@ fn target_view_rejects_duplicate_artifacts_before_writing() {
     assert_eq!(fs::read(module_path).expect("new module"), b"new module");
 }
 
+fn assert_target_view_rejects_file_ancestor(descendant_first: bool) {
+    let root = TempDir::new().expect("target root");
+    let view = TargetView::new(root.path());
+    let target = "x86_64-linux";
+    let target_root = root.path().join(target);
+    let index = Path::new("docs").join("index.html");
+    let additional = Path::new("docs").join("module.html");
+    let ancestor = Path::new("docs").join("page");
+    let descendant = ancestor.join("section").join("index.html");
+    let artifact = |path: &Path, text: &str| {
+        TargetArtifact::new(path, text.as_bytes().to_vec()).expect("relative artifact path")
+    };
+    view.materialize(target, &[artifact(&index, "old index")])
+        .expect("initial materialization");
+    let (first, second) = if descendant_first {
+        (&descendant, &ancestor)
+    } else {
+        (&ancestor, &descendant)
+    };
+    let artifacts = [
+        artifact(&index, "new index"),
+        artifact(&additional, "new module"),
+        artifact(first, "first"),
+        artifact(second, "second"),
+    ];
+    let result = view.materialize(target, &artifacts);
+    let state = (
+        fs::read(target_root.join(&index)).expect("index remains readable"),
+        target_root.join(&additional).exists(),
+        target_root.join(&ancestor).exists(),
+        target_root.join(&descendant).exists(),
+    );
+    assert_eq!(
+        (result, state),
+        (
+            Err(CacheError::Invalid {
+                path: target_root,
+                message: format!(
+                    "target 产物 `{}` 与其祖先产物 `{}` 冲突",
+                    descendant.display(),
+                    ancestor.display()
+                ),
+            }),
+            (b"old index".to_vec(), false, false, false),
+        ),
+        "malformed batch must not write or replace any artifact"
+    );
+}
+
+#[test]
+fn target_view_rejects_file_ancestor_before_descendant_without_writing() {
+    assert_target_view_rejects_file_ancestor(false);
+}
+
+#[test]
+fn target_view_rejects_descendant_before_file_ancestor_without_writing() {
+    assert_target_view_rejects_file_ancestor(true);
+}
+
+#[test]
+fn target_view_allows_shared_directories_and_lexical_prefix_siblings() {
+    let root = TempDir::new().expect("target root");
+    let view = TargetView::new(root.path());
+    let target = "x86_64-linux";
+    let output = root.path().join(target);
+    let first = Path::new("docs").join("page");
+    let second = Path::new("docs").join("page-other").join("child.html");
+    let third = Path::new("docs").join("page-other").join("other.html");
+    assert!(
+        view.materialize(target, &[])
+            .expect("empty batch")
+            .is_empty()
+    );
+    assert!(!output.exists());
+    let artifacts = [
+        TargetArtifact::new(&third, b"third".to_vec()).unwrap(),
+        TargetArtifact::new(&first, b"first".to_vec()).unwrap(),
+        TargetArtifact::new(&second, b"second".to_vec()).unwrap(),
+    ];
+    assert_eq!(
+        view.materialize(target, &artifacts)
+            .expect("valid siblings"),
+        [
+            output.join(&third),
+            output.join(&first),
+            output.join(&second)
+        ]
+    );
+    assert_eq!(fs::read(output.join(first)).unwrap(), b"first");
+    assert_eq!(fs::read(output.join(second)).unwrap(), b"second");
+    assert_eq!(fs::read(output.join(third)).unwrap(), b"third");
+}
+
 #[test]
 fn frozen_policy_is_explicitly_locked_and_offline() {
     assert_eq!(

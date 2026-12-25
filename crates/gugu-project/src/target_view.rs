@@ -23,7 +23,7 @@ impl TargetView {
         &self.root
     }
 
-    /// 原子物化一个 target 的用户产物集合。
+    /// 先校验整个 target 产物集合，再逐个原子物化文件。
     pub fn materialize(
         &self,
         target: &str,
@@ -33,13 +33,31 @@ impl TargetView {
         let target_root = self.root.join(target);
         let mut names = BTreeSet::new();
         for artifact in artifacts {
-            if !names.insert(&artifact.relative_path) {
+            if !names.insert(artifact.relative_path.as_path()) {
                 return Err(CacheError::Invalid {
                     path: target_root.clone(),
                     message: format!("target 产物重复 `{}`", artifact.relative_path.display()),
                 });
             }
             validate_relative_path(&artifact.relative_path)?;
+        }
+        // 每个产物都是文件，不能同时作为另一产物所需的目录。按路径分量
+        // 检查整个集合，在写入任何文件之前返回与输入次序无关的冲突。
+        for &path in &names {
+            if let Some(ancestor) = path
+                .ancestors()
+                .skip(1)
+                .find(|ancestor| names.contains(ancestor))
+            {
+                return Err(CacheError::Invalid {
+                    path: target_root.clone(),
+                    message: format!(
+                        "target 产物 `{}` 与其祖先产物 `{}` 冲突",
+                        path.display(),
+                        ancestor.display()
+                    ),
+                });
+            }
         }
         let mut paths = Vec::with_capacity(artifacts.len());
         for artifact in artifacts {

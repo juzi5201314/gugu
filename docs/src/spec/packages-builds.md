@@ -451,7 +451,7 @@ package 文件集合、archive 和缓存记录在所有宿主上统一拒绝 ASC
 
 vendor 根包含严格的 `.gugu-vendor.toml` 映射；每个 registry/Git package 使用由 package identity 派生的 `pkg-<key>` 目录，并记录 source、锁定 registry checksum 和内容摘要。读取 vendor 时 package 集合、目录集合、source、每个文件和整体摘要都必须与锁图一致，path package 仍从本地目录读取。输入准备在 codegen 前完成，cache 与 vendor 不会静默互相回退。
 
-实现中的 `ActionInputs` 按规范固定编码全部影响输出的输入，集合/映射按编码键排序，使用 `gugu-action-v1` BLAKE3 派生 `ActionKey`；其中必须包含 target descriptor、embedded runtime artifact manifest、runtime contract/analysis/codegen/encoder revision、compression/routing/provenance/combining policy 与 feature set。缓存命中只改变输入来源，不改变 key 或依赖输入字节。`TargetView` 物化到 workspace target 视图，并拒绝绝对路径与目录穿越。
+实现中的 `ActionInputs` 按规范固定编码全部影响输出的输入，集合/映射按编码键排序，使用 `gugu-action-v1` BLAKE3 派生 `ActionKey`；其中必须包含 target descriptor、embedded runtime artifact manifest、runtime contract/analysis/codegen/encoder revision、compression/routing/provenance/combining policy 与 feature set。缓存命中只改变输入来源，不改变 key 或依赖输入字节。`TargetView` 物化到 workspace target 视图，并拒绝绝对路径与目录穿越。写入前校验整个产物集合，拒绝重复路径及一个文件产物同时是另一个产物的祖先目录的冲突；无效集合不写入或替换任何产物。合法集合按调用方给出的顺序逐个原子写入文件，不承诺发生 I/O 错误时回滚整个集合。
 
 同一次 target 物化不接受相同的产物相对路径。检测到重复路径时，在写入任何本次产物之前拒绝请求，保留已有文件；成功时按提交的产物顺序返回其落盘路径。
 
