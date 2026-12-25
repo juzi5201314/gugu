@@ -177,6 +177,7 @@ def main():
             ("collections", 0),
             ("path_keys", 0),
             ("path_value_traits", 0),
+            ("os_units_batch", 0),
             ("buffered_io", 0),
             ("symbolic_rest", 0),
             ("projected_concat", 0),

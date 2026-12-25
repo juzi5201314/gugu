@@ -1124,7 +1124,7 @@ fn UnicodeError.source(self: &Self) Option[&dyn Error]
 Linux 与 macOS 原生序列是字节，分隔符是 `0x2F`。`from_bytes` 原样保存，包括非法 UTF-8；`from_string` 拒绝含 `0x00` 的 string，返回 `InvalidInput`，否则无损。`from_units` 在 Linux 与 macOS 不可用，返回 `Unsupported`。`to_units` 把每个原始 byte 零扩展成一个 `u16`，不解码 UTF-8。`to_string` 只接受合法 UTF-8，失败 `offset` 是字节序号。
 由 `Bytes` 子区间构造的 `OsString` 只转换该区间，不带入前后相邻的字节。例如原始区间 `[0x80, 0xff]` 在 Linux 与 macOS 上返回两个码元 `128` 和 `255`，不插入替换字符。
 
-Windows 原生序列是 UTF-16 code unit，分隔符是 `0x005C` 与 `0x002F`。`from_string` 按 UTF-16 编码且拒绝输入中的 U+0000。`from_units` 拒绝 lone surrogate 与 U+0000，失败 `offset` 是 code unit 序号。`from_bytes` 在 Windows 先按严格 UTF-8 解码，失败返回 `UnicodeError` 而不是 `io.Error`。`to_units` 返回 UTF-16 code unit，补充平面的 scalar 保留为高、低代理项对；不追加 NUL 终止符。`to_string` 拒绝 lone surrogate。所有目标的 `to_units` 都返回独立的 `Vec[u16]`，修改结果不改变原值；空值返回空 Vec。
+Windows 原生序列是 UTF-16 code unit，分隔符是 `0x005C` 与 `0x002F`。`from_string` 按 UTF-16 编码且拒绝输入中的 U+0000。`from_units` 拒绝 lone surrogate 与 U+0000，失败 `offset` 是 code unit 序号。`from_bytes` 在 Windows 先按严格 UTF-8 解码，失败返回 `UnicodeError` 而不是 `io.Error`。`to_units` 返回 UTF-16 code unit，补充平面的 scalar 保留为高、低代理项对；不追加 NUL 终止符。即使代理项对跨越转换批次，输出仍保持完整的高、低代理项顺序；尾批只包含实际码元、不补齐。`to_string` 拒绝 lone surrogate。所有目标的 `to_units` 都返回独立的 `Vec[u16]`，修改结果不改变原值；空值返回空 Vec。
 
 传给 Windows 文件系统的 `\\?\C:\…` 与 `\\?\UNC\server\share\…` 扩展长度路径在 UTF-16 边界将 `/` 转为 `\`，保留完整绝对根和 Unicode 内容，不修改原 Path 的文本快照。普通路径保持原分隔符，由 Win32 按普通路径规则解析。因而以 `/文件名` 拼接 `build.out_dir()` 的结果仍可交给 `std.fs`。
 

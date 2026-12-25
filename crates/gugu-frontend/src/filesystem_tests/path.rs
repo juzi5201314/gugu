@@ -1,5 +1,76 @@
 use super::{CompileRequest, Compiler, TargetName, harness::Harness};
 
+fn compile_os_units_batch(target: TargetName) -> super::Compilation {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("../../../../ci/e2e/fixtures/os_units_batch.gg"),
+        target,
+    ));
+    assert!(
+        compiled.is_success()
+            && compiled
+                .diagnostics()
+                .items()
+                .iter()
+                .all(|diagnostic| { diagnostic.severity() != crate::Severity::Warning }),
+        "{target}: {:?}",
+        compiled.diagnostics().items()
+    );
+    compiled
+}
+
+fn check_os_unit_boundaries(target: TargetName) {
+    let compiled = compile_os_units_batch(target);
+    let mut harness = Harness::new(&compiled);
+    let mut memory = vec![0; 2 * 1024 * 1024];
+    assert_eq!(
+        harness.invoke("main.gg", "unit_boundaries", &[], &mut memory),
+        [1],
+        "{target}"
+    );
+}
+
+#[test]
+fn os_units_batch_boundaries_windows() {
+    check_os_unit_boundaries(TargetName::X86_64Windows);
+}
+
+#[test]
+fn os_units_batch_boundaries_linux() {
+    check_os_unit_boundaries(TargetName::X86_64Linux);
+}
+
+#[test]
+fn os_units_batch_boundaries_macos() {
+    check_os_unit_boundaries(TargetName::Aarch64Macos);
+}
+
+#[test]
+fn os_units_batch_windows_reduces_heap_growth() {
+    let compiled = compile_os_units_batch(TargetName::X86_64Windows);
+    let mut harness = Harness::new(&compiled);
+    let mut memory = vec![0; 2 * 1024 * 1024];
+    let text = format!("{}É中😀", "a".repeat(29)).repeat(8);
+    let mut measured = Vec::new();
+    for entry in ["actual_units", "sequential_units"] {
+        harness.reset_for_next_call(&mut memory);
+        assert_eq!(
+            harness.text(super::named(&compiled, entry), &text, &[], &mut memory),
+            [1],
+            "{entry}"
+        );
+        measured.push(harness.heap - 4096);
+    }
+    let [actual, sequential] = measured.as_slice() else {
+        unreachable!()
+    };
+    eprintln!("264 个混合 UTF-16 码元：实际堆增长 {actual} 字节，逐个 push {sequential} 字节");
+    assert!(
+        actual * 2 < *sequential,
+        "264 个混合 UTF-16 码元：实际堆增长 {actual} 字节，逐个 push {sequential} 字节"
+    );
+}
+
 fn check_path_value_trait(ty: &str, interface: &str, expression: &str) {
     let source = format!(
         "use std.path.{{Path, OsString}}\nfn require[T: {interface}](value: &T) {{}}\n\

@@ -1,0 +1,124 @@
+//! 原生码元转换保留顺序、边界与独立结果；不访问文件系统。
+use std.path.{OsString}
+#[cfg(os = "windows")]
+use std.path.{Path}
+#[cfg(os = "windows")]
+use std.text.{Bytes}
+#[cfg(any(os = "linux", os = "macos"))]
+use std.text.{ByteBuffer}
+use std.io.{println}
+use std.test.{assert}
+
+#[cfg(os = "windows")]
+fn expected_unit(index: int) u16 {
+    match index % 33 {
+        29 => 201,
+        30 => 20013,
+        31 => 55357,
+        32 => 56832,
+        _ => 97,
+    }
+}
+
+#[cfg(os = "windows")]
+fn check_mixed(source: &OsString, units: &Vec[u16], text: string) bool {
+    if source.len() != 264 || units.len() != 264 { return false }
+    for index in 0..264 {
+        if units[index] != expected_unit(index) { return false }
+    }
+    units[0] = 42
+    units[31] = 42
+    units[32] = 42
+    units[263] = 42
+    source.to_bytes() == Bytes::from_string(text)
+}
+
+#[cfg(os = "windows")]
+#[used]
+fn actual_units(text: string) bool {
+    let source = Path::from_string(text).as_os()
+    let units = source.to_units()
+    check_mixed(&source, &units, text)
+}
+
+// 与当前逐个 push 的成本比较，预期码元由独立的固定序列给出。
+#[cfg(os = "windows")]
+#[used]
+fn sequential_units(text: string) bool {
+    let source = Path::from_string(text).as_os()
+    let units = Vec[u16]::new()
+    for index in 0..264 { units.push(expected_unit(index)) }
+    check_mixed(&source, &units, text)
+}
+
+#[cfg(os = "windows")]
+#[used]
+fn unit_boundaries() bool {
+    for length in [0, 1, 31, 32, 33, 64, 65] {
+        let spelling = "a".repeat(length)
+        let source = Path::from_string(spelling).as_os()
+        let units = source.to_units()
+        if units.len() != length { return false }
+        for index in 0..length { if units[index] != 97 { return false } }
+        if length != 0 {
+            units[length - 1] = 42
+            if source.to_units()[length - 1] != 97 || source.to_bytes() != Bytes::from_string(spelling) { return false }
+        }
+    }
+    // 高代理项恰好占满首批，低代理项单独落在尾批。
+    let spelling = "a".repeat(31) + "😀"
+    let source = Path::from_string(spelling).as_os()
+    let units = source.to_units()
+    if units.len() != 33 || units[31] != 55357 || units[32] != 56832 { return false }
+    for index in 0..31 { if units[index] != 97 { return false } }
+    units[31] = 42
+    units[32] = 42
+    let fresh = source.to_units()
+    source.to_bytes() == Bytes::from_string(spelling) && fresh[31] == 55357 && fresh[32] == 56832
+}
+
+#[cfg(any(os = "linux", os = "macos"))]
+fn raw_byte(index: int) byte {
+    match index {
+        1 => 128,
+        31 => 47,
+        32 => 240,
+        33 => 159,
+        65 => 0,
+        _ => 255,
+    }
+}
+
+#[cfg(any(os = "linux", os = "macos"))]
+#[used]
+fn unit_boundaries() bool {
+    let data = ByteBuffer::with_capacity(67)
+    for index in 0..67 { data.push(raw_byte(index)) }
+    let raw = data.freeze()
+    for length in [0, 1, 31, 32, 33, 64, 65] {
+        let source = OsString::from_bytes(raw.slice(1..1 + length))
+        let units = source.to_units()
+        if units.len() != length { return false }
+        for index in 0..length { if units[index] != u16(raw_byte(1 + index)) { return false } }
+        if length != 0 {
+            units[length - 1] = 42
+            if source.to_units()[length - 1] != u16(raw_byte(length)) { return false }
+        }
+    }
+    true
+}
+
+#[cfg(os = "windows")]
+fn main() {
+    assert(unit_boundaries())
+    let text = ("a".repeat(29) + "É中😀").repeat(8)
+    assert(actual_units(text))
+    assert(sequential_units(text))
+    println("native unit batches ok")
+}
+
+#[cfg(any(os = "linux", os = "macos"))]
+fn main() {
+    assert(unit_boundaries())
+    println("native unit batches ok")
+}

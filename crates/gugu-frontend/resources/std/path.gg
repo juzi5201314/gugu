@@ -242,18 +242,32 @@ impl OsString {
     pub fn to_units(self: &Self) Vec[u16] {
         let result = Vec[u16]::new()
         let data = unsafe { self.bytes.as_slice() }
+        // 与原生字节转换相同，整批追加固定大小的码元页，避免逐码元复制 Vec 路径。
+        let page: [u16; 32] = [0; 32]
+        let used = 0
         let index = 0
         while index < data.len() {
             let width = encoded_width(data[index])
             let scalar = decode_scalar(data, index, width)
             if scalar >= 65536 {
                 scalar = scalar - 65536
-                result.push(u16(55296 + (scalar >> 10)))
+                page[used] = u16(55296 + (scalar >> 10))
+                used += 1
+                if used == 32 {
+                    result.extend_from_slice(&page)
+                    used = 0
+                }
                 scalar = 56320 + (scalar & 1023)
             }
-            result.push(u16(scalar))
+            page[used] = u16(scalar)
+            used += 1
+            if used == 32 {
+                result.extend_from_slice(&page)
+                used = 0
+            }
             index = index + width
         }
+        if used != 0 { result.extend_from_slice(page[..used]) }
         result
     }
 
