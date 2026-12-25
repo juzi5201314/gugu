@@ -4,6 +4,16 @@ use std.vec.{Vec, VecIter}
 struct State { words: Vec[uint], length: int }
 pub struct BitSet { state: &State }
 pub struct BitSetIter { words: VecIter[uint], word: uint, base: int, bit: int, remaining: int }
+enum WordOp { Union, Intersection, Difference, SymmetricDifference }
+
+// 剩余成员已读完时忽略历史空字，并将缺少的字视为零。
+fn next_word(cursor: &VecIter[uint], remaining: &int) uint {
+    if *remaining == 0 { return 0 }
+    let word = match cursor.next() { Some(word) => word, None => panic("BitSet 位图成员数不一致") }
+    *remaining -= int(word.count_ones())
+    word
+}
+
 impl BitSet {
     pub fn new() Self {
         let state = State { words: Vec[uint]::new(), length: 0 }
@@ -41,6 +51,49 @@ impl BitSet {
             if remaining == 0 { return true }
         }
         true
+    }
+    /// 返回包含任一侧成员的独立新集合。
+    pub fn union_with(self: &Self, other: &Self) Self = self.combine_words(other, WordOp::Union)
+    /// 返回两侧共同成员组成的独立新集合。
+    pub fn intersection(self: &Self, other: &Self) Self = self.combine_words(other, WordOp::Intersection)
+    /// 返回仅本集合含有的成员组成的独立新集合。
+    pub fn difference(self: &Self, other: &Self) Self = self.combine_words(other, WordOp::Difference)
+    /// 返回恰好由一侧含有的成员组成的独立新集合。
+    pub fn symmetric_difference(self: &Self, other: &Self) Self = self.combine_words(other, WordOp::SymmetricDifference)
+
+    fn combine_words(self: &Self, other: &Self, op: WordOp) Self {
+        let left = self.state.words.iter()
+        let right = other.state.words.iter()
+        let left_remaining = self.len()
+        let right_remaining = other.len()
+        let result = Self::new()
+        let index = 0
+        loop {
+            let more = match op {
+                WordOp::Intersection => left_remaining != 0 && right_remaining != 0,
+                WordOp::Difference => left_remaining != 0,
+                _ => left_remaining != 0 || right_remaining != 0,
+            }
+            if !more { break }
+            let a = next_word(&left, &left_remaining)
+            let b = next_word(&right, &right_remaining)
+            let word = match op {
+                WordOp::Union => a | b,
+                WordOp::Intersection => a & b,
+                WordOp::Difference => a & ~b,
+                WordOp::SymmetricDifference => a ^ b,
+            }
+            if word != 0 {
+                let added = int(word.count_ones())
+                if added > 9223372036854775807 - result.state.length { panic("BitSet 长度溢出") }
+                // 只补齐非零结果前的空隙，不保留末尾空字或逐个重插成员。
+                if result.state.words.len() < index { result.state.words.resize(index, 0) }
+                result.state.words.push(word)
+                result.state.length += added
+            }
+            index += 1
+        }
+        result
     }
     pub fn insert(self: &Self, value: int) bool {
         if value < 0 { panic("BitSet 元素必须非负") }

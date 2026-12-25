@@ -1,0 +1,133 @@
+//! 位集按位图字合并，保持输入、返回集合与各自快照的独立身份。
+use std.collections.{BitSet, BitSetIter}
+use std.io.{println}
+use std.test.{assert}
+
+fn matches_order(cursor: &BitSetIter, expected: &[int]) bool {
+    for value in expected { if cursor.next() != Some(value) { return false } }
+    cursor.next().is_none() && cursor.next().is_none()
+}
+
+fn matches_members(set: &BitSet, expected: &[int]) bool {
+    if set.len() != expected.len() || set.is_empty() != (expected.len() == 0) || set.contains(-1) { return false }
+    for value in expected { if !set.contains(value) { return false } }
+    let cursor = set.iter()
+    matches_order(&cursor, expected)
+}
+
+#[used]
+fn sparse_algebra() bool {
+    let left = BitSet::new()
+    let right = BitSet::new()
+    let left_values = [0, 63, 64, 127, 1025]
+    let right_values = [63, 65, 127, 128, 2049]
+    for value in left_values { if !left.insert(value) { return false } }
+    for value in right_values { if !right.insert(value) { return false } }
+    // 高位成员删除后仍可能留下零字，结果只包含当前成员。
+    if !left.insert(4097) || !left.remove(4097) || !right.insert(8193) || !right.remove(8193) { return false }
+    let left_snapshot = left.iter()
+    let right_snapshot = right.iter()
+    let combined = left.union_with(&right)
+    let common = left.intersection(&right)
+    let left_only = left.difference(&right)
+    let right_only = right.difference(&left)
+    let symmetric = left.symmetric_difference(&right)
+    let union_values = [0, 63, 64, 65, 127, 128, 1025, 2049]
+    let common_values = [63, 127]
+    let left_only_values = [0, 64, 1025]
+    let right_only_values = [65, 128, 2049]
+    let symmetric_values = [0, 64, 65, 128, 1025, 2049]
+    if !matches_members(&combined, &union_values) || !matches_members(&common, &common_values) ||
+        !matches_members(&left_only, &left_only_values) || !matches_members(&right_only, &right_only_values) ||
+        !matches_members(&symmetric, &symmetric_values) { return false }
+    let reversed_union = right.union_with(&left)
+    let reversed_common = right.intersection(&left)
+    let reversed_symmetric = right.symmetric_difference(&left)
+    if !matches_members(&reversed_union, &union_values) || !matches_members(&reversed_common, &common_values) ||
+        !matches_members(&reversed_symmetric, &symmetric_values) || combined.contains(4097) || combined.contains(8193) { return false }
+    if !common.is_subset(&left) || !common.is_subset(&right) || !combined.is_superset(&left) || !combined.is_superset(&right) ||
+        !left_only.is_disjoint(&right) || !right_only.is_disjoint(&left) || !common.is_disjoint(&symmetric) ||
+        combined.len() != common.len() + symmetric.len() { return false }
+    if !matches_members(&left, &left_values) || !matches_members(&right, &right_values) { return false }
+    let union_snapshot = combined.iter()
+    let common_snapshot = common.iter()
+    let alias = combined
+    if !alias.remove(63) || !alias.insert(4097) || combined.contains(63) || !combined.contains(4097) ||
+        !left.contains(63) || !right.contains(63) || !common.contains(63) || left.contains(4097) || right.contains(4097) { return false }
+    if !left.remove(0) || !left.insert(5) { return false }
+    right.clear()
+    common.clear()
+    !combined.contains(5) && combined.contains(2049) && symmetric.contains(2049) && left_only.contains(0) &&
+        matches_order(&left_snapshot, &left_values) && matches_order(&right_snapshot, &right_values) &&
+        matches_order(&union_snapshot, &union_values) && matches_order(&common_snapshot, &common_values) &&
+        matches_members(&reversed_union, &union_values) && matches_members(&reversed_common, &common_values)
+}
+
+#[used]
+fn empty_and_self() bool {
+    let populated = BitSet::new()
+    let original = [0, 64, 129]
+    for value in original { if !populated.insert(value) { return false } }
+    let empty = BitSet::new()
+    if !empty.insert(4097) || !empty.remove(4097) { return false }
+    let values = populated.union_with(&empty)
+    let copy = empty.union_with(&populated)
+    let self_union = populated.union_with(&populated)
+    let self_common = populated.intersection(&populated)
+    let left_difference = populated.difference(&empty)
+    let symmetric = empty.symmetric_difference(&populated)
+    let right_symmetric = populated.symmetric_difference(&empty)
+    if !matches_members(&values, &original) || !matches_members(&copy, &original) || !matches_members(&self_union, &original) ||
+        !matches_members(&self_common, &original) || !matches_members(&left_difference, &original) ||
+        !matches_members(&symmetric, &original) || !matches_members(&right_symmetric, &original) { return false }
+    let none = populated.difference(&populated)
+    let self_xor = populated.symmetric_difference(&populated)
+    let no_common = populated.intersection(&empty)
+    let reversed_no_common = empty.intersection(&populated)
+    let right_difference = empty.difference(&populated)
+    let both_empty = empty.union_with(&empty)
+    let empty_values: [int; 0] = []
+    if !matches_members(&none, &empty_values) || !matches_members(&self_xor, &empty_values) || !matches_members(&no_common, &empty_values) ||
+        !matches_members(&reversed_no_common, &empty_values) || !matches_members(&right_difference, &empty_values) ||
+        !matches_members(&both_empty, &empty_values) || !empty.difference(&empty).is_empty() || !empty.symmetric_difference(&empty).is_empty() { return false }
+    if !none.insert(7) || !self_xor.insert(8) || !no_common.insert(9) || !both_empty.insert(10) || !empty.is_empty() ||
+        populated.contains(7) || none.contains(8) || self_xor.contains(7) || no_common.contains(10) || !right_difference.is_empty() { return false }
+    self_union.clear()
+    if !self_common.remove(64) || !values.insert(5) || !copy.remove(129) { return false }
+    matches_members(&populated, &original) && matches_members(&symmetric, &original) && matches_members(&left_difference, &original) &&
+        self_union.is_empty() && self_common.len() == 2 && values.contains(5) && !copy.contains(5) && copy.len() == 2 && empty.is_empty()
+}
+
+fn dense_expected(set: &BitSet, operation: int, count: int) bool {
+    if set.len() != count || set.contains(130) || set.contains(-1) { return false }
+    let cursor = set.iter()
+    for value in 0..130 {
+        let a = value < 96
+        let b = value >= 64
+        let present = match operation { 0 => a || b, 1 => a && b, 2 => a && !b, _ => a != b }
+        if set.contains(value) != present { return false }
+        if present && cursor.next() != Some(value) { return false }
+    }
+    cursor.next().is_none() && cursor.next().is_none()
+}
+
+#[used]
+fn dense_algebra() bool {
+    let left = BitSet::new()
+    let right = BitSet::new()
+    for value in 0..96 { _ = left.insert(value) }
+    for value in 64..130 { _ = right.insert(value) }
+    let combined = left.union_with(&right)
+    let common = left.intersection(&right)
+    let difference = left.difference(&right)
+    let symmetric = left.symmetric_difference(&right)
+    dense_expected(&combined, 0, 130) && dense_expected(&common, 1, 32) && dense_expected(&difference, 2, 64) &&
+        dense_expected(&symmetric, 3, 98) && left.len() == 96 && right.len() == 66 && left.contains(95) && right.contains(129)
+}
+
+fn main() {
+    assert(sparse_algebra())
+    assert(empty_and_self())
+    assert(dense_algebra())
+    println("bitset algebra ok")
+}
