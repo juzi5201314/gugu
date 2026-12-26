@@ -3,6 +3,8 @@ use super::{
     harness::{Harness, word},
 };
 
+#[path = "sequence_collections/bitset_clone_empty_pack.rs"]
+mod bitset_clone_empty_pack;
 #[path = "sequence_collections/bitset_traits.rs"]
 mod bitset_traits;
 #[path = "sequence_collections/deque_clone_pack.rs"]

@@ -1,0 +1,51 @@
+//! 逻辑空位集不复制历史空字，克隆仍具有独立集合身份。
+use std.collections.{BitSet}
+use std.io.{println}
+use std.test.{assert}
+
+fn empty_at(source: &BitSet, key: int) bool {
+    if source.len() != 0 || !source.is_empty() || source.contains(key) || source.contains(-1) { return false }
+    let cursor = source.iter()
+    cursor.next().is_none() && cursor.next().is_none()
+}
+
+#[used]
+fn allocation_case(mode: int, key: int) bool {
+    let source = BitSet::new()
+    if !source.insert(key) || !source.remove(key) || !empty_at(&source, key) { return false }
+    if mode == 2 { return true }
+    let copied = if mode == 0 { source.clone() } else { BitSet::new() }
+    empty_at(&copied, key) && empty_at(&source, key)
+}
+
+#[used]
+fn snapshot_clone() bool {
+    let source = BitSet::new()
+    if !source.insert(63) || !source.insert(4096) { return false }
+    let alias = source
+    let old = source.iter()
+    if !source.remove(63) || !alias.remove(4096) || !empty_at(&source, 4096) { return false }
+    let empty = alias.iter()
+    let first = source.clone()
+    let second = alias.clone()
+    if !empty_at(&first, 4096) || !empty_at(&second, 4096) { return false }
+    if !alias.insert(4096) || !first.insert(64) || !second.insert(7) { return false }
+    if source.len() != 1 || !source.contains(4096) || source.contains(63) || source.contains(64) || source.contains(7) { return false }
+    if first.len() != 1 || !first.contains(64) || first.contains(4096) || first.contains(7) { return false }
+    if second.len() != 1 || !second.contains(7) || second.contains(4096) || second.contains(64) { return false }
+    if old.next() != Some(63) || old.next() != Some(4096) || old.next().is_some() || empty.next().is_some() { return false }
+    source.clear()
+    if !empty_at(&alias, 4096) || !first.contains(64) || !second.contains(7) { return false }
+    first.clear()
+    if !empty_at(&first, 64) || !second.contains(7) || !alias.is_empty() { return false }
+    second.remove(7) && second.is_empty()
+}
+
+fn main() {
+    assert(allocation_case(0, 4096))
+    assert(allocation_case(0, 16384))
+    assert(allocation_case(1, 4096))
+    assert(allocation_case(1, 16384))
+    assert(snapshot_clone())
+    println("bitset empty clone pages ok")
+}

@@ -198,6 +198,7 @@ def main():
             ("iter_source_cursors", 0),
             ("repeat_n", 0),
             ("bitset_traits", 0),
+            ("bitset_clone_empty_pack", 0),
             ("bitset_algebra", 0),
             ("memory_slots", 0),
             ("bytes_reader", 0),

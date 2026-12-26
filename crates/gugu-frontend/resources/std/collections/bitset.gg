@@ -132,6 +132,8 @@ impl Default for BitSet {
 }
 impl Clone for BitSet {
     fn clone(self: &Self) Self {
+        // 空位集无需复制已删除高键留下的历史空字。
+        if self.is_empty() { return Self::new() }
         // 克隆位图而不是逐项重插，新的状态和 Vec 都具有独立集合身份。
         let length = self.state.length
         let words = self.state.words.clone()
