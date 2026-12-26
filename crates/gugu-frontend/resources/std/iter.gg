@@ -6,11 +6,20 @@ pub struct Empty[T] {}
 /// 至多产生一个元素的迭代游标。
 pub struct Once[T] { pending: Option[T] }
 
+/// 有限重复同一个普通值的游标。
+pub struct RepeatN[T] { value: T, remaining: int }
+
 /// 创建一个空迭代器。
 pub fn empty[T]() Empty[T] = Empty[T] {}
 
 /// 创建一个恰好产生 value 一次的迭代器。
 pub fn once[T](value: T) Once[T] = Once[T] { pending: Some(value) }
+
+/// 创建恰好产生 value 共 count 次的迭代器；负计数立即 panic。
+pub fn repeat_n[T](value: T, count: int) RepeatN[T] {
+    if count < 0 { panic("negative repeat count") }
+    RepeatN[T] { value: value, remaining: count }
+}
 
 impl[T] Empty[T] {
     pub fn len(self: &Self) int = 0
@@ -23,6 +32,16 @@ impl[T] Once[T] {
     pub fn len(self: &Self) int = if self.pending.is_some() { 1 } else { 0 }
     pub fn is_empty(self: &Self) bool = self.pending.is_none()
     pub fn get(self: &Self, offset: int) Option[T] = if offset == 0 { self.pending } else { None }
+    pub fn next_back(self: &Self) Option[T] = self.next()
+}
+
+impl[T] RepeatN[T] {
+    pub fn len(self: &Self) int = self.remaining
+    pub fn is_empty(self: &Self) bool = self.remaining == 0
+    pub fn get(self: &Self, offset: int) Option[T] {
+        if offset < 0 || offset >= self.remaining { return None }
+        Some(self.value)
+    }
     pub fn next_back(self: &Self) Option[T] = self.next()
 }
 
@@ -47,6 +66,20 @@ impl[T] IntoIter for Once[T] {
     type Item = T
     type Iter = Once[T]
     fn into_iter(self: Self) Once[T] = self
+}
+
+impl[T] Iter for RepeatN[T] {
+    type Item = T
+    fn next(self: &Self) Option[T] {
+        if self.remaining == 0 { return None }
+        self.remaining -= 1
+        Some(self.value)
+    }
+}
+impl[T] IntoIter for RepeatN[T] {
+    type Item = T
+    type Iter = RepeatN[T]
+    fn into_iter(self: Self) RepeatN[T] = self
 }
 
 impl[T] IntoIter for Option[T] {

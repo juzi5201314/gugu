@@ -92,6 +92,8 @@ trait Iter {
 
 `Empty[T]` 与 `Once[T]` 还提供固有的 `len() -> int`、`is_empty() -> bool`、`get(offset: int) -> Option[T]` 与 `next_back() -> Option[T]`。长度是未读项数（0 或 1）；非空时仅下标 0 返回该项的语义副本，其它下标（包括负数）返回 `None`。长度和查询不消耗任何项，也不调用元素的 `Clone`；任一端成功消费后长度为 0，查询和两端读取均不再产生元素。这些是具体游标的固有方法，不改变 `Iter` 的接口。
 
+`std.iter.repeat_n(value, count)` 创建有限的 `RepeatN[T]` 源，恰好产生 `count` 个 `value` 的普通语义副本，不要求 `T: Clone` 或 `T: Default`。负计数在构造时 panic；零次重复仍按正常函数调用规则求值 `value`，但不产生元素。构造与 `len`、`is_empty`、`get`、`next`、`next_back` 均相对于计数为 O(1)，不创建随计数增长的集合。长度为未读项数；`get(offset)` 只在 `0 <= offset < len()` 时返回 `Some(value)`，不消费元素。任一端成功读取只减少一次共享的剩余计数，耗尽后持续返回 `None`。普通复制（包括 `into_iter()`）从复制时的位置独立推进，借用同一游标共享位置；载荷内部的共享身份遵循普通传值规则。如果载荷自身为 `None`，实际元素仍为 `Some(None)`。`RepeatN[T]` 实现 `Iter` 与 `IntoIter`，可直接使用 `IterExt` 适配器；不改变通用迭代接口。
+
 `Option[T]` 实现 `IntoIter` 而不是 `Iter`；`into_iter()` 和固有的 `iter()` 均复用 `Once[T]` 游标，保存当前外层可选值的语义副本。`None` 立即耗尽，`Some(value)` 只产生一次 `value`；复制游标各自推进，原 Option 槽不会因为直接 `for` 遍历而被清空。`Some(None)` 仍产生一个实际元素。可在所得游标上使用 `IterExt`，不要求载荷实现额外接口。
 
 `Result[T, E]` 也实现 `IntoIter` 而不是 `Iter`。通过 `into_iter()`、`iter()` 或直接 `for` 显式遍历时，复用 `Once[T]` 保存 `ok()` 得到的可选成功值，`Ok(value)` 至多产生一次该值，`Err(error)` 立即耗尽；`Ok(None)` 仍为实际元素。此操作不传播错误、不修改原 Result 槽，也不要求成功值或错误载荷实现额外接口。

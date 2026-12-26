@@ -7,6 +7,8 @@ use super::{
 mod bitset_traits;
 #[path = "sequence_collections/iter_source_cursors.rs"]
 mod iter_source_cursors;
+#[path = "sequence_collections/repeat_n.rs"]
+mod repeat_n;
 #[path = "sequence_collections/smallvec_pack.rs"]
 mod smallvec_pack;
 #[path = "sequence_collections/vec_pack.rs"]

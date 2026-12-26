@@ -855,7 +855,7 @@ Set 的 `insert` 只在新增元素时返回 true，`remove` 只在实际删除�
 
 `VecIter[T]` 和 `DequeIter[T]` 上的 `len() -> int` 与 `is_empty() -> bool` 只看未读区间，不遍历元素。`get(offset: int) -> Option[T]` 以这个区间的头为 0，按 `next()` 的顺序读取；负数和越界偏移返回 `None`。查询不移动任何一端，也不读取原集合后来写入的元素。`next()` 和 `next_back()` 都会缩小未读区间，复制游标会同时保留两端位置。
 
-`std.iter.Empty[T]` 和 `std.iter.Once[T]` 提供相同的固有游标查询与双向消费方法，未读区间至多一项；Option 与 Result 返回的 Once 游标也遵循这一契约，详见[迭代接口](traits.md)。
+`std.iter.Empty[T]` 和 `std.iter.Once[T]` 提供相同的固有游标查询与双向消费方法，未读区间至多一项；Option 与 Result 返回的 Once 游标也遵循这一契约，详见[迭代接口](traits.md)。 `std.iter.RepeatN[T]` 由 `repeat_n(value, count)` 构造，保留一个载荷及剩余计数，不需要提前构建集合或调用载荷的 Clone；支持同样的游标查询、双向消费和普通复制语义。
 
 `Vec`、`SmallVec` 和 `Deque` 提供 `partition_point(predicate) -> int`，谓词对一个元素返回 `bool`。输入须先满足谓词、后不满足；结果是满足谓词的前缀长度，也就是首个不满足项的下标，全部满足时为 `len()`。空区间返回 0，不调用谓词。谓词的结果不构成这样的分区时，结果不保证是分界位置。
 
