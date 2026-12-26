@@ -429,7 +429,7 @@ fn ends_with(self: &Self, suffix: Bytes) bool
 fn strip_prefix(self: &Self, prefix: Bytes) Option[Bytes]
 fn strip_suffix(self: &Self, suffix: Bytes) Option[Bytes]
 fn copy_to(self: &Self, destination: &[byte]) int
-fn iter(self: &Self) impl IntoIter
+fn iter(self: &Self) BytesIter
 fn thaw(self: &Self) ByteBuffer
 ```
 
@@ -456,6 +456,8 @@ fn thaw(self: &Self) ByteBuffer
 `Bytes.repeat(count)` 只重复当前视图区间，不解释或修改原始字节。0 次得到空视图，1 次保留原视图。负数次数或结果长度超出 `int` 范围时 panic。
 
 `slice(range)` 返回共享同一不可变 backing 的半开区间快照，区间相对于当前 Bytes，嵌套 slice 仍不复制 byte。必须满足 `0 <= range.start <= range.end <= len()`，否则 panic；空区间合法，byte 边界不要求对齐 UTF-8 字符。`iter()` 返回按索引顺序复制 byte 的迭代器，实现 `Iter[Item = byte]` 和 `IntoIter`，迭代器保留创建时快照，耗尽后的 `next()` 始终返回 `None`。
+
+`BytesIter` 提供固有的 `len() -> int`、`is_empty() -> bool` 和 `get(offset: int) -> Option[byte]`。长度只计算两端之间尚未读取的字节数；`get(offset)` 相对于未读区间的头（下一次 `next()` 的位置）取值，负数或越界偏移返回 `None`。三个查询均为 O(1)，不移动任一端，不解码 UTF-8 或复制 backing。`next()` 与 `next_back()` 缩小同一未读区间，复制游标（包括 `into_iter()`）保留复制时的未读区间并独立推进，借用同一游标槽则共享消费进度。耗尽后长度为零，两端读取和查询均不再产生元素。这与 `Bytes.get(index)` 对原字节视图的查询不同，后者的负下标仍然 panic。
 
 `Bytes` 本身也实现 `IntoIter`，`Item` 为 `byte`。`for b in data` 与 `for b in data.iter()` 均按当前区间从头读取，每次转换创建独立游标，不解码 UTF-8。循环中给原变量重新赋值，不会更换正在遍历的区间。
 

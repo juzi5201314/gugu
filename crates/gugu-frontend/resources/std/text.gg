@@ -650,6 +650,15 @@ pub struct BytesIter {
 }
 
 impl BytesIter {
+    /// 当前快照中尚未从两端取出的字节数。
+    pub fn len(self: &Self) int = self.data.len() - self.offset
+    pub fn is_empty(self: &Self) bool = self.offset == self.data.len()
+    /// 相对于下一次 next 的位置读取原始字节，不移动任一端。
+    pub fn get(self: &Self, offset: int) Option[byte] {
+        if offset < 0 || offset >= self.len() { return None }
+        Some(self.data[self.offset + offset])
+    }
+
     /// 从尚未读取的末尾取一个原始字节，不做 UTF-8 解码。
     pub fn next_back(self: &Self) Option[byte] {
         let end = self.data.len()

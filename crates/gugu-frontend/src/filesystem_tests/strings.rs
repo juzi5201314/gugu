@@ -848,3 +848,82 @@ fn main() {
     assert_eq!(run_case(&compiled, "copy_isolation"), "gu 0 4\n");
     assert_eq!(run_case(&compiled, "edits_at_end"), "aé! []\n! aé\nabc\n");
 }
+
+fn check_bytes_iter_query(method: &str, ty: &str) {
+    let source = format!(
+        "use std.text.{{Bytes, BytesIter}}\nfn main() {{ let cursor: BytesIter = Bytes::new().iter(); let result: {ty} = cursor.{method}; _ = result }}"
+    );
+    let compiled = Compiler::shared().compile_sema_for_test(CompileRequest::single_file(
+        "main.gg",
+        source,
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        compiled.is_success(),
+        "{method}: {:?}",
+        compiled.diagnostics().items()
+    );
+}
+
+#[test]
+fn bytes_iter_len_is_public() {
+    check_bytes_iter_query("len()", "int");
+}
+
+#[test]
+fn bytes_iter_is_empty_is_public() {
+    check_bytes_iter_query("is_empty()", "bool");
+}
+
+#[test]
+fn bytes_iter_get_is_public() {
+    check_bytes_iter_query("get(0)", "Option[byte]");
+}
+
+fn check_bytes_iter_queries(target: TargetName) {
+    let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "main.gg",
+        include_str!("../../../../ci/e2e/fixtures/bytes_iter_queries.gg"),
+        target,
+    ));
+    assert!(
+        compiled.is_success()
+            && compiled
+                .diagnostics()
+                .items()
+                .iter()
+                .all(|diagnostic| diagnostic.severity() != crate::Severity::Warning),
+        "{target}: {:?}",
+        compiled.diagnostics().items()
+    );
+    let mut harness = Harness::new(&compiled);
+    let mut memory = vec![0; 262144];
+    for entry in ["remaining_range", "empty_and_single"] {
+        harness.reset_for_next_call(&mut memory);
+        assert_eq!(
+            harness.invoke("main.gg", entry, &[], &mut memory),
+            [1],
+            "{target}: {entry}"
+        );
+    }
+    harness.reset_for_next_call(&mut memory);
+    let error = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        harness.invoke("main.gg", "negative_raw_get", &[], &mut memory);
+    }))
+    .expect_err("Bytes 本身的负下标仍须 panic");
+    let message = error.downcast_ref::<String>().expect("运行时 panic 诊断");
+    assert!(
+        message.contains("Runtime(Panic): negative byte index"),
+        "{target}: {message}"
+    );
+}
+
+#[test]
+fn bytes_iter_queries_x64() {
+    check_bytes_iter_queries(TargetName::X86_64Linux);
+}
+
+#[test]
+fn bytes_iter_queries_a64() {
+    check_bytes_iter_queries(TargetName::Aarch64Linux);
+}

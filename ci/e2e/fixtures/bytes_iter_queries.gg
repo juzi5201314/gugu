@@ -1,0 +1,74 @@
+//! 对不可变字节快照的剩余区间作非消费查询，并交替从两端读取。
+use std.text.{Bytes, BytesIter}
+use std.io.{println}
+use std.panic.{catch}
+use std.test.{assert}
+
+#[used]
+fn remaining_range() bool {
+    let raw: [byte; 8] = [88, 99, 0, 255, 65, 66, 77, 89]
+    let source = Bytes::copy_from(&raw)
+    let view = source.slice(1..7).slice(1..5)
+    let cursor: BytesIter = view.iter()
+    let alias = &cursor
+    if cursor.len() != 4 || cursor.is_empty() || alias.get(0) != Some(byte(0)) ||
+        cursor.get(3) != Some(byte(66)) || cursor.get(1) != Some(byte(255)) { return false }
+    for offset in [-9223372036854775807 - 1, -1, 4, 9223372036854775807] {
+        if cursor.get(offset).is_some() { return false }
+    }
+    if cursor.len() != 4 || cursor.next() != Some(byte(0)) || alias.len() != 3 ||
+        alias.get(0) != Some(byte(255)) || alias.get(2) != Some(byte(66)) { return false }
+    if alias.next_back() != Some(byte(66)) || cursor.len() != 2 ||
+        cursor.get(0) != Some(byte(255)) || cursor.get(1) != Some(byte(65)) ||
+        cursor.get(2).is_some() || cursor.get(9223372036854775807).is_some() { return false }
+    let copy = cursor
+    let direct = cursor.into_iter()
+    let thawed = view.thaw()
+    thawed.set(1, byte(42))
+    raw[3] = byte(7)
+    view = Bytes::new()
+    if alias.next() != Some(byte(255)) || cursor.len() != 1 ||
+        cursor.get(0) != Some(byte(65)) || cursor.get(1).is_some() ||
+        copy.len() != 2 || direct.len() != 2 { return false }
+    let total = 0
+    for item in direct { total += int(item) }
+    if total != 320 || direct.len() != 2 || copy.get(0) != Some(byte(255)) ||
+        copy.next_back() != Some(byte(65)) || copy.len() != 1 ||
+        copy.get(0) != Some(byte(255)) || copy.get(1).is_some() { return false }
+    if cursor.next_back() != Some(byte(65)) || !cursor.is_empty() || cursor.len() != 0 ||
+        cursor.get(0).is_some() || cursor.next().is_some() || alias.next_back().is_some() { return false }
+    let exhausted = cursor
+    copy.next() == Some(byte(255)) && copy.is_empty() && copy.get(0).is_none() &&
+        exhausted.is_empty() && exhausted.next_back().is_none() && exhausted.next().is_none() &&
+        source.get(3) == Some(byte(255)) && view.is_empty() && thawed.get(1) == Some(byte(42))
+}
+
+#[used]
+fn empty_and_single() bool {
+    let empty = Bytes::from_string("x").slice(1..1).iter()
+    let copy = empty
+    if empty.len() != 0 || !empty.is_empty() || copy.get(-1).is_some() ||
+        empty.get(0).is_some() || empty.get(9223372036854775807).is_some() ||
+        empty.next().is_some() || copy.next_back().is_some() { return false }
+    let raw: [byte; 1] = [255]
+    let front = Bytes::copy_from(&raw).iter()
+    let back = front
+    if front.len() != 1 || front.is_empty() || front.get(0) != Some(byte(255)) ||
+        front.get(-9223372036854775807 - 1).is_some() || front.get(1).is_some() { return false }
+    front.next() == Some(byte(255)) && front.len() == 0 && front.next_back().is_none() &&
+        back.len() == 1 && back.next_back() == Some(byte(255)) && back.is_empty() &&
+        back.get(0).is_none() && back.next().is_none() && back.next_back().is_none()
+}
+
+#[used]
+fn negative_raw_get() { _ = Bytes::new().get(-1) }
+
+fn main() {
+    assert(remaining_range())
+    assert(empty_and_single())
+    match catch(negative_raw_get) {
+        Err(failure) => assert(failure.message == "negative byte index"),
+        Ok(_) => panic("negative Bytes index accepted"),
+    }
+    println("bytes iter queries ok")
+}
