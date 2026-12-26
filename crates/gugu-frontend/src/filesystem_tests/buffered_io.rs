@@ -192,3 +192,59 @@ fn bytes_reader_values_x64() {
 fn bytes_reader_values_a64() {
     check_bytes_reader(TargetName::Aarch64Linux);
 }
+
+#[test]
+fn bytes_reader_default_is_public() {
+    check_bytes_reader_api(
+        "fn main() { let reader: BytesReader = BytesReader::default(); _ = reader.position() }",
+    );
+}
+
+#[test]
+fn bytes_reader_implements_default() {
+    check_bytes_reader_api(
+        "use std.mem.{take}\nfn fresh[T: Default]() T = T::default()\nfn main() { let reader = fresh::[BytesReader](); let slots: [BytesReader; 2] = Default::default(); _ = take(&reader); _ = slots }",
+    );
+}
+
+#[test]
+fn bytes_reader_clone_is_public() {
+    check_bytes_reader_api(
+        "fn main() { let reader = BytesReader::new(Bytes::new()); let copied: BytesReader = reader.clone(); _ = copied.position() }",
+    );
+}
+
+#[test]
+fn bytes_reader_implements_clone() {
+    check_bytes_reader_api(
+        "fn duplicate[T: Clone](value: &T) T = value.clone()\nfn main() { let reader = BytesReader::new(Bytes::new()); let copied: BytesReader = duplicate(&reader); _ = copied }",
+    );
+}
+
+fn check_bytes_reader_value_traits(target: TargetName) {
+    let compiled = check_source(
+        target,
+        include_str!("../../../../ci/e2e/fixtures/bytes_reader_value_traits.gg"),
+        &["defaults_and_take", "clone_cursor", "aggregate_clone"],
+        &[],
+    );
+    assert!(
+        compiled
+            .diagnostics()
+            .items()
+            .iter()
+            .all(|diagnostic| diagnostic.severity() != crate::Severity::Warning),
+        "{target}: {:?}",
+        compiled.diagnostics().items()
+    );
+}
+
+#[test]
+fn bytes_reader_value_traits_x64() {
+    check_bytes_reader_value_traits(TargetName::X86_64Linux);
+}
+
+#[test]
+fn bytes_reader_value_traits_a64() {
+    check_bytes_reader_value_traits(TargetName::Aarch64Linux);
+}

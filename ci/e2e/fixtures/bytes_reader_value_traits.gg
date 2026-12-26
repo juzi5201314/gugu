@@ -1,0 +1,95 @@
+//! BytesReader 的默认值和显式克隆保留不可变快照上的值游标语义。
+use std.io as io
+use std.io.{BytesReader, BufRead, println}
+use std.mem.{take}
+use std.text.{Bytes, ByteBuffer}
+use std.test.{assert}
+
+fn fresh[T: Default]() T = T::default()
+fn duplicate[T: Clone](value: &T) T = value.clone()
+fn reset[T: Default](slot: &T) T = take(slot)
+
+fn ok[T](result: Result[T, io.Error]) T {
+    match result { Ok(value) => value, Err(_) => panic("unexpected in-memory read error") }
+}
+
+fn blank(reader: &BytesReader) bool {
+    let destination: [byte; 2] = [7; 2]
+    let output = Bytes::from_string("!").thaw()
+    reader.consume(0)
+    reader.position() == 0 && ok(reader.fill()).is_empty() &&
+        ok(reader.read(&destination)) == 0 && destination == [byte(7), byte(7)] &&
+        ok(reader.read_buffer(&output, 2)) == 0 && output.freeze() == Bytes::from_string("!") &&
+        reader.position() == 0 && ok(reader.fill()).is_empty()
+}
+
+#[used]
+fn defaults_and_take() bool {
+    let generic = fresh::[BytesReader]()
+    let direct = BytesReader::default()
+    let slots: [BytesReader; 2] = Default::default()
+    if !blank(&generic) || !blank(&direct) || !blank(&slots[0]) || !blank(&slots[1]) { return false }
+
+    slots[0] = BytesReader::new(Bytes::from_string("abc"))
+    let alias = &slots[0]
+    alias.consume(1)
+    let old_tail = ok(alias.fill())
+    let saved = reset(alias)
+    if saved.position() != 1 || ok(saved.fill()) != old_tail || old_tail != Bytes::from_string("bc") ||
+        !blank(alias) || !blank(&slots[1]) || !blank(&generic) || !blank(&direct) { return false }
+    let destination: [byte; 2] = [0; 2]
+    ok(saved.read(&destination)) == 2 && destination == [byte(98), byte(99)] &&
+        saved.position() == 3 && old_tail == Bytes::from_string("bc") && blank(alias)
+}
+
+#[used]
+fn clone_cursor() bool {
+    let raw: [byte; 6] = [99, 0, 255, 65, 66, 100]
+    let source = Bytes::copy_from(&raw).slice(1..5)
+    let reader = BytesReader::new(source)
+    reader.consume(1)
+    let tail = ok(reader.fill())
+    let copy = duplicate(&reader)
+    let explicit = reader.clone()
+    let ordinary = reader
+    if copy.position() != 1 || explicit.position() != 1 || ordinary.position() != 1 ||
+        ok(copy.fill()) != tail || ok(explicit.fill()) != tail || ok(ordinary.fill()) != tail { return false }
+
+    let thawed = source.thaw()
+    thawed.set(1, byte(42))
+    raw[2] = byte(42)
+    let alias = &reader
+    alias.consume(1)
+    let destination: [byte; 3] = [7; 3]
+    if ok(copy.read(destination[..2])) != 2 || destination != [byte(255), byte(65), byte(7)] ||
+        copy.position() != 3 || reader.position() != 2 || explicit.position() != 1 ||
+        ordinary.position() != 1 || ok(reader.fill()) != source.slice(2..4) { return false }
+    let output = ByteBuffer::new()
+    if ok(explicit.read_buffer(&output, 8)) != 3 || output.freeze() != tail || explicit.position() != 4 ||
+        !ok(explicit.fill()).is_empty() { return false }
+    let exhausted = explicit.clone()
+    if exhausted.position() != 4 || !ok(exhausted.fill()).is_empty() ||
+        ok(exhausted.read(&destination)) != 0 || exhausted.position() != 4 { return false }
+    reader.position() == 2 && copy.position() == 3 && ordinary.position() == 1 &&
+        ok(ordinary.fill()) == tail && source.get(1) == Some(byte(255)) &&
+        tail == source.slice(1..4) && thawed.get(1) == Some(byte(42))
+}
+
+#[used]
+fn aggregate_clone() bool {
+    let readers: [BytesReader; 2] = [BytesReader::new(Bytes::from_string("abc")), BytesReader::default()]
+    readers[0].consume(1)
+    let copied = readers.clone()
+    if copied[0].position() != 1 || !blank(&copied[1]) || !blank(&readers[1]) { return false }
+    copied[0].consume(1)
+    readers[0].position() == 1 && copied[0].position() == 2 &&
+        ok(readers[0].fill()) == Bytes::from_string("bc") &&
+        ok(copied[0].fill()) == Bytes::from_string("c")
+}
+
+fn main() {
+    assert(defaults_and_take())
+    assert(clone_cursor())
+    assert(aggregate_clone())
+    println("bytes reader value traits ok")
+}

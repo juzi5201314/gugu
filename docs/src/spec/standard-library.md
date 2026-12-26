@@ -1048,6 +1048,8 @@ fn Buffered.read(self: &Self, destination: &[byte]) Result[int, Error]
 
 `std.io.BytesReader::new(source: Bytes)` 创建只读字节快照上的值游标，初始 `position()` 为 0。它实现 `Read` 与 `BufRead`，不实现 `Write` 或 `Seek`，也不加入 Prelude。位置按源 Bytes 当前区间内的字节计数，不要求 UTF-8。`fill()` 返回当前位置起的只读后缀视图，不复制底层字节、不改变位置；`consume(count)` 推进位置，负数或超过剩余字节数在修改位置之前 panic。重复读取到末端或填充已耗尽的游标分别返回 0 或空 Bytes。普通值复制产生独立游标位置，对同一游标槽的引用则观察同一位置。源 Bytes 与已返回的后缀视图在进一步读取或消费后仍不变；对源快照 thaw 后的 ByteBuffer 写入也不影响它们。
 
+`BytesReader` 还实现 `Default` 与 `Clone`。`BytesReader::default()` 等价于 `BytesReader::new(Bytes::new())`，位置为 0；默认数组的每个元素都是独立的空游标，`std.mem.take(&reader)` 返回原游标并把该槽重置为空游标。`clone()` 等价于普通值复制，保留同一不可变源 Bytes 区间与精确的当前位置（包括耗尽时的末端位置），不复制底层字节、不解码文本，也不共享游标槽；从任一副本读取或消费不改变另一副本的位置。对同一槽的引用仍观察同一位置。
+
 `BytesReader.read` 写入目标切片前缀，`read_buffer` 直接追加到 ByteBuffer 尾部，不创建中间字节缓冲；返回实际读到的数量并按此推进位置。负 limit panic，空目标或零 limit 立即成功返回 0，不推进位置、不检查取消。非空目标或正 limit 的取消变体在读取前检查 token，即使已到末端，已取消时也返回 `Cancelled`，不修改位置或目标；通过检查后成功的本次读取不会因稍后取消而回滚。这些操作不访问外部资源，不挂起，直接适用于上述 I/O 组合函数。
 
 `Read.read` 成功返回写入 destination 的 byte 数；返回 0 表示 EOF，不能用 EOF error 同时返回部分数据。`read_buffer` 向 ByteBuffer 末尾直接追加至多 limit byte，负 limit panic，并允许实现写入 unique spare capacity；返回 0 同样表示 EOF。`Write.write` 可以成功写入短于 source 的前缀，返回 0 且 source 非空是 WriteZero。已经传输的 byte 不因后续错误回滚。取消发生在操作线性化完成前时返回 `Cancelled`；已经提交给对端或文件系统的 byte 仍然生效。

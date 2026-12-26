@@ -200,6 +200,7 @@ def main():
             ("bitset_algebra", 0),
             ("memory_slots", 0),
             ("bytes_reader", 0),
+            ("bytes_reader_value_traits", 0),
             ("text_value_traits", 0),
             ("hash_batch", 0),
             ("hash_projected_cursors", 0),

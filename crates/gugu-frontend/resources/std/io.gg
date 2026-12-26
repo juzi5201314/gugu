@@ -116,6 +116,14 @@ impl BytesReader {
     }
 }
 
+impl Default for BytesReader {
+    fn default() Self = Self::new(Bytes::new())
+}
+
+impl Clone for BytesReader {
+    fn clone(self: &Self) Self = *self
+}
+
 impl BufRead for BytesReader {
     fn fill(self: &Self) Result[Bytes, Error] = Ok(self.unread())
     fn consume(self: &Self, count: int) { self.consume_inner(count) }
