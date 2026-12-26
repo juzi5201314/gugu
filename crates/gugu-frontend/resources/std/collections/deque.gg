@@ -239,10 +239,12 @@ impl[T] Default for Deque[T] {
 }
 impl[T: Clone] Clone for Deque[T] {
     fn clone(self: &Self) Self {
-        // 两半都在首次调用元素的 clone 前封存；仍按队首到队尾克隆。
+        // 两半都在首次调用元素的 clone 前封存；按确定长度直接构造最终页。
         let source = self.iter()
-        let copy = source.map(fn(value: T) T = value.clone()).collect()
-        Self::with_back(copy)
+        Self::from_fn(source.len(), fn(_index: int) T {
+            let Some(value) = source.next() else { panic("Deque 快照缺少区间内元素") }
+            value.clone()
+        })
     }
 }
 impl[T: Eq] Deque[T] {

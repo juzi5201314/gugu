@@ -1,0 +1,146 @@
+//! 双端队列的已知长度克隆保留回调顺序与两个方向的快照。
+use std.collections.{Deque}
+use std.io.{println}
+use std.panic.{catch}
+use std.runtime.{collect}
+use std.test.{assert}
+
+fn direct_clone(source: &Deque[int]) Deque[int] {
+    let cursor = source.iter()
+    Deque[int]::from_fn(cursor.len(), fn(_index: int) int {
+        let Some(value) = cursor.next() else { panic("invalid test snapshot") }
+        value.clone()
+    })
+}
+
+// 三种模式在同样的两半快照准备后，分别走 clone、已知长度构造和仅准备路径。
+#[used]
+fn allocation_case(mode: int, length: int) bool {
+    let source = Deque[int]::from_fn(length - 2, fn(index: int) int = index + 2)
+    source.push_front(1)
+    source.push_front(0)
+    if source.len() != length { return false }
+    for index in 0..length { if source.get(index) != Some(index) { return false } }
+    if mode == 2 { return true }
+    let copied = if mode == 0 { source.clone() } else { direct_clone(&source) }
+    if copied.len() != length { return false }
+    for index in 0..length {
+        if copied.get(index) != Some(index) || source.get(index) != Some(index) { return false }
+    }
+    true
+}
+
+struct Logged { value: int, calls: &int, mutate: fn() }
+impl Clone for Logged {
+    fn clone(self: &Self) Self {
+        if self.value != *self.calls { panic("deque clone out of order") }
+        *self.calls += 1
+        if self.value == 0 { (self.mutate)() }
+        Self { value: self.value + 100, calls: self.calls, mutate: self.mutate }
+    }
+}
+fn noop() {}
+
+#[used]
+fn snapshot_clone() bool {
+    let source = Deque[Logged]::new()
+    let calls = 0
+    let mutate = fn() {
+        source.clear()
+        source.push_back(Logged { value: 777, calls: &calls, mutate: noop })
+    }
+    for index in 3..65 { source.push_back(Logged { value: index, calls: &calls, mutate }) }
+    for index in [2, 1, 0] { source.push_front(Logged { value: index, calls: &calls, mutate }) }
+    let old = source.iter()
+    let alias = source
+    let copied = source.clone()
+    if calls != 65 || alias.len() != 1 || copied.len() != 65 { return false }
+    let Some(replacement) = alias.front() else { return false }
+    if replacement.value != 777 { return false }
+    for index in 0..65 {
+        let Some(original) = old.next() else { return false }
+        let Some(item) = copied.get(index) else { return false }
+        if original.value != index || item.value != index + 100 { return false }
+    }
+    let Some(last) = copied.pop_back() else { return false }
+    let Some(first) = copied.pop_front() else { return false }
+    last.value == 164 && first.value == 100 && alias.len() == 1 && copied.len() == 63 &&
+        calls == 65 && old.next().is_none()
+}
+
+#[used]
+fn optional_pages() bool {
+    let source = Deque[Option[int]]::from_fn(65, fn(index: int) Option[int] {
+        if index == 7 || index == 8 || index == 64 { None } else { Some(index) }
+    })
+    source.push_front(None)
+    let copied = source.clone()
+    if copied.len() != 66 || copied.get(0) != Some(None) || !source.set(0, Some(99)) ||
+        copied.pop_front() != Some(None) { return false }
+    for index in 0..65 {
+        let expected: Option[int] = if index == 7 || index == 8 || index == 64 { None } else { Some(index) }
+        if copied.pop_front() != Some(expected) || source.get(index + 1) != Some(expected) { return false }
+    }
+    copied.is_empty() && source.len() == 66 && source.front() == Some(Some(99))
+}
+
+struct Failing { value: int, calls: &int }
+impl Clone for Failing {
+    fn clone(self: &Self) Self {
+        if self.value != *self.calls { panic("deque panic clone out of order") }
+        *self.calls += 1
+        if self.value == 64 { panic("clone stopped at 64") }
+        *self
+    }
+}
+fn stop_at(calls: &int) {
+    let source = Deque[Failing]::from_fn(137, fn(index: int) Failing {
+        Failing { value: index, calls }
+    })
+    _ = source.clone()
+}
+
+#[used]
+fn callback_panic() {
+    let calls = 0
+    stop_at(&calls)
+}
+
+struct GcItem { index: int, child: Vec[int] }
+impl Clone for GcItem {
+    fn clone(self: &Self) Self {
+        if self.index == 7 || self.index == 8 || self.index == 64 { collect() }
+        Self { index: self.index, child: self.child.clone() }
+    }
+}
+
+fn collected_pages() {
+    let source = Deque[GcItem]::from_fn(65, fn(index: int) GcItem {
+        let child = Vec[int]::new()
+        child.push(index)
+        GcItem { index, child }
+    })
+    let copied = source.clone()
+    collect()
+    let Some(original) = source.get(0) else { panic("missing original") }
+    original.child.push(999)
+    for index in 0..65 {
+        let Some(item) = copied.get(index) else { panic("missing copied GC item") }
+        assert(item.index == index && item.child.len() == 1 && item.child.first() == Some(index))
+    }
+}
+
+fn main() {
+    for length in [137, 257] {
+        assert(allocation_case(0, length) && allocation_case(1, length) && allocation_case(2, length))
+    }
+    assert(snapshot_clone() && optional_pages())
+    let calls = 0
+    match catch(fn() { stop_at(&calls) }) {
+        Err(failure) => assert(failure.message == "clone stopped at 64"),
+        Ok(_) => panic("clone did not stop"),
+    }
+    assert(calls == 65)
+    collected_pages()
+    println("deque clone pages ok")
+}

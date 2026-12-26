@@ -635,7 +635,7 @@ Vec、Deque、BinaryHeap、LinkedList、BitSet、SmallVec 和全部 Map/Set 都�
 
 `Deque[T]` 提供 `new`、`from_slice`、`from_fn`、`extend_from_slice`、`len`、`is_empty`、`get`、`contains`、`set`、`insert`、`remove`、`swap`、`swap_remove_front`、`swap_remove_back`、`front`、`back`、`push_front`、`push_back`、`pop_front`、`pop_back`、`reverse`、`truncate`、`resize`、`clear` 与 `iter`。下标从队首开始；查询、写入和空队列弹出沿用 Vec 的 Option/bool 契约。迭代从队首到队尾。`DequeIter.next_back()` 从同一快照的队尾取出元素，与 `next()` 共用剩余区间，可以交替调用。两端都不会重复已取出的元素；相遇后两个方法都持续返回 `None`。从一端连续添加再从另一端逐项取出，得到的顺序与添加顺序相同。弹出时不调用元素的 `Clone`，也不影响先前的快照。
 
-当 `T: Clone` 时，`Deque.clone()` 创建独立的队列。它先捕获原队列的快照，再从队首到队尾对每一项调用一次 `clone`，按原位置保存结果。之后向任一队列添加、删除或替换元素不会改变另一个队列；元素内部是否共享仍由元素自己的 `Clone` 决定。普通赋值仍只复制共享句柄。
+当 `T: Clone` 时，`Deque.clone()` 创建独立的队列。它先捕获原队列的快照，再从队首到队尾对每一项调用一次 `clone`，按原位置保存结果。 根据快照的确定长度直接构造最终页树，不逐批追加并重建已填充页的末端路径。之后向任一队列添加、删除或替换元素不会改变另一个队列；元素内部是否共享仍由元素自己的 `Clone` 决定。普通赋值仍只复制共享句柄。
 
 `Deque.truncate(n)` 保留从队首起的前 n 项，n 大于当前长度时不扩展。`Deque.resize(n, value)` 缩短时保留同一前缀，增长时从队尾补足新项。二者沿用 Vec 的负长度、别名和快照契约。填充值表达式只求值一次，即使长度不变或缩短也会求值；不会调用元素的 `clone`。到达最大长度后，从任一端追加一项都会在改变队列前 panic。
 
