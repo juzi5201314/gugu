@@ -1,0 +1,1 @@
+fn main() { let value = 0b2; _ = value }

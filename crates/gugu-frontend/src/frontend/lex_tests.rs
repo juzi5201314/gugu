@@ -593,6 +593,10 @@ fn numeric_separators_require_digits_in_the_same_run() {
 }
 
 fn assert_invalid_leading_zero(source: &str, literal: &str, expected: &[TokenKind]) {
+    assert_invalid_numeric(source, literal, "禁止前导 0 表示八进制", expected);
+}
+
+fn assert_invalid_numeric(source: &str, literal: &str, message: &str, expected: &[TokenKind]) {
     let snapshot = SourceSnapshot::from_str("lex.gg", source).unwrap();
     let map = SourceMap::new(vec![snapshot.clone()]).unwrap();
     let lexed = lex(&snapshot, &map, map.file_id("lex.gg").unwrap());
@@ -606,7 +610,7 @@ fn assert_invalid_leading_zero(source: &str, literal: &str, expected: &[TokenKin
         DiagnosticCode::LexInvalidNumeric,
         "{source}"
     );
-    assert_eq!(diagnostic.message(), "禁止前导 0 表示八进制", "{source}");
+    assert_eq!(diagnostic.message(), message, "{source}");
     let span = diagnostic.span().unwrap();
     let start = source.find(literal).unwrap();
     assert_eq!(
@@ -703,6 +707,113 @@ fn decimal_leading_zero_with_separator_never_reaches_lir() {
         .unwrap();
     let span = invalid.span().unwrap();
     assert_eq!(&source[span.start() as usize..span.end() as usize], "0_8");
+}
+
+#[test]
+fn missing_numeric_first_digit_consumes_invalid_radix_suffix() {
+    use TokenKind::{Eof, Error, Int, Plus};
+    for (literal, message) in [
+        ("0b2", "二进制数字缺失"),
+        ("0o8", "八进制数字缺失"),
+        ("0xG", "十六进制数字缺失"),
+        ("0b2tail", "二进制数字缺失"),
+    ] {
+        assert_invalid_numeric(
+            &format!("{literal}+4"),
+            literal,
+            message,
+            &[Error, Plus, Int, Eof],
+        );
+    }
+}
+
+#[test]
+fn missing_numeric_first_digit_consumes_invalid_exponent_suffix() {
+    use TokenKind::{DotDot, Eof, Error, Int, Plus};
+    for literal in ["1efoo", "1e+foo", "1.2e-bad"] {
+        assert_invalid_numeric(
+            &format!("{literal}+4"),
+            literal,
+            "指数缺少数字",
+            &[Error, Plus, Int, Eof],
+        );
+    }
+    assert_invalid_numeric(
+        "1e-word..2",
+        "1e-word",
+        "指数缺少数字",
+        &[Error, DotDot, Int, Eof],
+    );
+}
+
+#[test]
+fn missing_numeric_first_digit_recovers_fstring_expression() {
+    use TokenKind::{
+        Eof, Error, FStringEnd, FStringInterpClose, FStringInterpOpen, FStringStart, FStringText,
+        Int, Plus,
+    };
+    assert_invalid_numeric(
+        r#"f"比值 {1e+foo+4}!""#,
+        "1e+foo",
+        "指数缺少数字",
+        &[
+            FStringStart,
+            FStringText,
+            FStringInterpOpen,
+            Error,
+            Plus,
+            Int,
+            FStringInterpClose,
+            FStringText,
+            FStringEnd,
+            Eof,
+        ],
+    );
+}
+
+#[test]
+fn missing_numeric_first_digit_keeps_punctuation_and_valid_numbers() {
+    use TokenKind::{Eof, Error, Float, Int, Plus};
+    for (literal, message) in [
+        ("0b", "二进制数字缺失"),
+        ("0x", "十六进制数字缺失"),
+        ("0o", "八进制数字缺失"),
+        ("1e+", "指数缺少数字"),
+    ] {
+        assert_invalid_numeric(
+            &format!("{literal}+4"),
+            literal,
+            message,
+            &[Error, Plus, Int, Eof],
+        );
+    }
+    assert_invalid_numeric("1e+", "1e+", "指数缺少数字", &[Error, Eof]);
+    assert_invalid_numeric("0b 2", "0b", "二进制数字缺失", &[Error, Int, Eof]);
+    assert_eq!(
+        kinds_without_eof("0b10 0o7 0xF 1e2 1.2e-3"),
+        [Int, Int, Int, Float, Float]
+    );
+}
+
+#[test]
+fn missing_numeric_first_digit_compile_diagnostic_covers_suffix() {
+    use crate::{CompileRequest, Compiler, TargetName};
+    let source = "fn main() { let value = 0b2; _ = value }";
+    let compilation = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "broken.gg",
+        source,
+        TargetName::X86_64Linux,
+    ));
+    assert!(!compilation.is_success());
+    assert!(compilation.image_plan().is_none());
+    let diagnostics = compilation.diagnostics().items();
+    let invalid = diagnostics
+        .iter()
+        .find(|d| d.code() == DiagnosticCode::LexInvalidNumeric)
+        .unwrap();
+    let span = invalid.span().unwrap();
+    assert_eq!(invalid.message(), "二进制数字缺失");
+    assert_eq!(&source[span.start() as usize..span.end() as usize], "0b2");
 }
 
 #[test]

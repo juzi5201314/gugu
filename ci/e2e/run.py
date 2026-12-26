@@ -169,6 +169,10 @@ def main():
             gugu, args.target, scratch, "decimal_leading_zero",
             "禁止前导 0 表示八进制",
         )
+        run_compile_failure(
+            gugu, args.target, scratch, "missing_numeric_first_digit",
+            "二进制数字缺失",
+        )
         for name, status in (
             ("hello", 0),
             ("float_constants_copy", 0),

@@ -333,7 +333,7 @@ impl<'a> Lexer<'a> {
             }
         }
         if self.pos == first {
-            self.invalid_number(start, self.pos, missing);
+            self.invalid_number_suffix(start, missing);
             return false;
         }
         true
