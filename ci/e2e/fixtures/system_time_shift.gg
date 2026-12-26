@@ -1,0 +1,77 @@
+//! 已保存的时间点按精确时长位移，不再采样时钟。
+use std.time.{Duration, Error, Instant, SystemTime}
+use std.io.{println}
+use std.test.{assert}
+
+fn reversed_wall(earlier: SystemTime, later: SystemTime) bool {
+    match earlier.duration_since(later) {
+        Err(Error::ClockWentBackward) => true,
+        _ => false,
+    }
+}
+
+#[used]
+fn wall_boundaries() bool {
+    let mid = SystemTime::now()
+    let original = mid.clone()
+    let one = Duration::from_nanos(1)
+    let none = Duration::default()
+    let span = Duration::from_nanos(~uint(0))
+    let Some(wide) = Duration::checked_from_nanos(u128(~uint(0)) + 1) else { return false }
+    let huge = Duration::new(~uint(0), 999999999)
+    let Some(low) = mid.checked_sub(Duration::from_nanos(1000)) else { return false }
+    let Some(high) = mid.checked_add(Duration::from_nanos(~uint(0) - 1000)) else { return false }
+    if !(low < mid && mid < high) || mid != original ||
+        mid.checked_add(none) != Some(mid) || mid.checked_sub(none) != Some(mid) { return false }
+    if low.checked_sub(one).is_some() || high.checked_add(one).is_some() ||
+        low.checked_add(span) != Some(high) || high.checked_sub(span) != Some(low) { return false }
+    if low.checked_add(wide).is_some() || high.checked_sub(wide).is_some() ||
+        mid.checked_add(huge).is_some() || mid.checked_sub(huge).is_some() { return false }
+    let Ok(delta) = high.duration_since(low) else { return false }
+    let Ok(zero) = mid.duration_since(original) else { return false }
+    let slots = [mid, original]
+    slots[0] = high
+    delta == span && zero.is_zero() && reversed_wall(low, high) &&
+        slots[1] == original && mid == original &&
+        high.checked_sub(Duration::from_nanos(~uint(0) - 1000)) == Some(mid)
+}
+
+#[used]
+fn instant_boundaries() bool {
+    let mid = Instant::now()
+    let one = Duration::from_nanos(1)
+    let zero = Duration::default()
+    let span = Duration::from_nanos(~uint(0))
+    let Some(wide) = Duration::checked_from_nanos(u128(~uint(0)) + 1) else { return false }
+    let huge = Duration::new(~uint(0), 999999999)
+    let Some(low) = mid.checked_sub(Duration::from_nanos(1000)) else { return false }
+    let Some(high) = mid.checked_add(Duration::from_nanos(~uint(0) - 1000)) else { return false }
+    low < mid && mid < high && mid.checked_add(zero) == Some(mid) && mid.checked_sub(zero) == Some(mid) &&
+        low.checked_sub(one).is_none() && high.checked_add(one).is_none() &&
+        low.checked_add(span) == Some(high) && high.checked_sub(span) == Some(low) &&
+        low.checked_add(wide).is_none() && high.checked_sub(wide).is_none() &&
+        mid.checked_add(huge).is_none() && mid.checked_sub(huge).is_none() &&
+        high.checked_duration_since(low) == Some(span) && low.checked_duration_since(high).is_none() &&
+        mid.checked_duration_since(mid.clone()) == Some(zero)
+}
+
+fn native_wall() bool {
+    let sample = SystemTime::now()
+    let one = Duration::from_nanos(1)
+    let zero = Duration::default()
+    let shifted = match sample.checked_add(one) {
+        Some(later) => later,
+        None => match sample.checked_sub(one) { Some(earlier) => earlier, None => return false },
+    }
+    let (later, earlier) = if shifted > sample { (shifted, sample) } else { (sample, shifted) }
+    let Ok(delta) = later.duration_since(earlier) else { return false }
+    let huge = Duration::new(~uint(0), 999999999)
+    delta == one && reversed_wall(earlier, later) &&
+        sample.checked_add(zero) == Some(sample) && sample.checked_sub(zero) == Some(sample) &&
+        sample.checked_add(huge).is_none() && sample.checked_sub(huge).is_none()
+}
+
+fn main() {
+    assert(native_wall())
+    println("system time shifts ok")
+}

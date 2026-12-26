@@ -1527,6 +1527,8 @@ fn Instant.checked_add(self: &Self, duration: Duration) Option[Instant]
 fn Instant.checked_sub(self: &Self, duration: Duration) Option[Instant]
 fn Instant.checked_duration_since(self: &Self, earlier: Instant) Option[Duration]
 fn SystemTime.now() SystemTime
+fn SystemTime.checked_add(self: &Self, duration: Duration) Option[SystemTime]
+fn SystemTime.checked_sub(self: &Self, duration: Duration) Option[SystemTime]
 fn SystemTime.duration_since(self: &Self, earlier: SystemTime)
     Result[Duration, time.Error]
 fn sleep(duration: Duration)
@@ -1565,6 +1567,8 @@ Duration 实现 `Eq`、`Ord`、`Hash`、`StableHash` 与 `StableOrd`，按归一
 `saturating_add(rhs: Duration)`、`saturating_sub(rhs: Duration)` 和 `saturating_mul(factor: uint)` 直接返回 `Duration`。结果能表示时，与相应的 `checked_*` 返回的 `Some` 值相同。减法结果为负时返回零；加法和乘法超过上限时返回 `Duration::new(~uint(0), 999999999)`，包括纳秒进位导致的溢出。
 
 `abs_diff(rhs: Duration)` 返回两个时长的绝对差，保留纳秒精度。交换两个参数结果不变，相等时返回零；即使输入为零和最大时长，差值也总能由 `Duration` 表示。该操作不读取时钟，不返回负值或 `Option`。
+
+Instant 和 SystemTime 的 `checked_add(duration)`、`checked_sub(duration)` 分别从已保存的时间点加上、减去非负时长，返回同类型的新时间点。零位移返回相同值；精确纳秒结果超出时间点可表示的无符号 `uint` 纳秒范围时返回 `None`，不截断时长或 panic。两个操作都不读取时钟、不修改原值；SystemTime 的位移不提供单调计时保证。
 
 Instant 的比较和相减只对同一进程产生的值定义；不同进程或反序列化值不能互相比较。`instant.elapsed()` 测量从 `instant` 表示的时刻到本次调用采样时刻的时长；接收者晚于本次采样时刻时，结果饱和为零。测量两个已保存时刻 `t1` 到 `t2` 的间隔使用 `t2 - t1`；`t1.elapsed()` 的终点是调用时刻，不是先前保存的 `t2`。Instant 实现 `Eq` 与 `Ord`；`Instant - Instant` 输出 `Duration`，右操作数晚于左操作数时饱和为零时长。需要区分逆序和相等时使用 `t2.checked_duration_since(t1)`：`t2 < t1` 时返回 `None`，相等时返回 `Some` 包裹的零时长，其余情况返回 `Some(t2 - t1)`。该操作只比较已保存的两个值，不再采样。SystemTime 的 duration_since 在 earlier 晚于当前值时返回 ClockWentBackward，不把墙钟回拨伪装成负 Duration。Duration 不含时区、日历或闰秒；Gregorian 日历和 leap second 不进入稳定语义。sleep(0) 立即返回，正 duration 至少等待该时长；sleep_cancel 被取消时返回 Cancelled，取消不会撤销已经完成的等待。timeout 是带 CancelToken 的操作组合器：`operation` 在新建协程上运行并取得一个新建的 `CancelToken`；deadline 到期时线性化为取消该 token 并返回 `Err(TimedOut)`，在同一时间窗内已经线性化完成的 operation 仍返回其 `Ok` 结果。operation panic 时该 panic 传播给 `timeout` 的调用方，保留原始消息和调用点。超时不强制终止外部资源：被取消的协程在自己的取消观察点结束，`timeout` 不等待它收尾，调用方必须使用操作自身的取消契约。
 

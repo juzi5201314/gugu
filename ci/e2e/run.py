@@ -192,6 +192,7 @@ def main():
             ("duration_keys", 0),
             ("time_clones", 0),
             ("time_keys", 0),
+            ("system_time_shift", 0),
             ("option_slot", 0),
             ("option_iter", 0),
             ("result_iter", 0),

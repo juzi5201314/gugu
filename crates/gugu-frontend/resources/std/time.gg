@@ -145,6 +145,18 @@ pub enum Error {
     ClockWentBackward,
 }
 
+// 两种时刻都保存 uint 纳秒；先检查完整的 u128 时长，再转换到时间点值域。
+fn checked_add_nanos(nanos: uint, duration: Duration) Option[uint] {
+    let total = u128(nanos) + duration.as_nanos()
+    if total > u128(~uint(0)) { return None }
+    Some(uint(total))
+}
+fn checked_sub_nanos(nanos: uint, duration: Duration) Option[uint] {
+    let delta = duration.as_nanos()
+    if delta > u128(nanos) { return None }
+    Some(nanos - uint(delta))
+}
+
 /// 不可序列化的单调时刻：使用目标提供的、计入系统挂起时间的单调时钟。
 /// 字段私有，外部只能由 `now` 构造、经 `elapsed`/checked 相减构造 deadline，不能转换为 Unix timestamp。
 #[repr(C)]
@@ -164,15 +176,10 @@ impl Instant {
     pub fn checked_duration_since(self: &Self, earlier: Instant) Option[Duration] {
         Some(Duration::from_nanos(self.nanos.checked_sub(earlier.nanos)?))
     }
-    pub fn checked_add(self: &Self, duration: Duration) Option[Instant] {
-        let total = u128(self.nanos) + duration.as_nanos()
-        if total > u128(~uint(0)) { return None }
-        Some(Instant { nanos: uint(total) })
-    }
-    pub fn checked_sub(self: &Self, duration: Duration) Option[Instant] {
-        if duration.as_nanos() > u128(self.nanos) { return None }
-        Some(Instant { nanos: self.nanos - uint(duration.as_nanos()) })
-    }
+    pub fn checked_add(self: &Self, duration: Duration) Option[Instant] =
+        Some(Instant { nanos: checked_add_nanos(self.nanos, duration)? })
+    pub fn checked_sub(self: &Self, duration: Duration) Option[Instant] =
+        Some(Instant { nanos: checked_sub_nanos(self.nanos, duration)? })
 }
 impl Clone for Instant {
     fn clone(self: &Self) Self = *self
@@ -203,6 +210,12 @@ impl Sub[Instant] for Instant {
 pub struct SystemTime { nanos: uint }
 impl SystemTime {
     pub fn now() SystemTime = SystemTime { nanos: clock.wall() }
+    /// 对已保存的墙钟样本向后位移，超出时间点范围返回 None。
+    pub fn checked_add(self: &Self, duration: Duration) Option[SystemTime] =
+        Some(SystemTime { nanos: checked_add_nanos(self.nanos, duration)? })
+    /// 对已保存的墙钟样本向前位移，超出时间点范围返回 None。
+    pub fn checked_sub(self: &Self, duration: Duration) Option[SystemTime] =
+        Some(SystemTime { nanos: checked_sub_nanos(self.nanos, duration)? })
     pub fn duration_since(self: &Self, earlier: SystemTime) Result[Duration, Error] {
         if earlier.nanos > self.nanos { return Err(Error::ClockWentBackward) }
         Ok(Duration::from_nanos(self.nanos - earlier.nanos))
