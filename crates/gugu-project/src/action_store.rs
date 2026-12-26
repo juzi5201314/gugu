@@ -1,8 +1,8 @@
 //! 持久 action record store：内容寻址、原子发布、LRU 回收、损坏隔离。
 //!
 //! 布局：`<root>/actions/v1/entries/<key>/{meta.toml,payload.bin}`；发布经
-//! `tmp/` 目录原子 rename，正在读写的 entry 不被回收：写中的 `tmp/` 目录
-//! 与最近使用中窗口内的 entry 一律跳过。
+//! `tmp/` 目录原子 rename，正在读写的 entry 不被回收：未发布的新记录、
+//! 替换回滚备份以及最近使用中窗口内的 entry 一律跳过。
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -117,25 +117,7 @@ impl ActionStore {
         if let Some(parent) = destination.parent() {
             fs::create_dir_all(parent).map_err(|e| io_error(parent, e))?;
         }
-        // 旧 entry 先原位移走再发布新 entry：重命名失败时回滚，读者至多看到
-        // 一次 miss（按未命中重算），不会读到半更新状态。
-        let replaced = destination
-            .parent()
-            .unwrap_or(&self.root)
-            .join(format!("replaced-{}", super::temporary_suffix()));
-        let had_previous = destination.exists();
-        if had_previous {
-            fs::rename(&destination, &replaced).map_err(|e| io_error(&destination, e))?;
-        }
-        if let Err(error) = fs::rename(&tmp, &destination) {
-            if had_previous {
-                let _ = fs::rename(&replaced, &destination);
-            }
-            return Err(io_error(&destination, error));
-        }
-        if had_previous {
-            let _ = fs::remove_dir_all(&replaced);
-        }
+        self.install_staged(&tmp, &destination)?;
         Ok(destination)
     }
 
@@ -201,7 +183,7 @@ impl ActionStore {
         Ok(report)
     }
 
-    /// 删除全部 action record（保留 `tmp/` 空壳）。
+    /// 删除全部已发布 action record（保留 `tmp/` 内的暂存目录）。
     pub fn clean(&self) -> Result<u64, CacheError> {
         let freed = self.total_bytes()?;
         for dir in self.entry_dirs()? {
@@ -228,6 +210,35 @@ impl ActionStore {
         }
         metas.sort_by_key(|a| a.last_used_at);
         Ok(metas)
+    }
+
+    // 旧 entry 先移走再发布新 entry：重命名失败时回滚，读者至多看到
+    // 一次 miss（按未命中重算），不会读到半更新状态。
+    fn install_staged(&self, tmp: &Path, destination: &Path) -> Result<(), CacheError> {
+        let replaced = self.park_existing(destination)?;
+        if let Err(error) = fs::rename(tmp, destination) {
+            if let Some(replaced) = replaced {
+                let _ = fs::rename(&replaced, destination);
+            }
+            return Err(io_error(destination, error));
+        }
+        if let Some(replaced) = replaced {
+            let _ = fs::remove_dir_all(&replaced);
+        }
+        Ok(())
+    }
+
+    fn park_existing(&self, destination: &Path) -> Result<Option<PathBuf>, CacheError> {
+        // 回滚备份也是未发布的暂存记录，不可被 entry_dirs 枚举。
+        let replaced = self
+            .root
+            .join("tmp")
+            .join(format!("replaced-{}", super::temporary_suffix()));
+        if !destination.exists() {
+            return Ok(None);
+        }
+        fs::rename(destination, &replaced).map_err(|e| io_error(destination, e))?;
+        Ok(Some(replaced))
     }
 
     fn entry_dir(&self, key: &str) -> Result<PathBuf, CacheError> {
@@ -568,6 +579,116 @@ mod tests {
         ] {
             assert_eq!(store.entry_dir(key).unwrap(), entries.join(key), "{key:?}");
         }
+    }
+
+    fn park_old_record(store: &ActionStore) -> (PathBuf, PathBuf, Vec<u8>) {
+        let destination = store
+            .publish("aa.image", "image", "x86_64-linux", "main", b"old")
+            .unwrap();
+        let before_meta = fs::read(destination.join(META_FILE)).unwrap();
+        // 经过和真实发布相同的操作，精确停在新 entry 原子安装之前。
+        let parked = store.park_existing(&destination).unwrap().unwrap();
+        assert_eq!(store.read("aa.image").unwrap(), None);
+        (destination, parked, before_meta)
+    }
+
+    #[test]
+    fn verify_does_not_quarantine_replacement_backup() {
+        let temp = TempDir::new().unwrap();
+        let store = store(&temp);
+        let (destination, parked, before_meta) = park_old_record(&store);
+        let report = store.verify().unwrap();
+        assert_eq!(
+            (
+                report,
+                fs::read(parked.join(META_FILE)).ok(),
+                fs::read(parked.join(PAYLOAD_FILE)).ok(),
+            ),
+            (
+                VerifyReport::default(),
+                Some(before_meta),
+                Some(b"old".to_vec())
+            ),
+            "替换进行中尚未发布，verify 不应检查或隔离回滚备份"
+        );
+        assert!(store.entries().unwrap().is_empty());
+        fs::rename(&parked, &destination).unwrap();
+        assert_eq!(store.read("aa.image").unwrap().unwrap().1, b"old");
+    }
+
+    #[test]
+    fn gc_and_clean_do_not_count_or_remove_replacement_backup() {
+        let temp = TempDir::new().unwrap();
+        let store = store(&temp);
+        let (destination, parked, before_meta) = park_old_record(&store);
+        let report = store.gc(0).unwrap();
+        let freed = store.clean().unwrap();
+        assert_eq!(
+            (
+                report,
+                freed,
+                fs::read(parked.join(META_FILE)).ok(),
+                fs::read(parked.join(PAYLOAD_FILE)).ok(),
+            ),
+            (
+                GcReport::default(),
+                0,
+                Some(before_meta),
+                Some(b"old".to_vec())
+            ),
+            "未发布备份不应纳入容量或 clean，必须能恢复旧记录"
+        );
+        fs::rename(&parked, &destination).unwrap();
+        assert_eq!(store.read("aa.image").unwrap().unwrap().1, b"old");
+    }
+
+    #[test]
+    fn install_staged_rolls_back_when_new_directory_is_missing() {
+        let temp = TempDir::new().unwrap();
+        let store = store(&temp);
+        let destination = store
+            .publish("aa.image", "image", "x86_64-linux", "main", b"old")
+            .unwrap();
+        let before_meta = fs::read(destination.join(META_FILE)).unwrap();
+        let missing = store.root().join("tmp/missing");
+        assert!(!missing.exists());
+        assert!(matches!(
+            store.install_staged(&missing, &destination),
+            Err(CacheError::Io { .. })
+        ));
+        assert_eq!(fs::read(destination.join(META_FILE)).unwrap(), before_meta);
+        assert_eq!(fs::read(destination.join(PAYLOAD_FILE)).unwrap(), b"old");
+        assert_eq!(fs::read_dir(store.root().join("tmp")).unwrap().count(), 0);
+        assert_eq!(
+            store.verify().unwrap(),
+            VerifyReport {
+                checked: 1,
+                quarantined: 0
+            }
+        );
+    }
+
+    #[test]
+    fn replacing_existing_record_publishes_one_entry_and_removes_backup() {
+        let temp = TempDir::new().unwrap();
+        let store = store(&temp);
+        let previous = store
+            .publish("aa.image", "image", "x86_64-linux", "main", b"old")
+            .unwrap();
+        let updated = store
+            .publish("aa.image", "image", "x86_64-linux", "main", b"new")
+            .unwrap();
+        assert_eq!(previous, updated);
+        assert_eq!(store.read("aa.image").unwrap().unwrap().1, b"new");
+        assert_eq!(store.entries().unwrap().len(), 1);
+        assert_eq!(
+            store.verify().unwrap(),
+            VerifyReport {
+                checked: 1,
+                quarantined: 0
+            }
+        );
+        assert_eq!(fs::read_dir(store.root().join("tmp")).unwrap().count(), 0);
     }
 
     #[test]
