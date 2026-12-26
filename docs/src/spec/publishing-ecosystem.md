@@ -48,7 +48,7 @@ mirror = "https://cache.example/internal/"
 
 `registry.default` 是未显式写 `registry` 的 registry 依赖所使用的名称。实现可以把默认 registry 编译进工具链，并允许用户配置覆盖；其最终规范化 URL 仍必须显示在解析诊断和锁文件 source 中。`allowed` 非空时，所有 registry package 使用的 registry 名称必须在列表中；名称解析后的 identity 也必须与该 registry 定义一致。不在列表中的 source 在解析前失败。未配置 `allowed` 表示不额外限制 source，不表示允许不安全协议。`deny-yanked = true` 时，已锁定的 yanked package 也在解析完成后报告错误。
 
-`registries.<name>.index` 是 registry 的规范身份来源，必须是 HTTPS URL，并以 `/` 结尾。URL 按 RFC 3986 解析：主机名转小写，移除默认 HTTPS 端口，路径中的未编码点段消除，片段和用户信息禁止，查询参数禁止。规范化后的完整 URL 写入 package ID 和 `gugu.lock`。同一服务的两个不同规范化 URL 是两个 source，不能由客户端自行判断为同一 registry。
+`registries.<name>.index` 是 registry 的规范身份来源，必须是 HTTPS URL，并以 `/` 结尾。URL 按 RFC 3986 解析：主机名转小写，移除默认 HTTPS 端口，路径中的未编码点段消除，片段和用户信息禁止，查询参数禁止。原始 `?` 或 `#` 分隔符即使出现在首个路径 `/` 之前（或 URL 没有路径），也必须在规范化时拒绝；路径中的百分编码 `%3F`、`%23` 仍是路径数据。这一规则同样适用于 registry API 和镜像 URL，无效身份或镜像地址在发出请求前报告 `registry-config`。规范化后的完整 URL 写入 package ID 和 `gugu.lock`。同一服务的两个不同规范化 URL 是两个 source，不能由客户端自行判断为同一 registry。
 
 `api` 用于发布和撤回；它必须与 `index` 属于同一 registry 配置。下载地址由 registry 的 `config.json` 提供，不能从清单任意指定。`mirror` 是可选的透明镜像，仅替换索引和归档的网络位置；镜像返回的 package checksum、package ID 和 yanked 状态必须与原 registry 一致。镜像失败不会自动转向另一个未配置的 registry。
 

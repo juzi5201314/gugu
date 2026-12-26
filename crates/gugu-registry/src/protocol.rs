@@ -364,6 +364,22 @@ mod tests {
     }
 
     #[test]
+    fn config_document_rejects_api_query_or_fragment_without_path() {
+        for api in [
+            "https://packages.example?view=1",
+            "https://packages.example#section/index",
+        ] {
+            let body = config_json(IDENTITY, 1).replace("https://packages.example/api/v1", api);
+            let err = parse_config_document(&body, IDENTITY).unwrap_err();
+            assert_eq!(err.code(), "registry-config");
+            assert_eq!(
+                err.to_string(),
+                format!("registry-config: registry index `{api}` 不允许查询或片段")
+            );
+        }
+    }
+
+    #[test]
     fn index_parses_records_sorted_and_validates_fields() {
         let body = concat!(
             r#"{"schema":1,"name":"pub/foo","vers":"1.2.0","cksum":""#,

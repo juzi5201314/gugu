@@ -14,7 +14,7 @@ pub fn normalize_index_url(raw: &str) -> Result<String, RegistryError> {
     if authority.contains('@') {
         return Err(config(format!("registry index `{raw}` 不允许用户信息")));
     }
-    if path.contains('?') || path.contains('#') {
+    if rest.contains(['?', '#']) {
         return Err(config(format!("registry index `{raw}` 不允许查询或片段")));
     }
     let scheme = scheme.to_ascii_lowercase();
@@ -205,6 +205,50 @@ mod tests {
         ] {
             assert!(normalize_index_url(raw).is_err(), "{raw} should fail");
         }
+    }
+
+    #[test]
+    fn rejects_query_or_fragment_without_path() {
+        for raw in [
+            "https://packages.example?view=1",
+            "https://packages.example#section",
+            "https://packages.example?",
+            "https://packages.example#",
+        ] {
+            let error = normalize_index_url(raw).unwrap_err();
+            assert_eq!(error.code(), "registry-config");
+            assert_eq!(
+                error.to_string(),
+                format!("registry-config: registry index `{raw}` 不允许查询或片段")
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_slash_inside_query_or_fragment_before_path() {
+        for raw in [
+            "https://packages.example?next=/index",
+            "https://packages.example#section/index",
+        ] {
+            let error = normalize_index_url(raw).unwrap_err();
+            assert_eq!(error.code(), "registry-config");
+            assert_eq!(
+                error.to_string(),
+                format!("registry-config: registry index `{raw}` 不允许查询或片段")
+            );
+        }
+    }
+
+    #[test]
+    fn normalizes_root_and_encoded_path_delimiters() {
+        assert_eq!(
+            normalize_index_url("HTTPS://Packages.Example:443").unwrap(),
+            "https://packages.example/"
+        );
+        assert_eq!(
+            normalize_index_url("https://packages.example/index%3F/%23").unwrap(),
+            "https://packages.example/index%3F/%23/"
+        );
     }
 
     #[test]

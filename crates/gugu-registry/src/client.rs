@@ -447,6 +447,53 @@ mod tests {
     }
 
     #[test]
+    fn connect_rejects_query_or_fragment_before_request() {
+        let fake = Fake::new(vec![]);
+        for raw in [
+            "https://packages.example?view=1",
+            "https://packages.example#section/index",
+        ] {
+            let err = Client::connect(&fake, raw, None).err().unwrap();
+            assert!(fake.requests.lock().unwrap().is_empty(), "{raw}");
+            assert_eq!(err.code(), "registry-config");
+            assert_eq!(
+                err.to_string(),
+                format!("registry-config: registry index `{raw}` 不允许查询或片段")
+            );
+        }
+    }
+
+    #[test]
+    fn connect_mirror_rejects_query_or_fragment_before_request() {
+        let fake = Fake::new(vec![]);
+        for raw in [
+            "https://cache.example?next=/index",
+            "https://cache.example#section",
+        ] {
+            let err = Client::connect_mirror(&fake, raw, IDENTITY, None)
+                .err()
+                .unwrap();
+            assert!(fake.requests.lock().unwrap().is_empty(), "{raw}");
+            assert_eq!(err.code(), "registry-config");
+        }
+    }
+
+    #[test]
+    fn connect_mirror_rejects_invalid_expected_identity_before_request() {
+        let fake = Fake::new(vec![]);
+        for raw in [
+            "https://packages.example?view=1",
+            "https://packages.example#section/index",
+        ] {
+            let err = Client::connect_mirror(&fake, "https://cache.example/index/", raw, None)
+                .err()
+                .unwrap();
+            assert!(fake.requests.lock().unwrap().is_empty(), "{raw}");
+            assert_eq!(err.code(), "registry-config");
+        }
+    }
+
+    #[test]
     fn connect_rejects_server_identity_mismatch() {
         let body = r#"{"protocol":1,"index":"https://other.example/index/","api":"https://other.example/api","download":"https://other.example/dl/{owner}/{name}/{version}","auth_required":false}"#;
         let fake = Fake::new(vec![ok(body, "application/json")]);
