@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gugu_base::hash::hash_domain;
+use gugu_base::source::has_windows_drive_prefix;
 use serde::{Deserialize, Serialize};
 
 use super::{CacheError, invalid_error, io_error, write_file};
@@ -92,6 +93,7 @@ impl ActionStore {
         entry: &str,
         payload: &[u8],
     ) -> Result<PathBuf, CacheError> {
+        let destination = self.entry_dir(key)?;
         let now = unix_now();
         let meta = ActionMeta {
             version: STORE_VERSION,
@@ -112,7 +114,6 @@ impl ActionStore {
         fs::create_dir_all(&tmp).map_err(|error| io_error(&tmp, error))?;
         write_file(&tmp.join(META_FILE), meta_json(&meta)?.as_bytes())?;
         write_file(&tmp.join(PAYLOAD_FILE), payload)?;
-        let destination = self.entry_dir(key);
         if let Some(parent) = destination.parent() {
             fs::create_dir_all(parent).map_err(|e| io_error(parent, e))?;
         }
@@ -140,7 +141,7 @@ impl ActionStore {
 
     /// 读取并校验 record，成功后刷新 last_used_at；损坏错误由调用方隔离。
     pub fn read(&self, key: &str) -> Result<Option<(ActionMeta, Vec<u8>)>, CacheError> {
-        let dir = self.entry_dir(key);
+        let dir = self.entry_dir(key)?;
         if !dir.is_dir() {
             return Ok(None);
         }
@@ -229,8 +230,22 @@ impl ActionStore {
         Ok(metas)
     }
 
-    fn entry_dir(&self, key: &str) -> PathBuf {
-        self.root.join("entries").join(key)
+    fn entry_dir(&self, key: &str) -> Result<PathBuf, CacheError> {
+        // 存储键是 opaque 单一分量；在 join 之前拒绝别名和跨宿主的路径根。
+        let entries = self.root.join("entries");
+        if key.is_empty()
+            || matches!(key, "." | "..")
+            || has_windows_drive_prefix(key)
+            || key.contains('/')
+            || key.contains('\\')
+            || key.contains('\0')
+        {
+            return Err(invalid_error(
+                &entries,
+                "action record 存储键不是单一规范相对分量",
+            ));
+        }
+        Ok(entries.join(key))
     }
 
     fn entry_dirs(&self) -> Result<Vec<PathBuf>, CacheError> {
@@ -360,7 +375,7 @@ mod tests {
         message: &str,
         meta_bytes: Vec<u8>,
     ) {
-        let dir = store.entry_dir(key);
+        let dir = store.entry_dir(key).unwrap();
         assert_eq!(
             (
                 store.read(key),
@@ -390,6 +405,169 @@ mod tests {
         assert_eq!(bytes, b"payload");
         assert_eq!(meta.kind, "image");
         assert_eq!(meta.entry, "main");
+    }
+
+    fn assert_publish_preserves_sibling(store: &ActionStore, key: &str, sibling: &Path) {
+        let sentinel = sibling.join("sentinel.txt");
+        fs::create_dir_all(sibling).unwrap();
+        fs::write(&sentinel, b"retain").unwrap();
+        let good = store
+            .publish("good.image", "image", "x86_64-linux", "main", b"good")
+            .unwrap();
+        let before_meta = fs::read(good.join(META_FILE)).unwrap();
+        let result = store.publish(key, "image", "x86_64-linux", "main", b"invalid");
+        assert_eq!(
+            (
+                matches!(result, Err(CacheError::Invalid { .. })),
+                fs::read(&sentinel).ok(),
+                sibling.join(META_FILE).exists(),
+                sibling.join(PAYLOAD_FILE).exists(),
+                fs::read(good.join(META_FILE)).unwrap(),
+                fs::read(good.join(PAYLOAD_FILE)).unwrap(),
+                fs::read_dir(store.root().join("entries")).unwrap().count(),
+                fs::read_dir(store.root().join("tmp")).unwrap().count(),
+            ),
+            (
+                true,
+                Some(b"retain".to_vec()),
+                false,
+                false,
+                before_meta,
+                b"good".to_vec(),
+                1,
+                0
+            ),
+            "{key:?}: 无效键不得替换同一临时测试目录里的记录外目录"
+        );
+    }
+
+    #[test]
+    fn publish_rejects_parent_key_without_replacing_sibling() {
+        let temp = TempDir::new().unwrap();
+        let store = store(&temp);
+        let sibling = store.root().join("sibling");
+        assert_publish_preserves_sibling(&store, "../sibling", &sibling);
+    }
+
+    #[test]
+    fn publish_rejects_absolute_key_without_replacing_sibling() {
+        let temp = TempDir::new().unwrap();
+        let store = store(&temp);
+        let sibling = temp.path().join("other");
+        assert_publish_preserves_sibling(&store, sibling.to_str().unwrap(), &sibling);
+    }
+
+    #[test]
+    fn publish_rejects_nested_key_before_creating_store() {
+        let temp = TempDir::new().unwrap();
+        let store = store(&temp);
+        let result = store.publish("nested/item", "image", "x86_64-linux", "main", b"invalid");
+        assert_eq!(
+            (
+                matches!(result, Err(CacheError::Invalid { .. })),
+                store.root().exists()
+            ),
+            (true, false),
+            "嵌套记录不在直接枚举的集合内，不得创建临时目录或 entry"
+        );
+    }
+
+    #[test]
+    fn read_rejects_noncanonical_keys_without_refreshing() {
+        let temp = TempDir::new().unwrap();
+        let store = store(&temp);
+        let invalid = [
+            "",
+            ".",
+            "..",
+            "nested/item",
+            "../missing",
+            "./aa.image",
+            "aa.image/.",
+            "aa.image/",
+        ];
+        let absent = invalid.map(|key| matches!(store.read(key), Err(CacheError::Invalid { .. })));
+        assert!(!store.root().exists());
+        let dir = store
+            .publish("aa.image", "image", "x86_64-linux", "main", b"payload")
+            .unwrap();
+        age(&dir, 0);
+        let before_meta = fs::read(dir.join(META_FILE)).unwrap();
+        let present = invalid.map(|key| matches!(store.read(key), Err(CacheError::Invalid { .. })));
+        assert_eq!(
+            (absent, present, fs::read(dir.join(META_FILE)).unwrap()),
+            ([true; 8], [true; 8], before_meta),
+            "无效键不是缓存 miss，且不得刷新现有记录"
+        );
+        assert_eq!(fs::read(dir.join(PAYLOAD_FILE)).unwrap(), b"payload");
+    }
+
+    #[test]
+    fn canonical_action_key_roundtrips_and_is_enumerated() {
+        let temp = TempDir::new().unwrap();
+        let store = store(&temp);
+        for key in ["aa.image", "wrong-key.image", "aa.stripped-image"] {
+            let path = store
+                .publish(key, "image", "x86_64-linux", "main", key.as_bytes())
+                .unwrap();
+            assert_eq!(path, store.root().join("entries").join(key));
+            let (meta, payload) = store.read(key).unwrap().unwrap();
+            assert_eq!(meta.key, key);
+            assert_eq!(payload, key.as_bytes());
+        }
+        assert_eq!(store.entries().unwrap().len(), 3);
+        assert_eq!(
+            store.verify().unwrap(),
+            VerifyReport {
+                checked: 3,
+                quarantined: 0
+            }
+        );
+        assert_eq!(store.read("missing.image").unwrap(), None);
+    }
+
+    #[test]
+    fn entry_dir_validates_key_lexically_on_every_host() {
+        // 只检查词法边界；不访问这些拼写指向的任何宿主路径。
+        let store = ActionStore::new("cache");
+        let entries = store.root().join("entries");
+        for key in [
+            "",
+            ".",
+            "..",
+            "/absolute",
+            "outer/inner",
+            "outer/.",
+            "outer/",
+            "./outer",
+            "../outer",
+            r"outer\inner",
+            r"\absolute",
+            r"\\host\share",
+            "C:",
+            "c:relative",
+            "Z:/absolute",
+            r"C:\absolute",
+            "nul\0byte",
+        ] {
+            assert_eq!(
+                store.entry_dir(key),
+                Err(invalid_error(
+                    &entries,
+                    "action record 存储键不是单一规范相对分量"
+                )),
+                "{key:?}"
+            );
+        }
+        for key in [
+            "aa.image",
+            "wrong-key.image",
+            "aa.stripped-image",
+            "version:1.image",
+            "缓存",
+        ] {
+            assert_eq!(store.entry_dir(key).unwrap(), entries.join(key), "{key:?}");
+        }
     }
 
     #[test]

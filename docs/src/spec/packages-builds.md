@@ -442,6 +442,8 @@ build.gg 不能直接调用 `std.process.Command` 或 `ShellCommand`；外部进
 Linux 默认使用 `$XDG_CACHE_HOME/gugu`（未设置时 `~/.cache/gugu`）、`$XDG_CONFIG_HOME/gugu`、`$XDG_DATA_HOME/gugu`；Windows 使用对应 LocalAppData/RoamingAppData/Known Folder。`GUGU_CACHE_DIR`、`GUGU_CONFIG_DIR`、`GUGU_DATA_DIR` 可以覆盖。首版只规范本地缓存，不定义远程缓存协议。
 
 依赖源码与归档默认不会自动淘汰，只由显式 cache clean/gc 删除，以保证离线可用。编译 action cache 使用可配置容量和最近使用 LRU 自动回收；实现必须保证正在读取或写入的 entry 不被回收。并发写以临时文件、内容哈希验证和原子发布完成；损坏或摘要不符的 entry 必须隔离并重新构建。
+持久 action record 的存储键必须是单一非空规范相对路径分量；所有宿主统一拒绝 `.`、`..`、斜杠、反斜杠、NUL 和 ASCII Windows 盘符前缀，不将非法拼写规范化为另一条记录。读取与发布在访问对应目录前执行该词法检查，无效键是缓存结构错误，不是缓存未命中；无效发布不创建临时目录、不写入或替换记录。合法存储键原样使用，宿主文件系统自身的命名规则仍然适用。
+
 持久 action record 的读取与 `gugu cache verify` 使用一致的完整性检查：记录内的存储键必须对应实际 entry，payload 长度与内容摘要均须与元数据一致。即使内容摘要匹配，存储键或长度不一致仍属于损坏；读取失败不返回 payload、不刷新最近使用时间，`verify` 将该 entry 隔离。
 实现使用以下稳定输入边界：registry archive 先解包为规范相对文件集合，再以 `gugu-package-v1`、路径长度、路径字节、内容长度和内容字节组成内容流计算 SHA-256；缓存条目另外保存每个文件的长度与 BLAKE3 摘要。缓存布局为 `dependencies/v1/packages/<package-key>/record.toml` 与 `files/`，`tmp/` 只放未发布临时目录，损坏条目移入 `quarantine/`。
 从缓存、path 或 vendor 的物理目录读取 package 时，先将宿主目录分隔符转换为 `/`，再校验规范相对路径；相同文件集合在各宿主上具有相同逻辑路径与 checksum。archive 和缓存记录中的逻辑路径必须直接满足规范，不转换其反斜杠；Unix 文件名中的字面反斜杠也必须拒绝。
