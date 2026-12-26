@@ -98,7 +98,10 @@ fn normalize_path(path: &str, raw: &str) -> Result<String, RegistryError> {
                 }
             }
             other => {
-                if other.eq_ignore_ascii_case("%2e") || other.eq_ignore_ascii_case("%2e%2e") {
+                if ["%2e", "%2e%2e", ".%2e", "%2e."]
+                    .iter()
+                    .any(|dot| other.eq_ignore_ascii_case(dot))
+                {
                     return Err(config(format!("registry index `{raw}` 含编码点段")));
                 }
                 segments.push(other);
@@ -248,6 +251,60 @@ mod tests {
         assert_eq!(
             normalize_index_url("https://packages.example/index%3F/%23").unwrap(),
             "https://packages.example/index%3F/%23/"
+        );
+    }
+
+    #[test]
+    fn rejects_literal_then_encoded_parent_segment() {
+        for raw in [
+            "https://packages.example/.%2e/release",
+            "https://packages.example/idx/.%2E/release",
+        ] {
+            let error = normalize_index_url(raw).unwrap_err();
+            assert_eq!(error.code(), "registry-config");
+            assert_eq!(
+                error.to_string(),
+                format!("registry-config: registry index `{raw}` 含编码点段")
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_encoded_then_literal_parent_segment() {
+        for raw in [
+            "https://packages.example/%2e./release",
+            "https://packages.example/idx/%2E./release",
+        ] {
+            let error = normalize_index_url(raw).unwrap_err();
+            assert_eq!(error.code(), "registry-config");
+            assert_eq!(
+                error.to_string(),
+                format!("registry-config: registry index `{raw}` 含编码点段")
+            );
+        }
+    }
+
+    #[test]
+    fn encoded_dot_segment_policy_preserves_non_dot_names() {
+        for raw in [
+            "https://packages.example/%2e/release",
+            "https://packages.example/idx/%2E%2e/release",
+        ] {
+            let error = normalize_index_url(raw).unwrap_err();
+            assert_eq!(error.code(), "registry-config");
+            assert_eq!(
+                error.to_string(),
+                format!("registry-config: registry index `{raw}` 含编码点段")
+            );
+        }
+        assert_eq!(
+            normalize_index_url("https://packages.example/a/./b/../index").unwrap(),
+            "https://packages.example/a/index/"
+        );
+        assert_eq!(
+            normalize_index_url("https://packages.example/name%2E/%2e.hidden/.../%2e%2e%2e")
+                .unwrap(),
+            "https://packages.example/name%2E/%2e.hidden/.../%2e%2e%2e/"
         );
     }
 

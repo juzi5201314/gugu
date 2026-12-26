@@ -494,6 +494,42 @@ mod tests {
     }
 
     #[test]
+    fn connect_rejects_mixed_encoded_parent_segment_before_request() {
+        let fake = Fake::new(vec![]);
+        for raw in [
+            "https://packages.example/idx/.%2E/release",
+            "https://packages.example/%2e./release",
+        ] {
+            let err = Client::connect(&fake, raw, None).err().unwrap();
+            assert!(fake.requests.lock().unwrap().is_empty(), "{raw}");
+            assert_eq!(err.code(), "registry-config");
+            assert_eq!(
+                err.to_string(),
+                format!("registry-config: registry index `{raw}` 含编码点段")
+            );
+        }
+    }
+
+    #[test]
+    fn connect_mirror_rejects_mixed_encoded_parent_segment_before_request() {
+        let fake = Fake::new(vec![]);
+        for raw in [
+            "https://cache.example/.%2e/index",
+            "https://cache.example/idx/%2E./release",
+        ] {
+            let err = Client::connect_mirror(&fake, raw, IDENTITY, None)
+                .err()
+                .unwrap();
+            assert!(fake.requests.lock().unwrap().is_empty(), "{raw}");
+            assert_eq!(err.code(), "registry-config");
+            assert_eq!(
+                err.to_string(),
+                format!("registry-config: registry index `{raw}` 含编码点段")
+            );
+        }
+    }
+
+    #[test]
     fn connect_rejects_server_identity_mismatch() {
         let body = r#"{"protocol":1,"index":"https://other.example/index/","api":"https://other.example/api","download":"https://other.example/dl/{owner}/{name}/{version}","auth_required":false}"#;
         let fake = Fake::new(vec![ok(body, "application/json")]);
