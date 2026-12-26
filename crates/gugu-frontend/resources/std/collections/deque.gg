@@ -50,8 +50,12 @@ impl[T] Deque[T] {
             self.state.back.truncate(n - front)
             return
         }
-        // 队首逆序存放。只读取要保留的 n 项，按出队顺序一次写入新队尾。
-        let kept = Backward[T] { cursor: self.state.front.iter() }.take(n).collect()
+        // 队首逆序存放。只读取要保留的 n 项，按确定长度直接装最终页树。
+        let source = self.state.front.iter()
+        let kept = Vec[T]::from_fn(n, fn(_index: int) T {
+            let Some(value) = source.next_back() else { panic("Deque 快照缺少区间内元素") }
+            value
+        })
         self.state.front.clear()
         self.state.back = kept
     }

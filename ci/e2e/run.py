@@ -189,6 +189,7 @@ def main():
             ("collections", 0),
             ("vec_pack", 0),
             ("deque_clone_pack", 0),
+            ("deque_truncate_pack", 0),
             ("smallvec_pack", 0),
             ("path_keys", 0),
             ("path_value_traits", 0),

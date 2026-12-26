@@ -1,0 +1,141 @@
+//! 逆序前半段内截断按队首顺序保留前缀。
+use std.collections.{Deque}
+use std.io.{println}
+use std.runtime.{collect}
+use std.test.{assert}
+
+fn direct_prefix(source: &Deque[int], length: int) Deque[int] {
+    let cursor = source.iter()
+    Deque[int]::from_fn(length, fn(_index: int) int {
+        let Some(value) = cursor.next() else { panic("invalid test snapshot") }
+        value
+    })
+}
+
+// 同一逆序 front 和正序 back 准备，分别截断、已知长度装新队列或仅准备。
+#[used]
+fn allocation_case(mode: int, length: int) bool {
+    let source = Deque[int]::from_fn(length + 3, fn(index: int) int = length + 2 - index)
+    source.reverse()
+    source.push_back(length + 3)
+    source.push_back(length + 4)
+    let alias = source
+    let old = source.iter()
+    if source.len() != length + 5 { return false }
+    for index in 0..(length + 5) { if source.get(index) != Some(index) { return false } }
+    let kept = if mode == 0 {
+        source.truncate(length)
+        source
+    } else if mode == 1 { direct_prefix(&source, length) } else { source }
+    let expected_source = if mode == 0 { length } else { length + 5 }
+    let expected_kept = if mode == 2 { length + 5 } else { length }
+    if alias.len() != expected_source || kept.len() != expected_kept { return false }
+    for index in 0..length { if kept.get(index) != Some(index) { return false } }
+    for index in 0..(length + 5) { if old.next() != Some(index) { return false } }
+    old.next().is_none()
+}
+
+#[used]
+fn boundary_cases() bool {
+    for length in [0, 1, 7, 8, 9, 63, 64, 65, 67, 68, 69, 70] {
+        let q = Deque[int]::from_fn(67, fn(index: int) int = 66 - index)
+        q.reverse()
+        q.push_back(67)
+        q.push_back(68)
+        let alias = q
+        let old = q.iter()
+        alias.truncate(length)
+        let expected = if length < 69 { length } else { 69 }
+        if q.len() != expected || alias.get(expected).is_some() { return false }
+        for index in 0..expected { if q.get(index) != Some(index) { return false } }
+        if old.next_back() != Some(68) || old.next() != Some(0) || old.len() != 67 { return false }
+        for index in 1..68 { if old.next() != Some(index) { return false } }
+        if old.next_back().is_some() { return false }
+    }
+    true
+}
+
+fn optional_value(index: int) Option[int] {
+    if index == 7 || index == 8 || index == 64 { None } else { Some(index) }
+}
+
+#[used]
+fn optional_and_resize() bool {
+    let q = Deque[Option[int]]::from_fn(68, fn(index: int) Option[int] = optional_value(67 - index))
+    q.reverse()
+    q.push_back(Some(68))
+    q.push_back(None)
+    let old = q.iter()
+    let alias = q
+    alias.resize(65, Some(-1))
+    if q.len() != 65 || alias.back() != Some(None) || old.next_back() != Some(None) { return false }
+    for index in 0..65 {
+        if q.get(index) != Some(optional_value(index)) || old.next() != Some(optional_value(index)) {
+            return false
+        }
+    }
+    old.next() == Some(Some(65)) && old.next_back() == Some(Some(68)) && old.len() == 2
+}
+
+struct Logged { value: int, copies: &int }
+impl Clone for Logged {
+    fn clone(self: &Self) Self { *self.copies += 1; *self }
+}
+
+#[used]
+fn no_clone_alias() bool {
+    let copies = 0
+    let q = Deque[Logged]::from_fn(68, fn(index: int) Logged = Logged { value: 67 - index, copies: &copies })
+    q.reverse()
+    q.push_back(Logged { value: 68, copies: &copies })
+    let before = q.iter()
+    let alias = q
+    alias.truncate(65)
+    let Some(item) = q.get(64) else { return false }
+    let Some(last) = before.next_back() else { return false }
+    let Some(first) = before.next() else { return false }
+    *item.copies += 1
+    copies == 1 && *first.copies == 1 && *last.copies == 1 &&
+        item.value == 64 && first.value == 0 && last.value == 68 && alias.len() == 65
+}
+
+struct GcItem { index: int, child: Vec[int] }
+fn gc_item(index: int) GcItem {
+    let child = Vec[int]::new()
+    child.push(index)
+    GcItem { index, child }
+}
+
+fn collected_pages() {
+    let q = Deque[GcItem]::from_fn(68, fn(index: int) GcItem = gc_item(67 - index))
+    q.reverse()
+    q.push_back(gc_item(68))
+    q.push_back(gc_item(69))
+    let old = q.iter()
+    let alias = q
+    alias.truncate(65)
+    collect()
+    assert(q.len() == 65)
+    let Some(kept) = q.get(0) else { panic("missing retained item") }
+    kept.child.push(777)
+    let Some(first) = old.next() else { panic("missing old first") }
+    assert(first.index == 0 && first.child.len() == 2 && first.child.last() == Some(777))
+    for index in 1..70 {
+        let Some(previous) = old.next() else { panic("missing old item") }
+        assert(previous.index == index && previous.child.len() == 1 && previous.child.first() == Some(index))
+        if index < 65 {
+            let Some(item) = q.get(index) else { panic("missing retained item") }
+            assert(item.index == index && item.child.len() == 1 && item.child.first() == Some(index))
+        }
+    }
+    assert(old.next_back().is_none())
+}
+
+fn main() {
+    for length in [137, 257] {
+        assert(allocation_case(0, length) && allocation_case(1, length) && allocation_case(2, length))
+    }
+    assert(boundary_cases() && optional_and_resize() && no_clone_alias())
+    collected_pages()
+    println("deque truncate pages ok")
+}
