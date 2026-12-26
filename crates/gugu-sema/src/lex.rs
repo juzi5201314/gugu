@@ -253,26 +253,25 @@ impl<'a> Lexer<'a> {
             .tokens
             .last()
             .is_some_and(|token| token.kind == TokenKind::Dot);
-        let float_dot = !tuple_index
-            && self.bytes.get(self.pos) == Some(&b'.')
-            && self
-                .bytes
-                .get(self.pos + 1)
-                .copied()
-                .is_some_and(|byte| byte.is_ascii_digit());
+        let float_dot = !tuple_index && self.dot_digit();
         let kind = if float_dot {
             self.pos += 1;
             if !self.consume_digits(start, 10, "小数部分缺少数字") {
                 return;
             }
-            if self.bytes.get(self.pos) == Some(&b'.')
-                && self
-                    .bytes
-                    .get(self.pos + 1)
-                    .copied()
-                    .is_some_and(|byte| byte.is_ascii_digit())
-            {
-                self.invalid_number(start, self.pos + 1, "数字记号中不能出现两个小数点");
+            if self.dot_digit() {
+                while self.dot_digit() {
+                    self.pos += 2;
+                    while self
+                        .bytes
+                        .get(self.pos)
+                        .copied()
+                        .is_some_and(is_ident_continue)
+                    {
+                        self.pos += 1;
+                    }
+                }
+                self.invalid_number(start, self.pos, "数字记号中不能出现两个小数点");
                 return;
             }
             if matches!(self.bytes.get(self.pos), Some(b'e' | b'E'))
@@ -295,6 +294,10 @@ impl<'a> Lexer<'a> {
         } else {
             self.finish_number(start, kind);
         }
+    }
+
+    fn dot_digit(&self) -> bool {
+        matches!(self.bytes.get(self.pos..self.pos + 2), Some([b'.', digit]) if digit.is_ascii_digit())
     }
 
     fn consume_exponent(&mut self, start: usize) -> bool {

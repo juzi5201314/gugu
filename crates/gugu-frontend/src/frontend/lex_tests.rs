@@ -840,6 +840,94 @@ fn second_decimal_point_is_invalid_number() {
 }
 
 #[test]
+fn second_decimal_point_recovers_complete_malformed_suffix() {
+    use TokenKind::{Eof, Error, Int, Plus};
+    for literal in ["1.2.3", "1.2.3.4", "1.2.3foo", "1.2.3_4"] {
+        assert_invalid_numeric(
+            &format!("{literal}+4"),
+            literal,
+            "数字记号中不能出现两个小数点",
+            &[Error, Plus, Int, Eof],
+        );
+    }
+}
+
+#[test]
+fn second_decimal_point_stops_at_punctuation_and_whitespace() {
+    use TokenKind::{Dot, DotDot, Eof, Error, Ident, Int, Minus};
+    for (source, literal, tail) in [
+        ("1.2.3.4..5", "1.2.3.4", &[Error, DotDot, Int, Eof][..]),
+        ("1.2.3.member", "1.2.3", &[Error, Dot, Ident, Eof]),
+        ("1.2.3 4", "1.2.3", &[Error, Int, Eof]),
+        ("1.2.3e-4", "1.2.3e", &[Error, Minus, Int, Eof]),
+    ] {
+        assert_invalid_numeric(source, literal, "数字记号中不能出现两个小数点", tail);
+    }
+}
+
+#[test]
+fn second_decimal_point_recovers_fstring_expression() {
+    use TokenKind::{
+        Eof, Error, FStringEnd, FStringInterpClose, FStringInterpOpen, FStringStart, FStringText,
+        Int, Plus,
+    };
+    assert_invalid_numeric(
+        r#"f"比值 {1.2.3+5}!""#,
+        "1.2.3",
+        "数字记号中不能出现两个小数点",
+        &[
+            FStringStart,
+            FStringText,
+            FStringInterpOpen,
+            Error,
+            Plus,
+            Int,
+            FStringInterpClose,
+            FStringText,
+            FStringEnd,
+            Eof,
+        ],
+    );
+}
+
+#[test]
+fn second_decimal_point_preserves_legal_dot_boundaries() {
+    use TokenKind::{Dot, DotDot, Float, Ident, Int, LParen, RParen};
+    for literal in ["1.2e3.4", "1.2e-3.4", "1.2E+3.4", "1_0.2_5e-0_3.4", "1e2.3"] {
+        assert_eq!(kinds_without_eof(literal), [Float, Dot, Int]);
+    }
+    assert_eq!(
+        kinds_without_eof("1.2e3.floor()"),
+        [Float, Dot, Ident, LParen, RParen]
+    );
+    assert_eq!(kinds_without_eof("1.2e3..4.0"), [Float, DotDot, Float]);
+    assert_eq!(kinds_without_eof("t.0.1"), [Ident, Dot, Int, Dot, Int]);
+    assert_eq!(kinds_without_eof("0.0..1.0"), [Float, DotDot, Float]);
+}
+
+#[test]
+fn second_decimal_point_compile_diagnostic_covers_suffix() {
+    use crate::{CompileRequest, Compiler, TargetName};
+    let source = "fn main() { let value = 1.2.3; _ = value }";
+    let compilation = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "broken.gg",
+        source,
+        TargetName::X86_64Linux,
+    ));
+    assert!(!compilation.is_success());
+    assert!(compilation.image_plan().is_none());
+    let invalid = compilation
+        .diagnostics()
+        .items()
+        .iter()
+        .find(|d| d.code() == DiagnosticCode::LexInvalidNumeric)
+        .unwrap();
+    let span = invalid.span().unwrap();
+    assert_eq!(invalid.message(), "数字记号中不能出现两个小数点");
+    assert_eq!(&source[span.start() as usize..span.end() as usize], "1.2.3");
+}
+
+#[test]
 fn lex_errors_never_reach_image_plan() {
     use crate::{CompileRequest, Compiler, TargetName};
     let compilation = Compiler::shared().compile_to_lir(CompileRequest::single_file(
