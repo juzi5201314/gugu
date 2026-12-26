@@ -1,37 +1,53 @@
 use super::{CompileRequest, Compiler, TargetName, run_stdout};
 
 #[test]
-fn const_generic_unary_complement_preserves_integer_width() {
-    for (expression, expected) in [
-        ("(~n) & 7", "7\n"),
-        ("~(byte(0) >> n)", "255\n"),
-        ("(~(byte(0) >> n)) >> 1", "127\n"),
-        ("(~(i8(0) >> n)) + i8(2)", "1\n"),
-        ("(~(u128(0) >> n)) & u128(7)", "7\n"),
-        ("(~(u128(0) >> n)) >> 127", "1\n"),
-        ("(~(u64(0) >> n)) >> 1", "9223372036854775807\n"),
-        ("(byte(0) >> n) | ~(0 << n)", "255\n"),
-        ("~~n", "0\n"),
-        ("-(~n)", "1\n"),
-    ] {
-        let source = include_str!("../fixtures/const_generic_arithmetic_value.gg")
-            .replace("EXPRESSION", expression);
-        let compiled = Compiler::shared().compile_to_lir(CompileRequest::single_file(
-            "main.gg",
-            source,
-            TargetName::X86_64Linux,
-        ));
-        assert!(
-            compiled.is_success(),
-            "{expression}: {:?}",
-            compiled.diagnostics().items()
-        );
-        assert_eq!(
-            run_stdout(&compiled, "main"),
-            expected.as_bytes(),
-            "{expression}"
-        );
-    }
+fn const_generic_unary_complement_preserves_default_width_mask() {
+    assert_const_generic_value_cases(&[("(~n) & 7", "7\n")]);
+}
+
+#[test]
+fn const_generic_unary_complement_preserves_double_complement() {
+    assert_const_generic_value_cases(&[("~~n", "0\n")]);
+}
+
+#[test]
+fn const_generic_unary_complement_preserves_negated_complement() {
+    assert_const_generic_value_cases(&[("-(~n)", "1\n")]);
+}
+
+#[test]
+fn const_generic_unary_complement_preserves_byte_lane_width() {
+    assert_const_generic_value_cases(&[("~(byte(0) >> n)", "255\n")]);
+}
+
+#[test]
+fn const_generic_unary_complement_preserves_byte_unsigned_shift() {
+    assert_const_generic_value_cases(&[("(~(byte(0) >> n)) >> 1", "127\n")]);
+}
+
+#[test]
+fn const_generic_unary_complement_preserves_signed_i8_lane() {
+    assert_const_generic_value_cases(&[("(~(i8(0) >> n)) + i8(2)", "1\n")]);
+}
+
+#[test]
+fn const_generic_unary_complement_preserves_u128_mask() {
+    assert_const_generic_value_cases(&[("(~(u128(0) >> n)) & u128(7)", "7\n")]);
+}
+
+#[test]
+fn const_generic_unary_complement_preserves_u128_high_shift() {
+    assert_const_generic_value_cases(&[("(~(u128(0) >> n)) >> 127", "1\n")]);
+}
+
+#[test]
+fn const_generic_unary_complement_preserves_u64_high_shift() {
+    assert_const_generic_value_cases(&[("(~(u64(0) >> n)) >> 1", "9223372036854775807\n")]);
+}
+
+#[test]
+fn const_generic_unary_complement_preserves_mixed_integer_widths() {
+    assert_const_generic_value_cases(&[("(byte(0) >> n) | ~(0 << n)", "255\n")]);
 }
 
 #[test]
@@ -479,7 +495,7 @@ fn const_generic_arithmetic_retains_lexical_parameter_and_unsafe_context() {
 
 #[test]
 fn const_generic_shifts_reduce_64_bit_counts_modulo_operand_width() {
-    assert_const_generic_shift_cases(&[
+    assert_const_generic_value_cases(&[
         ("(n + 1) << 64", "1\n"),
         ("(n + 1) << 65", "2\n"),
         ("(n + 8) >> 65", "4\n"),
@@ -488,7 +504,7 @@ fn const_generic_shifts_reduce_64_bit_counts_modulo_operand_width() {
 
 #[test]
 fn const_generic_shifts_preserve_signed_right_shift_and_wrap() {
-    assert_const_generic_shift_cases(&[
+    assert_const_generic_value_cases(&[
         ("((n - 8) >> 65) + 5", "1\n"),
         ("(((n + 1) << 63) >> 63) + 2", "1\n"),
         ("((n + 2) << 63) + 1", "1\n"),
@@ -497,7 +513,7 @@ fn const_generic_shifts_preserve_signed_right_shift_and_wrap() {
 
 #[test]
 fn const_generic_shifts_preserve_narrow_and_wide_operand_widths() {
-    assert_const_generic_shift_cases(&[
+    assert_const_generic_value_cases(&[
         ("(byte(1) << n) << byte(9)", "2\n"),
         ("(i8(-8) >> (n + 9)) + i8(5)", "1\n"),
         ("u128(1) << (n + 128)", "1\n"),
@@ -508,7 +524,7 @@ fn const_generic_shifts_preserve_narrow_and_wide_operand_widths() {
     ]);
 }
 
-fn assert_const_generic_shift_cases(cases: &[(&str, &str)]) {
+fn assert_const_generic_value_cases(cases: &[(&str, &str)]) {
     // 每个表达式仍由独立的单文件编译和完整 stdout 断言验证。
     for &(expression, expected) in cases {
         let source = include_str!("../fixtures/const_generic_arithmetic_value.gg")
