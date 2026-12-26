@@ -165,6 +165,10 @@ def main():
             gugu, args.target, scratch, "uint_conversion_out_of_range",
             "整数字面量超出目标类型范围",
         )
+        run_compile_failure(
+            gugu, args.target, scratch, "decimal_leading_zero",
+            "禁止前导 0 表示八进制",
+        )
         for name, status in (
             ("hello", 0),
             ("float_constants_copy", 0),

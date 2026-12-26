@@ -592,6 +592,119 @@ fn numeric_separators_require_digits_in_the_same_run() {
     assert_eq!(diagnostics, [DiagnosticCode::LexInvalidNumeric]);
 }
 
+fn assert_invalid_leading_zero(source: &str, literal: &str, expected: &[TokenKind]) {
+    let snapshot = SourceSnapshot::from_str("lex.gg", source).unwrap();
+    let map = SourceMap::new(vec![snapshot.clone()]).unwrap();
+    let lexed = lex(&snapshot, &map, map.file_id("lex.gg").unwrap());
+    let tokens = &lexed.buffer.tokens;
+    let kinds: Vec<_> = tokens.iter().map(|token| token.kind).collect();
+    assert_eq!(kinds, expected, "{source}");
+    assert_eq!(lexed.diagnostics.len(), 1, "{source}");
+    let diagnostic = &lexed.diagnostics[0];
+    assert_eq!(
+        diagnostic.code(),
+        DiagnosticCode::LexInvalidNumeric,
+        "{source}"
+    );
+    assert_eq!(diagnostic.message(), "禁止前导 0 表示八进制", "{source}");
+    let span = diagnostic.span().unwrap();
+    let start = source.find(literal).unwrap();
+    assert_eq!(
+        (span.start() as usize, span.end() as usize),
+        (start, start + literal.len()),
+        "{source}"
+    );
+    let error = tokens
+        .iter()
+        .find(|token| token.kind == TokenKind::Error)
+        .unwrap();
+    assert_eq!(error.text(source), literal, "{source}");
+    assert_eq!(
+        (error.start, error.end),
+        (span.start(), span.end()),
+        "{source}"
+    );
+}
+
+#[test]
+fn decimal_leading_zero_cannot_be_hidden_by_separators() {
+    use TokenKind::{DotDot, Eof, Error, Int, Plus};
+    for literal in ["0_8", "0_01", "0_1.25", "0_1e2", "0_1foo"] {
+        assert_invalid_leading_zero(&format!("{literal}+4"), literal, &[Error, Plus, Int, Eof]);
+    }
+    assert_invalid_leading_zero("0_1..2", "0_1", &[Error, DotDot, Int, Eof]);
+}
+
+#[test]
+fn decimal_leading_zero_consumes_entire_malformed_number() {
+    use TokenKind::{Eof, Error, Int, Plus};
+    for literal in ["08", "0123", "012.3e4"] {
+        assert_invalid_leading_zero(&format!("{literal}+4"), literal, &[Error, Plus, Int, Eof]);
+    }
+}
+
+#[test]
+fn decimal_leading_zero_is_rejected_inside_fstring_expression() {
+    use TokenKind::{
+        Eof, Error, FStringEnd, FStringInterpClose, FStringInterpOpen, FStringStart, FStringText,
+        Int, Plus,
+    };
+    assert_invalid_leading_zero(
+        r#"f"比值 {0_1+4}""#,
+        "0_1",
+        &[
+            FStringStart,
+            FStringText,
+            FStringInterpOpen,
+            Error,
+            Plus,
+            Int,
+            FStringInterpClose,
+            FStringEnd,
+            Eof,
+        ],
+    );
+}
+
+#[test]
+fn decimal_leading_zero_rule_does_not_change_other_digit_runs_or_dots() {
+    use TokenKind::{Dot, DotDot, Float, Ident, Int, LParen, RParen};
+    assert_eq!(
+        kinds_without_eof("0 0.0 0e0 0.0e-0_3 1_000 0x0_F 0b0_1 0o0_7 1_0.2_5e-0_3"),
+        [Int, Float, Float, Float, Int, Int, Int, Int, Float]
+    );
+    assert_eq!(kinds_without_eof("t.0.1"), [Ident, Dot, Int, Dot, Int]);
+    assert_eq!(kinds_without_eof("0..1"), [Int, DotDot, Int]);
+    assert_eq!(
+        kinds_without_eof("1.2.floor()"),
+        [Float, Dot, Ident, LParen, RParen]
+    );
+}
+
+#[test]
+fn decimal_leading_zero_with_separator_never_reaches_lir() {
+    use crate::{CompileRequest, Compiler, TargetName};
+    let source = "fn main() { let value = 0_8; _ = value }";
+    let compilation = Compiler::shared().compile_to_lir(CompileRequest::single_file(
+        "broken.gg",
+        source,
+        TargetName::X86_64Linux,
+    ));
+    assert!(
+        !compilation.is_success(),
+        "{:?}",
+        compilation.diagnostics().items()
+    );
+    assert!(compilation.image_plan().is_none());
+    let diagnostics = compilation.diagnostics().items();
+    let invalid = diagnostics
+        .iter()
+        .find(|d| d.code() == DiagnosticCode::LexInvalidNumeric)
+        .unwrap();
+    let span = invalid.span().unwrap();
+    assert_eq!(&source[span.start() as usize..span.end() as usize], "0_8");
+}
+
 #[test]
 fn second_decimal_point_is_invalid_number() {
     let (_, codes) = lex_source("1.2.3");

@@ -229,9 +229,6 @@ impl<'a> Lexer<'a> {
                 Some(b'x') => return self.scan_radix_int(start, 16, "十六进制数字缺失"),
                 Some(b'b') => return self.scan_radix_int(start, 2, "二进制数字缺失"),
                 Some(b'o') => return self.scan_radix_int(start, 8, "八进制数字缺失"),
-                Some(b'0'..=b'9') => {
-                    return self.invalid_number(start, start + 2, "禁止前导 0 表示八进制");
-                }
                 _ => {}
             }
         }
@@ -249,6 +246,8 @@ impl<'a> Lexer<'a> {
         if !self.consume_digits(start, 10, "十进制数字缺失") {
             return;
         }
+        // 首段已经完整消费；分隔符不能让多个十进制数位绕过前导零限制。
+        let leading_zero = self.bytes[start] == b'0' && self.pos > start + 1;
         let tuple_index = self
             .buffer
             .tokens
@@ -261,7 +260,7 @@ impl<'a> Lexer<'a> {
                 .get(self.pos + 1)
                 .copied()
                 .is_some_and(|byte| byte.is_ascii_digit());
-        if float_dot {
+        let kind = if float_dot {
             self.pos += 1;
             if !self.consume_digits(start, 10, "小数部分缺少数字") {
                 return;
@@ -281,16 +280,21 @@ impl<'a> Lexer<'a> {
             {
                 return;
             }
-            self.finish_number(start, TokenKind::Float);
-            return;
-        }
-        if !tuple_index && matches!(self.bytes.get(self.pos), Some(b'e' | b'E')) {
-            if self.consume_exponent(start) {
-                self.finish_number(start, TokenKind::Float);
+            TokenKind::Float
+        } else if !tuple_index && matches!(self.bytes.get(self.pos), Some(b'e' | b'E')) {
+            if !self.consume_exponent(start) {
+                return;
             }
-            return;
+            TokenKind::Float
+        } else {
+            TokenKind::Int
+        };
+        // 数字本身已经扫描完毕，错误记号覆盖全部畸形数字而不吞后续运算符。
+        if leading_zero {
+            self.invalid_number_suffix(start, "禁止前导 0 表示八进制");
+        } else {
+            self.finish_number(start, kind);
         }
-        self.finish_number(start, TokenKind::Int);
     }
 
     fn consume_exponent(&mut self, start: usize) -> bool {
