@@ -192,12 +192,10 @@ impl ActionStore {
         Ok(freed)
     }
 
-    /// 容量上限：`GUGU_ACTION_CACHE_MAX_MB`（MiB）覆盖，默认 512 MiB。
+    /// 容量上限：`GUGU_ACTION_CACHE_MAX_MB`（MiB）覆盖，默认 512 MiB；
+    /// 合法 MiB 转换后超过 u64 字节范围时饱和到最大值。
     pub fn capacity() -> u64 {
-        std::env::var("GUGU_ACTION_CACHE_MAX_MB")
-            .ok()
-            .and_then(|raw| raw.parse::<u64>().ok())
-            .map_or(512 * 1024 * 1024, |mb| mb * 1024 * 1024)
+        capacity_from_text(std::env::var("GUGU_ACTION_CACHE_MAX_MB").ok().as_deref())
     }
 
     /// 当前全部 entry 的 meta（CLI verify/list 用）。
@@ -339,6 +337,11 @@ fn dir_size(dir: &Path) -> u64 {
                 .sum()
         })
         .unwrap_or(0)
+}
+
+fn capacity_from_text(raw: Option<&str>) -> u64 {
+    raw.and_then(|raw| raw.parse::<u64>().ok())
+        .map_or(512 * 1024 * 1024, |mb| mb.saturating_mul(1024 * 1024))
 }
 
 fn unix_now() -> u64 {
@@ -885,6 +888,50 @@ mod tests {
         assert_eq!(report.quarantined, 1);
         assert!(store.read("good").unwrap().is_some());
         assert_eq!(store.entries().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn capacity_preserves_default_zero_and_representable_mib() {
+        const MIB: u64 = 1024 * 1024;
+        let default = 512 * MIB;
+        for raw in [
+            None,
+            Some(""),
+            Some("invalid"),
+            Some("-1"),
+            Some("18446744073709551616"),
+        ] {
+            assert_eq!(capacity_from_text(raw), default, "{raw:?}");
+        }
+        for mb in [0, 1, 512, u64::MAX / MIB] {
+            assert_eq!(capacity_from_text(Some(&mb.to_string())), mb * MIB, "{mb}");
+        }
+    }
+
+    #[test]
+    fn capacity_saturates_when_mib_conversion_overflows() {
+        const MIB: u64 = 1024 * 1024;
+        let max_mib = u64::MAX / MIB;
+        for mb in [max_mib + 1, u64::MAX] {
+            assert_eq!(capacity_from_text(Some(&mb.to_string())), u64::MAX, "{mb}");
+        }
+    }
+
+    #[test]
+    fn gc_keeps_old_record_with_oversized_valid_capacity() {
+        let temp = TempDir::new().unwrap();
+        let store = store(&temp);
+        let old = store
+            .publish("old.image", "image", "x86_64-linux", "main", b"retain")
+            .unwrap();
+        age(&old, 0);
+        let report = store
+            .gc(capacity_from_text(Some("17592186044416")))
+            .unwrap();
+        assert_eq!(report.evicted, 0);
+        assert_eq!(report.freed_bytes, 0);
+        assert!(report.remaining_bytes > 0);
+        assert_eq!(store.read("old.image").unwrap().unwrap().1, b"retain");
     }
 
     #[test]

@@ -441,7 +441,7 @@ build.gg 不能直接调用 `std.process.Command` 或 `ShellCommand`；外部进
 
 Linux 默认使用 `$XDG_CACHE_HOME/gugu`（未设置时 `~/.cache/gugu`）、`$XDG_CONFIG_HOME/gugu`、`$XDG_DATA_HOME/gugu`；Windows 使用对应 LocalAppData/RoamingAppData/Known Folder。`GUGU_CACHE_DIR`、`GUGU_CONFIG_DIR`、`GUGU_DATA_DIR` 可以覆盖。首版只规范本地缓存，不定义远程缓存协议。
 
-依赖源码与归档默认不会自动淘汰，只由显式 cache clean/gc 删除，以保证离线可用。编译 action cache 使用可配置容量和最近使用 LRU 自动回收；实现必须保证正在读取或写入的 entry 不被回收。并发写以临时文件、内容哈希验证和原子发布完成；损坏或摘要不符的 entry 必须隔离并重新构建。
+依赖源码与归档默认不会自动淘汰，只由显式 cache clean/gc 删除，以保证离线可用。编译 action cache 使用可配置容量和最近使用 LRU 自动回收。容量默认 512 MiB，由环境变量 `GUGU_ACTION_CACHE_MAX_MB` 的无符号 64 位整数 MiB 值覆盖；缺失或无法解析为该整数时使用默认值，显式 0 是零容量。合法 MiB 值转换为字节时若超过无符号 64 位范围，容量饱和到最大值，不得环绕或 panic。实现必须保证正在读取或写入的 entry 不被回收。并发写以临时文件、内容哈希验证和原子发布完成；损坏或摘要不符的 entry 必须隔离并重新构建。
 持久 action record 的存储键必须是单一非空规范相对路径分量；所有宿主统一拒绝 `.`、`..`、斜杠、反斜杠、NUL 和 ASCII Windows 盘符前缀，不将非法拼写规范化为另一条记录。读取与发布在访问对应目录前执行该词法检查，无效键是缓存结构错误，不是缓存未命中；无效发布不创建临时目录、不写入或替换记录。合法存储键原样使用，宿主文件系统自身的命名规则仍然适用。
 
 持久 action record 原子替换期间，暂存的新记录与移出条目目录的旧回滚备份都属于尚未发布的数据，不参加已发布条目的枚举、完整性校验、容量统计、LRU 回收或 cache clean。此时读取原键可以暂时未命中；新记录重命名失败时，旧备份保留给发布操作尝试恢复。
